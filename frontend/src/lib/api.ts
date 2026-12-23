@@ -11,9 +11,11 @@ export {
   ApiError,
   TIMELISTER_BASE_URL,
   WrongCompanyError,
+  clearPendingIdempotencyKeys,
   json,
   request,
   requestBlob,
+  type RequestOptions,
 } from './api/core';
 export * from './api/auth';
 export * from './api/companies';

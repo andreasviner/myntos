@@ -5,6 +5,7 @@ import type { Faktura, FakturaDraft } from '../api';
 import { compactDate } from '../compact_card';
 import { formatDecimalInput, kontonummer, todayIso } from '../format';
 import { t } from '../i18n';
+import { parseNorwegianNumber } from '../number_parse';
 import type { Delivery } from '../peppol';
 import { formatDecimal, formatMoney, localizedDocumentDiscount } from './labels';
 
@@ -18,20 +19,17 @@ export function formatCompactRowAmount(amount: string, currencyCode: string): st
 
 /** Round and trim trailing decimal zeros on VAT percentages ("25.000000" -> "25", "11.1100" -> "11,11"). */
 export function formatCompactPercent(raw: string): string {
-  const cleaned = raw.trim().replace(',', '.');
-  if (cleaned === '') return '';
-  const num = Number(cleaned);
-  if (!Number.isFinite(num)) return formatDecimalInput(raw);
+  const num = parseNorwegianNumber(raw, { decimals: 6, allowThousandsDot: false });
+  if (num === null) return raw.trim() === '' ? '' : formatDecimalInput(raw);
   const rounded = Math.round(num * 100) / 100;
   return formatDecimalInput(String(rounded));
 }
 
 /** Trim trailing decimal zeros on line quantities ("1.0000" -> "1", "2.5000" -> "2,5"). */
 export function formatCompactQuantity(raw: string): string {
-  const cleaned = raw.trim().replace(',', '.');
-  if (cleaned === '') return '1';
-  const num = Number(cleaned);
-  if (!Number.isFinite(num)) return formatDecimalInput(raw);
+  if (raw.trim() === '') return '1';
+  const num = parseNorwegianNumber(raw, { decimals: 6 });
+  if (num === null) return formatDecimalInput(raw);
   const rounded = Math.round(num * 10000) / 10000;
   return formatDecimalInput(String(rounded));
 }
@@ -79,9 +77,12 @@ export function compactInvoiceLines(
     const qty = formatCompactQuantity(line.quantity);
     const unit = unitLabelOf(line.unit_code).trim();
     const price = formatCompactRowAmount(line.unit_price, currencyCode);
-    const discountPct = Number(line.discount_percent.replace(',', '.'));
+    const discountPct = parseNorwegianNumber(line.discount_percent, {
+      decimals: 6,
+      allowThousandsDot: false,
+    });
     const discountPart =
-      Number.isFinite(discountPct) && discountPct > 0
+      discountPct !== null && discountPct > 0
         ? ` · -${formatCompactPercent(line.discount_percent)} %`
         : '';
     const qtyUnit = unit !== '' ? `${qty} ${unit}` : qty;
@@ -204,9 +205,12 @@ export function compactInvoiceSummaryRows(
     saved.currency_code,
   );
   if (docDiscountNote !== null) {
-    const pctNum = Number((saved.document_discount_percent ?? '').replace(',', '.'));
+    const pctNum = parseNorwegianNumber(saved.document_discount_percent ?? '', {
+      decimals: 6,
+      allowThousandsDot: false,
+    });
     const discountLabel =
-      Number.isFinite(pctNum) && pctNum > 0
+      pctNum !== null && pctNum > 0
         ? t(
             `Fakturarabatt ${formatCompactPercent(saved.document_discount_percent ?? '')} %`,
             `Invoice discount ${formatCompactPercent(saved.document_discount_percent ?? '')}%`,

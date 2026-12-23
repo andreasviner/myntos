@@ -8,7 +8,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from myntos.domain.ledger.service import PaymentMethod
+from myntos.api.v1.cashflow.schemas import CompositeLineRequest
+from myntos.domain.ledger.service import MAX_COMPOSITE_PARTS, PaymentMethod
 from myntos.domain.mottak.auto_ki import AutoAnalyzeLevel
 from myntos.domain.mottak.duplicates import DuplicateReason
 from myntos.domain.mottak.models import MailDocumentStatus, SenderPolicy
@@ -41,6 +42,9 @@ class InboundEmailWebhookResponse(BaseModel):
     status: str
     stored: int
     skipped_attachments: int = 0
+    dropped_attachments: int = 0
+    dropped_attachment_names: list[str] = Field(default_factory=list)
+    warning: str | None = None
     reason: str | None = None
 
 
@@ -139,6 +143,8 @@ class IncomingMailSummaryResponse(BaseModel):
     id: int
     # "epost" for items received via @myntos.no, "opplasting" for direct uploads.
     source_kind: Literal["epost", "opplasting"] = "epost"
+    # Correlation ID shared by sibling attachments from the same email or upload batch.
+    message_id: str | None = None
     sender_email: str
     sender_name: str | None
     envelope_from: str
@@ -150,6 +156,9 @@ class IncomingMailSummaryResponse(BaseModel):
     dmarc_result: str | None
     sender_trust: SenderTrust
     security_warnings: list[str]
+    # Non-security intake notices (for example when an email exceeded the
+    # 10-attachment cap and extra attachments were skipped).
+    intake_warnings: list[str] = Field(default_factory=list)
     filename: str
     content_type: str
     byte_size: int
@@ -208,8 +217,17 @@ class BookIncomingMailRequest(BaseModel):
     type_code: str | None = Field(default=None, min_length=1, max_length=64)
     # Payment or invoice date (YYYY-MM-DD).
     occurred_on: date
-    # Gross amount in NOK (VAT included), as a decimal string.
-    gross_amount: Decimal = Field(gt=0)
+    # Gross amount in NOK (VAT included), as a decimal string. Required for
+    # single-line booking; may be omitted when ``lines`` specifies a composite
+    # multi-line voucher.
+    gross_amount: Decimal | None = Field(default=None, gt=0)
+    # Optional composite voucher lines (2 to 40). When provided, posts one
+    # composite voucher (``sammensatt`` when paid, or multi-line supplier
+    # invoice onto 2400 when ``as_supplier_invoice=true``) and archives the
+    # received attachment on it.
+    lines: list[CompositeLineRequest] | None = Field(
+        default=None, min_length=2, max_length=MAX_COMPOSITE_PARTS
+    )
     # Voucher text. Defaults to the email subject or attachment filename.
     description: str | None = Field(default=None, min_length=1, max_length=255)
     # Input VAT code override (e.g. "1", "11", "13", "0"). Defaults to the
@@ -222,6 +240,12 @@ class BookIncomingMailRequest(BaseModel):
     # ``type_code``) or as a same-type override alongside ``type_code``.
     account_number: str | None = Field(default=None, max_length=32)
     dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    # Optional project (time_project.id) shortcut; resolves and merges the
+    # project's unified SAF-T PROSJEKT dimension value automatically.
+    project_id: int | None = None
+    # Additional unhandled (status="ny") Innboks documents to archive onto the
+    # same posted voucher in one atomic transaction (at most 10).
+    extra_mail_ids: list[int] = Field(default_factory=list, max_length=10)
     # Book onto 2400 Leverandørgjeld as an unpaid supplier invoice instead of a
     # paid cash-flow entry against 1920/1900. Requires party_id and invoice_number.
     as_supplier_invoice: bool = False
@@ -233,8 +257,28 @@ class BookIncomingMailRequest(BaseModel):
 
     @model_validator(mode="after")
     def _require_type_or_account(self) -> BookIncomingMailRequest:
+        if self.lines is not None:
+            return self
         has_type = bool(self.type_code and self.type_code.strip())
         has_account = bool(self.account_number and self.account_number.strip())
         if not has_type and not has_account:
             raise ValueError("oppgi enten kategori (type_code) eller kontonummer (account_number)")
+        if self.gross_amount is None:
+            raise ValueError("oppgi beløp (gross_amount) når du ikke sender linjer (lines)")
         return self
+
+
+class AttachInboxDocumentsRequest(BaseModel):
+    """Attach 1 to 10 unhandled Innboks documents onto an already-posted voucher."""
+
+    voucher_id: int
+    mail_ids: list[int] = Field(min_length=1, max_length=10)
+
+
+class AttachInboxDocumentsResponse(BaseModel):
+    """Result after archiving Innboks documents onto an existing voucher."""
+
+    voucher_id: int
+    voucher_no: str
+    attached_count: int
+    items: list[IncomingMailSummaryResponse]

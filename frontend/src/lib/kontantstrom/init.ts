@@ -48,6 +48,7 @@ export function initKontantstromPage(): void {
     chosenDimensions: splitLines.chosenDimensions,
     openSplit: splitLines.openSplit,
     closeSplit: splitLines.closeSplit,
+    readCompositeLineValues: splitLines.readCompositeLineValues,
     compositeLines: splitLines.compositeLines,
     applyType: splitLines.applyType,
     fillAccounts: splitLines.fillAccounts,
@@ -218,6 +219,7 @@ export function initKontantstromPage(): void {
               lineTax.value = chosen.default_tax_code;
             }
             narrowTaxSelect(lineTax, chosen?.books_as ?? null);
+            lineTax.dispatchEvent(new Event('change'));
           }
         } catch {
           // Behold forrige katalog hvis dato-oppslaget feiler; backend kontrollerer uansett.

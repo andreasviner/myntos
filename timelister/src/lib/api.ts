@@ -13,9 +13,11 @@ import {
   ApiError,
   MYNTOS_BASE_URL,
   WrongCompanyError,
+  clearPendingIdempotencyKeys,
   json,
   request,
   requestBlob,
+  type RequestOptions,
 } from './api_core';
 import {
   currentLanguage,
@@ -30,9 +32,11 @@ export {
   ApiError,
   MYNTOS_BASE_URL,
   WrongCompanyError,
+  clearPendingIdempotencyKeys,
   json,
   request,
   requestBlob,
+  type RequestOptions,
 };
 export {
   streamEmployeeChat,
@@ -678,11 +682,25 @@ export const api = {
       'POST',
       { period_ids: periodIds },
     ),
-  transferPeriodToPayroll: (companyId: number, periodId: number) =>
-    json<{ payroll_period: string; total_transferred_amount: string }>(
+  transferPeriodToPayroll: (
+    companyId: number,
+    periodId: number,
+    options?: {
+      payroll_run_id?: number;
+      year?: number;
+      month?: number;
+      include_normal_hours?: boolean;
+    },
+  ) =>
+    json<{
+      payroll_run_id: number;
+      payroll_period: string;
+      created_new_draft: boolean;
+      total_transferred_amount: string;
+    }>(
       `/api/v1/companies/${companyId}/timer/timelister/perioder/${periodId}/overfor-lonn`,
       'POST',
-      {},
+      options ?? {},
     ),
   listManagerProjects: (companyId: number) =>
     request<ManagerProject[]>(`/api/v1/companies/${companyId}/timer/prosjekter`),

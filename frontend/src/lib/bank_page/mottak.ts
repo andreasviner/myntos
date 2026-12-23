@@ -18,7 +18,12 @@ import { isoDate, kroner } from '../format';
 import { t, translateText } from '../i18n';
 import { mountInlineThinking } from '../kithinking';
 import { isVatActiveOn } from '../oppgjor';
-import { fillTaxSelect, narrowTaxSelect, reverseChargeHint } from '../taxcodes';
+import {
+  NON_DEDUCTIBLE_REVERSE_CHARGE_CODES,
+  fillTaxSelect,
+  narrowTaxSelect,
+  reverseChargeHint,
+} from '../taxcodes';
 import { createMottakPreviewController } from './mottak_preview';
 import {
   applyKiProposalToLineControls,
@@ -203,20 +208,28 @@ export function createMottakController(ctx: BankPageContext): MottakController {
       const rawCodes = ctx.catalogue?.tax_codes ?? [];
       const codes =
         !vatActive && (ctx.catalogue?.vat_registered ?? false)
-          ? rawCodes.filter((code) => code.code === '0')
+          ? rawCodes.filter(
+              (code) =>
+                code.code === '0' ||
+                (ctx.company.orgnr !== null && NON_DEDUCTIBLE_REVERSE_CHARGE_CODES.has(code.code)),
+            )
           : rawCodes;
       const prev = taxSelect.value;
       fillTaxSelect(taxSelect, codes.length > 0 ? codes : rawCodes);
       const entry = findEntryType(ctx, typeSelect.value);
       narrowTaxSelect(taxSelect, entry?.books_as ?? line.direction);
       const hasOpt = (val: string): boolean =>
-        Array.from(taxSelect.options).some((opt) => opt.value === val);
+        Array.from(taxSelect.options).some((opt) => !opt.hidden && opt.value === val);
       if (keepSelected && prev !== '' && hasOpt(prev)) {
         taxSelect.value = prev;
       } else {
-        const preferred = vatActive
-          ? s.suggested_tax_code || entry?.default_tax_code || '0'
-          : '0';
+        const suggested = s.suggested_tax_code ?? '';
+        const preferred =
+          suggested !== '' && hasOpt(suggested)
+            ? suggested
+            : vatActive
+              ? (entry?.default_tax_code ?? '0')
+              : '0';
         if (hasOpt(preferred)) taxSelect.value = preferred;
         else if (hasOpt(entry?.default_tax_code ?? '0')) {
           taxSelect.value = entry?.default_tax_code ?? '0';
@@ -537,20 +550,28 @@ export function createMottakController(ctx: BankPageContext): MottakController {
       const rawCodes = ctx.catalogue?.tax_codes ?? [];
       const codes =
         !vatActive && (ctx.catalogue?.vat_registered ?? false)
-          ? rawCodes.filter((code) => code.code === '0')
+          ? rawCodes.filter(
+              (code) =>
+                code.code === '0' ||
+                (ctx.company.orgnr !== null && NON_DEDUCTIBLE_REVERSE_CHARGE_CODES.has(code.code)),
+            )
           : rawCodes;
       const prev = taxSelect.value;
       fillTaxSelect(taxSelect, codes.length > 0 ? codes : rawCodes);
       const entry = findEntryType(ctx, typeSelect.value);
       narrowTaxSelect(taxSelect, entry?.books_as ?? line.direction);
       const hasOpt = (val: string): boolean =>
-        Array.from(taxSelect.options).some((opt) => opt.value === val);
+        Array.from(taxSelect.options).some((opt) => !opt.hidden && opt.value === val);
       if (keepSelected && prev !== '' && hasOpt(prev)) {
         taxSelect.value = prev;
       } else {
-        const preferred = vatActive
-          ? (s.suggested_tax_code ?? entry?.default_tax_code ?? '0')
-          : '0';
+        const suggested = s.suggested_tax_code ?? '';
+        const preferred =
+          suggested !== '' && hasOpt(suggested)
+            ? suggested
+            : vatActive
+              ? (entry?.default_tax_code ?? '0')
+              : '0';
         if (hasOpt(preferred)) taxSelect.value = preferred;
         else if (hasOpt(entry?.default_tax_code ?? '0')) {
           taxSelect.value = entry?.default_tax_code ?? '0';

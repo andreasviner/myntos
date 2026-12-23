@@ -84,6 +84,10 @@ class TransmissionNotFoundError(PeppolError):
     """The document has never been sent over Peppol."""
 
 
+class TransmissionNotUncertainError(PeppolError):
+    """Only pending transmissions with an uncertain send outcome can be manually settled."""
+
+
 class IncomingInvoiceNotFoundError(PeppolError):
     """No received EHF with that id belongs to this company."""
 

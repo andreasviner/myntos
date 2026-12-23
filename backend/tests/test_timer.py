@@ -732,7 +732,7 @@ def test_bill_project_to_foreign_currency_gbp_draft_and_issue_uk_customer(
             f"/api/v1/companies/{cid}/timer/registreringer",
             json={
                 "project_id": pid,
-                "worked_on": "2026-06-15",
+                "worked_on": f"{THIS_YEAR}-06-15",
                 "hours": "10.00",
                 "activity": "Advisory",
             },
@@ -764,7 +764,7 @@ def test_bill_project_to_foreign_currency_gbp_draft_and_issue_uk_customer(
             "currency_code": "GBP",
             "exchange_rate": "13.5000",
             "language": "en",
-            "delivery_date": "2026-06-15",
+            "delivery_date": f"{THIS_YEAR}-06-15",
             "include_expenses": True,
         },
     )
@@ -797,7 +797,7 @@ def test_bill_project_to_foreign_currency_gbp_draft_and_issue_uk_customer(
         client,
         "POST",
         f"/api/v1/companies/{cid}/faktura/{draft_id}/utsted",
-        json={"issue_date": "2026-06-15"},
+        json={"issue_date": f"{THIS_YEAR}-06-15"},
     )
     assert issued.status_code == 201, issued.text
     assert issued.json()["status"] == "utstedt"

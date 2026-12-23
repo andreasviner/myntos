@@ -192,11 +192,11 @@ What the row keeps:
   Skatteetaten, Maskinporten, ID-porten, OIDC (including web flow-cookie
   mismatches, verified provider refusals on both web and mobile, and profile
   processing failures), outgoing mail, missing R2 archive blobs, and silent
-  `bilag-zip` migration matcher/format anomalies — collapsed unstructured matches,
+  `bilag-zip` migration matcher/format anomalies; collapsed unstructured matches,
   unparseable or 0%-matched structured `bilag/<year>/` folders on existing voucher
   years, unrecognized accounting XML root elements, and archive decompression
-  errors — and SAF-T ZIP / `<AuditFile>` detection, intake, and background
-  import anomalies — split-part refusals, SAF-T-named ZIPs yielding no
+  errors; and SAF-T ZIP / `<AuditFile>` detection, intake, and background
+  import anomalies; split-part refusals, SAF-T-named ZIPs yielding no
   recognized export, archive extraction failures, structural `<AuditFile>` and
   non-SAF-T ledger parse failures, operational limit refusals (`MAX_FILES`,
   `MAX_UPLOAD_BYTES`, `MAX_DOCUMENT_BYTES`, `MAX_HEAD_BYTES`, `MAX_LINES`,

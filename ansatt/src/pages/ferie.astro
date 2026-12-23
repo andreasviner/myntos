@@ -97,12 +97,13 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     isoDate,
   } from '../lib/format';
   import { t } from '../lib/i18n';
+  import { refreshAfterWrite } from '../lib/async_guards';
   import { requirePortalContext } from '../lib/session';
 
   let company: Company | null = null;
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-  function showBanner(msg: string, kind: 'ok' | 'err' = 'ok') {
+  function showBanner(msg: string, kind: 'ok' | 'warn' | 'err' = 'ok') {
     const el = $('ferie-banner');
     el.className = `notice notice-${kind}`;
     el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
@@ -158,13 +159,15 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
         btn.textContent = t('Trekker tilbake …', 'Cancelling …');
         try {
           await api.cancelAbsence(cid, Number(btn.dataset.cancel));
-          showBanner('Søknaden ble trukket tilbake.');
-          await refresh();
         } catch (err) {
           showBanner(err instanceof Error ? err.message : 'Kunne ikke trekke tilbake.', 'err');
           btn.disabled = false;
           btn.textContent = idle;
+          return;
         }
+        const okMsg = 'Søknaden ble trukket tilbake.';
+        showBanner(okMsg);
+        await refreshAfterWrite(refresh, showBanner, okMsg);
       };
     });
   }
@@ -216,15 +219,18 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
             end_date,
             notes: $<HTMLInputElement>('ab-notes').value.trim() || null,
           });
-          $<HTMLInputElement>('ab-notes').value = '';
-          showBanner('Søknaden er sendt til leder for godkjenning.');
-          await refresh();
         } catch (err) {
           showBanner(err instanceof Error ? err.message : 'Kunne ikke sende inn søknaden.', 'err');
-        } finally {
           submitBtn.disabled = false;
           submitBtn.textContent = idle;
+          return;
         }
+        $<HTMLInputElement>('ab-notes').value = '';
+        submitBtn.disabled = false;
+        submitBtn.textContent = idle;
+        const okMsg = 'Søknaden er sendt til leder for godkjenning.';
+        showBanner(okMsg);
+        await refreshAfterWrite(refresh, showBanner, okMsg);
       };
 
       await refresh();

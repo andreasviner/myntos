@@ -8,6 +8,7 @@
  */
 
 import { normaliseAmount } from './amount';
+import { formatDecimalInput, formatPriceInput } from './format';
 import type {
   Product,
   QuoteKind,
@@ -17,6 +18,7 @@ import type {
   QuoteStatusAction,
   SalesTaxOption,
 } from './api';
+import { PRODUCT_UNITS } from './produkter';
 
 export const QUOTE_KIND_LABELS: Readonly<Record<QuoteKind, string>> = {
   tilbud: 'Tilbud',
@@ -305,8 +307,57 @@ export function addDaysIso(isoDateStr: string, days: number): string {
   return `${y}-${m}-${d}`;
 }
 
+/** Filter quote sales VAT options by whether the company is VAT-registered on the quote date. */
+export function allowedQuoteTaxOptions(
+  options: readonly SalesTaxOption[],
+  vatRegistered: boolean,
+): SalesTaxOption[] {
+  if (vatRegistered) return [...options];
+  const zeroOnly = options.filter((opt) => opt.tax_code === '0');
+  return zeroOnly.length > 0 ? zeroOnly : [...options];
+}
+
+/** Format a quote VAT dropdown option with localized decimal rate and descriptive label. */
+export function formatQuoteTaxOptionLabel(option: SalesTaxOption): string {
+  const rateText = formatDecimalInput(option.rate_percent);
+  const label = option.label.trim();
+  if (!label) return `${option.tax_code}: ${rateText} %`;
+  if (label.includes('%')) return `${option.tax_code}: ${label.replace('.', ',')}`;
+  return `${option.tax_code}: ${rateText} % – ${label}`;
+}
+
+/** Map AI prefill quote lines without silently forcing 25 % VAT when tax_code is unset/conflicting. */
+export function mapTilbudPrefillLines(
+  prefillLines: readonly {
+    description: string;
+    quantity: string;
+    unit_code: string;
+    unit_price: string;
+    tax_code: string | null;
+  }[],
+  taxOptions: readonly SalesTaxOption[],
+  vatRegistered: boolean,
+): EditableQuoteLine[] {
+  const allowed = allowedQuoteTaxOptions(taxOptions, vatRegistered);
+  return prefillLines.map((line) => {
+    const requested = (line.tax_code ?? '').trim();
+    const matchedTax = requested ? allowed.find((opt) => opt.tax_code === requested) : undefined;
+    const unit = PRODUCT_UNITS.find((u) => u.ece === line.unit_code)?.value ?? 'stk';
+    return {
+      product_id: null,
+      description: line.description,
+      quantity: formatDecimalInput(line.quantity),
+      unit,
+      unit_price: formatPriceInput(line.unit_price),
+      discount_percent: '0',
+      tax_code: matchedTax ? matchedTax.tax_code : '',
+      income_account_number: matchedTax ? matchedTax.income_account : null,
+    };
+  });
+}
+
 /** Build an editable quote line prefilled from a registered product. */
-export function productToQuoteLine(product: Product): EditableQuoteLine {
+export function productToQuoteLine(product: Product, vatRegistered = true): EditableQuoteLine {
   const description = product.description
     ? `${product.name} - ${product.description}`
     : product.name;
@@ -315,9 +366,9 @@ export function productToQuoteLine(product: Product): EditableQuoteLine {
     description,
     quantity: '1',
     unit: product.unit || 'stk',
-    unit_price: product.unit_price,
+    unit_price: formatPriceInput(product.unit_price),
     discount_percent: '0',
-    tax_code: product.tax_code,
+    tax_code: vatRegistered ? product.tax_code : '0',
     income_account_number: product.sales_account_number,
   };
 }
@@ -326,10 +377,11 @@ export function productToQuoteLine(product: Product): EditableQuoteLine {
 export function toQuoteLinePayload(line: EditableQuoteLine): QuoteLinePayload | null {
   const description = line.description.trim();
   const unit = line.unit.trim() || 'stk';
+  const taxCode = line.tax_code.trim();
   const qty = normaliseAmount(line.quantity, 6);
   const price = normaliseAmount(line.unit_price, 4);
   const disc = normaliseAmount(line.discount_percent || '0', 4);
-  if (!description || qty === null || price === null || disc === null) return null;
+  if (!description || !taxCode || qty === null || price === null || disc === null) return null;
   if (qty.startsWith('-') || qty === '0' || price.startsWith('-') || disc.startsWith('-')) {
     return null;
   }
@@ -340,7 +392,7 @@ export function toQuoteLinePayload(line: EditableQuoteLine): QuoteLinePayload | 
     unit,
     unit_price: price,
     discount_percent: disc,
-    tax_code: line.tax_code,
+    tax_code: taxCode,
     income_account_number: line.income_account_number ?? null,
   };
 }

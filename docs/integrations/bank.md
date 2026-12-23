@@ -9,7 +9,7 @@ explained by an entry in the books or visibly not.
 Code: `backend/src/myntos/domain/bank/` (`camt.py` the camt.053 parser,
 `csv_import.py` the Norwegian/international bank CSV parser, `matching.py`
 the ranking, `rules.py` per-company bank rules, `multi_match.py` 1-to-many
-invoice settlement, `service.py` the database and composite splits),
+invoice settlement, `service/` the database and composite splits),
 `api/v1/bank/`, `/bank/` in the frontend. Built 2026-10-09; bank rules,
 1-to-many invoice settlement and bank-line-to-composite split added 2026-11-29;
 CSV bank statement preview/import, `has_verified_balance`, and automatic
@@ -173,7 +173,7 @@ same reason: it was our claim, not the ledger's.
 - Requirements, not points: the same amount to the øre, the same direction, the
   voucher moving the statement's mapped bank GL account
   (`CompanyBankAccount.effective_ledger_account`, `1920` by default or a mapped
-  bank/credit-line account such as `1921`, `1922`, `1960`, or `2390` — a cash
+  bank/credit-line account such as `1921`, `1922`, `1960`, or `2390`; a cash
   payment on `1900` is a coincidence, never a match, and vouchers on another
   bank GL account are not cross-suggested), still standing (not a reversal, not
   reversed), not already linked to another line, and dated within 14 days
@@ -187,7 +187,7 @@ same reason: it was our claim, not the ledger's.
 
 **Confirming** re-checks every requirement (posted, standing, net bank movement
 on `1920` / the bank account's mapped ledger account / any `is_bank_account`
-account, and exact amount + direction — including manual and SAF-T-imported
+account, and exact amount + direction; including manual and SAF-T-imported
 bank vouchers, with no date window so users can confirm a single existing
 voucher even when dates differ), because the voucher id arrives from
 the browser and a suggestion is not a promise. The voucher is looked up through
@@ -215,7 +215,7 @@ worth showing.
 **Settling the invoice from the line** (`POST .../linjer/{line_id}/faktura/
 {document_id}`, since 2026-11-19) posts an `innbetaling_faktura` voucher with
 the line's date and amount, debit the bank and credit 1500 naming the invoice
-(`domain/faktura/payments.py`), and links the line `opprettet`, in one
+(`domain/faktura/payments/`), and links the line `opprettet`, in one
 transaction. The invoice is named in the request rather than taken from the
 KID, so a payment without a KID, or with a mistyped one, goes the same way
 once the person has said which invoice it was. Refused: a line going out
@@ -319,7 +319,7 @@ documentation in one transaction (each using the line's exact `booking_date`,
   default grouping same-account, same-day fees into one combined voucher linked
   to all lines via `BankVoucherSplitLine` (`match_kind="splittet_bilag"`).
 - **Concatenated card merchants, foreign-currency Inbox matching, and refund
-  hints (`matching.py`, `suggestions.py`):** Matches concatenated card names
+  hints (`domain/bank/matching.py`, `domain/bank/service/suggestions.py`):** Matches concatenated card names
   (e.g. `ALIEXPRESSCOM` <-> `AliExpress`), foreign currency amounts printed in
   card text (e.g. `EUR 158.78` against `ai_suggestion_json` / EHF foreign
   totals and FX-spread NOK estimates), and flags same-account opposite-amount

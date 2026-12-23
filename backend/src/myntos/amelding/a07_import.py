@@ -398,9 +398,13 @@ async def apply_a07_report(
             )
             continue
 
-        digest = pii.fnr_hmac(company.id, clean_fnr, settings=cfg)
+        hmac_candidates = pii.fnr_hmac_candidates(company.id, clean_fnr, settings=cfg)
+        digest = hmac_candidates[0]
         masked = pii.mask_fnr(clean_fnr)
-        existing_emp = emp_by_hmac.get(digest)
+        existing_emp = next(
+            (emp_by_hmac[cand] for cand in hmac_candidates if cand in emp_by_hmac),
+            None,
+        )
 
         default_name = (rec.full_name or "").strip()[:255] or f"Ansatt {masked[:6]}"
         emp_obj: Employee | None = existing_emp

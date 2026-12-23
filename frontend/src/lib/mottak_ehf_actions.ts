@@ -19,6 +19,7 @@ import {
   rememberRecentDirectAccount,
   type MottakAccountPickerController,
 } from './mottak_account_picker';
+import { describePrepaidInvoice } from './mottak_prepaid';
 import {
   confirmPsd2PaymentEntry,
   estimatePsd2TargetFee,
@@ -56,6 +57,8 @@ export function wireEhfDetailActions(options: {
   getSelectedEhf: () => IncomingEhfDetail | null;
   isDirectAccountMode: () => boolean;
   getAccountPicker: () => MottakAccountPickerController | null;
+  getSelectedProjectId?: () => number | null;
+  getExtraMailIds?: () => number[];
   canPayViaPsd2: () => boolean;
   getPsd2Readiness: () => Psd2PaymentReadiness;
   clearAllEhfStatuses: () => void;
@@ -72,6 +75,8 @@ export function wireEhfDetailActions(options: {
     getSelectedEhf,
     isDirectAccountMode,
     getAccountPicker,
+    getSelectedProjectId,
+    getExtraMailIds,
     canPayViaPsd2,
     getPsd2Readiness,
     clearAllEhfStatuses,
@@ -112,6 +117,14 @@ export function wireEhfDetailActions(options: {
     clearAllEhfStatuses();
     const target = resolveEhfBookingTarget();
     if (target === null) return;
+    if (!ehfTaxSelect.value) {
+      setStatus(
+        detailStatus,
+        t('Velg mva-kode før du bokfører.', 'Select a VAT code before posting.'),
+      );
+      ehfTaxSelect.focus();
+      return;
+    }
     bookSubmit.disabled = true;
     const rawAmount = el<HTMLInputElement>('#book-amount').value.trim().replace(',', '.');
     const asSupplierInvoice = el<HTMLSelectElement>('#book-mode').value === 'supplier_invoice';
@@ -122,6 +135,8 @@ export function wireEhfDetailActions(options: {
     const rawRateDate = isForeignAp
       ? el<HTMLInputElement>('#book-exchange-rate-date').value || null
       : null;
+    const projectId = getSelectedProjectId?.() ?? null;
+    const extraMailIds = getExtraMailIds?.() ?? [];
     void bookIncomingEhf(getCompany().id, ehfId, {
       type_code: target.type_code,
       account_number: target.account_number,
@@ -131,6 +146,8 @@ export function wireEhfDetailActions(options: {
       payment_method: el<HTMLSelectElement>('#book-method').value as 'bank' | 'kontant',
       description: el<HTMLInputElement>('#book-desc').value.trim() || null,
       create_supplier: asSupplierInvoice ? true : el<HTMLInputElement>('#book-supplier').checked,
+      ...(projectId !== null ? { project_id: projectId } : {}),
+      ...(extraMailIds.length > 0 ? { extra_mail_ids: extraMailIds } : {}),
       as_supplier_invoice: asSupplierInvoice,
       due_date: asSupplierInvoice ? el<HTMLInputElement>('#book-due-date').value || null : null,
       payment_reference: asSupplierInvoice
@@ -174,6 +191,14 @@ export function wireEhfDetailActions(options: {
     const isForeign = doc.currency !== 'NOK';
     const target = resolveEhfBookingTarget();
     if (target === null) return;
+    if (!ehfTaxSelect.value) {
+      setStatus(
+        detailStatus,
+        t('Velg mva-kode før du bokfører.', 'Select a VAT code before posting.'),
+      );
+      ehfTaxSelect.focus();
+      return;
+    }
     if (!occurredOn || !desc || (!isForeign && !rawAmount)) {
       setStatus(
         detailStatus,
@@ -187,7 +212,28 @@ export function wireEhfDetailActions(options: {
 
     const payCurrency = doc.currency.toUpperCase();
     const cleanedAmount = rawAmount.replace(/\s+/g, '');
-    const payAmount = isForeign ? doc.gross_amount.replace(/^-/, '') : cleanedAmount;
+    const prepaidInfo = describePrepaidInvoice({
+      gross_amount: doc.gross_amount,
+      prepaid_amount: doc.prepaid_amount,
+      payable_amount: doc.payable_amount,
+      currency: doc.currency,
+      isCreditNote: doc.document_type === 'kreditnota',
+    });
+    if (prepaidInfo.isFullyPrepaid) {
+      setStatus(
+        detailStatus,
+        t(
+          'Fakturaen er allerede fullt forhåndsbetalt og trenger ikke betales i banken.',
+          'This invoice is already fully prepaid and does not need to be paid in the bank.',
+        ),
+      );
+      return;
+    }
+    const payAmount = prepaidInfo.hasPrepaid
+      ? prepaidInfo.payableAmount.replace(/^-/, '')
+      : isForeign
+        ? doc.gross_amount.replace(/^-/, '')
+        : cleanedAmount;
     const readiness = getPsd2Readiness();
     const feeEst = estimatePsd2TargetFee(
       {
@@ -232,6 +278,8 @@ export function wireEhfDetailActions(options: {
           ? el<HTMLInputElement>('#book-exchange-rate-date').value || null
           : null;
         const companyId = getCompany().id;
+        const projectId = getSelectedProjectId?.() ?? null;
+        const extraMailIds = getExtraMailIds?.() ?? [];
         const updated = await bookIncomingEhf(companyId, ehfId, {
           type_code: target.type_code,
           account_number: target.account_number,
@@ -241,6 +289,8 @@ export function wireEhfDetailActions(options: {
           payment_method: el<HTMLSelectElement>('#book-method').value as 'bank' | 'kontant',
           description: desc,
           create_supplier: true,
+          ...(projectId !== null ? { project_id: projectId } : {}),
+          ...(extraMailIds.length > 0 ? { extra_mail_ids: extraMailIds } : {}),
           as_supplier_invoice: true,
           due_date: el<HTMLInputElement>('#book-due-date').value || null,
           payment_reference: el<HTMLInputElement>('#book-kid').value.trim() || null,

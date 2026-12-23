@@ -188,6 +188,7 @@ from myntos.domain.ledger.errors import (
 )
 from myntos.domain.ledger.posting import TaxRateNotFoundError
 from myntos.domain.leverandor.errors import (
+    DuplicateSupplierInvoiceError,
     InvalidSupplierInvoiceError,
     InvalidSupplierPrepaymentError,
     NotASupplierError,
@@ -205,6 +206,7 @@ from myntos.domain.leverandor.errors import (
 )
 from myntos.domain.manuelt_bilag.errors import InvalidManualVoucherError
 from myntos.domain.oppgjor.errors import (
+    DuplicateSettlementError,
     InvalidOppgjorError,
     OppgjorError,
     UnbalancedZReportError,
@@ -458,6 +460,7 @@ ACCOUNTING_STATUS_BY_ERROR: dict[type[Exception], int] = {
     SupplierInvoiceNotFoundError: status.HTTP_404_NOT_FOUND,
     NotASupplierError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidSupplierInvoiceError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    DuplicateSupplierInvoiceError: status.HTTP_409_CONFLICT,
     SupplierInvoiceNotPayableError: status.HTTP_409_CONFLICT,
     SupplierInvoiceAlreadyReversedError: status.HTTP_409_CONFLICT,
     SupplierInvoiceHasPaymentsError: status.HTTP_409_CONFLICT,
@@ -536,6 +539,7 @@ ACCOUNTING_STATUS_BY_ERROR: dict[type[Exception], int] = {
     # --- Betalingsoppgjør og dagsoppgjør (Z-rapport) ---
     OppgjorError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidOppgjorError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    DuplicateSettlementError: status.HTTP_409_CONFLICT,
     UnsupportedSettlementFormatError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnbalancedZReportError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # --- Tredjepartstilkoblinger (nettbutikk, betaling, kassasystem) ---

@@ -129,6 +129,7 @@ class Personinntekt:
     andel_innehaver: Decimal
     beregnet_personinntekt: Decimal
     tilordnet_innehaver: Decimal
+    skjermingsrente_foreloepig: bool = False
 
 
 def _money(value: Decimal) -> Decimal:
@@ -361,7 +362,7 @@ def compute_personinntekt(
 
     sum_foer_gjeld = _money(max(ZERO, asset_avg - supplier_avg))
     sum_etter_gjeld = _money(max(ZERO, sum_foer_gjeld - business_debt_avg))
-    rate = codes.skjermingsrente(nsp.year)
+    rate, rate_provisional = codes.skjermingsrente_info(nsp.year)
     faktor = Decimal(chosen.antall_maaneder) / _TWELVE
     skjermingsfradrag = _money(sum_etter_gjeld * faktor * rate / _HUNDRED)
 
@@ -393,6 +394,15 @@ def compute_personinntekt(
     rentekostnad_foretaksgjeld = interest_8150 if has_foretaksgjeld else ZERO
 
     findings: list[Finding] = []
+    if rate_provisional:
+        findings.append(
+            merknad(
+                "skjermingsrente_foreloepig",
+                f"Skjermingsrenten for {nsp.year} ({rate} %) er merket som foreløpig i "
+                "Skatteetatens kodeliste og kan bli endret når endelig sats fastsettes i januar "
+                f"{nsp.year + 1}. Kontroller satsen før endelig innsending av skattemeldingen.",
+            )
+        )
     if interest_8150 > 0 and not has_foretaksgjeld:
         findings.append(
             merknad(
@@ -427,6 +437,7 @@ def compute_personinntekt(
             andel_innehaver=chosen.andel_innehaver,
             beregnet_personinntekt=beregnet,
             tilordnet_innehaver=tilordnet,
+            skjermingsrente_foreloepig=rate_provisional,
         ),
         findings,
     )

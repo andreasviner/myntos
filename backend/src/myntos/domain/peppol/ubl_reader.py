@@ -280,6 +280,8 @@ class IncomingDocumentExtras:
     credited_invoice_number: str | None
     delivery_date: date | None
     allowances_charges: tuple[ParsedAllowanceCharge, ...]
+    prepaid_amount: Decimal = ZERO
+    payable_amount: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -310,6 +312,8 @@ class ParsedEhf:
     credited_invoice_number: str | None = None
     delivery_date: date | None = None
     allowances_charges: tuple[ParsedAllowanceCharge, ...] = ()
+    prepaid_amount: Decimal = ZERO
+    payable_amount: Decimal | None = None
 
     def lines_json(self) -> str:
         return json.dumps([line.to_dict() for line in self.lines], ensure_ascii=False)
@@ -478,19 +482,29 @@ def _extract_document_extras_from_root(root: ET.Element) -> IncomingDocumentExtr
             )
         )
 
+    monetary = _child(root, "LegalMonetaryTotal")
+    prepaid_raw = _decimal(_text(monetary, "PrepaidAmount"))
+    payable_raw = _decimal(_text(monetary, "PayableAmount"))
+    prepaid_amount = quantize_money(prepaid_raw) if prepaid_raw is not None else ZERO
+    payable_amount = quantize_money(payable_raw) if payable_raw is not None else None
+
     return IncomingDocumentExtras(
         credited_invoice_number=credited_invoice_number,
         delivery_date=delivery_date,
         allowances_charges=tuple(allowances_charges),
+        prepaid_amount=prepaid_amount,
+        payable_amount=payable_amount,
     )
 
 
 def extract_document_extras(xml: str) -> IncomingDocumentExtras:
-    """Extract credited invoice ref, delivery date, and document AllowanceCharge from XML."""
+    """Extract credited invoice ref, delivery date, prepaid/payable, and AllowanceCharge."""
     if (
         "AllowanceCharge" not in xml
         and "BillingReference" not in xml
         and "ActualDeliveryDate" not in xml
+        and "PrepaidAmount" not in xml
+        and "PayableAmount" not in xml
     ):
         return IncomingDocumentExtras(
             credited_invoice_number=None,
@@ -589,14 +603,31 @@ def parse_ehf(raw_xml: bytes, *, fallback_sender: str = "") -> ParsedEhf:
     net_raw = _decimal(_text(monetary, "TaxExclusiveAmount"))
     if net_raw is None:
         net_raw = _decimal(_text(monetary, "LineExtensionAmount")) or ZERO
-    gross_raw = _decimal(_text(monetary, "PayableAmount"))
+    # UBL 2.1 / Peppol BIS Billing 3.0: TaxInclusiveAmount (BT-112) is the
+    # invoice's true gross value (cost + VAT) for bookkeeping and VAT deduction,
+    # whereas PrepaidAmount (BT-113) was already paid earlier and PayableAmount
+    # (BT-115) is only the remaining amount due. Prefer TaxInclusiveAmount first
+    # so prepaid invoices never understate cost and input VAT to the remainder.
+    tax_inclusive_raw = _decimal(_text(monetary, "TaxInclusiveAmount"))
+    prepaid_raw = _decimal(_text(monetary, "PrepaidAmount"))
+    payable_raw = _decimal(_text(monetary, "PayableAmount"))
+    gross_raw = tax_inclusive_raw
     if gross_raw is None:
-        gross_raw = _decimal(_text(monetary, "TaxInclusiveAmount"))
-    if gross_raw is None:
-        gross_raw = net_raw + vat_amount
+        if payable_raw is not None and prepaid_raw is not None:
+            gross_raw = payable_raw + prepaid_raw
+        elif payable_raw is not None:
+            gross_raw = payable_raw
+        else:
+            gross_raw = net_raw + vat_amount
 
     net_amount = quantize_money(net_raw)
     gross_amount = quantize_money(gross_raw)
+    prepaid_amount = quantize_money(prepaid_raw) if prepaid_raw is not None else ZERO
+    payable_amount = (
+        quantize_money(payable_raw)
+        if payable_raw is not None
+        else quantize_money(gross_amount - prepaid_amount)
+    )
 
     lines: list[ParsedLine] = []
     for index, line_el in enumerate(_children(root, line_tag), start=1):
@@ -655,6 +686,8 @@ def parse_ehf(raw_xml: bytes, *, fallback_sender: str = "") -> ParsedEhf:
         credited_invoice_number=extras.credited_invoice_number,
         delivery_date=extras.delivery_date,
         allowances_charges=extras.allowances_charges,
+        prepaid_amount=prepaid_amount,
+        payable_amount=payable_amount,
     )
 
 
@@ -664,13 +697,13 @@ def suggest_input_tax_code(
     """Propose a Norwegian SAF-T input VAT code from an incoming EHF's tax breakdown.
 
     For a VAT-registered buyer, standard Norwegian rates map directly:
-    25 % -> ``"1"``, 15 % -> ``"11"``, 12 % -> ``"13"``, 0 % -> ``"0"``. When
-    the largest taxable subtotal carries UNCL5305 category ``"AE"`` (VAT
-    reverse charge) at 0 %, proposes ``"86"`` for a VAT-registered buyer and
-    ``"87"`` (non-deductible reverse charge) for an unregistered Norwegian
-    business with an organisation number (``has_orgnr=True``). Non-registered
-    buyers without reverse charge get ``"0"``. The user always confirms or
-    overrides before booking.
+    25 % -> ``"1"``, 15 % -> ``"11"``, 11,11 % (raw fish) -> ``"12"``,
+    12 % -> ``"13"``, 0 % -> ``"0"``. When the largest taxable subtotal carries
+    UNCL5305 category ``"AE"`` (VAT reverse charge) at 0 %, proposes ``"86"``
+    for a VAT-registered buyer and ``"87"`` (non-deductible reverse charge) for
+    an unregistered Norwegian business with an organisation number
+    (``has_orgnr=True``). Non-registered buyers without reverse charge get
+    ``"0"``. The user always confirms or overrides before booking.
     """
     try:
         items = json.loads(tax_subtotals_json)
@@ -709,6 +742,63 @@ def suggest_input_tax_code(
         return "1"
     if best_rate == Decimal("15"):
         return "11"
+    if best_rate == Decimal("11.11"):
+        return "12"
     if best_rate == Decimal("12"):
         return "13"
     return "0"
+
+
+def _parsed_subtotal_dicts(tax_subtotals_json: str) -> list[dict[str, Any]]:
+    try:
+        items = json.loads(tax_subtotals_json)
+    except ValueError:
+        logger.exception("Corrupted tax_subtotals_json when inspecting VAT subtotals")
+        return []
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict)]
+
+
+def tax_subtotal_rates(tax_subtotals_json: str) -> tuple[Decimal, ...]:
+    """Return distinct VAT percentage rates present in ``tax_subtotals_json``, highest first."""
+    items = _parsed_subtotal_dicts(tax_subtotals_json)
+    if not items:
+        return ()
+    active = [
+        item
+        for item in items
+        if abs(_decimal(item.get("taxable_amount")) or ZERO) > ZERO
+        or abs(_decimal(item.get("tax_amount")) or ZERO) > ZERO
+    ]
+    source = active or items
+    rates: set[Decimal] = set()
+    for item in source:
+        rate = _decimal(item.get("percent"))
+        normalized = ZERO if rate is None or rate == ZERO else rate.normalize()
+        rates.add(normalized)
+    return tuple(sorted(rates, reverse=True))
+
+
+def has_multiple_tax_subtotals(tax_subtotals_json: str) -> bool:
+    """True when an EHF has 2+ subtotals with distinct VAT rates or reverse-charge groups."""
+    items = _parsed_subtotal_dicts(tax_subtotals_json)
+    if len(items) < 2:
+        return False
+    active = [
+        item
+        for item in items
+        if abs(_decimal(item.get("taxable_amount")) or ZERO) > ZERO
+        or abs(_decimal(item.get("tax_amount")) or ZERO) > ZERO
+    ]
+    source = active or items
+    if len(source) < 2:
+        return False
+    groups: set[tuple[Decimal, bool]] = set()
+    for item in source:
+        rate = _decimal(item.get("percent"))
+        norm_rate = ZERO if rate is None or rate == ZERO else rate.normalize()
+        raw_cat = item.get("category")
+        is_ae = str(raw_cat).strip().upper() == "AE" if raw_cat is not None else False
+        groups.add((norm_rate, is_ae))
+    return len(groups) > 1

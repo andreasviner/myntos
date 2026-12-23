@@ -102,9 +102,11 @@ and post unrealized FX revaluation across all open foreign customer invoices
 - Both realized (`8060`/`8160` on payment) and unrealized (`8060`/`8160` on
   year-end revaluation) FX entries are always posted without VAT (tax code `0`).
 - Year-end revaluation adjusts `1500` and `2400` in NOK without marking any
-  invoice as paid. If they want to reverse the revaluation on 1 January or undo
-  a mistake, open «Åpne bilaget i bilagsregisteret» (`/bilag/`) and reverse the
-  voucher normally.
+  invoice as paid. To unwind a valid year-end revaluation in the new year,
+  reverse it with `mode=nytt_aar` (1 January of the following year). To cancel
+  a mistaken revaluation and book a corrected one on the same date (e.g. 31
+  December), reverse it with `mode=rett` (same date) and then post the
+  corrected revaluation.
 
 ## Related
 

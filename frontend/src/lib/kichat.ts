@@ -61,12 +61,14 @@ export function safeInternalMarkdownHref(rawHref: string): string | null {
       return null;
     }
   }
-  if (relativePath === null) return null;
+  if (relativePath === null || !relativePath.startsWith('/') || relativePath.startsWith('//')) {
+    return null;
+  }
   const pathnameOnly = relativePath.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
   if (pathnameOnly.startsWith('/llms/') || pathnameOnly.endsWith('.md')) {
     return null;
   }
-  return relativePath;
+  return `/${relativePath.slice(1)}`;
 }
 
 function isUnlinkableMyntosDocHref(rawHref: string): boolean {
@@ -325,11 +327,17 @@ function appendInline(parent: HTMLElement, text: string, depth = 0): void {
         el.textContent = token.value;
         parent.append(el);
       } else if (token.kind === 'link') {
-        const el = document.createElement('a');
-        el.className = 'chat-inline-link';
-        el.href = token.href;
-        el.textContent = token.label;
-        parent.append(el);
+        const safeHref = safeInternalMarkdownHref(token.href);
+        if (safeHref !== null && safeHref.startsWith('/') && !safeHref.startsWith('//')) {
+          const el = document.createElement('a');
+          el.className = 'chat-inline-link';
+          // Prefix with a literal `/` after validation so the href can never carry a scheme or host.
+          el.href = `/${safeHref.slice(1)}`;
+          el.textContent = token.label;
+          parent.append(el);
+        } else {
+          parent.append(document.createTextNode(token.label));
+        }
       } else {
         parent.append(document.createTextNode(token.value));
       }

@@ -1,0 +1,455 @@
+/* Shared styles for the inline KI invoice review card, Enhetsregisteret
+   buyer confirmation prompt, issued receipt, and Confirm -> Sent dialog
+   mounted on `/` (front page) and `/ki/` (AI chat). */
+
+/* Front page: avoid nested card borders when showing the compact invoice card */
+.ki-home-answer[data-mode='invoice'] {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  gap: 0.55rem;
+}
+
+.ki-home-answer[data-mode='invoice'] .ki-home-answer-head {
+  padding: 0 0.25rem;
+}
+
+.ki-home-answer[data-mode='invoice'] .compact-card,
+.chat-actions .compact-card {
+  max-width: 100%;
+  margin: 0;
+}
+
+/* Inline Enhetsregisteret «Mente du … AS?» confirmation card */
+.inline-inv-buyer-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem 1.15rem;
+  background: var(--surface);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.inline-inv-buyer-confirm__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.inline-inv-clarify-step {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.inline-inv-buyer-confirm--embedded {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  width: 100%;
+}
+
+.inline-inv-buyer-confirm__question {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 650;
+  color: var(--fg-strong);
+  line-height: 1.4;
+}
+
+.inline-inv-buyer-confirm__meta {
+  margin: -0.35rem 0 0;
+  font-size: 0.86rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.inline-inv-buyer-confirm__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.inline-inv-buyer-confirm__actions .btn {
+  min-height: 2.65rem;
+}
+
+.inline-inv-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.inline-inv-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.6rem 0.85rem;
+  text-align: left;
+  background: var(--surface-2);
+  color: var(--fg-strong);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.inline-inv-choice-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--accent);
+}
+
+.inline-inv-choice-btn[data-primary='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.inline-inv-choice-btn[data-primary='true']:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.inline-inv-choice-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.inline-inv-choice-btn__label {
+  font-size: 0.9rem;
+  font-weight: 640;
+  color: var(--fg-strong);
+  line-height: 1.35;
+}
+
+.inline-inv-choice-btn__detail {
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.inline-inv-reply-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.inline-inv-reply-input {
+  flex: 1 1 14rem;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.8rem;
+  font: inherit;
+  font-size: 0.92rem;
+  color: var(--fg-strong);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+}
+
+.inline-inv-reply-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
+.inline-inv-reply-form .btn {
+  min-height: 2.75rem;
+}
+
+/* Loading / incomplete / discarded / receipt states inside inline invoice slot */
+.inline-inv-state-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem 1.15rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.inline-inv-state-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.inline-inv-state-card__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 680;
+  color: var(--fg-strong);
+}
+
+.inline-inv-state-card__sub {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.inline-inv-state-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.inline-inv-muted-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.75rem;
+  font-size: 0.86rem;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+/* Issued receipt card inside `/` and `/ki/` */
+.inline-inv-receipt {
+  border-color: var(--accent-line);
+}
+
+.inline-inv-receipt__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: fit-content;
+  padding: 0.24rem 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-pill);
+}
+
+.inline-inv-receipt__badge[data-tone='warn'] {
+  color: var(--gold-ink);
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+}
+
+.inline-inv-receipt__meta {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0.65rem 0.8rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  font-size: 0.88rem;
+}
+
+.inline-inv-receipt__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.inline-inv-receipt__row dt {
+  color: var(--muted);
+}
+
+.inline-inv-receipt__row dd {
+  margin: 0;
+  font-weight: 600;
+  color: var(--fg-strong);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Confirm -> Sent two-state modal (<dialog>) */
+.inline-inv-dialog {
+  width: min(30rem, calc(100vw - 2rem));
+  padding: 0;
+  margin: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow:
+    0 4px 12px rgb(10 26 22 / 10%),
+    0 24px 48px -20px rgb(10 26 22 / 28%);
+}
+
+.inline-inv-dialog::backdrop {
+  background: rgb(10 26 22 / 48%);
+  backdrop-filter: blur(2px);
+}
+
+.inline-inv-dialog__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+  padding: 1.35rem 1.4rem 1.25rem;
+}
+
+.inline-inv-dialog__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.inline-inv-dialog__title-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.inline-inv-dialog__icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+}
+
+.inline-inv-dialog__icon[data-tone='warn'] {
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  border-color: var(--gold-line);
+}
+
+.inline-inv-dialog__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--fg-strong);
+}
+
+.inline-inv-dialog__lead {
+  margin: 0.2rem 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.inline-inv-dialog__summary {
+  display: grid;
+  gap: 0.42rem;
+  margin: 0;
+  padding: 0.85rem 0.95rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  font-size: 0.9rem;
+}
+
+.inline-inv-dialog__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.inline-inv-dialog__row dt {
+  color: var(--muted);
+}
+
+.inline-inv-dialog__row dd {
+  margin: 0;
+  font-weight: 600;
+  color: var(--fg-strong);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.inline-inv-dialog__row--total {
+  padding-top: 0.4rem;
+  margin-top: 0.2rem;
+  border-top: 1px solid var(--border);
+}
+
+.inline-inv-dialog__row--total dd {
+  font-size: 1.05rem;
+  font-weight: 720;
+}
+
+.inline-inv-dialog__legal {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.inline-inv-dialog__error {
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  font-size: 0.86rem;
+  color: var(--danger);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-small);
+}
+
+.inline-inv-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
+  padding-top: 0.25rem;
+}
+
+.inline-inv-dialog__actions .btn {
+  min-height: 2.6rem;
+}
+
+.inline-inv-dialog__links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.9rem;
+  padding-top: 0.1rem;
+}
+
+@media (max-width: 36rem) {
+  .inline-inv-dialog__panel {
+    padding: 1.15rem 1.05rem;
+  }
+
+  .inline-inv-dialog__actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .inline-inv-dialog__actions .btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .inline-inv-buyer-confirm__actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .inline-inv-buyer-confirm__actions .btn {
+    width: 100%;
+    justify-content: center;
+  }
+}

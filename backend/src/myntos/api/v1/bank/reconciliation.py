@@ -26,6 +26,7 @@ from myntos.api.v1.bank.schemas import (
 from myntos.domain.bank import rules as bank_rules
 from myntos.domain.bank import service as bank_service
 from myntos.domain.bank import smart_suggestions as bank_smart
+from myntos.domain.bank import subledger_suggestions as bank_subledger
 from myntos.domain.bank import transfers as bank_transfers
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.cashflow import CashFlowDirection
@@ -110,6 +111,16 @@ async def list_lines(
     supplier_suggestions = await bank_service.suggest_supplier_invoices(
         db, company=context.company, lines=lines, psd2_instructions=psd2_instructions
     )
+    subledger_suggestions = await bank_subledger.suggest_subledger_open_items(
+        db,
+        company=context.company,
+        lines=lines,
+        invoices=invoices,
+        supplier_suggestions=supplier_suggestions,
+    )
+    strong_subledger_ids = {
+        lid for lid, items in subledger_suggestions.items() if any(s.strong for s in items)
+    }
     ehf_suggestions = await bank_service.suggest_incoming_ehf(
         db, company=context.company, lines=lines
     )
@@ -136,6 +147,7 @@ async def list_lines(
         ehf_suggestions=ehf_suggestions,
         mail_suggestions=mail_suggestions,
         transfer_line_ids=set(transfer_suggestions.keys()),
+        subledger_line_ids=strong_subledger_ids,
     )
     smart_suggestions = bank_smart.suggest_smart_lines(
         lines,
@@ -146,6 +158,7 @@ async def list_lines(
         mail_suggestions=mail_suggestions,
         transfer_suggestions=transfer_suggestions,
         rule_suggestions=rule_suggestions,
+        subledger_line_ids=strong_subledger_ids,
     )
     refund_hints = await bank_smart.suggest_refund_hints(
         db,
@@ -160,6 +173,7 @@ async def list_lines(
             reversed_vouchers=reversed_,
             invoices=invoices,
             supplier_suggestions=supplier_suggestions.get(line.id),
+            subledger_suggestions=subledger_suggestions.get(line.id),
             ehf_suggestions=ehf_suggestions.get(line.id),
             mail_suggestions=mail_suggestions.get(line.id),
             rule_suggestion=rule_suggestions.get(line.id),
@@ -330,6 +344,16 @@ async def remove_match(
     supplier_suggestions = await bank_service.suggest_supplier_invoices(
         db, company=context.company, lines=[line], psd2_instructions=psd2_instructions
     )
+    subledger_suggestions = await bank_subledger.suggest_subledger_open_items(
+        db,
+        company=context.company,
+        lines=[line],
+        invoices=invoices,
+        supplier_suggestions=supplier_suggestions,
+    )
+    strong_subledger_ids = {
+        lid for lid, items in subledger_suggestions.items() if any(s.strong for s in items)
+    }
     ehf_suggestions = await bank_service.suggest_incoming_ehf(
         db, company=context.company, lines=[line]
     )
@@ -356,6 +380,7 @@ async def remove_match(
         ehf_suggestions=ehf_suggestions,
         mail_suggestions=mail_suggestions,
         transfer_line_ids=set(transfer_suggestions.keys()),
+        subledger_line_ids=strong_subledger_ids,
     )
     smart_suggestions = bank_smart.suggest_smart_lines(
         [line],
@@ -366,6 +391,7 @@ async def remove_match(
         mail_suggestions=mail_suggestions,
         transfer_suggestions=transfer_suggestions,
         rule_suggestions=rule_suggestions,
+        subledger_line_ids=strong_subledger_ids,
     )
     refund_hints = await bank_smart.suggest_refund_hints(
         db,
@@ -378,6 +404,7 @@ async def remove_match(
         suggestions=suggestions.get(line.id),
         invoices=invoices,
         supplier_suggestions=supplier_suggestions.get(line.id),
+        subledger_suggestions=subledger_suggestions.get(line.id),
         ehf_suggestions=ehf_suggestions.get(line.id),
         mail_suggestions=mail_suggestions.get(line.id),
         rule_suggestion=rule_suggestions.get(line.id),

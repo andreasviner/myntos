@@ -1,7 +1,7 @@
 """Background scheduling for automatic KI analysis of Mottatt documents.
 
 Never runs on quarantined Søppelpost (``status == "spam"``) and never imports
-proprietary KI modules directly — dispatches through :func:`myntos.ext.analyze_mottak_document`.
+proprietary KI modules directly; dispatches through :func:`myntos.ext.analyze_mottak_document`.
 """
 
 from __future__ import annotations

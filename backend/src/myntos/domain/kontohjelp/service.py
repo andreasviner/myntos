@@ -7,7 +7,6 @@ loads the company's ``Account`` rows when authenticated and passes them in.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -25,6 +24,18 @@ from myntos.domain.kontohjelp.catalogue import (
     TaxDeductible,
 )
 from myntos.domain.kontohjelp.en_synonyms import expand_query_token_groups
+from myntos.domain.kontohjelp.search import (
+    _field_forms,
+    _fold_norwegian_digraph,
+    _fold_norwegian_simple,
+    _match_token_in_forms,
+    _normalize_text,
+    _score_account,
+    _score_glossary,
+    _score_scenario,
+    _token_variants,
+    tokenize_norwegian,
+)
 from myntos.domain.ledger.chart import (
     KNOWN_ACCOUNTS,
     LANDBRUK_ACCOUNTS_BY_NUMBER,
@@ -39,8 +50,6 @@ MAX_QUERY_LENGTH = 500
 MAX_QUERY_TOKENS = 40
 
 _STANDARD_NUMBERS: frozenset[str] = frozenset(a.number for a in STANDARD_ACCOUNTS)
-_NON_WORD_RE = re.compile(r"[^0-9a-zæøå]+")
-_SPACED_THOUSANDS_RE = re.compile(r"(?<=\d) (?=\d{3}\b)")
 
 _UNREGISTERED_VAT_NOTE = (
     "Selskapet er ikke mva-registrert: bruk kode 0 (ingen mva) ved ordinære kjøp og salg. "
@@ -143,75 +152,6 @@ class KontohjelpResult:
     company_context: CompanyKontohjelpContext | None = None
 
 
-def _fold_norwegian_digraph(text: str) -> str:
-    """Transliterate æ/ø/å to ae/oe/aa so ASCII queries match Norwegian words."""
-    return text.replace("æ", "ae").replace("ø", "oe").replace("å", "aa")
-
-
-def _fold_norwegian_simple(text: str) -> str:
-    """Fold æ/ø/å to a/o/a so queries like 'lonn', 'strom' and 'kjorebok' match."""
-    return text.replace("æ", "a").replace("ø", "o").replace("å", "a")
-
-
-def _normalize_text(text: str) -> str:
-    """Lowercase and collapse spacing inside Norwegian thousand-separated numbers."""
-    lowered = " ".join(text.lower().split())
-    return _SPACED_THOUSANDS_RE.sub("", lowered)
-
-
-def tokenize_norwegian(text: str) -> tuple[str, ...]:
-    """Split ``text`` into lowercase Norwegian tokens, preserving æ/ø/å and digits."""
-    normalized = _normalize_text(text)
-    if not normalized:
-        return ()
-    return tuple(tok for tok in _NON_WORD_RE.split(normalized) if tok)
-
-
-def _token_variants(token: str) -> tuple[str, ...]:
-    """All folded representations of one token, deduplicated in priority order."""
-    variants = [token, _fold_norwegian_digraph(token), _fold_norwegian_simple(token)]
-    # Reverse digraphs too so querying "loenn" or "aarsavslutning" matches "lønn" / "årsavslutning".
-    simplified = token.replace("ae", "a").replace("oe", "o").replace("aa", "a")
-    variants.append(simplified)
-    seen: list[str] = []
-    for item in variants:
-        if item and item not in seen:
-            seen.append(item)
-    return tuple(seen)
-
-
-def _field_forms(text: str) -> tuple[str, str, str]:
-    """Precompute exact, digraph-folded and simple-folded forms of a searchable field."""
-    base = _normalize_text(text)
-    return base, _fold_norwegian_digraph(base), _fold_norwegian_simple(base)
-
-
-def _match_token_in_forms(token: str, forms: tuple[str, str, str]) -> int:
-    """Return a weighted match score for ``token`` against precomputed field forms.
-
-    Exact word hit > word prefix hit > substring hit. Returns 0 when unmatched.
-    """
-    raw, digraph, simple = forms
-    for candidate in _token_variants(token):
-        for haystack in (raw, digraph, simple):
-            if not haystack:
-                continue
-            if candidate == haystack:
-                return 100
-            words = [w for w in _NON_WORD_RE.split(haystack) if w]
-            if candidate in words:
-                return 75
-            # Guard 2-letter alphabetic prefixes so tokens like "uk" do not
-            # falsely match unrelated Norwegian words like "uker" (weeks).
-            if (len(candidate) >= 3 or candidate.isdigit()) and any(
-                w.startswith(candidate) for w in words
-            ):
-                return 55
-            if len(candidate) >= 3 and candidate in haystack:
-                return 30
-    return 0
-
-
 def _normalize_org_form(organisation_form: str | None) -> Literal["AS", "ENK"] | None:
     if organisation_form is None:
         return None
@@ -296,87 +236,6 @@ def _enrich_scenario(
     )
 
 
-def _score_scenario(
-    entry: ScenarioEntry,
-    token_groups: tuple[tuple[str, ...], ...],
-    raw_query: str,
-    org_form: Literal["AS", "ENK"] | None,
-) -> int:
-    title_forms = _field_forms(entry.title)
-    summary_forms = _field_forms(entry.summary)
-    vat_forms = _field_forms(entry.vat_rule)
-    legal_forms = _field_forms(entry.legal_ref)
-    keyword_forms = tuple(_field_forms(kw) for kw in entry.keywords)
-
-    total = 0
-    matched_groups = 0
-
-    # Full phrase boost when the user types a multi-word query matching title or keyword.
-    norm_query = _normalize_text(raw_query)
-    if norm_query and len(token_groups) >= 2:
-        for qv in (
-            norm_query,
-            _fold_norwegian_digraph(norm_query),
-            _fold_norwegian_simple(norm_query),
-        ):
-            if qv in title_forms[0] or qv in title_forms[1] or qv in title_forms[2]:
-                total += 120
-                break
-            if any(qv in kf[0] or qv in kf[1] or qv in kf[2] for kf in keyword_forms):
-                total += 100
-                break
-
-    for group in token_groups:
-        best = 0
-        for tok in group:
-            if tok == entry.recommended_account:
-                best = max(best, 220)
-            elif tok in entry.alternative_accounts:
-                best = max(best, 150)
-            elif tok.isdigit() and len(tok) in {2, 3}:
-                if entry.recommended_account.startswith(tok):
-                    best = max(best, 110)
-                elif any(alt.startswith(tok) for alt in entry.alternative_accounts):
-                    best = max(best, 80)
-
-            t_score = _match_token_in_forms(tok, title_forms)
-            if t_score:
-                best = max(best, int(t_score * 1.6))
-
-            for kf in keyword_forms:
-                kw_score = _match_token_in_forms(tok, kf)
-                if kw_score:
-                    best = max(best, int(kw_score * 1.4))
-
-            s_score = _match_token_in_forms(tok, summary_forms)
-            if s_score:
-                best = max(best, int(s_score * 0.7))
-
-            v_score = _match_token_in_forms(tok, vat_forms)
-            if v_score:
-                best = max(best, int(v_score * 0.6))
-
-            l_score = _match_token_in_forms(tok, legal_forms)
-            if l_score:
-                best = max(best, int(l_score * 0.5))
-
-        if best > 0:
-            matched_groups += 1
-            total += best
-
-    if matched_groups == 0:
-        return 0
-
-    # Reward matching all query concepts so multi-word queries rank exact hits at the top.
-    if matched_groups == len(token_groups) and len(token_groups) > 1:
-        total += 80
-
-    if org_form is not None and entry.applies_to == org_form:
-        total += 25
-
-    return total
-
-
 def _account_class_label(number: str) -> str:
     return ACCOUNT_CLASS_LABELS.get(number[:1], "Øvrig")
 
@@ -407,67 +266,6 @@ def _account_from_company(account: Account, *, score: int = 0) -> AccountMatch:
         is_standard_seed=account.account_number in _STANDARD_NUMBERS,
         score=score,
     )
-
-
-def _score_account(
-    number: str,
-    description: str,
-    account_type: str,
-    token_groups: tuple[tuple[str, ...], ...],
-) -> int:
-    desc_forms = _field_forms(description)
-    type_forms = _field_forms(account_type)
-    total = 0
-    matched = 0
-    for group in token_groups:
-        best = 0
-        for tok in group:
-            if tok == number:
-                best = max(best, 260)
-            elif tok.isdigit() and number.startswith(tok):
-                best = max(best, 140 + len(tok) * 20)
-            d_score = _match_token_in_forms(tok, desc_forms)
-            if d_score:
-                best = max(best, int(d_score * 1.4))
-            t_score = _match_token_in_forms(tok, type_forms)
-            if t_score:
-                best = max(best, int(t_score * 0.5))
-        if best > 0:
-            matched += 1
-            total += best
-    if matched == 0:
-        return 0
-    if matched == len(token_groups) and len(token_groups) > 1:
-        total += 60
-    return total
-
-
-def _score_glossary(term: GlossaryTerm, token_groups: tuple[tuple[str, ...], ...]) -> int:
-    term_forms = _field_forms(term.term)
-    def_forms = _field_forms(term.short_definition)
-    ex_forms = _field_forms(term.example)
-    total = 0
-    matched = 0
-    for group in token_groups:
-        best = 0
-        for tok in group:
-            t_score = _match_token_in_forms(tok, term_forms)
-            if t_score:
-                best = max(best, int(t_score * 1.7))
-            d_score = _match_token_in_forms(tok, def_forms)
-            if d_score:
-                best = max(best, int(d_score * 0.9))
-            e_score = _match_token_in_forms(tok, ex_forms)
-            if e_score:
-                best = max(best, int(e_score * 0.6))
-        if best > 0:
-            matched += 1
-            total += best
-    if matched == 0:
-        return 0
-    if matched == len(token_groups) and len(token_groups) > 1:
-        total += 60
-    return total
 
 
 def context_for_route(
@@ -694,3 +492,30 @@ def search_kontohjelp(
         route_context=route_ctx,
         company_context=company_ctx,
     )
+
+
+__all__ = [
+    "ACCOUNT_CLASS_LABELS",
+    "MAX_QUERY_LENGTH",
+    "MAX_QUERY_TOKENS",
+    "AccountMatch",
+    "AccountOption",
+    "CompanyKontohjelpContext",
+    "KontohjelpCategory",
+    "KontohjelpResult",
+    "RouteHelpBundle",
+    "ScenarioMatch",
+    "_field_forms",
+    "_fold_norwegian_digraph",
+    "_fold_norwegian_simple",
+    "_match_token_in_forms",
+    "_normalize_text",
+    "_score_account",
+    "_score_glossary",
+    "_score_scenario",
+    "_token_variants",
+    "context_for_route",
+    "normalize_route",
+    "search_kontohjelp",
+    "tokenize_norwegian",
+]

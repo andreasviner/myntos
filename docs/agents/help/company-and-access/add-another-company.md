@@ -35,8 +35,8 @@ person who sets it up is the only one with access until they invite others.
    «Sett opp regnskapet» (`https://myntos.no/nytt-selskap/`).
 3. Choose the company from Altinn («Hent selskapene mine»), type its
    organisation number under «Skriv inn organisasjonsnummeret» and press
-   «Neste», or switch to «Testforetak» to create a blank practice company
-   without affecting real books.
+   «Neste», or switch to «Testforetak» to create a practice company (optionally
+   pre-filled with sample data) without affecting real books.
 4. Answer the questions under «Litt om regnskapet» and press «Sett opp
    regnskapet», or press «Hopp over» to start from this year with no account
    number. «Setter opp regnskapet for …» shows for a few seconds while the

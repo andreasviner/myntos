@@ -1,0 +1,35 @@
+---
+interface Props {
+  chromeLang?: string;
+}
+
+const { chromeLang } = Astro.props;
+---
+
+{/* Slim account-level Favorites bar (feedback #46). Completely hidden (0 px)
+    until the user stars at least one shortcut inside «Mer». */}
+<nav
+  class="favorites-bar no-print"
+  data-favorites-bar
+  data-auth-only="inn"
+  data-books-only
+  hidden
+  aria-label="Favoritter"
+  lang={chromeLang}
+>
+  <div class="favorites-bar-inner">
+    <svg
+      class="favorites-bar-icon"
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M12 3.2 14.68 8.63l6 .87-4.34 4.23 1.02 5.97L12 16.88 6.64 19.7l1.02-5.97L3.32 9.5l6-.87L12 3.2Z"
+      ></path>
+    </svg>
+    <span class="visually-hidden">Favoritter</span>
+    <div class="favorites-bar-list" data-favorites-list></div>
+  </div>
+</nav>

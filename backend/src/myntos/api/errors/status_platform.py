@@ -22,6 +22,7 @@ from myntos.auth.passkeys import (
     PasskeyNotFoundError,
     PasskeyVerificationError,
 )
+from myntos.auth.rate_limit import DocumentEmailRateLimitedError
 from myntos.domain.altinn.errors import (
     ClientDelegationsScopeMissingError,
     DialogNotFoundError,
@@ -60,6 +61,7 @@ from myntos.domain.identity.errors import (
     ApprovalChangedError,
     ApprovalNotFoundError,
     ApprovalNotPendingError,
+    ApprovalTargetChangedError,
     ApprovalTooLargeError,
     AttachmentsNotAcceptedError,
     AuthRateLimitedError,
@@ -165,6 +167,7 @@ from myntos.domain.peppol.errors import (
     RecipientNotOnPeppolError,
     SendUncertainError,
     TransmissionNotFoundError,
+    TransmissionNotUncertainError,
 )
 from myntos.domain.server_errors.errors import ServerErrorNotFoundError
 from myntos.domain.skatt.krav import InvalidKravPeriodError
@@ -242,6 +245,7 @@ PLATFORM_STATUS_BY_ERROR: dict[type[Exception], int] = {
     # on the mail side.
     AccountMailRateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
     AuthRateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
+    DocumentEmailRateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
     InvitationRateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
     # 400: missing or rejected Turnstile bot-protection challenge on public forms.
     TurnstileVerificationError: status.HTTP_400_BAD_REQUEST,
@@ -329,6 +333,7 @@ PLATFORM_STATUS_BY_ERROR: dict[type[Exception], int] = {
     ReceivingConflictError: status.HTTP_409_CONFLICT,
     NotSendableError: status.HTTP_409_CONFLICT,
     AlreadySentError: status.HTTP_409_CONFLICT,
+    TransmissionNotUncertainError: status.HTTP_409_CONFLICT,
     RecipientNotOnPeppolError: status.HTTP_409_CONFLICT,
     EhfMonthlyLimitError: status.HTTP_429_TOO_MANY_REQUESTS,
     IncomingInvoiceAlreadyBookedError: status.HTTP_409_CONFLICT,
@@ -353,6 +358,7 @@ PLATFORM_STATUS_BY_ERROR: dict[type[Exception], int] = {
     # 409: well-formed, and refused by the state the request is already in.
     ApprovalNotPendingError: status.HTTP_409_CONFLICT,
     ApprovalChangedError: status.HTTP_409_CONFLICT,
+    ApprovalTargetChangedError: status.HTTP_409_CONFLICT,
     NotYourAgentError: status.HTTP_403_FORBIDDEN,
     ApprovalTooLargeError: status.HTTP_413_CONTENT_TOO_LARGE,
     TooManyPendingApprovalsError: status.HTTP_429_TOO_MANY_REQUESTS,

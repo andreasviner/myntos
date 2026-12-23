@@ -275,9 +275,26 @@ async def _post_selected_installments(
         item.status = InstallmentStatus.BOKFORT.value
         item.transaction_pk = tx.id
         item.posted_at = tx.posted_at
+        # Re-posting a previously reversed installment replaces its active link
+        # while the prior original + reversal vouchers stay immutable in PERIOD.
+        item.reversal_transaction_pk = None
+        item.reversed_at = None
         posted.append(tx)
     await db.flush()
     return posted
+
+
+def _schedule_is_fully_reversed(schedule: AccrualSchedule) -> bool:
+    """True when every posted voucher on ``schedule`` has been reversed and nothing stays active."""
+    if (
+        schedule.reclassification_transaction_pk is not None
+        and schedule.reclassification_reversal_transaction_pk is None
+    ):
+        return False
+    return all(
+        item.status in (InstallmentStatus.REVERSERT.value, InstallmentStatus.AVBRUTT.value)
+        for item in schedule.installments
+    )
 
 
 async def create_schedule(
@@ -291,6 +308,34 @@ async def create_schedule(
 ) -> AccrualSchedule:
     """Create a schedule, optionally posting the initial deferral and due installments."""
     resolved = await _resolve_input(db, company=company, data=data)
+
+    # Prevent accruing the same source voucher / result account twice while an
+    # active (non-fully-reversed) accrual schedule already covers it.
+    if resolved.source_transaction is not None:
+        await db.execute(
+            select(Transaction.id)
+            .where(Transaction.id == resolved.source_transaction.id)
+            .with_for_update()
+        )
+        existing_schedules = list(
+            await db.scalars(
+                select(AccrualSchedule)
+                .where(
+                    AccrualSchedule.company_id == company.id,
+                    AccrualSchedule.source_transaction_pk == resolved.source_transaction.id,
+                    AccrualSchedule.result_account_number == resolved.result_account.account_number,
+                )
+                .options(selectinload(AccrualSchedule.installments))
+            )
+        )
+        standing = [s for s in existing_schedules if not _schedule_is_fully_reversed(s)]
+        if standing:
+            raise InvalidAccrualError(
+                f"bilag {resolved.source_transaction.transaction_id} har allerede en aktiv "
+                f"periodisering på konto {resolved.result_account.account_number}. "
+                "Reverser den eksisterende periodiseringen først dersom bilaget skal "
+                "periodiseres på nytt"
+            )
 
     # Reject schedules whose dates fall outside the company's valid book span
     # (before first financial year or after wound_up_on).
@@ -426,6 +471,22 @@ async def post_installments(
     schedule = await get_schedule_row(db, company=company, schedule_id=schedule_id)
     by_id = {item.id: item for item in schedule.installments}
 
+    # Reversed installments may only be re-posted when explicitly picked by id
+    # while the schedule is still active (not cancelled and its upfront
+    # reclassification has not been reversed). Ordinary "book due up to date"
+    # runs (installment_ids is None) strictly book PLANLAGT installments so an
+    # intentionally reversed month is never silently re-booked on the next run.
+    can_repost_reversed = (
+        installment_ids is not None
+        and schedule.cancelled_at is None
+        and schedule.reclassification_reversal_transaction_pk is None
+    )
+    postable_statuses = (
+        (InstallmentStatus.PLANLAGT.value, InstallmentStatus.REVERSERT.value)
+        if can_repost_reversed
+        else (InstallmentStatus.PLANLAGT.value,)
+    )
+
     if installment_ids is not None:
         if not installment_ids:
             raise InvalidAccrualError("velg minst en termin som skal bokføres")
@@ -440,7 +501,7 @@ async def post_installments(
                 raise InvalidAccrualError(
                     f"termin {inst_id} tilhører ikke denne periodiseringsplanen"
                 )
-            if item.status != InstallmentStatus.PLANLAGT.value:
+            if item.status not in postable_statuses:
                 raise InvalidAccrualError(
                     f"termin {item.installment_no} ({item.period_year}-{item.period_month:02d}) "
                     f"har status «{item.status}» og kan ikke bokføres"
@@ -451,7 +512,7 @@ async def post_installments(
         targets = [
             item
             for item in schedule.installments
-            if item.status == InstallmentStatus.PLANLAGT.value and item.posting_date <= cutoff
+            if item.status in postable_statuses and item.posting_date <= cutoff
         ]
         if not targets:
             raise AccrualNothingToPostError(

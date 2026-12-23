@@ -43,8 +43,20 @@ from myntos.aarsregnskap.models import (
 from myntos.aarsregnskap.prior_import import ImportedAarsregnskapPrior
 from myntos.aksjonaer import compute as aksjonaer_compute
 from myntos.aksjonaer import service as aksjonaer_service
+from myntos.core.amount_parse import (
+    parse_optional_decimal,
+    parse_optional_int,
+    parse_strict_decimal,
+)
 from myntos.core.clock import utc_now
-from myntos.domain.anlegg.models import FixedAsset, FixedAssetDepreciation, FixedAssetOpening
+from myntos.domain.anlegg import saldo as anlegg_saldo
+from myntos.domain.anlegg.models import (
+    FixedAsset,
+    FixedAssetAccountingEvent,
+    FixedAssetDepreciation,
+    FixedAssetOpening,
+)
+from myntos.domain.anlegg.rules import SALE_REDUCES_SALDO, Saldogruppe
 from myntos.domain.anlegg.saldo import standing_transaction_filter
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.models import (
@@ -127,7 +139,10 @@ async def upsert_draft(
                     raise InvalidAarsregnskapDataError(f"ugyldig dato for {field}") from err
 
     if "dividend_proposed" in payload and payload["dividend_proposed"] is not None:
-        div = Decimal(str(payload["dividend_proposed"]))
+        try:
+            div = parse_strict_decimal(payload["dividend_proposed"])
+        except ValueError as err:
+            raise InvalidAarsregnskapDataError("ugyldig beløp for foreslått utbytte") from err
         if div < Decimal("0"):
             raise InvalidAarsregnskapDataError("foreslått utbytte kan ikke være negativt")
         row.dividend_proposed = div.quantize(Decimal("0.01"))
@@ -189,8 +204,47 @@ async def upsert_draft(
     if "notes" in payload and payload["notes"] is not None:
         if not isinstance(payload["notes"], dict):
             raise InvalidAarsregnskapDataError("noter må være et objekt")
+        incoming_notes = dict(payload["notes"])
+        int_note_keys = (
+            "egne_aksjer_antall",
+            "bundne_bankinnskudd",
+            "gjeld_over_fem_aar",
+            "pantstillelser_gjeld",
+            "pantsatte_eiendeler_verdi",
+            "garantiforpliktelser",
+            "laan_til_styret",
+            "laan_til_daglig_leder",
+            "sikkerhet_styret",
+            "sikkerhet_daglig_leder",
+        )
+        dec_note_keys = (
+            "antall_aarsverk",
+            "laan_rentesats_styret",
+            "laan_rentesats_daglig_leder",
+        )
+        for key in int_note_keys:
+            if key not in incoming_notes:
+                continue
+            raw_val = incoming_notes[key]
+            if raw_val is None or (isinstance(raw_val, str) and not raw_val.strip()):
+                continue
+            try:
+                incoming_notes[key] = parse_optional_int(raw_val)
+            except ValueError as err:
+                raise InvalidAarsregnskapDataError(f"ugyldig beløp for {key}: {raw_val!r}") from err
+        for key in dec_note_keys:
+            if key not in incoming_notes:
+                continue
+            raw_val = incoming_notes[key]
+            if raw_val is None or (isinstance(raw_val, str) and not raw_val.strip()):
+                continue
+            try:
+                parsed_dec = parse_optional_decimal(raw_val)
+            except ValueError as err:
+                raise InvalidAarsregnskapDataError(f"ugyldig tall for {key}: {raw_val!r}") from err
+            incoming_notes[key] = str(parsed_dec) if parsed_dec is not None else None
         merged_notes = dict(row.notes or {})
-        merged_notes.update(payload["notes"])
+        merged_notes.update(incoming_notes)
         row.notes = merged_notes
 
     row.updated_by_user_id = user_id
@@ -355,9 +409,6 @@ async def _load_fixed_asset_summary(
     db: AsyncSession, company: Company, year: int
 ) -> FixedAssetNoteSummary:
     assets = list(await db.scalars(select(FixedAsset).where(FixedAsset.company_id == company.id)))
-    if not assets:
-        return FixedAssetNoteSummary()
-
     openings = list(
         await db.scalars(
             select(FixedAssetOpening).where(
@@ -366,6 +417,10 @@ async def _load_fixed_asset_summary(
             )
         )
     )
+    if not assets and not openings:
+        return FixedAssetNoteSummary()
+
+    reg_start = await anlegg_saldo.start_year(db, company)
     depreciations = list(
         await db.scalars(
             select(FixedAssetDepreciation)
@@ -375,6 +430,15 @@ async def _load_fixed_asset_summary(
                 FixedAssetDepreciation.year <= year,
                 FixedAssetDepreciation.kind == "avskrivning",
                 *standing_transaction_filter(),
+            )
+        )
+    )
+    accounting_events = list(
+        await db.scalars(
+            select(FixedAssetAccountingEvent).where(
+                FixedAssetAccountingEvent.company_id == company.id,
+                FixedAssetAccountingEvent.period_year <= year,
+                FixedAssetAccountingEvent.reversal_transaction_pk.is_(None),
             )
         )
     )
@@ -397,11 +461,58 @@ async def _load_fixed_asset_summary(
         else:
             t_open += op.amount
 
+    # Individual assets already disposed on or before ``year`` no longer sit on
+    # the closing balance sheet, so their historical accumulated depreciation
+    # must not be deducted from other surviving assets' carrying value.
+    disposed_asset_ids: set[int] = set()
+    disposed_individual_keys: set[str] = set()
+
     for asset in assets:
-        cost = asset.cost - (asset.grant if asset.grant_reduces_cost else Decimal("0"))
-        if asset.opening_year is not None and asset.opening_value is not None:
-            cost = asset.opening_value
         intangible = _is_intangible(asset.account_number)
+        group = Saldogruppe(asset.saldogruppe)
+        brought = asset.opening_year is not None and asset.opening_value is not None
+
+        if asset.disposed_on is not None and asset.disposed_on.year <= year:
+            disposed_asset_ids.add(asset.id)
+            if group not in SALE_REDUCES_SALDO:
+                disposed_individual_keys.add(anlegg_saldo.saldo_key(asset))
+
+        if brought:
+            assert asset.opening_year is not None  # noqa: S101
+            assert asset.opening_value is not None  # noqa: S101
+            if asset.opening_year > year:
+                continue
+            basis = asset.opening_value
+            if asset.disposed_on is None or asset.disposed_on.year >= year:
+                if intangible:
+                    i_open += basis
+                else:
+                    t_open += basis
+            if asset.disposed_on is not None and asset.disposed_on.year == year:
+                if intangible:
+                    i_disp += basis
+                else:
+                    t_disp += basis
+            continue
+
+        # Assets acquired before the register's start year without their own
+        # opening_value belong to collective/per-building groups whose carrying
+        # value is already represented by FixedAssetOpening: never add their
+        # historical cost a second time.
+        if reg_start is not None and asset.acquired_on.year < reg_start:
+            if (
+                asset.disposed_on is not None
+                and asset.disposed_on.year == year
+                and group in SALE_REDUCES_SALDO
+            ):
+                proceeds = anlegg_saldo.proceeds_for_tax(asset)
+                if intangible:
+                    i_disp += proceeds
+                else:
+                    t_disp += proceeds
+            continue
+
+        cost = asset.cost - (asset.grant if asset.grant_reduces_cost else Decimal("0"))
         if asset.acquired_on.year < year:
             if asset.disposed_on is None or asset.disposed_on.year >= year:
                 if intangible:
@@ -414,24 +525,45 @@ async def _load_fixed_asset_summary(
             else:
                 t_add += cost
         if asset.disposed_on is not None and asset.disposed_on.year == year:
+            disposal_amount = (
+                anlegg_saldo.proceeds_for_tax(asset) if group in SALE_REDUCES_SALDO else cost
+            )
             if intangible:
-                i_disp += cost
+                i_disp += disposal_amount
             else:
-                t_disp += cost
+                t_disp += disposal_amount
 
     t_dep_year = Decimal("0")
     t_dep_acc = Decimal("0")
     i_dep_year = Decimal("0")
     i_dep_acc = Decimal("0")
     for dep in depreciations:
-        if _is_intangible(dep.account_number):
-            i_dep_acc += dep.amount
-            if dep.year == year:
+        intangible = _is_intangible(dep.account_number)
+        if dep.year == year:
+            if intangible:
                 i_dep_year += dep.amount
+            else:
+                t_dep_year += dep.amount
+        if dep.saldo_key in disposed_individual_keys:
+            continue
+        if intangible:
+            i_dep_acc += dep.amount
         else:
             t_dep_acc += dep.amount
-            if dep.year == year:
-                t_dep_year += dep.amount
+
+    for ev in accounting_events:
+        intangible = _is_intangible(ev.asset_account_number)
+        if ev.period_year == year:
+            if intangible:
+                i_dep_year += ev.amount
+            else:
+                t_dep_year += ev.amount
+        if ev.asset_id in disposed_asset_ids:
+            continue
+        if intangible:
+            i_dep_acc += ev.amount
+        else:
+            t_dep_acc += ev.amount
 
     t_close = max(Decimal("0"), t_open + t_add - t_disp)
     i_close = max(Decimal("0"), i_open + i_add - i_disp)
@@ -607,8 +739,10 @@ async def list_filings(
     return list(await db.scalars(query))
 
 
-async def get_filing(db: AsyncSession, company: Company, filing_id: int) -> AarsregnskapFiling:
-    row: AarsregnskapFiling | None = await db.scalar(
+async def get_filing(
+    db: AsyncSession, company: Company, filing_id: int, *, lock: bool = False
+) -> AarsregnskapFiling:
+    query = (
         select(AarsregnskapFiling)
         .options(selectinload(AarsregnskapFiling.documents))
         .where(
@@ -617,6 +751,9 @@ async def get_filing(db: AsyncSession, company: Company, filing_id: int) -> Aars
         )
         .execution_options(populate_existing=True)
     )
+    if lock:
+        query = query.with_for_update(of=AarsregnskapFiling)
+    row: AarsregnskapFiling | None = await db.scalar(query)
     if row is None:
         raise AarsregnskapFilingNotFoundError("finner ikke årsregnskapsinnsendingen")
     return row

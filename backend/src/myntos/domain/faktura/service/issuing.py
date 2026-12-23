@@ -33,15 +33,18 @@ from myntos.domain.faktura.portal_errors import InvalidInvoiceAttachmentError
 from myntos.domain.faktura.portal_models import InvoiceExtraAttachment
 from myntos.domain.faktura.totals import DocumentTotals, allocate_amount, nok_restatement, totals
 from myntos.domain.faktura.vat import VatCategory, category_for
+from myntos.domain.ledger import dimensions as dimension_service
 from myntos.domain.ledger import kontoplan, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     EXEMPT_SALES_ACCOUNT,
     OUTPUT_VAT_ACCOUNT,
     RECEIVABLES_ACCOUNT,
+    REMINDER_VOUCHER_TYPE,
     SALES_JOURNAL_DESCRIPTION,
     SALES_JOURNAL_ID,
     SALES_JOURNAL_TYPE,
+    TAX_CODES_BY_CODE,
 )
 from myntos.domain.ledger.errors import ChartIncompleteError, UnknownTaxCodeError
 from myntos.domain.ledger.models import (
@@ -49,6 +52,7 @@ from myntos.domain.ledger.models import (
     Company,
     Journal,
     TaxCode,
+    TaxRate,
     Transaction,
     TransactionLine,
 )
@@ -112,6 +116,24 @@ async def _accounts(db: AsyncSession, company: Company, numbers: set[str]) -> di
     return accounts
 
 
+REVERSE_CHARGE_SALES_TAX_CODE = "51"
+
+
+def _voucher_tax_code(document: SalesDocument, line: SalesDocumentLine) -> str:
+    """Resolve the SAF-T / MVA tax code posted on the ledger revenue line.
+
+    A reverse-charge sales invoice (``document.reverse_charge=True``) charges
+    0 % VAT even when lines carry a standard domestic code such as ``3``.
+    Posting those lines under code ``3`` with rate ``0`` misreports reverse-
+    charge turnover in the MVA-melding; Norwegian SAF-T/MVA reports seller-side
+    reverse-charge sales under code ``51`` instead (except when an unregistered
+    seller explicitly uses code ``0``).
+    """
+    if document.reverse_charge and (document.seller_vat_registered or line.tax_code != "0"):
+        return REVERSE_CHARGE_SALES_TAX_CODE
+    return line.tax_code
+
+
 async def _build_voucher(
     db: AsyncSession,
     *,
@@ -152,7 +174,7 @@ async def _build_voucher(
         treatment = category_for(line.tax_code, reverse_charge=document.reverse_charge)
         rate = line.tax_rate if treatment.category is VatCategory.STANDARD else ZERO
         bucket_lines.setdefault((treatment.category.value, rate), []).append(line)
-        all_tax_codes.add(line.tax_code)
+        all_tax_codes.add(_voucher_tax_code(document, line))
 
     numbers = {RECEIVABLES_ACCOUNT, OUTPUT_VAT_ACCOUNT} | {
         line.income_account_number for line in document.lines
@@ -177,6 +199,29 @@ async def _build_voucher(
     )
     lines = [receivable]
 
+    # Resolve analytical dimensions (including any linked project's PROSJEKT
+    # dimension value) once so every 3xxx revenue line carries the exact same
+    # SAF-T <Analysis> allocation without touching 1500 receivable or 2700 VAT.
+    dim_ids = document.get_dimension_value_ids()
+    if document.project_id is not None:
+        from myntos.domain.timer import project_dimension
+
+        _, dim_ids = await project_dimension.resolve_project_dimension_ids(
+            db,
+            company=company,
+            project_id=document.project_id,
+            dimension_value_ids=dim_ids,
+            require_active=False,
+        )
+    resolved_dims = (
+        [
+            await dimension_service.get_value(db, company=company, value_pk=dim_id)
+            for dim_id in dim_ids
+        ]
+        if dim_ids
+        else []
+    )
+
     allowance_by_bucket = {
         (item.category.value, item.rate): item.amount for item in computed.allowances
     }
@@ -191,7 +236,7 @@ async def _build_voucher(
 
         subgroups: dict[tuple[str, str], Decimal] = {}
         for line in group:
-            sg_key = (line.tax_code, line.income_account_number)
+            sg_key = (_voucher_tax_code(document, line), line.income_account_number)
             subgroups[sg_key] = subgroups.get(sg_key, ZERO) + line.net_amount
 
         ordered_sg = sorted(subgroups.items())
@@ -230,6 +275,8 @@ async def _build_voucher(
                 basis=net_nok,
                 amount=vat_nok,
             )
+            if resolved_dims:
+                dimension_service.allocate(income, resolved_dims)
             lines.append(income)
             next_record_id += 1
 
@@ -275,6 +322,19 @@ async def _tax_codes(db: AsyncSession, company: Company, codes: set[str]) -> dic
     )
     resolved = {tax.code: tax for tax in found}
     missing = codes - resolved.keys()
+    if REVERSE_CHARGE_SALES_TAX_CODE in missing:
+        seed = TAX_CODES_BY_CODE[REVERSE_CHARGE_SALES_TAX_CODE]
+        tax = TaxCode(
+            company_id=company.id,
+            code=seed.code,
+            description=seed.description,
+            standard_tax_code=seed.standard_tax_code,
+        )
+        tax.rates = [TaxRate(valid_from=date(2000, 1, 1), rate=seed.rate)]
+        db.add(tax)
+        await db.flush()
+        resolved[seed.code] = tax
+        missing = codes - resolved.keys()
     if missing:
         raise UnknownTaxCodeError(
             f"mva-kodene {', '.join(sorted(missing))} finnes ikke for dette selskapet"
@@ -510,6 +570,49 @@ async def _archive_pdf(
 # --- Crediting -------------------------------------------------------------------------
 
 
+def _net_and_vat_by_tax_code(
+    document: SalesDocument,
+    computed: DocumentTotals | None = None,
+) -> dict[str, tuple[Decimal, Decimal]]:
+    """Compute ``{tax_code: (net_amount, vat_amount)}`` in document currency after discounts.
+
+    Mirrors the EN 16931 / § 5-1-5 bucket allocation in :func:`_build_voucher` so
+    partial credit notes can be validated per VAT code, preventing a caller from
+    crediting more VAT (or net under a given VAT code) than was originally
+    invoiced even when the gross total fits under ``remaining_creditable``.
+    """
+    doc_totals = computed if computed is not None else totals(document)
+    bucket_lines: dict[tuple[str, Decimal], list[SalesDocumentLine]] = {}
+    for line in document.lines:
+        treatment = category_for(line.tax_code, reverse_charge=document.reverse_charge)
+        rate = line.tax_rate if treatment.category is VatCategory.STANDARD else ZERO
+        bucket_lines.setdefault((treatment.category.value, rate), []).append(line)
+
+    allowance_by_bucket = {
+        (item.category.value, item.rate): item.amount for item in doc_totals.allowances
+    }
+    by_code: dict[str, tuple[Decimal, Decimal]] = {}
+    for subtotal in doc_totals.subtotals:
+        bucket_key = (subtotal.category.value, subtotal.rate)
+        group = bucket_lines.get(bucket_key, [])
+        if not group:
+            continue
+        subgroups: dict[str, Decimal] = {}
+        for line in group:
+            code = _voucher_tax_code(document, line)
+            subgroups[code] = subgroups.get(code, ZERO) + line.net_amount
+        ordered = sorted(subgroups.items())
+        bases = [basis for _, basis in ordered]
+        bucket_allowance = allowance_by_bucket.get(bucket_key, ZERO)
+        alloc_allowances = allocate_amount(bucket_allowance, bases, caps=bases)
+        nets = [basis - allow for basis, allow in zip(bases, alloc_allowances, strict=True)]
+        vats = allocate_amount(subtotal.tax_amount, nets)
+        for (code, _), net_amt, vat_amt in zip(ordered, nets, vats, strict=True):
+            prev_net, prev_vat = by_code.get(code, (ZERO, ZERO))
+            by_code[code] = (prev_net + net_amt, prev_vat + vat_amt)
+    return by_code
+
+
 async def credit_note(
     db: AsyncSession,
     storage: DocumentStorage,
@@ -523,6 +626,7 @@ async def credit_note(
     user_id: int | None = None,
     today: date | None = None,
     now: datetime | None = None,
+    release_time_entries: bool = True,
 ) -> SalesDocument:
     """Credit an issued faktura in full or in part with a kreditnota (§ 5-2-7).
 
@@ -548,6 +652,21 @@ async def credit_note(
     if not original.is_issued:
         raise NotCreditableError(
             "fakturaen er ikke utstedt ennå; et utkast slettes i stedet for å krediteres"
+        )
+
+    from myntos.domain.faktura import payments as faktura_payments
+
+    settlement = await faktura_payments.settlement_of(db, company=company, document=original)
+    if settlement is not None and (
+        settlement.written_off > ZERO or settlement.state is faktura_payments.PaymentState.TAPSFORT
+    ):
+        voucher_note = (
+            f" (bilag {settlement.write_off_voucher_no})" if settlement.write_off_voucher_no else ""
+        )
+        raise NotCreditableError(
+            f"faktura {original.document_number} er tapsført{voucher_note} og kan ikke krediteres. "
+            "Reverser tapsføringsbilaget først før du utsteder kreditnota, ellers blir "
+            "kundefordring og mva tilbakeført to ganger (merverdiavgiftsloven § 4-7)"
         )
 
     existing_credits = list(
@@ -647,6 +766,8 @@ async def credit_note(
         order_reference=original.order_reference,
         sales_order_reference=original.sales_order_reference,
         project_reference=original.project_reference,
+        project_id=original.project_id,
+        dimension_value_ids_json=original.dimension_value_ids_json,
         payment_reference_auto=False,
         reverse_charge=original.reverse_charge,
         document_discount_rate=credit_doc_rate,
@@ -670,6 +791,34 @@ async def credit_note(
             f"krediterbart beløp ({remaining_creditable:.2f} {unit_label}) på faktura "
             f"{original.document_number}"
         )
+    if is_partial_custom:
+        orig_by_code = _net_and_vat_by_tax_code(original)
+        prior_by_code: dict[str, tuple[Decimal, Decimal]] = {}
+        for prior_cn in existing_credits:
+            for code, (p_net, p_vat) in _net_and_vat_by_tax_code(prior_cn).items():
+                acc_net, acc_vat = prior_by_code.get(code, (ZERO, ZERO))
+                prior_by_code[code] = (acc_net + p_net, acc_vat + p_vat)
+        new_by_code = _net_and_vat_by_tax_code(credit, credit_computed)
+        for code in sorted(new_by_code):
+            new_net, new_vat = new_by_code[code]
+            if new_net <= ZERO and new_vat <= ZERO:
+                continue
+            orig_net, orig_vat = orig_by_code.get(code, (ZERO, ZERO))
+            prior_net, prior_vat = prior_by_code.get(code, (ZERO, ZERO))
+            rem_net = max(ZERO, orig_net - prior_net)
+            rem_vat = max(ZERO, orig_vat - prior_vat)
+            if new_vat > rem_vat:
+                raise CreditExceedsInvoiceError(
+                    f"kreditnotaen krediterer {new_vat:.2f} {unit_label} i mva under mva-kode "
+                    f"{code}, som overstiger gjenstående fakturert mva ({rem_vat:.2f} "
+                    f"{unit_label}) på faktura {original.document_number}"
+                )
+            if new_net > rem_net:
+                raise CreditExceedsInvoiceError(
+                    f"kreditnotaen krediterer {new_net:.2f} {unit_label} eks. mva under "
+                    f"mva-kode {code}, som overstiger gjenstående fakturert grunnlag "
+                    f"({rem_net:.2f} {unit_label}) på faktura {original.document_number}"
+                )
 
     db.add(credit)
     await db.flush()
@@ -724,7 +873,82 @@ async def credit_note(
             else None
         )
     await db.flush()
+
+    is_now_fully_credited = (
+        not is_partial_custom or (credited_so_far + credit_computed.payable) >= original_total
+    )
+    if is_now_fully_credited:
+        await _reverse_standing_reminder_vouchers(
+            db,
+            company=company,
+            document_pk=original.id,
+            on=issue_date,
+            issued_at=issued_at,
+            created_by_user_id=user_id,
+        )
+        if release_time_entries:
+            from myntos.domain.timer.entries import release_entries_for_credited_invoice
+
+            await release_entries_for_credited_invoice(
+                db, company_id=company.id, document_id=original.id
+            )
+            await db.flush()
     return credit
+
+
+async def _reverse_standing_reminder_vouchers(
+    db: AsyncSession,
+    *,
+    company: Company,
+    document_pk: int,
+    on: date,
+    issued_at: datetime,
+    created_by_user_id: int | None = None,
+) -> list[Transaction]:
+    """Reverse all non-reversed reminder fee/interest vouchers when an invoice is fully credited.
+
+    Ensures booked purregebyr (3900) and forsinkelsesrente (8050) are not left
+    hanging on account 1500 after the underlying invoice is cancelled in full.
+    """
+    rows = (
+        await db.execute(
+            select(Transaction.id, Transaction.reverses_transaction_pk)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .join(TransactionLine, TransactionLine.transaction_pk == Transaction.id)
+            .where(
+                Journal.company_id == company.id,
+                Transaction.posted_at.is_not(None),
+                Transaction.voucher_type == REMINDER_VOUCHER_TYPE,
+                TransactionLine.settles_document_pk == document_pk,
+            )
+            .distinct()
+            .order_by(Transaction.id.asc())
+        )
+    ).all()
+    if not rows:
+        return []
+    already_reversed = {
+        int(row.reverses_transaction_pk) for row in rows if row.reverses_transaction_pk is not None
+    }
+    standing_ids = [
+        int(row.id)
+        for row in rows
+        if row.reverses_transaction_pk is None and int(row.id) not in already_reversed
+    ]
+    reversals: list[Transaction] = []
+    for voucher_pk in standing_ids:
+        reversal = await _reverse_voucher(
+            db,
+            company=company,
+            original_pk=voucher_pk,
+            on=on,
+            created_by_user_id=created_by_user_id,
+        )
+        posting.post(reversal, now=issued_at)
+        db.add(reversal)
+        await db.flush()
+        reversals.append(reversal)
+    return reversals
 
 
 async def _reverse_voucher(

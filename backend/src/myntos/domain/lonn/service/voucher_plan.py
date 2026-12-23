@@ -652,10 +652,12 @@ def _build_voucher_plan(
             )
         )
 
-    # 2. Arbeidsgiveravgift (5400 / 2770) + June release of prior accrued AGA on holiday pay
-    #    (2780 -> 2770, with any rate difference adjusted on 5401).
-    if is_june_settlement and total_holiday_payout > ZERO and total_prior_aga_released > ZERO:
-        # Release prior-year accrued AGA from 2780 to 2770, and book remaining AGA
+    # 2. Arbeidsgiveravgift (5400 / 2770) + release of accrued AGA on holiday pay
+    #    (2780 -> 2770, with any rate difference adjusted on 5401) in BOTH June
+    #    settlements and non-June payouts (e.g. leaver final settlement) so AGA on
+    #    holiday pay is never expensed twice.
+    if total_holiday_payout > ZERO and total_prior_aga_released > ZERO:
+        # Release accrued AGA from 2780 to 2770, and book remaining AGA
         # (including salary+OTP and any AGA rate delta on holiday pay) to 5400/5401.
         aga_on_salary_and_otp = total_aga - total_prior_aga_released
         voucher.append(

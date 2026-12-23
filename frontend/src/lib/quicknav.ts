@@ -8,6 +8,24 @@
 
 import { isEnglish } from './i18n';
 
+export type NavSpecialtyRule =
+  | 'always'
+  | 'as_only'
+  | 'group'
+  | 'bureau'
+  | 'association'
+  | 'non_vat';
+
+export interface NavCompanyContext {
+  orgForm?: string | null;
+  vatRegistered?: boolean;
+  companyCount?: number;
+  favoritePaths?: ReadonlySet<string>;
+  currentPathname?: string;
+}
+
+export const MAX_FAVORITE_NAV_PATHS = 12;
+
 export interface NavModuleItem {
   href: string;
   label: string;
@@ -18,6 +36,12 @@ export interface NavModuleItem {
   enKeywords?: string;
   /** True when the page requires the optional in-process KI plugin (`features.ki`). */
   kiOnly?: boolean;
+  /**
+   * Auto-compacts rarely used or company-form-specific modules into the
+   * collapsed «Flere spesialverktøy» section inside «Mer» unless relevant to
+   * the active company, starred as a favorite, active right now, or searched.
+   */
+  specialty?: NavSpecialtyRule;
 }
 
 export interface NavModuleGroup {
@@ -78,6 +102,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Bank and payments',
         keywords: 'kredittkort eurocard pleo mynt kvittering 2490',
         enKeywords: 'credit card corporate card receipts 2490',
+        specialty: 'always',
       },
       {
         href: '/leverandorfaktura/',
@@ -96,6 +121,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Bank and payments',
         keywords: 'autopost ki regler ehf leverandørregel',
         enKeywords: 'autopost ai rules ehf supplier rules automation',
+        specialty: 'always',
       },
       {
         href: '/attestering/',
@@ -105,6 +131,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Bank and payments',
         keywords: 'godkjenn betaling',
         enKeywords: 'approve payment bills workflow',
+        specialty: 'always',
       },
       {
         href: '/oppgjor/',
@@ -114,6 +141,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Bank and payments',
         keywords: 'vipps stripe klarna zettle sumup shopify kasse',
         enKeywords: 'settlement pos cash register z-report vipps stripe klarna shopify',
+        specialty: 'always',
       },
     ],
   },
@@ -140,6 +168,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Sales, inventory and time',
         keywords: 'kundegrupper massefakturering purreplan inkasso delingslenke pakkseddel epost',
         enKeywords: 'customer groups bulk invoicing dunning reminders debt collection packing slip',
+        specialty: 'always',
       },
       {
         href: '/crm/',
@@ -149,6 +178,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Sales, inventory and time',
         keywords: 'salg muligheter kontakter oppfølging pipeline',
         enKeywords: 'crm deals leads opportunities contacts follow-up pipeline',
+        specialty: 'always',
       },
       {
         href: '/parter/',
@@ -176,6 +206,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Sales, inventory and time',
         keywords: 'varelager innkjøpsordre fifo varetelling plukkliste po',
         enKeywords: 'inventory warehouse stock purchase orders fifo stocktake picking list',
+        specialty: 'always',
       },
       {
         href: '/timer/',
@@ -247,6 +278,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Accounting and audit',
         keywords: 'kontroll sjekkliste balanse',
         enKeywords: 'reconciliation checklist balance control review',
+        specialty: 'always',
       },
       {
         href: '/periodisering/',
@@ -256,6 +288,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Accounting and audit',
         keywords: 'forskudd fordeling avsetning',
         enKeywords: 'accruals deferrals prepayments allocation',
+        specialty: 'always',
       },
       {
         href: '/anlegg/',
@@ -265,6 +298,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Accounting and audit',
         keywords: 'driftsmidler saldogruppe',
         enKeywords: 'fixed assets depreciation declining balance register',
+        specialty: 'always',
       },
       {
         href: '/kontoplan/',
@@ -292,6 +326,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Accounting and audit',
         keywords: 'lås logg revisjonsspor',
         enKeywords: 'period lock audit trail event log close month',
+        specialty: 'always',
       },
       {
         href: '/byraa/',
@@ -301,6 +336,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Accounting and audit',
         keywords: 'regnskapsfører byrå hvitvasking aml kyc oppdragsavtale grfs sjekkliste kommentar 2fa',
         enKeywords: 'accountant practice firm aml kyc anti-money laundering engagement letter grfs checklist',
+        specialty: 'bureau',
       },
     ],
   },
@@ -327,6 +363,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'VAT, tax and year-end',
         keywords: 'mva registrering 50000 50 000 grense etterfakturering tilbakegående avgiftsoppgjør mål',
         enKeywords: 'vat registration 50000 threshold goal supplemental invoicing retroactive deduction',
+        specialty: 'non_vat',
       },
       {
         href: '/toll-og-mva/',
@@ -336,6 +373,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'VAT, tax and year-end',
         keywords: 'tolldeklarasjon forholdsmessig mva kompensasjon oss voec fiskeri mengde import csv',
         enKeywords: 'customs declaration import vat proportional compensation oss voec fisheries',
+        specialty: 'always',
       },
       {
         href: '/frister/',
@@ -354,6 +392,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'VAT, tax and year-end',
         keywords: 'altinn dialogporten skatt forskuddsskatt skatteoppgjør',
         enKeywords: 'altinn inbox messages tax claims assessment advance tax',
+        specialty: 'always',
       },
       {
         href: '/skattemelding/',
@@ -372,6 +411,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'VAT, tax and year-end',
         keywords: 'rf-1086 aksjeeierbok aksjer',
         enKeywords: 'shareholder register rf-1086 cap table shares equity',
+        specialty: 'as_only',
       },
       {
         href: '/aarsregnskap/',
@@ -381,6 +421,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'VAT, tax and year-end',
         keywords: 'rr-0002 regnskapsregisteret noter',
         enKeywords: 'annual accounts financial statements rr-0002 notes brreg',
+        specialty: 'as_only',
       },
       {
         href: '/arsavslutning/',
@@ -443,6 +484,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Payroll, HR and planning',
         keywords: 'vakt skift turnus bytte ressursplan kapasitet',
         enKeywords: 'shifts roster schedule swap capacity planning',
+        specialty: 'always',
       },
       {
         href: '/fravaer/',
@@ -452,6 +494,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Payroll, HR and planning',
         keywords: 'feriesaldo sykemelding egenmelding permisjon inntektsmelding nav',
         enKeywords: 'vacation holiday balance sick leave absence parental nav income report',
+        specialty: 'always',
       },
       {
         href: '/hr/',
@@ -461,6 +504,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Payroll, HR and planning',
         keywords: 'personalmappe arbeidsavtale onboarding offboarding sertifikat utstyr',
         enKeywords: 'hr personnel files employment contracts onboarding offboarding certificates equipment',
+        specialty: 'always',
       },
       {
         href: '/budsjett/',
@@ -488,6 +532,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Payroll, HR and planning',
         keywords: 'nedbetaling renter aksjeutbytte',
         enKeywords: 'loans repayments interest dividends',
+        specialty: 'as_only',
       },
       {
         href: '/verdipapirer/',
@@ -497,6 +542,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Payroll, HR and planning',
         keywords: 'aksjer fond eiendom',
         enKeywords: 'securities stocks funds real estate wealth tax',
+        specialty: 'always',
       },
     ],
   },
@@ -514,6 +560,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Group, industry and migration',
         keywords: 'konsolidering eliminering mellombalanse rf1321 konsernbidrag deltakeroppgave',
         enKeywords: 'group consolidation eliminations interim balance group contribution partnership',
+        specialty: 'group',
       },
       {
         href: '/avtaler/',
@@ -523,6 +570,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Group, industry and migration',
         keywords: 'kontrakt leieavtale kpi sjekkliste hms',
         enKeywords: 'contracts leases cpi indexation checklists hse',
+        specialty: 'always',
       },
       {
         href: '/forening/',
@@ -532,6 +580,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Group, industry and migration',
         keywords: 'medlemmer kontingent gaver gaveinnberetning momskompensasjon',
         enKeywords: 'association foundation nonprofit members dues donations vat compensation',
+        specialty: 'association',
       },
       {
         href: '/klimaregnskap/',
@@ -541,6 +590,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Group, industry and migration',
         keywords: 'co2 utslipp scope esg bærekraft',
         enKeywords: 'carbon accounting emissions scope esg sustainability climate',
+        specialty: 'always',
       },
       {
         href: '/avvikling/',
@@ -550,6 +600,7 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enGroup: 'Group, industry and migration',
         keywords: 'oppløsning avvikling as protokoll selvstendig årsoppgjør',
         enKeywords: 'liquidation dissolution wind up company minutes standalone year-end',
+        specialty: 'always',
       },
       {
         href: '/tidligere-program/',
@@ -671,4 +722,51 @@ export function isActiveNavPath(pathname: string, href: string): boolean {
   const cleanHref = href.split('#')[0] ?? '/';
   if (cleanHref === '/') return cleanPath === '/';
   return cleanPath === cleanHref || cleanPath.startsWith(cleanHref);
+}
+
+const NAV_ITEMS_BY_HREF = new Map<string, NavModuleItem>(
+  ALL_QUICK_NAV_ITEMS.map((item) => [item.href, item]),
+);
+
+/** Look up any registered navigation item by its exact allowlisted href. */
+export function findNavItemByHref(href: string): NavModuleItem | undefined {
+  return NAV_ITEMS_BY_HREF.get(href);
+}
+
+const AS_ORG_FORMS = new Set(['AS', 'ASA', 'NUF', 'SA']);
+const ASSOCIATION_ORG_FORMS = new Set(['FLI', 'STI', 'ORGL']);
+
+/**
+ * Decide whether a «Mer» module should stay tucked in the collapsed
+ * «Flere spesialverktøy» section for the current company and user.
+ *
+ * Starred favorites and the currently visited route are always promoted into
+ * the main menu; company-form-specific modules promote automatically when they
+ * match the active company.
+ */
+export function isSpecialtyCompacted(
+  item: Pick<NavModuleItem, 'href' | 'specialty'>,
+  ctx: NavCompanyContext = {},
+): boolean {
+  const rule = item.specialty;
+  if (!rule) return false;
+  if (ctx.favoritePaths?.has(item.href)) return false;
+  if (ctx.currentPathname && isActiveNavPath(ctx.currentPathname, item.href)) return false;
+
+  const orgForm = (ctx.orgForm ?? '').trim().toUpperCase();
+  switch (rule) {
+    case 'as_only':
+      return !AS_ORG_FORMS.has(orgForm);
+    case 'association':
+      return !ASSOCIATION_ORG_FORMS.has(orgForm);
+    case 'group':
+      return (ctx.companyCount ?? 0) < 2;
+    case 'bureau':
+      return (ctx.companyCount ?? 0) < 3;
+    case 'non_vat':
+      return ctx.vatRegistered === true;
+    case 'always':
+    default:
+      return true;
+  }
 }

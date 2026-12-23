@@ -16,12 +16,15 @@
 import {
   ApiError,
   analyzeIncomingMailStreaming,
+  type CashFlowType,
   type IncomingMailDetail,
   type InvoiceSuggestion,
   type KiLevel,
   type NoteSeverity,
+  type SuggestedCompositeLine,
   type SuggestionNote,
 } from './api';
+import { hasSuggestedCompositeLines } from './composite_lines';
 import { clearStatus, el, setStatus, show } from './dom';
 import { formatDecimalInput, formatExchangeRateValue, isoDate, kroner } from './format';
 import { t, translateText } from './i18n';
@@ -245,7 +248,7 @@ export function normalizeSuggestionNotes(suggestion: InvoiceSuggestion): Suggest
  *
  * Receives real SSE `status` events (PDF text extraction, category/field
  * filling, Norges Bank FX, PSD2 bank lookup, § 5-1-1 compliance) and live
- * Smart/Ultra reasoning tokens — each real step paced cleanly on a 2-second
+ * Smart/Ultra reasoning tokens, with each real step paced cleanly on a 2-second
  * beat with an expandable step timeline and zero fake rotating filler.
  */
 export function startMailKiThinking(
@@ -375,6 +378,18 @@ export function renderMailAiOutput(
   show(container, true);
 }
 
+function ensureEmptyTaxOption(select: HTMLSelectElement): void {
+  let empty = [...select.options].find((opt) => opt.value === '');
+  if (empty === undefined) {
+    empty = document.createElement('option');
+    empty.value = '';
+    empty.disabled = true;
+    empty.textContent = t('Velg mva-kode', 'Choose VAT code');
+    select.prepend(empty);
+  }
+  select.value = '';
+}
+
 /** Apply an automatic or on-demand KI proposal onto the Mottatt booking form. */
 export function applyMailAiSuggestion(
   suggestion: InvoiceSuggestion,
@@ -382,27 +397,49 @@ export function applyMailAiSuggestion(
     mailTypeSelect: HTMLSelectElement;
     mailTaxSelect: HTMLSelectElement;
     mailPartySelect: HTMLSelectElement;
+    catalogueTypes?: readonly CashFlowType[];
     syncTax: () => void;
     syncReverseCharge: () => void;
     onTypeSuggested?: (typeCode: string) => void;
+    onCompositeSuggested?: (lines: SuggestedCompositeLine[]) => void;
+    onSingleSuggested?: () => void;
     automatic: boolean;
     analyzedLevel?: KiLevel | string | null;
   },
 ): void {
-  if (suggestion.type_code) {
-    options.mailTypeSelect.value = suggestion.type_code;
-    options.onTypeSuggested?.(suggestion.type_code);
-    options.syncTax();
-  }
-  if (suggestion.tax_code) {
-    options.mailTaxSelect.value = suggestion.tax_code;
-    options.syncReverseCharge();
+  if (hasSuggestedCompositeLines(suggestion) && options.onCompositeSuggested) {
+    options.onCompositeSuggested(suggestion.suggested_lines!);
+  } else {
+    options.onSingleSuggested?.();
+    if (suggestion.type_code) {
+      options.mailTypeSelect.value = suggestion.type_code;
+      options.onTypeSuggested?.(suggestion.type_code);
+      options.syncTax();
+    }
+    if (suggestion.tax_code) {
+      options.mailTaxSelect.value = suggestion.tax_code;
+      options.syncReverseCharge();
+    } else if (suggestion.type_code === 'mva_innforsel') {
+      const chosen = options.catalogueTypes?.find((entry) => entry.code === suggestion.type_code);
+      if (chosen !== undefined && chosen.default_tax_code !== '') {
+        options.mailTaxSelect.value = chosen.default_tax_code;
+        options.syncReverseCharge();
+      }
+    } else {
+      // Unresolved or conflicting VAT (tax_code === null): leave unselected
+      // rather than silently locking in a stale default like code 1 (25%).
+      ensureEmptyTaxOption(options.mailTaxSelect);
+      options.syncReverseCharge();
+    }
+    if (suggestion.gross_amount) {
+      el<HTMLInputElement>('#mail-book-amount').value = formatDecimalInput(
+        suggestion.gross_amount,
+        { minFractionDigitsIfNonInteger: 2 },
+      );
+    }
   }
   if (suggestion.occurred_on) {
     el<HTMLInputElement>('#mail-book-date').value = suggestion.occurred_on;
-  }
-  if (suggestion.gross_amount) {
-    el<HTMLInputElement>('#mail-book-amount').value = suggestion.gross_amount;
   }
   if (suggestion.description) {
     el<HTMLInputElement>('#mail-book-desc').value = suggestion.description;
@@ -443,9 +480,12 @@ export function runMailKiAnalysis(options: {
   mailTypeSelect: HTMLSelectElement;
   mailTaxSelect: HTMLSelectElement;
   mailPartySelect: HTMLSelectElement;
+  catalogueTypes?: readonly CashFlowType[];
   syncTax: () => void;
   syncReverseCharge: () => void;
   onTypeSuggested?: (typeCode: string) => void;
+  onCompositeSuggested?: (lines: SuggestedCompositeLine[]) => void;
+  onSingleSuggested?: () => void;
   isStillSelected: (docId: number) => boolean;
   onAnswered: (requested: KiLevel, actual: KiLevel | null | undefined) => void;
   onSuggestionApplied: (suggestion: InvoiceSuggestion, level: KiLevel) => void;
@@ -492,9 +532,12 @@ export function runMailKiAnalysis(options: {
         mailTypeSelect: options.mailTypeSelect,
         mailTaxSelect: options.mailTaxSelect,
         mailPartySelect: options.mailPartySelect,
+        catalogueTypes: options.catalogueTypes,
         syncTax: options.syncTax,
         syncReverseCharge: options.syncReverseCharge,
         onTypeSuggested: options.onTypeSuggested,
+        onCompositeSuggested: options.onCompositeSuggested,
+        onSingleSuggested: options.onSingleSuggested,
         automatic: false,
         analyzedLevel: actualLevel,
       });

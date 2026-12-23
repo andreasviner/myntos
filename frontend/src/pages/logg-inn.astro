@@ -156,9 +156,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     getProviders,
     isTotpChallenge,
     login,
-    logout,
   } from '../lib/api';
   import { el, setStatus, show } from '../lib/dom';
+  import { performServerLogout } from '../lib/logout';
   // The backend never reflects a provider's own error text, since it would be
   // attacker-influenced content rendered in our page, so the callback sends a
   // fixed keyword and CALLBACK_ERRORS owns the wording. That includes the two a
@@ -235,13 +235,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   alreadyLogout.addEventListener('click', () => {
     alreadyLogout.disabled = true;
-    void logout()
-      .catch(() => undefined)
-      .finally(() => {
+    setStatus(status, '');
+    void performServerLogout()
+      .then((res) => {
+        if (!res.ok) {
+          setStatus(status, res.message);
+          return;
+        }
         clearClientSessionState();
         show(alreadyCard, false);
         show(loginStep, true);
         show(authSwitch, true);
+      })
+      .finally(() => {
         alreadyLogout.disabled = false;
       });
   });

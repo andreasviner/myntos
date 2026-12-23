@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -32,6 +33,7 @@ from .rates import (
     ReminderRecord,
     calculate_default_interest,
     inkassosats_on,
+    inkassosats_status_on,
     max_purregebyr_on,
     statutory_interest_rate_on,
 )
@@ -52,18 +54,27 @@ def _remaining_principal(invoice_total: Decimal, settlement: Settlement) -> Deci
     return max(ZERO, min(settlement.outstanding, unpaid_invoice))
 
 
-async def _load_reminders(
-    db: AsyncSession, *, company: Company, document_pk: int
-) -> list[ReminderRecord]:
-    """All reminders issued on one invoice, oldest first, with reversal info."""
+async def _load_reminders_batch(
+    db: AsyncSession, *, company: Company, document_pks: Sequence[int]
+) -> dict[int, list[ReminderRecord]]:
+    """Batch-load reminders and voucher reversal info for many invoices in O(1) queries."""
+    ids = list(dict.fromkeys(document_pks))
+    grouped: dict[int, list[ReminderRecord]] = {doc_pk: [] for doc_pk in ids}
+    if not ids:
+        return grouped
+
     rows = list(
         await db.scalars(
             select(InvoiceReminder)
             .where(
                 InvoiceReminder.company_id == company.id,
-                InvoiceReminder.sales_document_id == document_pk,
+                InvoiceReminder.sales_document_id.in_(ids),
             )
-            .order_by(InvoiceReminder.sequence_no, InvoiceReminder.id)
+            .order_by(
+                InvoiceReminder.sales_document_id,
+                InvoiceReminder.sequence_no,
+                InvoiceReminder.id,
+            )
         )
     )
     voucher_pks = [r.transaction_pk for r in rows if r.transaction_pk is not None]
@@ -88,18 +99,32 @@ async def _load_reminders(
         )
         reversed_pks = {pk for pk in rev_rows if pk is not None}
 
-    return [
-        ReminderRecord(
-            reminder=item,
-            voucher_no=(
-                voucher_nos.get(item.transaction_pk) if item.transaction_pk is not None else None
-            ),
-            voucher_reversed=(
-                item.transaction_pk in reversed_pks if item.transaction_pk is not None else False
-            ),
+    for item in rows:
+        grouped.setdefault(item.sales_document_id, []).append(
+            ReminderRecord(
+                reminder=item,
+                voucher_no=(
+                    voucher_nos.get(item.transaction_pk)
+                    if item.transaction_pk is not None
+                    else None
+                ),
+                voucher_reversed=(
+                    item.transaction_pk in reversed_pks
+                    if item.transaction_pk is not None
+                    else False
+                ),
+            )
         )
-        for item in rows
-    ]
+    return grouped
+
+
+async def _load_reminders(
+    db: AsyncSession, *, company: Company, document_pk: int
+) -> list[ReminderRecord]:
+    """All reminders issued on one invoice, oldest first, with reversal info."""
+    return (await _load_reminders_batch(db, company=company, document_pks=[document_pk])).get(
+        document_pk, []
+    )
 
 
 def _notice_history_stats(
@@ -233,7 +258,7 @@ def _compute_eligibility(
     """Pure eligibility computation for listing reminders and UI state."""
     en = is_english()
     invoice_total = totals(document).payable
-    sats = inkassosats_on(as_of)
+    sats, sats_provisional = inkassosats_status_on(as_of)
     stat_rate, _ = statutory_interest_rate_on(as_of)
     fee_count, had_fee_inkasso, last_fee_date, last_interest_date, _ = _notice_history_stats(
         records
@@ -274,6 +299,7 @@ def _compute_eligibility(
             write_off_voucher_id=None,
             write_off_voucher_no=None,
             write_off_date=None,
+            inkassosats_is_provisional=sats_provisional,
         )
 
     if not document.is_issued or settlement is None:
@@ -311,6 +337,7 @@ def _compute_eligibility(
             write_off_voucher_id=None,
             write_off_voucher_no=None,
             write_off_date=None,
+            inkassosats_is_provisional=sats_provisional,
         )
 
     principal = _remaining_principal(invoice_total, settlement)
@@ -365,6 +392,7 @@ def _compute_eligibility(
             write_off_voucher_id=settlement.write_off_voucher_id,
             write_off_voucher_no=settlement.write_off_voucher_no,
             write_off_date=settlement.write_off_date,
+            inkassosats_is_provisional=sats_provisional,
         )
 
     if due_date is None or days_overdue <= 0:
@@ -407,6 +435,7 @@ def _compute_eligibility(
             write_off_voucher_id=settlement.write_off_voucher_id,
             write_off_voucher_no=settlement.write_off_voucher_no,
             write_off_date=settlement.write_off_date,
+            inkassosats_is_provisional=sats_provisional,
         )
 
     max_fee, fee_reason = _fee_eligibility(
@@ -467,6 +496,7 @@ def _compute_eligibility(
         write_off_voucher_id=settlement.write_off_voucher_id,
         write_off_voucher_no=settlement.write_off_voucher_no,
         write_off_date=settlement.write_off_date,
+        inkassosats_is_provisional=sats_provisional,
     )
 
 
@@ -555,6 +585,25 @@ def _evaluate_reminder(
     en = is_english()
     warnings: list[str] = []
     blocking_reason: str | None = None
+    sats_on_sent, sats_provisional = inkassosats_status_on(sent_date)
+    if sats_provisional and (
+        kind in {ReminderKind.PURRING, ReminderKind.INKASSOVARSEL} or chosen_fee > ZERO
+    ):
+        provisional_cap = max_purregebyr_on(sent_date)
+        warnings.append(
+            (
+                f"The statutory debt-collection rate (inkassosats) for {sent_date.year} has not "
+                f"yet been enacted; the 2026 rate ({sats_on_sent:.0f} NOK, max reminder fee "
+                f"{provisional_cap:.2f} NOK) is used provisionally. Verify the current statutory "
+                "rate before charging a fee."
+            )
+            if en
+            else (
+                f"Inkassosatsen for {sent_date.year} er foreløpig ikke fastsatt; satsen for 2026 "
+                f"({sats_on_sent:.0f} kr, maks purregebyr {provisional_cap:.2f} kr) brukes "
+                "midlertidig. Kontroller gjeldende sats før du sender purring med gebyr."
+            )
+        )
 
     # Check statutory constraints in priority order.
     if chosen_due < sent_date:
@@ -711,6 +760,7 @@ def _evaluate_reminder(
         warnings=tuple(warnings),
         allowed=blocking_reason is None,
         blocking_reason=blocking_reason,
+        inkassosats_is_provisional=sats_provisional,
     )
 
 

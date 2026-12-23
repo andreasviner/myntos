@@ -1,10 +1,17 @@
 import type { CashFlowType, CompositeEntry, Direction, Party } from '../api';
 import { normaliseAmount } from '../amount';
 import { el, show } from '../dom';
-import { kroner } from '../format';
+import { formatDecimalInput, kroner } from '../format';
 import { t } from '../i18n';
 import { netOf } from '../lines';
-import { fillTaxSelect, narrowTaxSelect, reverseChargeHint } from '../taxcodes';
+import {
+  amountLabelForTaxCode,
+  fillTaxSelect,
+  isVatOnlyTaxCode,
+  narrowTaxSelect,
+  taxCodeHint,
+  vatOnlyHint,
+} from '../taxcodes';
 import {
   REVERSAL_GROUP,
   REVERSAL_PREFIX,
@@ -37,6 +44,7 @@ export interface SplitLinesController {
   chosenDimensions(holder: ParentNode): number[];
   openSplit(lines?: LineValues[]): void;
   closeSplit(): void;
+  readCompositeLineValues(): LineValues[];
   compositeLines(): CompositeEntry['lines'] | string;
   applyType(): void;
   fillAccounts(entry: CashFlowType | undefined): void;
@@ -62,9 +70,11 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
   }
 
   function syncReverseChargeHint(): void {
-    const hint = reverseChargeHint(ctx.taxSelect.value);
+    const code = ctx.taxSelect.value;
+    const hint = taxCodeHint(code);
     ctx.taxReverseHint.textContent = hint ?? '';
     show(ctx.taxReverseHint, hint !== null);
+    ctx.amountLabelText.textContent = amountLabelForTaxCode(code);
   }
 
   function syncPartialVatVisibility(): void {
@@ -107,6 +117,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
       ctx.taxSelect.value = '';
       narrowTaxSelect(ctx.taxSelect, null);
       ctx.typeNote.textContent = '';
+      syncReverseChargeHint();
       return;
     }
     const entries = ctx.catalogue.types.filter((entry) => entry.direction === direction);
@@ -136,6 +147,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
     ctx.taxSelect.value = '';
     narrowTaxSelect(ctx.taxSelect, null);
     ctx.typeNote.textContent = '';
+    syncReverseChargeHint();
   }
 
   /**
@@ -229,6 +241,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
   /** Én linje i et oppdelt bilag: type, beløp inkl. mva, mva-kode, og en vei ut. */
   function addLine(values?: LineValues): HTMLLIElement {
     const item = document.createElement('li');
+    item.className = 'line-item';
     const index = ctx.lineList.children.length + 1;
 
     const typeLabel = document.createElement('label');
@@ -307,6 +320,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
     remove.addEventListener('click', () => {
       item.remove();
       updateSum();
+      ctx.actions.refreshCompactCard();
     });
 
     // Typens antakelse, som for én linje: et trekk føres mot salget, en andel
@@ -322,25 +336,54 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
     dimensionSelects(dims, values?.dimension_value_ids ?? [], `, linje ${index}`);
     dims.hidden = dims.childElementCount === 0;
 
+    const syncLineVatUi = (): void => {
+      const code = tax.value;
+      amountText.textContent = amountLabelForTaxCode(code);
+      amount.setAttribute(
+        'aria-label',
+        isVatOnlyTaxCode(code)
+          ? t(`MVA-beløp, linje ${index}`, `VAT amount, line ${index}`)
+          : t(`Beløp, linje ${index}`, `Amount, line ${index}`),
+      );
+      const vatHint = vatOnlyHint(code);
+      if (vatHint !== null) {
+        note.textContent = vatHint;
+        note.hidden = false;
+        return;
+      }
+      const chosen = ctx.catalogue.types.find((entry) => entry.code === type.value);
+      note.textContent = chosen?.note ?? '';
+      note.hidden = chosen === undefined || note.textContent === '';
+    };
+
     type.addEventListener('change', () => {
       const chosen = ctx.catalogue.types.find((entry) => entry.code === type.value);
       if (chosen !== undefined) tax.value = chosen.default_tax_code;
       narrowTaxSelect(tax, chosen?.books_as ?? null, isSubledgerEntry(chosen));
-      note.textContent = chosen?.note ?? '';
-      note.hidden = chosen === undefined;
       // En konto personen valgte for en annen type gjelder ikke denne.
       fillLineAccounts(chosen);
+      syncLineVatUi();
       updateSum();
+      ctx.actions.refreshCompactCard();
     });
-    amount.addEventListener('input', updateSum);
+    tax.addEventListener('change', () => {
+      syncLineVatUi();
+      ctx.actions.refreshCompactCard();
+    });
+    amount.addEventListener('input', () => {
+      updateSum();
+      ctx.actions.refreshCompactCard();
+    });
 
     if (values !== undefined) {
       type.value = values.type_code;
       const chosen = ctx.catalogue.types.find((entry) => entry.code === values.type_code);
-      note.textContent = chosen?.note ?? '';
-      note.hidden = chosen === undefined;
-      amount.value = values.gross_amount;
-      if (values.tax_code !== null) tax.value = values.tax_code;
+      amount.value = formatDecimalInput(values.gross_amount, { minFractionDigitsIfNonInteger: 2 });
+      const resolvedTax =
+        values.tax_code !== null && values.tax_code !== ''
+          ? values.tax_code
+          : (chosen?.default_tax_code ?? '');
+      if (resolvedTax !== '') tax.value = resolvedTax;
       narrowTaxSelect(tax, chosen?.books_as ?? null, isSubledgerEntry(chosen));
       fillLineAccounts(chosen);
       if (
@@ -355,6 +398,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
       // skjemaet ikke viser den.
       if (values.description) item.dataset.description = values.description;
     }
+    syncLineVatUi();
 
     item.append(typeLabel, amountLabel, taxLabel, remove, accountLabel, dims, note);
     ctx.lineList.append(item);
@@ -436,10 +480,31 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
   /** Tilbake til én linje, med det skjemaet hadde før det ble delt opp. */
   function closeSplit(): void {
     ctx.splitting = false;
+    ctx.splitBySuggestion = false;
+    ctx.splitByAnswer = false;
     ctx.lineList.replaceChildren();
     ctx.linesSum.textContent = '';
     setSingleFields(true);
     ctx.actions.syncFormLabels();
+  }
+
+  /** Les nåværende linjer fra skjemaet som `LineValues` (brukes bl.a. av kompakt visning). */
+  function readCompositeLineValues(): LineValues[] {
+    return lineItems().map((item) => {
+      const typeCode = item.querySelector<HTMLSelectElement>('select.line-type-select')?.value ?? '';
+      const rawAmount = item.querySelector<HTMLInputElement>('input.line-amount')?.value ?? '';
+      const taxCode = item.querySelector<HTMLSelectElement>('select.line-tax')?.value ?? '';
+      const account =
+        item.querySelector<HTMLSelectElement>('select.line-account-select')?.value ?? '';
+      return {
+        type_code: typeCode,
+        gross_amount: rawAmount,
+        tax_code: taxCode || null,
+        account_number: account || null,
+        description: item.dataset.description ?? null,
+        dimension_value_ids: chosenDimensions(item),
+      };
+    });
   }
 
   /**
@@ -506,6 +571,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
   }
 
   el<HTMLButtonElement>('#split-open').addEventListener('click', () => {
+    ctx.splitBySuggestion = false;
     openSplit();
     ctx.lineList.querySelector<HTMLSelectElement>('li:last-child select')?.focus();
   });
@@ -582,6 +648,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
     chosenDimensions,
     openSplit,
     closeSplit,
+    readCompositeLineValues,
     compositeLines,
     applyType,
     fillAccounts,

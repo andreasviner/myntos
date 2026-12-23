@@ -22,7 +22,7 @@ import {
   withLanguageInit,
   WrongCompanyError,
 } from './core';
-import type { DocumentRead, InvoiceSuggestion } from './bilag_ai';
+import type { DocumentRead, InvoiceSuggestion, SuggestionAnswer } from './bilag_ai';
 import type { FakturaDraft } from './faktura';
 import type { RecurringFakturaDraft } from './faktura_recurring';
 import type { KiChatAttachmentInput, KiLevel } from './ki';
@@ -214,7 +214,7 @@ export function answerSuggestionStreaming(
   companyId: number,
   readingId: string,
   payload: {
-    answers: { question: string; answer: string; key: string | null }[];
+    answers: SuggestionAnswer[];
     forklaring?: string;
     niva?: KiLevel;
     retning?: 'inn' | 'ut';

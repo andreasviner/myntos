@@ -45,7 +45,9 @@ from myntos.api.deps import (
     KEY_SCOPE_EXTENSION,
     KEY_SEND_EXTENSION,
 )
+from myntos.api.errors import error_catalog, error_code, handled_error_bases
 from myntos.main import create_app
+from myntos.saft.jobs.state import DOCUMENTS_NOT_KEPT
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENTS_DIR = REPO_ROOT / "docs" / "agents"
@@ -66,6 +68,36 @@ _ROUTE_IN_TEXT = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE) (/api/v1/[^\s`'\")\]
 
 # Agent Skills format: lowercase letters, digits and hyphens, at most 64.
 _SKILL_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+# Patterns for error codes documented in skills: both refusal tables under
+# ``## Refusals`` and inline HTTP-status + backticked code references.
+_REFUSALS_SECTION = re.compile(r"^##\s+Refusals\b.*?(?=^##\s+|\Z)", re.MULTILINE | re.DOTALL)
+_INLINE_STATUS_CODE = re.compile(r"\b(?:202|4\d\d|5\d\d)\s+`([a-z][a-z0-9_]+)`")
+_BACKTICK_CODE = re.compile(r"`([a-z][a-z0-9_]+)`")
+_ASYNC_STATUS_PREFIX = re.compile(r"`(?:posted|failed)`\s+with\s+")
+_DIRECT_JSON_CODE = re.compile(r'"code"\s*:\s*"([a-z][a-z0-9_]+)"')
+
+# Error codes emitted by optional in-process plugins (such as Myntos KI) that
+# are documented in public docs/agents/skills/ when core tests run standalone.
+_PLUGIN_ERROR_CODES: frozenset[str] = frozenset(
+    {
+        "analysis_report_not_found",
+        "analysis_run_not_found",
+        "chart_request",
+        "chat_action_already_executed",
+        "invalid_analysis_period",
+        "ki_chat_document_not_found",
+        "ki_chat_thread_not_found",
+        "ki_invoice_not_found",
+        "ki_model_unavailable",
+        "ki_turned_off",
+        "unknown_dataset",
+    }
+)
+
+# Async import job ``error_code`` values stored on SaftImport rows outside HTTP
+# exception hierarchies (documented in myntos-tidligere-program).
+_ASYNC_JOB_ERROR_CODES: frozenset[str] = frozenset({DOCUMENTS_NOT_KEPT, "review_changed"})
 
 # Why a route is closed to every key. Each has to be rule 5 of
 # agents-and-api.md (filing, money, access, deleting the account or a company,
@@ -930,6 +962,114 @@ def _skill_problems(skill: Path) -> list[str]:
     if unknown:
         problems.append(f"it names routes that do not exist: {unknown}")
     return problems
+
+
+@cache
+def _live_error_codes() -> frozenset[str]:
+    """Every machine-readable error ``code`` the backend can emit.
+
+    Walks both :func:`error_catalog` (all entries in ``_STATUS_BY_ERROR`` plus
+    transport codes) and every loaded subclass of :func:`handled_error_bases`
+    (subclasses inheriting status via MRO still emit their own ``error_code``).
+    Calling ``_schema_operations()`` first guarantees all routers and domain
+    error modules are imported.
+    """
+    _schema_operations()
+    codes = {code for code, _, _ in error_catalog()}
+
+    def _walk(cls: type[Exception]) -> None:
+        codes.add(error_code(cls))
+        for sub in cls.__subclasses__():
+            _walk(sub)
+
+    for base in handled_error_bases():
+        _walk(base)
+    # Include direct JSONResponse refusal codes (such as ``saft_not_exportable``)
+    # returned by route handlers that attach structured ``findings`` payloads.
+    for path in (SOURCE_DIR / "myntos" / "api" / "v1").rglob("*.py"):
+        codes.update(_DIRECT_JSON_CODE.findall(path.read_text(encoding="utf-8")))
+    return frozenset(codes) | _ASYNC_JOB_ERROR_CODES | _PLUGIN_ERROR_CODES
+
+
+def _error_codes_named_in(text: str) -> set[str]:
+    """Extract API error codes referenced in a skill's Refusals tables or status pairs."""
+    codes: set[str] = set(_INLINE_STATUS_CODE.findall(text))
+    for match in _REFUSALS_SECTION.finditer(text):
+        in_refusal_table = False
+        header_seen = False
+        for raw_line in match.group(0).splitlines():
+            line = raw_line.strip()
+            if not line.startswith("|"):
+                in_refusal_table = False
+                header_seen = False
+                continue
+            cols = [cell.strip() for cell in line.strip("|").split("|")]
+            if not cols:
+                continue
+            first = cols[0]
+            if not header_seen:
+                header_seen = True
+                lower_h = first.lower()
+                in_refusal_table = "code" in lower_h or "status" in lower_h
+                continue
+            if first.startswith("---"):
+                continue
+            if not in_refusal_table:
+                continue
+            lower_cell = first.lower()
+            if "(finding" in lower_cell or "no code" in lower_cell or "no `code`" in lower_cell:
+                continue
+            if "`detail`" in lower_cell and "list" in lower_cell:
+                continue
+            cleaned = _ASYNC_STATUS_PREFIX.sub("", first)
+            codes.update(_BACKTICK_CODE.findall(cleaned))
+    return codes
+
+
+def test_error_codes_in_a_skill_are_recognised() -> None:
+    """Guard on the error-code extractor so silent non-matching cannot hide broken skills."""
+    sample = (
+        "Returns 409 `closed_financial_year` when closed.\n\n"
+        "## Refusals, and what to do about each\n\n"
+        "| Status and code | Means | Do |\n"
+        "| --- | --- | --- |\n"
+        "| 404 `connection_not_found` / `voucher_not_found` | Missing | Retry |\n"
+        "| `posted` with `documents_not_kept` | Partial | Retry |\n"
+        "| `ingen_satser` (finding) | Domain finding | Wait |\n"
+        "| 422 with a `detail` list | Pydantic | Fix |\n\n"
+        "A blocking `violations` entry:\n\n"
+        "| `field` | Fix |\n"
+        "| --- | --- |\n"
+        "| `buyer_name` | Fill in |\n"
+    )
+    assert _error_codes_named_in(sample) == {
+        "closed_financial_year",
+        "connection_not_found",
+        "voucher_not_found",
+        "documents_not_kept",
+    }
+
+
+def test_every_error_code_documented_in_skills_exists() -> None:
+    """Every error code taught in a skill must match the live backend error catalogue.
+
+    A skill that tells an agent to branch on a nonexistent code (for example
+    ``connector_not_found`` instead of ``connection_not_found``, or
+    ``financial_year_closed`` instead of ``closed_financial_year``) makes every
+    agent miss the refusal and mishandle recovery.
+    """
+    known = _live_error_codes()
+    assert len(known) > 300, "live error catalogue unexpectedly small; check discovery"
+    unknown_by_skill: dict[str, list[str]] = {}
+    for skill in _skill_files():
+        referenced = _error_codes_named_in(skill.read_text(encoding="utf-8"))
+        unknown = sorted(referenced - known)
+        if unknown:
+            unknown_by_skill[str(skill.relative_to(REPO_ROOT))] = unknown
+    assert not unknown_by_skill, (
+        "Skills document error codes that do not exist in the live backend error catalogue "
+        f"(backend/src/myntos/api/errors/): {unknown_by_skill}"
+    )
 
 
 def test_every_skill_is_well_formed() -> None:

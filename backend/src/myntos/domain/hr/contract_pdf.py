@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
+from myntos.core.formatting import format_decimal as _fmt_dec
 from myntos.core.formatting import format_kroner as _fmt_kr
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import (
@@ -280,8 +281,9 @@ def render_contract_pdf(data: ContractPdfData) -> bytes:
     writer.clause(
         "6. ARBEIDSTID, PAUSER OG OVERTID (aml. § 14-6 første ledd j og k)",
         [
-            f"Alminnelig ukentlig arbeidstid er {data.weekly_hours} timer per uke (tilsvarende "
-            f"{daily_hours} timer per dag ved 5 dagers arbeidsuke), eksklusiv ulønnet spisepause "
+            f"Alminnelig ukentlig arbeidstid er {_fmt_dec(data.weekly_hours)} timer per uke "
+            f"(tilsvarende {_fmt_dec(daily_hours)} timer per dag ved 5 dagers arbeidsuke), "
+            "eksklusiv ulønnet spisepause "
             "på minimum 30 minutter når den daglige arbeidstiden overstiger 5 timer og 30 minutter "
             "(arbeidsmiljøloven § 10-9).",
             "Merarbeid og overtid kan kun pålegges når det foreligger et særlig og tidsavgrenset "

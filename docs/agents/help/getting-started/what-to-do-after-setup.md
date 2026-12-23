@@ -36,9 +36,9 @@ On the «Ferdig» step («Regnskapet for … er satt opp»):
 2. **Invite colleagues or an accountant (optional, for real businesses).**
    Expand «Inviter kollega eller regnskapsfører (valgfritt)», fill in
    «E-postadresse», pick a «Rolle» and press «Send invitasjon». The roles are:
-   - «Revisor: kan gjennomgå regnskapet, eksportere SAF-T og lese
+   - «Revisor: kan gjennomgå regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og lese
      hendelsesloggen, men ikke endre noe»
-   - «Leser: ser regnskapet, kan ikke endre noe»
+   - «Leser: ser regnskapet, inkludert lønn og sykefravær, kan ikke endre noe»
    - «Medlem: kan føre bilag og lage fakturaer» (preselected)
    - «Administrator: kan også styre selskaper og medlemmer»
    - «Eier: kan alt, også abonnementet»

@@ -26,6 +26,8 @@ Norwegian legal rules encoded here:
 
 from __future__ import annotations
 
+from myntos.domain.fravaer.inntektsmelding import provisional_6g_warning
+
 from ._common import (
     _INACTIVE_ABSENCE_STATUSES,
     _KIND_LABELS_NB,
@@ -145,6 +147,7 @@ __all__ = [
     "list_absences",
     "list_inntektsmelding_drafts",
     "logger",
+    "provisional_6g_warning",
     "reject_absence",
     "update_absence",
     "update_inntektsmelding_draft",

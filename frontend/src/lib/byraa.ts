@@ -229,7 +229,36 @@ export function parseRedirectUriLines(raw: string): string[] {
   );
 }
 
-export function buildMcpClientConfigSnippet(mcpEndpointUrl: string): string {
+export interface McpSnippetOptions {
+  /**
+   * `'oauth'` omits the `headers` block (for MCP clients with automatic OAuth 2.1 + PKCE).
+   * `'bearer'` (default) includes `headers.Authorization` with either a live token or placeholder.
+   */
+  authMode?: 'oauth' | 'bearer';
+  /** Live `myntos_at_…` token to prefill into the Bearer header when `authMode !== 'oauth'`. */
+  accessToken?: string | null;
+}
+
+export function buildMcpClientConfigSnippet(
+  mcpEndpointUrl: string,
+  options: McpSnippetOptions = {},
+): string {
+  const authMode = options.authMode ?? 'bearer';
+  if (authMode === 'oauth') {
+    return JSON.stringify(
+      {
+        mcpServers: {
+          myntos: {
+            type: 'http',
+            url: mcpEndpointUrl,
+          },
+        },
+      },
+      null,
+      2,
+    );
+  }
+  const token = options.accessToken?.trim() || 'myntos_at_DIN_TILGANGSNOKKEL';
   return JSON.stringify(
     {
       mcpServers: {
@@ -237,7 +266,7 @@ export function buildMcpClientConfigSnippet(mcpEndpointUrl: string): string {
           type: 'http',
           url: mcpEndpointUrl,
           headers: {
-            Authorization: 'Bearer myntos_at_DIN_TILGANGSNOKKEL',
+            Authorization: `Bearer ${token}`,
           },
         },
       },

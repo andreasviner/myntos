@@ -57,3 +57,36 @@ def format_kroner(
     if quantized == _ZERO:
         quantized = _ZERO
     return f"{quantized:,.2f}".replace(",", thousands_sep).replace(".", decimal_sep)
+
+
+def format_decimal(
+    value: Decimal | int | str,
+    *,
+    decimal_sep: str = ",",
+    min_decimals: int = 0,
+    max_decimals: int | None = None,
+) -> str:
+    """Format a decimal number cleanly without trailing zeroes or scientific notation.
+
+    Defaults to Norwegian comma decimal separator (e.g. ``Decimal("37.50")`` ->
+    ``"37,5"``, ``Decimal("100.00")`` -> ``"100"``, ``Decimal("11.1100")`` ->
+    ``"11,11"``). Never emits scientific notation such as ``1E+2`` or ``1E-7``.
+    """
+    dec = value if isinstance(value, Decimal) else Decimal(str(value).strip())
+    if max_decimals is not None:
+        quant = Decimal(1) if max_decimals == 0 else Decimal(1).scaleb(-max_decimals)
+        dec = dec.quantize(quant)
+    if dec == 0:
+        if min_decimals > 0:
+            return f"0{decimal_sep}{'0' * min_decimals}"
+        return "0"
+    rendered = format(dec.normalize(), "f")
+    if "." in rendered:
+        int_part, frac_part = rendered.split(".", 1)
+        frac_part = frac_part.rstrip("0")
+        if len(frac_part) < min_decimals:
+            frac_part = frac_part.ljust(min_decimals, "0")
+        rendered = f"{int_part}.{frac_part}" if frac_part else int_part
+    elif min_decimals > 0:
+        rendered = f"{rendered}.{'0' * min_decimals}"
+    return rendered.replace(".", decimal_sep)

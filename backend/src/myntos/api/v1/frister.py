@@ -150,7 +150,9 @@ async def frister(
       (``/aarsregnskap``). Everything else is done somewhere else; ``note``
       says what to know.
     - ``done``: ``true`` when Myntos knows it is met, and ``done_by`` says who
-      says so: ``myntos`` (filed from Myntos), ``annet_program`` (the person
+      says so: ``myntos`` (filed from Myntos, including a sent A-melding
+      awaiting A03 feedback from Skatteetaten, which carries a note and never
+      shows as overdue), ``annet_program`` (the person
       recorded that another program filed the VAT period or A-melding month),
       ``regnskapsregisteret`` (Brønnøysund lists the accounts as received), or
       ``skatteetaten`` (Skatteetaten's Frister API or fetched A07 report

@@ -1013,7 +1013,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type MvaXmlImportResult,
   } from '../lib/api_mva_import';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { createRequestSequence } from '../lib/async_guards';
   import { el, setStatus, show } from '../lib/dom';
+  import { normalizeNorwegianDecimal } from '../lib/number_parse';
   import { companyOrgnrLabel, formatDecimalInput, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import {
@@ -1790,7 +1792,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (period === null) return;
     const current = period;
     const data = new FormData(elsewhereForm);
-    const amount = String(data.get('amount') ?? '').trim().replace(/\s/g, '').replace(',', '.');
+    const amount = normalizeNorwegianDecimal(String(data.get('amount') ?? ''), { decimals: 2 });
     const voucher = String(data.get('voucher_id') ?? '');
     const bookSettlement =
       voucher === '' && el<HTMLInputElement>('#elsewhere-book-settlement').checked;
@@ -3058,28 +3060,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       : { naering: match[1] ?? null, year: Number(match[2]), termin: Number(match[3]) };
   }
 
+  const refreshSeq = createRequestSequence();
   async function refresh(options?: { skipAutoPoll?: boolean }): Promise<void> {
-    renderOverview(await getMvaOverview(company.id, year, naering));
-    if (open !== null && open.year === year) await openPeriod(open.year, open.termin, options);
-    else {
-      stopReceiptPolling();
-      show(el('#period'), false);
-    }
+    const ticket = refreshSeq.next();
+    const targetYear = year;
+    const overview = await getMvaOverview(company.id, targetYear, naering);
+    if (!refreshSeq.isCurrent(ticket)) return;
+    renderOverview(overview);
+    if (open !== null && open.year === targetYear) await openPeriod(open.year, open.termin, options);
+    else { stopReceiptPolling(); show(el('#period'), false); }
   }
 
   function changeYear(step: number): void {
-    stopReceiptPolling();
-    pausedSubmissionFilingId = null;
-    year += step;
-    open = null;
-    show(el('#altinn-sync-result'), false);
-    show(altinnSyncApplyBtn, false);
-    setStatus(altinnSyncStatus, '');
-    setStatus(yearElsewhereStatus, '');
+    stopReceiptPolling(); pausedSubmissionFilingId = null; year += step; open = null;
+    show(el('#altinn-sync-result'), false); show(altinnSyncApplyBtn, false);
+    setStatus(altinnSyncStatus, ''); setStatus(yearElsewhereStatus, '');
     history.replaceState(null, '', '/mva/');
-    void refresh().catch((error: unknown) => {
-      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet året.');
-    });
+    void refresh().catch((error: unknown) => setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet året.'));
   }
 
   el('#year-prev').addEventListener('click', () => changeYear(-1));

@@ -390,6 +390,22 @@ async def hold(
         raise ApprovalTooLargeError(too_large_msg)
 
     now = utc_now()
+    canonical_path = _canonical_approval_path(request)
+    company = await db.get(Company, key.company_id)
+    from myntos.auth import approval_fingerprints
+
+    target_fingerprint = (
+        await approval_fingerprints.compute_target_fingerprint(
+            db,
+            request.app,
+            company,
+            request.method,
+            canonical_path,
+            body=body,
+        )
+        if company is not None
+        else None
+    )
     approval = AgentApproval(
         company_id=key.company_id,
         key_id=key.id,
@@ -401,11 +417,12 @@ async def hold(
         is_mottak_mail=is_mottak_mail,
         note=read_note(request.headers.get(NOTE_HEADER)),
         method=request.method,
-        path=_canonical_approval_path(request),
+        path=canonical_path,
         query=request.scope.get("query_string", b"").decode("latin-1"),
         content_type=content_type,
         body=body,
         form=form,
+        target_fingerprint=target_fingerprint,
         created_at=now,
         expires_at=now + timedelta(days=settings.agent_approval_lifetime_days),
         files=files,

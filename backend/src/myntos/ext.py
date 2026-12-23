@@ -75,6 +75,10 @@ class MailPdfReading:
     is_credit_note: bool = False
     item_text: str | None = None
     vat_rate: Decimal | None = None
+    printed_rates: tuple[Decimal, ...] = ()
+    buyer_name: str | None = None
+    buyer_orgnr: str | None = None
+    buyer_mismatch: bool = False
 
 
 @dataclass(frozen=True)

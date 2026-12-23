@@ -25,7 +25,7 @@ from myntos.auth.oidc import (
 )
 from myntos.auth.sessions import issue_session
 from myntos.core import brand as core_brand
-from myntos.core.clock import as_utc
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.i18n import Language, normalize_language
 from myntos.core.mail import Delivery, Mail, Mailer
@@ -33,6 +33,7 @@ from myntos.domain.identity import email_tokens, service, totp_service
 from myntos.domain.identity.access import permissions_for
 from myntos.domain.identity.account_mail import verification_mail
 from myntos.domain.identity.email_tokens import IssuedLink
+from myntos.domain.identity.favorites import parse_favorite_nav_paths
 from myntos.domain.identity.models import (
     IdentityProvider,
     OAuthIntent,
@@ -88,6 +89,7 @@ def _user_response(
         hide_agent_invite_warning=bool(user.hide_agent_invite_warning),
         hide_psd2_payment_fee_confirm=bool(user.hide_psd2_payment_fee_confirm),
         mottak_direct_account=bool(user.mottak_direct_account),
+        favorite_nav_paths=parse_favorite_nav_paths(user.favorite_nav_paths),
     )
 
 
@@ -124,7 +126,14 @@ async def _session_response(
 
 
 async def _sign_in(
-    db: DbSession, request: Request, response: Response, user: User, *, want_token: bool
+    db: DbSession,
+    request: Request,
+    response: Response,
+    user: User,
+    *,
+    want_token: bool,
+    auth_method: str = "password",
+    mfa_verified: bool = False,
 ) -> SessionResponse:
     """Issue a session for ``user``, commit it, and build the response body."""
     issued = await issue_session(
@@ -132,6 +141,8 @@ async def _sign_in(
         user,
         user_agent=request.headers.get("User-Agent"),
         ip_address=request.client.host if request.client else None,
+        auth_method=auth_method,
+        mfa_verified_at=utc_now() if mfa_verified else None,
     )
     set_session_cookie(response, issued.token)
     body = await _session_response(db, user, session_token=issued.token if want_token else None)

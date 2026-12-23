@@ -3,11 +3,13 @@
 
 .PHONY: help backend frontend timelister ansatt test lint format
 
+MYNTOS_BACKGROUND_TASKS ?= never
+
 help:
 	@echo "Targets: backend frontend timelister ansatt test lint format"
 
 backend:
-	cd backend && uv run uvicorn myntos.main:app --reload --port 8000
+	cd backend && MYNTOS_BACKGROUND_TASKS=$(MYNTOS_BACKGROUND_TASKS) uv run uvicorn myntos.main:app --reload --port 8000
 
 frontend:
 	cd frontend && pnpm dev

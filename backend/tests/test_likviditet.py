@@ -210,7 +210,10 @@ def test_opening_cash_balance_sums_cash_and_bank_accounts_up_to_as_of(
 ) -> None:
     as_of = date(2026, 4, 15)
     monkeypatch.setattr(likviditet_service, "today_in_norway", lambda: as_of)
-    company = signed_in_company(client, email="bank@example.no")
+    session = register(client, email="bank@example.no")
+    company = make_company(
+        client, session["memberships"][0]["organization_id"], first_financial_year=2026
+    )
     cid = int(company["id"])
 
     # Create a custom 1925 savings account (asset 19xx) and mark 2390 driftskreditt as bank.
@@ -219,6 +222,7 @@ def test_opening_cash_balance_sums_cash_and_bank_accounts_up_to_as_of(
         "POST",
         f"/api/v1/companies/{cid}/kontoplan",
         json={"number": "1925", "description": "Sparekonto bedrift"},
+        params={"aar": 2026},
     )
     assert add_1925.status_code == 201, add_1925.text
 
@@ -227,6 +231,7 @@ def test_opening_cash_balance_sums_cash_and_bank_accounts_up_to_as_of(
         "POST",
         f"/api/v1/companies/{cid}/kontoplan",
         json={"number": "2390", "description": "Driftskreditt bank"},
+        params={"aar": 2026},
     )
     assert add_2390.status_code == 201, add_2390.text
     acc_2390_id = next(row["id"] for row in add_2390.json()["accounts"] if row["number"] == "2390")
@@ -236,6 +241,7 @@ def test_opening_cash_balance_sums_cash_and_bank_accounts_up_to_as_of(
         "PATCH",
         f"/api/v1/companies/{cid}/kontoplan/{acc_2390_id}",
         json={"is_bank_account": True},
+        params={"aar": 2026},
     )
     assert mark_2390.status_code == 200, mark_2390.text
 
@@ -314,7 +320,12 @@ def test_open_customer_invoices_partial_paid_overdue_and_fx(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     today = likviditet_service.today_in_norway()
-    company = signed_in_company(client, email="kunde@example.no")
+    session = register(client, email="kunde@example.no")
+    company = make_company(
+        client,
+        session["memberships"][0]["organization_id"],
+        first_financial_year=(today - timedelta(days=20)).year,
+    )
     cid = int(company["id"])
 
     # 3a. Open future NOK invoice (18 750.00), partially paid 8 750.00 -> 10 000.00 left.
@@ -392,6 +403,7 @@ def test_open_customer_invoices_partial_paid_overdue_and_fx(
         cid,
         buyer_name="Berlin GmbH",
         buyer_orgnr=None,
+        buyer_country="DE",
         currency_code="EUR",
         delivery_date=today.isoformat(),
         due_date=fx_due.isoformat(),
@@ -469,7 +481,12 @@ def test_open_supplier_invoices_credit_notes_partial_reversal_and_overdue(
     client: TestClient,
 ) -> None:
     today = likviditet_service.today_in_norway()
-    company = signed_in_company(client, email="lev@example.no")
+    session = register(client, email="lev@example.no")
+    company = make_company(
+        client,
+        session["memberships"][0]["organization_id"],
+        first_financial_year=(today - timedelta(days=20)).year,
+    )
     cid = int(company["id"])
     supplier = _create_party(
         client, cid, party_type="leverandor", name="Kontorland AS", orgnr=SUPPLIER_ORGNR
@@ -590,8 +607,40 @@ def test_open_supplier_invoices_credit_notes_partial_reversal_and_overdue(
     assert data["overdue_items"][0]["source_id"] == ov_id
     assert Decimal(data["overdue_items"][0]["amount"]) == Decimal("-3200.00")
     assert Decimal(data["overdue_payables_total"]) == Decimal("3200.00")
+    assert Decimal(data["overdue_receivables_total"]) == Decimal("0.00")
     assert any("forfalte utbetalinger" in w for w in data["warnings"])
     assert Decimal(data["ending_balance"]) == Decimal("41500.00")
+
+    # 4e. Overdue supplier credit note (positive LEVERANDORGJELD event) must NOT
+    # be misclassified as overdue customer receivables ("forfalte kundefordringer").
+    ov_cn_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/leverandorfakturaer",
+        json={
+            "party_id": supplier["id"],
+            "invoice_number": "LK-OLD",
+            "invoice_date": (today - timedelta(days=10)).isoformat(),
+            "due_date": (today - timedelta(days=3)).isoformat(),
+            "is_credit_note": True,
+            "type_code": "kontorrekvisita",
+            "gross_amount": "1800.00",
+            "tax_code": "0",
+        },
+    )
+    assert ov_cn_resp.status_code == 201, ov_cn_resp.text
+    ov_cn_id = int(ov_cn_resp.json()["id"])
+
+    after_cn = _get_forecast(client, cid, params={"dager": 60, "inkluder_mva": False})
+    assert Decimal(after_cn["overdue_receivables_total"]) == Decimal("0.00")
+    assert Decimal(after_cn["overdue_payables_total"]) == Decimal("3200.00")
+    assert not any("kundefordringer" in w for w in after_cn["warnings"])
+    assert any(
+        ev["source_id"] == ov_cn_id
+        and ev["category"] == "leverandorgjeld"
+        and Decimal(ev["amount"]) == Decimal("1800.00")
+        for ev in after_cn["overdue_items"]
+    )
 
 
 # --- 5. Recurring invoice templates (fast_faktura) -----------------------------------
@@ -693,7 +742,10 @@ def test_mva_unsettled_open_periods_refund_and_2740_no_double_counting(
 ) -> None:
     as_of = date(2026, 3, 20)
     monkeypatch.setattr(likviditet_service, "today_in_norway", lambda: as_of)
-    company = signed_in_company(client, email="mva@example.no")
+    session = register(client, email="mva@example.no")
+    company = make_company(
+        client, session["memberships"][0]["organization_id"], first_financial_year=2026
+    )
     cid = int(company["id"])
 
     # Termin 1 (jan-feb 2026): sale 12 500.00 incl. 25% VAT -> 2 500.00 output VAT on 2700.
@@ -803,7 +855,9 @@ def test_payroll_projection_2026_deadlines_and_no_double_counting(
 
     session = register(client, "lonn@example.no")
     org_id = session["memberships"][0]["organization_id"]
-    company = make_company(client, org_id, orgnr=ORG_A, name="Lønn Prognose AS")
+    company = make_company(
+        client, org_id, orgnr=ORG_A, name="Lønn Prognose AS", first_financial_year=2026
+    )
     cid = int(company["id"])
 
     # Configure zone 1 (14.1%), OTP 2.0%, payday day 31 (clamps to 28 in Feb 2026!).
@@ -969,7 +1023,12 @@ def test_payroll_projection_2026_deadlines_and_no_double_counting(
 
 def test_negative_balance_detection_warnings_and_csv_export(client: TestClient) -> None:
     today = likviditet_service.today_in_norway()
-    company = signed_in_company(client, email="neg@example.no")
+    session = register(client, email="neg@example.no")
+    company = make_company(
+        client,
+        session["memberships"][0]["organization_id"],
+        first_financial_year=(today - timedelta(days=14)).year,
+    )
     cid = int(company["id"])
 
     # Opening bank balance: 10 000.00
@@ -1304,7 +1363,12 @@ def test_likviditet_english_request_emits_localized_warnings_and_zero_i18n_audit
 ) -> None:
     """GET /likviditet under English language returns English warnings with zero audit errors."""
     today = likviditet_service.today_in_norway()
-    company = signed_in_company(client, email="en-likviditet@example.no")
+    session = register(client, email="en-likviditet@example.no")
+    company = make_company(
+        client,
+        session["memberships"][0]["organization_id"],
+        first_financial_year=(today - timedelta(days=20)).year,
+    )
     cid = int(company["id"])
 
     # Opening cash 10 000, upcoming bill 25 000 (dips to -15 000), overdue receivable & payable.

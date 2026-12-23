@@ -769,3 +769,58 @@ def test_refresh_token_atomic_claim_preserves_grace_window_and_stops_post_grace_
     )
     assert r3.status_code == 400, r3.text
     assert r3.json()["code"] == "refresh_token_reused"
+
+
+def test_oauth_token_refresh_reuse_returns_static_localized_error(
+    client: TestClient, monkeypatch: Any
+) -> None:
+    """POST /api/v1/oauth/token returns static error detail on refresh-token reuse."""
+    register(client, email="oauth-reuse@example.no", full_name="OAuth Eier")
+    company = _create_company(client)
+    cid = int(company["id"])
+    tokens = agent_tokens(client, connection_key(client, cid))
+
+    first = client.post(
+        "/api/v1/oauth/token",
+        json={"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"]},
+    )
+    assert first.status_code == 200, first.text
+
+    future = utc_now() + agent_keys.REFRESH_REUSE_GRACE + timedelta(seconds=2)
+    monkeypatch.setattr(clock, "utc_now", lambda: future)
+    monkeypatch.setattr(agent_keys, "utc_now", lambda: future)
+
+    reused_nb = client.post(
+        "/api/v1/oauth/token",
+        json={"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"]},
+    )
+    assert reused_nb.status_code == 400, reused_nb.text
+    body_nb = reused_nb.json()
+    assert body_nb["error"] == "invalid_grant"
+    assert body_nb["code"] == "refresh_token_reused"
+    assert body_nb["detail"] == agent_keys.REUSED_REFRESH_ERROR_DETAIL
+
+    # A second key tested with Accept-Language: en receives the static English fallback.
+    tokens_en = agent_tokens(client, connection_key(client, cid))
+    first_en = client.post(
+        "/api/v1/oauth/token",
+        json={"grant_type": "refresh_token", "refresh_token": tokens_en["refresh_token"]},
+    )
+    assert first_en.status_code == 200, first_en.text
+
+    later = future + agent_keys.REFRESH_REUSE_GRACE + timedelta(seconds=2)
+    monkeypatch.setattr(clock, "utc_now", lambda: later)
+    monkeypatch.setattr(agent_keys, "utc_now", lambda: later)
+
+    reused_en = client.post(
+        "/api/v1/oauth/token",
+        headers={"Accept-Language": "en"},
+        json={"grant_type": "refresh_token", "refresh_token": tokens_en["refresh_token"]},
+    )
+    assert reused_en.status_code == 400, reused_en.text
+    body_en = reused_en.json()
+    assert body_en["error"] == "invalid_grant"
+    assert body_en["code"] == "refresh_token_reused"
+    assert body_en["detail"] == (
+        "This refresh token was already used. The key has been stopped for security."
+    )

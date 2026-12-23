@@ -77,6 +77,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   import { ApiError, api, type AuthProviderInfo, type InvitationLookup } from '../lib/api';
   import { fmtDateNo, roleLabel } from '../lib/format';
   import { LANG_EVENT, syncLanguageFromSession, t } from '../lib/i18n';
+  import { performPortalLogout } from '../lib/logout';
   import { clearPortalSessionState } from '../lib/session';
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -242,12 +243,15 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       const switchBtn = $<HTMLButtonElement>('btn-switch-account');
       switchBtn.onclick = async () => {
         switchBtn.disabled = true;
-        try {
-          await api.logout();
-        } finally {
-          clearPortalSessionState({ keepPendingInvite: true });
-          window.location.reload();
+        $('inv-action-err').hidden = true;
+        const res = await performPortalLogout();
+        if (!res.ok) {
+          showActionErr(res.message);
+          switchBtn.disabled = false;
+          return;
         }
+        clearPortalSessionState({ keepPendingInvite: true });
+        window.location.reload();
       };
       const acceptBtn = $<HTMLButtonElement>('btn-accept-now');
       acceptBtn.onclick = async () => {

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import calendar
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -35,7 +36,9 @@ from myntos.domain.avtaler.models import (
     PropertyLease,
 )
 from myntos.domain.faktura import service as faktura_service
+from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
 from myntos.domain.faktura.service import LineInput
+from myntos.domain.faktura.totals import totals as invoice_totals
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.bankkonto import validate_bank_account
@@ -573,16 +576,83 @@ async def generate_monthly_rent_invoices(
 
     today = today_in_norway()
     delivery = date(year, month, 1)
+    period_end = date(year, month, calendar.monthrange(year, month)[1])
     resolved_due = due_date or (today + timedelta(days=14))
     month_name = _MONTH_NAMES_NB[month]
     is_vat_reg = vatstatus.registered_on(company, delivery)
 
+    # Lock target leases so concurrent clicks cannot generate duplicate drafts
+    # for the same lease and billing month.
+    target_ids = [v.lease.id for v in targets]
+    await db.execute(
+        select(PropertyLease.id)
+        .where(PropertyLease.company_id == company.id, PropertyLease.id.in_(target_ids))
+        .with_for_update()
+    )
+
+    ref_by_lease = {v.lease.id: f"LEIE-{v.lease.id}-{year}-{month:02d}" for v in targets}
+    note_by_lease = {
+        v.lease.id: (
+            f"Leieperiode {month_name} {year} - {v.lease.property_name} ({v.lease.unit_label})"
+        )
+        for v in targets
+    }
+    existing_docs = list(
+        await db.scalars(
+            select(SalesDocument)
+            .options(selectinload(SalesDocument.lines))
+            .where(
+                SalesDocument.company_id == company.id,
+                SalesDocument.document_type == DocumentType.FAKTURA,
+                or_(
+                    SalesDocument.sales_order_reference.in_(list(ref_by_lease.values())),
+                    (
+                        (SalesDocument.delivery_date == delivery)
+                        & SalesDocument.note.in_(list(note_by_lease.values()))
+                    ),
+                ),
+            )
+        )
+    )
+    issued_existing_ids = [d.id for d in existing_docs if d.status is InvoiceStatus.UTSTEDT]
+    fully_credited_ids: set[int] = set()
+    if issued_existing_ids:
+        summaries = await faktura_service.credit_summaries(db, issued_existing_ids)
+        for doc_row in existing_docs:
+            if doc_row.status is InvoiceStatus.UTSTEDT:
+                summary = summaries.get(doc_row.id)
+                if (
+                    summary is not None
+                    and summary.credited_amount >= invoice_totals(doc_row).payable > ZERO
+                ):
+                    fully_credited_ids.add(doc_row.id)
+
+    active_existing = [d for d in existing_docs if d.id not in fully_credited_ids]
+    billed_refs = {d.sales_order_reference for d in active_existing if d.sales_order_reference}
+    billed_party_notes = {
+        (d.party_id, d.note) for d in active_existing if d.delivery_date == delivery and d.note
+    }
+
     items: list[RentInvoiceItem] = []
     total_net = ZERO
+    skipped_not_started = 0
+    skipped_ended = 0
+    skipped_duplicate = 0
 
     for view in targets:
         lease = view.lease
+        if lease.start_date > period_end:
+            skipped_not_started += 1
+            continue
+        if lease.end_date is not None and lease.end_date < delivery:
+            skipped_ended += 1
+            continue
         if lease.monthly_rent_nok <= ZERO and lease.monthly_shared_cost_nok <= ZERO:
+            continue
+        period_ref = ref_by_lease[lease.id]
+        period_note = note_by_lease[lease.id]
+        if period_ref in billed_refs or (lease.tenant_party_id, period_note) in billed_party_notes:
+            skipped_duplicate += 1
             continue
 
         if lease.vat_applicable:
@@ -628,10 +698,12 @@ async def generate_monthly_rent_invoices(
             party_pk=lease.tenant_party_id,
             delivery_date=delivery,
             due_date=resolved_due,
-            note=f"Leieperiode {month_name} {year} - {lease.property_name} ({lease.unit_label})",
+            sales_order_reference=period_ref,
+            note=period_note,
             lines=lines,
             today=today,
         )
+        billed_refs.add(period_ref)
         net = _q2(lease.monthly_rent_nok + lease.monthly_shared_cost_nok)
         total_net = _q2(total_net + net)
         items.append(
@@ -648,6 +720,25 @@ async def generate_monthly_rent_invoices(
         )
 
     if not items:
+        if skipped_duplicate > 0:
+            raise InvalidAvtalerDataError(
+                f"Husleie for {month_name} {year} er allerede fakturert for de valgte "
+                "leieforholdene"
+            )
+        if skipped_ended > 0 and skipped_not_started > 0:
+            raise InvalidAvtalerDataError(
+                f"Ingen valgte leieforhold løper i {month_name} {year} "
+                "(leieforholdene har ikke startet ennå eller har utløpt)"
+            )
+        if skipped_not_started > 0:
+            raise InvalidAvtalerDataError(
+                f"Ingen valgte leieforhold har startet i {month_name} {year} "
+                "(startdato er ikke nådd)"
+            )
+        if skipped_ended > 0:
+            raise InvalidAvtalerDataError(
+                f"Ingen valgte leieforhold løper i {month_name} {year} (sluttdato er passert)"
+            )
         raise InvalidAvtalerDataError("Ingen aktive leieforhold har husleie eller felleskostnader")
 
     return RentInvoiceBatchResult(

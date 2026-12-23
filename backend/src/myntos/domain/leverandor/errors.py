@@ -27,6 +27,10 @@ class InvalidSupplierInvoiceError(LeverandorError):
     """The supplier invoice data cannot be posted as given (bad date, currency, or lines)."""
 
 
+class DuplicateSupplierInvoiceError(LeverandorError):
+    """An active supplier invoice or credit note with this number already exists."""
+
+
 class SupplierInvoiceNotPayableError(LeverandorError):
     """A payment cannot be registered on a reversed or already settled supplier invoice."""
 

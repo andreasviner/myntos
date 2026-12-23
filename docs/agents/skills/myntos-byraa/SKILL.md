@@ -20,11 +20,14 @@ token's single `company_id` on `https://api.myntos.no`.
 
 ## Scopes & permissions
 
-- All `GET` routes need key scope `read` and user permission `ledger:read`.
-- All `POST`, `PATCH`, and `DELETE` routes under `/byraa/` need key scope
+- Most `GET` routes need key scope `read` and user permission `ledger:read`.
+- Most `POST`, `PATCH`, and `DELETE` routes under `/byraa/` need key scope
   `write` (or `approval_scopes` containing `write`, which answers `202
   approval_pending` and waits on `/godkjenning/`) and user permission
   `ledger:write`.
+- All AML/KYC routes under `/byraa/aml` require user permission
+  `organization:manage` (owners and administrators only; regular members and
+  viewers receive `403`).
 - Changing the company's mandatory 2FA policy (`PUT` on `2fa-policy`) is
   **human-only** (rule 5: access & security management cannot be changed by any
   API key). Tell the person to update it on `https://myntos.no/byraa/#sikkerhet-2fa`.
@@ -45,7 +48,9 @@ due date.
   `POST /api/v1/companies/{company_id}/byraa/aml`
 - Update an existing AML/KYC record:
   `PATCH /api/v1/companies/{company_id}/byraa/aml/{check_id}`
-- Delete an AML/KYC record:
+- Delete an incomplete AML/KYC draft (completed assessments must be retained for
+  5 years under *hvitvaskingsloven* § 30 and return `422 invalid_byraa_data` if
+  deletion is attempted before retention expires):
   `DELETE /api/v1/companies/{company_id}/byraa/aml/{check_id}`
 
 ## 2. GRFS Engagement Letters (Oppdragsavtaler)

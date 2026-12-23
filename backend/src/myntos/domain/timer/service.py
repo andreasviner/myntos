@@ -22,6 +22,7 @@ from myntos.domain.identity.models import User
 from myntos.domain.ledger import dimensions as dimension_service
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger.models import Company, DimensionValue, Party, PartyType
+from myntos.domain.timer import project_dimension, project_ledger
 from myntos.domain.timer.billing import (
     MAX_MARKUP_PERCENT,
     BilledDraftSummary,
@@ -481,6 +482,11 @@ async def create_project(
     )
     db.add(project)
     await db.flush()
+    if dimension_value_id is None:
+        # Automatically unify every new project with the company's SAF-T PROSJEKT
+        # dimension so it is immediately selectable across Innboks, Faktura,
+        # Kontantstrøm, Bank, Reise/mobile drives, and SAF-T exports.
+        await project_dimension.ensure_project_dimension_value(db, company=company, project=project)
     loaded = await get_project(db, company=company, project_id=project.id)
     summaries = await _summaries_for_projects(db, company, [loaded])
     return ProjectOverview(project=loaded, summary=summaries[loaded.id])
@@ -507,6 +513,10 @@ async def update_project(
 ) -> ProjectOverview:
     """Update a project's metadata, billing type, rate, budgets, progress, or active flag."""
     project = await get_project(db, company=company, project_id=project_id)
+    code_changed = False
+    name_changed = False
+    active_changed = False
+    explicit_dimension = not isinstance(dimension_value_id, _Unset)
 
     if not isinstance(code, _Unset):
         cleaned_code = code.strip()
@@ -515,6 +525,7 @@ async def update_project(
         if len(cleaned_code) > 32:
             raise InvalidTimerDataError("prosjektkoden kan ha høyst 32 tegn")
         await _check_code_unique(db, company, cleaned_code, exclude_id=project.id)
+        code_changed = cleaned_code != project.code
         project.code = cleaned_code
 
     if not isinstance(name, _Unset):
@@ -523,6 +534,7 @@ async def update_project(
             raise InvalidTimerDataError("prosjektet må ha et navn")
         if len(cleaned_name) > 255:
             raise InvalidTimerDataError("prosjektnavnet kan ha høyst 255 tegn")
+        name_changed = cleaned_name != project.name
         project.name = cleaned_name
 
     if not isinstance(party_id, _Unset):
@@ -590,9 +602,21 @@ async def update_project(
         project.progress_percent = _validate_progress_percent(progress_percent)
 
     if not isinstance(active, _Unset):
+        active_changed = active != project.active
         project.active = active
 
     await db.flush()
+    if not explicit_dimension and project.dimension_value_id is None:
+        await project_dimension.ensure_project_dimension_value(db, company=company, project=project)
+    elif name_changed or active_changed or code_changed:
+        await project_dimension.sync_project_dimension_value(
+            db,
+            company=company,
+            project=project,
+            name_changed=name_changed,
+            active_changed=active_changed,
+            code_changed=code_changed,
+        )
     db.expire(project)
     loaded = await get_project(db, company=company, project_id=project_id)
     summaries = await _summaries_for_projects(db, company, [loaded])
@@ -633,16 +657,28 @@ async def delete_project(db: AsyncSession, *, company: Company, project_id: int)
             ProjectMilestoneInvoice.project_id == project.id,
         )
     )
+    linked_doc_count = await project_ledger.count_project_linked_documents(
+        db, company=company, project_id=project.id
+    )
+    has_gl_lines = (
+        await project_dimension.project_dimension_has_gl_lines(
+            db, dimension_value_id=project.dimension_value_id
+        )
+        if project.dimension_value_id is not None
+        else False
+    )
     if (
         (entry_count or 0) > 0
         or (expense_count or 0) > 0
         or (child_count or 0) > 0
         or (clock_count or 0) > 0
         or (milestone_count or 0) > 0
+        or linked_doc_count > 0
+        or has_gl_lines
     ):
         raise ProjectInUseError(
-            "prosjektet har registrerte timer, utlegg, a-konto fakturaer eller underprosjekter "
-            "og kan ikke slettes. Deaktiver prosjektet i stedet"
+            "prosjektet har registrerte timer, utlegg, fakturaer, kjøreturer, bokførte bilag "
+            "eller underprosjekter og kan ikke slettes. Deaktiver prosjektet i stedet"
         )
     await db.delete(project)
     await db.flush()

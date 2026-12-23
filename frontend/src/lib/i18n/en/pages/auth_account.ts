@@ -396,10 +396,10 @@ const bundle: TranslationBundle = {
     'så logg ut og inn igjen med den adressen.': 'so sign out and sign back in with that address.',
     'Ansatt: du kan føre egne timer på timelister.myntos.no og bruke ansatt.myntos.no, uten innsyn i selskapets regnskap eller kollegers lønn':
       'Employee: you can log your own hours on timelister.myntos.no and use ansatt.myntos.no, without access to company accounts or colleagues’ payroll',
-    'Revisor: du kan gjennomgå regnskapet, eksportere SAF-T og lese hendelsesloggen, men ikke endre noe':
-      'Auditor: you can review the books, export SAF-T, and read the event log, without making changes',
-    'Leser: du ser regnskapet, men kan ikke endre noe':
-      'Viewer: you can view the books, without making changes',
+    'Revisor: du kan gjennomgå regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og lese hendelsesloggen, men ikke endre noe':
+      'Auditor: you can review the books (incl. payroll and sick leave), export SAF-T, and read the event log, without making changes',
+    'Leser: du ser regnskapet, inkludert lønn og sykefravær, men kan ikke endre noe':
+      'Viewer: you can view the books, including payroll and sick leave, without making changes',
     'Medlem: du kan føre bilag og lage fakturaer':
       'Member: you can record vouchers and create invoices',
     'Administrator: du kan også styre selskaper og medlemmer':
@@ -568,6 +568,8 @@ const bundle: TranslationBundle = {
     'Slett kontoen …': 'Delete account …',
     'For å vise at det er du som sletter, og ikke bare nettleseren din.':
       'To verify it is really you deleting the account, not just your browser.',
+    'Skriv inn koden fra autentiseringsappen eller en ubrukt gjenopprettingskode.':
+      'Enter the code from your authenticator app or an unused recovery code.',
     'Jeg forstår at kontoen ikke kan gjenopprettes.':
       'I understand that this account cannot be recovered.',
     'Slett kontoen for godt': 'Permanently delete account',
@@ -743,8 +745,10 @@ const bundle: TranslationBundle = {
     'Ugyldig eller for kort PKCE code_challenge.': 'Invalid or too short PKCE code_challenge.',
 
     // --- /registrer/ ---
-    'Gratis for alltid. Opprett kontoen din først, så setter du opp selskapet på neste steg.':
-      'Free forever. Create your account first, then set up your company on the next step.',
+    'Gratis for alltid. Opprett konto først, så kan du starte med et testforetak eller ditt eget selskap.':
+      'Free forever. Create your account first, then start with a test company or your own business.',
+    'Gratis for alltid. Opprett kontoen din først, så kan du starte med et testforetak eller sette opp ditt eget selskap på neste steg.':
+      'Free forever. Create your account first, then start with a test company or set up your own business in the next step.',
     'Har du konto allerede?': 'Already have an account?',
     'Invitasjonen gjelder denne adressen.': 'This invitation is for this address.',
     'En konto du oppretter med BankID, logger bare inn med BankID. Du kan bytte til e-post og passord senere, under «Din konto».':

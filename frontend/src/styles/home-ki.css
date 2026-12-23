@@ -42,6 +42,54 @@
 .ki-welcome-mascot .myntos-mascot {
   width: clamp(13rem, 16.5vw, 15.5rem);
   height: auto;
+  /* Papirflyet flyr litt utenfor bildet. */
+  overflow: visible;
+}
+
+/* Mynt sovner når ingen har rørt siden på flere minutter (lib/mynt_overview.ts).
+   Bokstavene stiger noen ganger og blir så stående til han våkner. */
+.mynt-sparkles {
+  transition: opacity 600ms ease;
+}
+
+.mynt-z {
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+[data-asleep] .mynt-sparkles {
+  opacity: 0;
+}
+
+[data-asleep] .mynt-z {
+  opacity: 1;
+  animation: mynt-z 3.6s cubic-bezier(0.25, 1, 0.5, 1) 7s 13.5 backwards;
+}
+
+[data-asleep] .mynt-z:nth-of-type(2) {
+  animation-delay: 7.5s;
+}
+
+[data-asleep] .mynt-z:nth-of-type(3) {
+  animation-delay: 8s;
+}
+
+@keyframes mynt-z {
+  from {
+    opacity: 0;
+    transform: translate(-6px, 8px);
+  }
+
+  35%,
+  75% {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: 0;
+    transform: translate(3px, -5px);
+  }
 }
 
 .ki-welcome-copy {
@@ -123,6 +171,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.7rem;
+  margin-bottom: 0.25rem;
   padding: 1rem 1.2rem;
   text-align: left;
   background: var(--surface);

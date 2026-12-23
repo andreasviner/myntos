@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.domain.lager import po_pdf
 from myntos.domain.lager.service.types import QTY_ZERO, _clean_text
 from myntos.domain.lager.service.valuation import get_stock_overview
@@ -106,7 +106,7 @@ async def build_pick_list_pdf(
         warehouse_code=warehouse.code,
         warehouse_name=warehouse.name,
         warehouse_address=warehouse.address,
-        generated_on=utc_now().date(),
+        generated_on=oslo_today(),
         reference=_clean_text(reference, max_len=120),
         lines=tuple(pick_lines),
     )

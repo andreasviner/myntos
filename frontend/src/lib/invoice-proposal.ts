@@ -30,6 +30,7 @@
  */
 
 import type { DraftedLine, FakturaDraft, Party } from './api';
+import { parseNorwegianNumber } from './number_parse';
 
 /** The form's fields a proposal may fill, by their `name` in the form. */
 export type FillableField =
@@ -265,16 +266,17 @@ export function dismissRegisterBuyerSuggestion(proposal: FakturaDraft): FakturaD
 }
 
 function normaliseNumericKey(raw: string): string {
+  const num = parseNorwegianNumber(raw, { decimals: 6 });
+  if (num !== null) return String(num);
   const cleaned = raw.trim().replace(/\s+/g, '').replace(',', '.');
   if (cleaned === '') return '0';
-  const num = Number(cleaned);
-  return Number.isFinite(num) ? String(num) : cleaned;
+  return cleaned;
 }
 
 function isBlankLine(line: ExistingFormLine): boolean {
   return (
     line.description.trim() === '' &&
-    Number(line.unit_price.trim().replace(/\s+/g, '').replace(',', '.') || '0') === 0
+    (parseNorwegianNumber(line.unit_price, { decimals: 4 }) ?? 0) === 0
   );
 }
 

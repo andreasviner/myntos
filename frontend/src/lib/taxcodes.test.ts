@@ -1,15 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { TaxCode } from './api';
 import {
+  amountLabelForTaxCode,
   fitsSide,
   isDeductibleReverseCharge,
   isNonDeductibleReverseCharge,
+  isVatOnlyTaxCode,
   narrowTaxSelect,
   percent,
   reverseChargeHint,
   taxCodeGroups,
+  taxCodeHint,
   taxCodeLabel,
+  vatOnlyHint,
 } from './taxcodes';
 
 const CODES: TaxCode[] = [
@@ -171,5 +175,83 @@ describe('reverse-charge classification helpers', () => {
       expect(isDeductibleReverseCharge(code)).toBe(false);
       expect(isNonDeductibleReverseCharge(code)).toBe(false);
     }
+  });
+});
+
+describe('VAT-only import codes (14 / 15) label and hint clarity', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const code14: TaxCode = {
+    code: '14',
+    description: 'Mva betalt ved innførsel, høy sats (25 %)',
+    rate_percent: '25.000000',
+    kind: 'inngaaende',
+  };
+  const code15: TaxCode = {
+    code: '15',
+    description: 'Mva betalt ved innførsel, middels sats (15 %)',
+    rate_percent: '15.000000',
+    kind: 'inngaaende',
+  };
+
+  it('identifies only codes 14 and 15 as VAT-only', () => {
+    expect(isVatOnlyTaxCode('14')).toBe(true);
+    expect(isVatOnlyTaxCode('15')).toBe(true);
+    for (const code of ['0', '1', '11', '81', '86', '', null, undefined]) {
+      expect(isVatOnlyTaxCode(code)).toBe(false);
+    }
+  });
+
+  it('formats Kode 14 and 15 selector labels clearly in Norwegian and English', () => {
+    expect(taxCodeLabel(code14)).toBe(
+      'Kode 14 (ren mva · 25 %) – Mva betalt ved innførsel, høy sats',
+    );
+    expect(taxCodeLabel(code15)).toBe(
+      'Kode 15 (ren mva · 15 %) – Mva betalt ved innførsel, middels sats',
+    );
+    expect(taxCodeLabel({ code: '14', description: '', rate_percent: '25' })).toBe(
+      'Kode 14 (ren mva · 25 %)',
+    );
+    expect(taxCodeLabel(code14)).not.toContain('\u2014');
+
+    vi.stubGlobal('document', { documentElement: { dataset: { lang: 'en' } } });
+    expect(taxCodeLabel({ code: '14', description: '', rate_percent: '25' })).toBe(
+      'Code 14 (VAT only · 25%)',
+    );
+    expect(taxCodeLabel({ code: '15', description: '', rate_percent: '15' })).toBe(
+      'Code 15 (VAT only · 15%)',
+    );
+  });
+
+  it('switches the amount field label between Beløp inkl. mva and MVA-beløp (kr)', () => {
+    expect(amountLabelForTaxCode('14')).toBe('MVA-beløp (kr)');
+    expect(amountLabelForTaxCode('15')).toBe('MVA-beløp (kr)');
+    expect(amountLabelForTaxCode('1')).toBe('Beløp inkl. mva');
+    expect(amountLabelForTaxCode('')).toBe('Beløp inkl. mva');
+
+    vi.stubGlobal('document', { documentElement: { dataset: { lang: 'en' } } });
+    expect(amountLabelForTaxCode('14')).toBe('VAT amount (NOK)');
+    expect(amountLabelForTaxCode('15')).toBe('VAT amount (NOK)');
+    expect(amountLabelForTaxCode('1')).toBe('Amount incl. VAT');
+  });
+
+  it('provides plain-language VAT-only hints without em dashes and integrates into taxCodeHint', () => {
+    const hint14 = vatOnlyHint('14');
+    const hint15 = vatOnlyHint('15');
+    expect(hint14).toContain('Kode 14 (ren mva · 25 %)');
+    expect(hint14).toContain('100 %');
+    expect(hint14).not.toContain('\u2014');
+    expect(hint15).toContain('Kode 15 (ren mva · 15 %)');
+    expect(hint15).not.toContain('\u2014');
+    expect(vatOnlyHint('1')).toBeNull();
+    expect(taxCodeHint('14')).toBe(hint14);
+    expect(taxCodeHint('86')).toBe(reverseChargeHint('86'));
+    expect(taxCodeHint('1')).toBeNull();
+
+    vi.stubGlobal('document', { documentElement: { dataset: { lang: 'en' } } });
+    expect(vatOnlyHint('14')).toContain('Code 14 (VAT only · 25%)');
+    expect(vatOnlyHint('15')).toContain('Code 15 (VAT only · 15%)');
   });
 });

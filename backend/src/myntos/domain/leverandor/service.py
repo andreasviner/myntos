@@ -17,14 +17,12 @@ register to accounts payable.
 
 from __future__ import annotations
 
-import enum
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from zoneinfo import ZoneInfo
 
-from sqlalchemy import Select, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -50,13 +48,12 @@ from myntos.domain.ledger import (
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
-    FX_GAIN_ACCOUNT,
-    FX_LOSS_ACCOUNT,
     INPUT_VAT_ACCOUNT,
     OUTPUT_VAT_ACCOUNT,
     PAYABLES_ACCOUNT,
     SUPPLIER_CREDIT_NOTE_VOUCHER_TYPE,
     SUPPLIER_INVOICE_VOUCHER_TYPE,
+    SUPPLIER_PREPAYMENT_APPLICATION_VOUCHER_TYPE,
     TAX_CODES_BY_CODE,
 )
 from myntos.domain.ledger.errors import (
@@ -74,8 +71,9 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 from myntos.domain.ledger.posting import ZERO, quantize_money
-from myntos.domain.ledger.service import PAYMENT_ACCOUNTS, PaymentMethod
+from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.leverandor.errors import (
+    DuplicateSupplierInvoiceError,
     InvalidSupplierInvoiceError,
     NotASupplierError,
     SupplierInvoiceAlreadyReversedError,
@@ -83,23 +81,73 @@ from myntos.domain.leverandor.errors import (
     SupplierInvoiceNotFoundError,
     SupplierInvoiceNotPayableError,
 )
-from myntos.domain.leverandor.models import SupplierInvoice
+from myntos.domain.leverandor.models import (
+    SupplierInvoice,
+    SupplierPrepayment,
+    SupplierPrepaymentApplication,
+)
+from myntos.domain.leverandor.settlements import (
+    PayablesSummary as PayablesSummary,
+)
+from myntos.domain.leverandor.settlements import (
+    SupplierInvoiceLineView as SupplierInvoiceLineView,
+)
+from myntos.domain.leverandor.settlements import (
+    SupplierPayment as SupplierPayment,
+)
+from myntos.domain.leverandor.settlements import (
+    SupplierPaymentState as SupplierPaymentState,
+)
+from myntos.domain.leverandor.settlements import (
+    SupplierSettlement as SupplierSettlement,
+)
+from myntos.domain.leverandor.settlements import (
+    _PaymentVoucherBreakdown as _PaymentVoucherBreakdown,
+)
+from myntos.domain.leverandor.settlements import (
+    _signed_inv_amount as _signed_inv_amount,
+)
+from myntos.domain.leverandor.settlements import (
+    _supplier_invoice_query as _supplier_invoice_query,
+)
+from myntos.domain.leverandor.settlements import (
+    _voucher_breakdowns as _voucher_breakdowns,
+)
+from myntos.domain.leverandor.settlements import (
+    document_totals_of as document_totals_of,
+)
+from myntos.domain.leverandor.settlements import (
+    effective_nok_gross as effective_nok_gross,
+)
+from myntos.domain.leverandor.settlements import (
+    get_supplier_invoice as get_supplier_invoice,
+)
+from myntos.domain.leverandor.settlements import (
+    lines_of as lines_of,
+)
+from myntos.domain.leverandor.settlements import (
+    list_supplier_invoices as list_supplier_invoices,
+)
+from myntos.domain.leverandor.settlements import (
+    open_supplier_invoices as open_supplier_invoices,
+)
+from myntos.domain.leverandor.settlements import (
+    settlement_of as settlement_of,
+)
+from myntos.domain.leverandor.settlements import (
+    settlements as settlements,
+)
+from myntos.domain.leverandor.settlements import (
+    supplier_invoice_ids_by_voucher as supplier_invoice_ids_by_voucher,
+)
+from myntos.domain.leverandor.settlements import (
+    today_in_norway as today_in_norway,
+)
 
-_OSLO = ZoneInfo("Europe/Oslo")
 _DESCRIPTION_LENGTH = 255
 MAX_SUPPLIER_INVOICE_LINES = 40
 _RATE_SCALE = Decimal("0.000001")
 _EXCHANGE_RATE_MIN_EXPONENT = -6
-
-
-class SupplierPaymentState(enum.StrEnum):
-    """Derived status of a supplier invoice, read off 2400 and reversals."""
-
-    UBETALT = "ubetalt"
-    DELVIS_BETALT = "delvis_betalt"
-    BETALT = "betalt"
-    FORFALT = "forfalt"
-    REVERSERT = "reversert"
 
 
 @dataclass(frozen=True)
@@ -112,75 +160,6 @@ class SupplierInvoiceLineInput:
     account_number: str | None = None
     description: str | None = None
     dimension_value_ids: tuple[int, ...] = ()
-
-
-@dataclass(frozen=True)
-class SupplierInvoiceLineView:
-    """One posted cost line read back from the purchase voucher."""
-
-    type_code: str | None
-    gross_amount: Decimal
-    net_amount: Decimal
-    vat_amount: Decimal
-    account_number: str
-    account_description: str
-    tax_code: str | None
-    description: str
-    dimension_value_ids: tuple[int, ...] = ()
-    currency_amount: Decimal | None = None
-
-
-@dataclass(frozen=True)
-class SupplierPayment:
-    """One standing payment (or credit-note refund) against a supplier invoice."""
-
-    voucher_id: int
-    voucher_no: str
-    paid_on: date
-    # Settled amount in the invoice's currency (NOK for NOK bills, foreign for FX bills).
-    amount: Decimal
-    payment_account: str
-    # Actual NOK leaving (or entering for credit note) 1920/1900.
-    paid_nok: Decimal = ZERO
-    # Carrying NOK relieved off 2400 Leverandørgjeld.
-    settled_nok: Decimal = ZERO
-    # Realized FX difference in NOK: > 0 = gain (Cr 8060), < 0 = loss (Dr 8160).
-    fx_gain_loss: Decimal = ZERO
-
-
-@dataclass(frozen=True)
-class SupplierSettlement:
-    """Derived payment state of a supplier invoice."""
-
-    paid_amount: Decimal
-    outstanding: Decimal
-    payment_state: SupplierPaymentState
-    overdue: bool
-    reversed_by_voucher_id: int | None
-    payments: tuple[SupplierPayment, ...]
-    paid_nok: Decimal = ZERO
-    outstanding_nok: Decimal = ZERO
-
-
-@dataclass
-class _PaymentVoucherBreakdown:
-    payment_account: str = ""
-    paid_nok: Decimal = ZERO
-    fx_gain_loss: Decimal = ZERO
-
-
-@dataclass(frozen=True)
-class PayablesSummary:
-    """Headline figures for open supplier payables, always restated in NOK."""
-
-    unpaid_total: Decimal
-    unpaid_count: int
-    overdue_total: Decimal
-    overdue_count: int
-
-
-def today_in_norway() -> date:
-    return datetime.now(_OSLO).date()
 
 
 def _format_money(currency: str, value: Decimal) -> str:
@@ -230,13 +209,6 @@ async def _resolve_exchange_rate(
     return fetched.kroner_per_unit.quantize(_RATE_SCALE, rounding=ROUND_HALF_UP), fetched.quoted_on
 
 
-def effective_nok_gross(invoice: SupplierInvoice) -> Decimal:
-    """Carrying NOK gross amount on 2400, falling back to ``gross_amount`` for legacy NOK rows."""
-    if invoice.currency == "NOK" and invoice.nok_gross_total == ZERO:
-        return invoice.gross_amount
-    return invoice.nok_gross_total
-
-
 def _clean_payment_reference(value: str | None) -> str | None:
     if value is None:
         return None
@@ -261,6 +233,55 @@ def _check_purchase_type(entry_type: cashflow.CashFlowType, *, is_credit_note: b
             f"kategorien «{entry_type.label}» kan ikke brukes på en leverandørfaktura. "
             "Velg en kostnads- eller kjøpskategori"
         )
+
+
+async def _find_active_duplicate_invoice(
+    db: AsyncSession,
+    *,
+    company: Company,
+    party_id: int,
+    invoice_number: str,
+    is_credit_note: bool,
+) -> tuple[SupplierInvoice, str] | None:
+    """Return an active (non-reversed) supplier invoice matching ``(company, party, number)``.
+
+    Comparison is trimmed and Unicode case-insensitive (``casefold``) in Python
+    so Norwegian characters (Æ/Ø/Å) match identically on SQLite and PostgreSQL.
+    Reversed invoices are excluded so a supplier invoice reversed due to an
+    entry mistake can be registered again with the same number.
+    """
+    target = invoice_number.strip().casefold()
+    candidates = list(
+        await db.scalars(
+            select(SupplierInvoice)
+            .options(selectinload(SupplierInvoice.transaction))
+            .where(
+                SupplierInvoice.company_id == company.id,
+                SupplierInvoice.party_id == party_id,
+                SupplierInvoice.is_credit_note.is_(is_credit_note),
+            )
+            .order_by(SupplierInvoice.id.desc())
+        )
+    )
+    matches = [row for row in candidates if row.invoice_number.strip().casefold() == target]
+    if not matches:
+        return None
+    tx_pks = [row.transaction_pk for row in matches]
+    reversed_pks = set(
+        await db.scalars(
+            select(Transaction.reverses_transaction_pk)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company.id,
+                Transaction.reverses_transaction_pk.in_(tx_pks),
+            )
+        )
+    )
+    for row in matches:
+        if row.transaction_pk not in reversed_pks:
+            voucher_no = row.transaction.transaction_id if row.transaction is not None else ""
+            return row, voucher_no
+    return None
 
 
 async def _purchase_line(
@@ -393,39 +414,6 @@ async def _purchase_line(
     return lines, reported_nok_net, vat
 
 
-def _supplier_invoice_query() -> Select[tuple[SupplierInvoice]]:
-    return select(SupplierInvoice).options(
-        selectinload(SupplierInvoice.party),
-        selectinload(SupplierInvoice.transaction)
-        .selectinload(Transaction.lines)
-        .selectinload(TransactionLine.account),
-        selectinload(SupplierInvoice.transaction)
-        .selectinload(Transaction.lines)
-        .selectinload(TransactionLine.party),
-        selectinload(SupplierInvoice.transaction)
-        .selectinload(Transaction.lines)
-        .selectinload(TransactionLine.tax_code),
-        selectinload(SupplierInvoice.transaction)
-        .selectinload(Transaction.lines)
-        .selectinload(TransactionLine.analysis),
-    )
-
-
-async def get_supplier_invoice(
-    db: AsyncSession, *, company: Company, supplier_invoice_id: int
-) -> SupplierInvoice:
-    """Load one supplier invoice belonging to ``company``, or raise 404."""
-    invoice = await db.scalar(
-        _supplier_invoice_query().where(
-            SupplierInvoice.id == supplier_invoice_id,
-            SupplierInvoice.company_id == company.id,
-        )
-    )
-    if invoice is None:
-        raise SupplierInvoiceNotFoundError("finner ikke leverandørfakturaen")
-    return invoice
-
-
 async def register_supplier_invoice(
     db: AsyncSession,
     *,
@@ -442,9 +430,15 @@ async def register_supplier_invoice(
     exchange_rate: Decimal | None = None,
     exchange_rate_date: date | None = None,
     is_credit_note: bool = False,
+    allow_duplicate: bool = False,
     created_by_user_id: int | None = None,
 ) -> SupplierInvoice:
     """Register an unpaid supplier invoice or supplier credit note onto 2400.
+
+    Refuses accidental duplicate registration of the same
+    ``(company_id, party_id, invoice_number)`` (trimmed, case-insensitive,
+    excluding reversed invoices) with :class:`DuplicateSupplierInvoiceError`
+    unless ``allow_duplicate=True`` is explicitly passed.
 
     Supports both NOK and ISO 4217 foreign currencies (EUR, USD, GBP, SEK, DKK,
     etc.). For foreign currencies, Norges Bank's midkurs on ``invoice_date``
@@ -481,6 +475,31 @@ async def register_supplier_invoice(
             f"«{party.name}» er registrert som kunde, ikke leverandør. "
             "Opprett eller velg en leverandør"
         )
+
+    if not allow_duplicate:
+        # Lock the supplier row so concurrent submissions with the same invoice
+        # number serialize instead of both passing the duplicate check.
+        await db.execute(
+            select(Party.id)
+            .where(Party.id == party.id, Party.company_id == company.id)
+            .with_for_update()
+        )
+        duplicate = await _find_active_duplicate_invoice(
+            db,
+            company=company,
+            party_id=party.id,
+            invoice_number=cleaned_number,
+            is_credit_note=is_credit_note,
+        )
+        if duplicate is not None:
+            _, existing_voucher_no = duplicate
+            doc_label = "leverandørkreditnota" if is_credit_note else "leverandørfaktura"
+            voucher_note = f" (bilag {existing_voucher_no})" if existing_voucher_no else ""
+            raise DuplicateSupplierInvoiceError(
+                f"{doc_label} {cleaned_number} fra {party.name} er allerede registrert"
+                f"{voucher_note}. Kontroller at den ikke føres dobbelt, eller bekreft "
+                "duplikat for å registrere likevel"
+            )
 
     normalised_account: str | None = None
     if supplier_bank_account is not None and supplier_bank_account.strip():
@@ -623,276 +642,6 @@ async def register_supplier_invoice(
     db.add(supplier_invoice)
     await db.flush()
     return await get_supplier_invoice(db, company=company, supplier_invoice_id=supplier_invoice.id)
-
-
-def lines_of(invoice: SupplierInvoice) -> tuple[SupplierInvoiceLineView, ...]:
-    """Read back the cost/basis lines from the supplier invoice's purchase voucher."""
-    parts: list[SupplierInvoiceLineView] = []
-    for line in sorted(invoice.transaction.lines, key=lambda ln: int(ln.record_id or "0")):
-        if line.entry_type is None:
-            continue
-        amount = (line.debit or ZERO) + (line.credit or ZERO)
-        vat = (line.debit_tax_amount or ZERO) + (line.credit_tax_amount or ZERO)
-        code = line.tax_code.code if line.tax_code is not None else None
-        seed = TAX_CODES_BY_CODE.get(code) if code is not None else None
-        if seed is not None and seed.vat_only:
-            net, gross = ZERO, vat
-        elif seed is not None and seed.reverse_charge:
-            net, gross = amount, amount
-        else:
-            net, gross = amount, amount + vat
-        parts.append(
-            SupplierInvoiceLineView(
-                type_code=line.entry_type,
-                gross_amount=gross,
-                net_amount=net,
-                vat_amount=vat,
-                account_number=line.account.account_number,
-                account_description=line.account.description,
-                tax_code=code,
-                description=line.description,
-                dimension_value_ids=dimensions.allocated_ids(line),
-                currency_amount=line.currency_amount,
-            )
-        )
-    return tuple(parts)
-
-
-def document_totals_of(invoice: SupplierInvoice) -> tuple[Decimal, Decimal, Decimal]:
-    """Return ``(net_total, vat_total, gross_total)`` in the invoice's billing currency."""
-    if invoice.currency == "NOK":
-        if invoice.nok_gross_total > ZERO:
-            return invoice.nok_net_total, invoice.nok_vat_total, invoice.gross_amount
-        line_views = lines_of(invoice)
-        net_nok = sum((ln.net_amount for ln in line_views), ZERO)
-        vat_nok = sum((ln.vat_amount for ln in line_views), ZERO)
-        return net_nok, vat_nok, invoice.gross_amount
-
-    net_foreign = ZERO
-    for line in invoice.transaction.lines:
-        if line.entry_type is None:
-            continue
-        code = line.tax_code.code if line.tax_code is not None else None
-        seed = TAX_CODES_BY_CODE.get(code) if code is not None else None
-        if seed is not None and seed.vat_only:
-            continue
-        if line.currency_amount is not None:
-            net_foreign += line.currency_amount
-    vat_foreign = max(ZERO, invoice.gross_amount - net_foreign)
-    return net_foreign, vat_foreign, invoice.gross_amount
-
-
-def _signed_inv_amount(
-    invoice: SupplierInvoice,
-    *,
-    debit: Decimal,
-    credit: Decimal,
-    currency_code: str | None,
-    currency_amount: Decimal | None,
-) -> Decimal:
-    """Resolve signed settled amount in ``invoice.currency`` (reversal-safe)."""
-    nok_signed = (credit - debit) if invoice.is_credit_note else (debit - credit)
-    if invoice.currency == "NOK":
-        return nok_signed
-    if currency_amount is not None and currency_code == invoice.currency:
-        positive = (credit > debit) if invoice.is_credit_note else (debit > credit)
-        return currency_amount if positive else -currency_amount
-    rate = invoice.exchange_rate if invoice.exchange_rate > ZERO else Decimal("1")
-    return quantize_money(nok_signed / rate)
-
-
-async def _voucher_breakdowns(
-    db: AsyncSession, voucher_pks: Sequence[int]
-) -> dict[int, _PaymentVoucherBreakdown]:
-    """Read bank/cash (or prepayment) account, actual NOK cash movement, and FX gain/loss."""
-    if not voucher_pks:
-        return {}
-    rows = await db.execute(
-        select(
-            TransactionLine.transaction_pk,
-            Account.account_number,
-            TransactionLine.debit,
-            TransactionLine.credit,
-        )
-        .join(Account, Account.id == TransactionLine.account_id)
-        .where(
-            TransactionLine.transaction_pk.in_(list(voucher_pks)),
-            Account.account_number != PAYABLES_ACCOUNT,
-        )
-    )
-    found: dict[int, _PaymentVoucherBreakdown] = {}
-    for voucher_pk, account_number, raw_debit, raw_credit in rows.all():
-        debit = raw_debit or ZERO
-        credit = raw_credit or ZERO
-        entry = found.setdefault(voucher_pk, _PaymentVoucherBreakdown())
-        if account_number == FX_GAIN_ACCOUNT:
-            entry.fx_gain_loss += credit - debit
-        elif account_number == FX_LOSS_ACCOUNT:
-            entry.fx_gain_loss -= debit - credit
-        elif account_number in PAYMENT_ACCOUNTS or not entry.payment_account:
-            entry.payment_account = account_number
-            entry.paid_nok = credit if credit > ZERO else debit
-    return found
-
-
-async def settlements(
-    db: AsyncSession,
-    *,
-    company: Company,
-    invoices: Sequence[SupplierInvoice],
-    today: date | None = None,
-) -> dict[int, SupplierSettlement]:
-    """Derive payment status for ``invoices`` directly from 2400 lines and reversals."""
-    if not invoices:
-        return {}
-    as_of = today or today_in_norway()
-    ids = [inv.id for inv in invoices]
-    tx_pks = [inv.transaction_pk for inv in invoices]
-
-    reversal_rows = (
-        await db.execute(
-            select(Transaction.reverses_transaction_pk, Transaction.id)
-            .join(Journal, Journal.id == Transaction.journal_id)
-            .where(
-                Journal.company_id == company.id,
-                Transaction.reverses_transaction_pk.in_(tx_pks),
-            )
-        )
-    ).all()
-    reversed_tx: dict[int, int] = {
-        int(orig): int(rev) for orig, rev in reversal_rows if orig is not None
-    }
-
-    rows = (
-        await db.execute(
-            select(
-                TransactionLine.settles_supplier_invoice_pk,
-                Transaction.id,
-                Transaction.transaction_id,
-                Transaction.transaction_date,
-                Transaction.reverses_transaction_pk,
-                TransactionLine.debit,
-                TransactionLine.credit,
-                TransactionLine.currency_code,
-                TransactionLine.currency_amount,
-            )
-            .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
-            .join(Journal, Journal.id == Transaction.journal_id)
-            .where(
-                Journal.company_id == company.id,
-                Transaction.posted_at.is_not(None),
-                TransactionLine.settles_supplier_invoice_pk.in_(ids),
-            )
-            .order_by(Transaction.transaction_date, Transaction.id)
-        )
-    ).all()
-    reversed_payments = {
-        row.reverses_transaction_pk for row in rows if row.reverses_transaction_pk is not None
-    }
-    standing = [
-        row
-        for row in rows
-        if row.reverses_transaction_pk is None and row.id not in reversed_payments
-    ]
-    breakdowns = await _voucher_breakdowns(db, [row.id for row in standing])
-
-    by_id = {inv.id: inv for inv in invoices}
-    paid_totals: dict[int, Decimal] = {}
-    paid_nok_totals: dict[int, Decimal] = {}
-    for row in rows:
-        inv = by_id[row.settles_supplier_invoice_pk]
-        debit = row.debit or ZERO
-        credit = row.credit or ZERO
-        moved_nok = (credit - debit) if inv.is_credit_note else (debit - credit)
-        moved_doc = _signed_inv_amount(
-            inv,
-            debit=debit,
-            credit=credit,
-            currency_code=row.currency_code,
-            currency_amount=row.currency_amount,
-        )
-        paid_nok_totals[inv.id] = paid_nok_totals.get(inv.id, ZERO) + moved_nok
-        paid_totals[inv.id] = paid_totals.get(inv.id, ZERO) + moved_doc
-
-    listed: dict[int, list[SupplierPayment]] = {}
-    for row in standing:
-        inv = by_id[row.settles_supplier_invoice_pk]
-        debit = row.debit or ZERO
-        credit = row.credit or ZERO
-        settled_nok = (credit - debit) if inv.is_credit_note else (debit - credit)
-        settled_doc = _signed_inv_amount(
-            inv,
-            debit=debit,
-            credit=credit,
-            currency_code=row.currency_code,
-            currency_amount=row.currency_amount,
-        )
-        detail = breakdowns.get(row.id)
-        listed.setdefault(inv.id, []).append(
-            SupplierPayment(
-                voucher_id=row.id,
-                voucher_no=row.transaction_id,
-                paid_on=row.transaction_date,
-                amount=settled_doc,
-                payment_account=detail.payment_account if detail is not None else "",
-                paid_nok=detail.paid_nok if detail is not None else settled_nok,
-                settled_nok=settled_nok,
-                fx_gain_loss=detail.fx_gain_loss if detail is not None else ZERO,
-            )
-        )
-
-    result: dict[int, SupplierSettlement] = {}
-    for inv in invoices:
-        rev_id = reversed_tx.get(inv.transaction_pk)
-        paid = paid_totals.get(inv.id, ZERO)
-        paid_nok = paid_nok_totals.get(inv.id, ZERO)
-        if rev_id is not None:
-            result[inv.id] = SupplierSettlement(
-                paid_amount=paid,
-                outstanding=ZERO,
-                payment_state=SupplierPaymentState.REVERSERT,
-                overdue=False,
-                reversed_by_voucher_id=rev_id,
-                payments=tuple(listed.get(inv.id, ())),
-                paid_nok=paid_nok,
-                outstanding_nok=ZERO,
-            )
-            continue
-        outstanding = inv.gross_amount - paid
-        outstanding_nok = effective_nok_gross(inv) - paid_nok
-        if outstanding <= ZERO:
-            state = SupplierPaymentState.BETALT
-            overdue = False
-        elif not inv.is_credit_note and inv.due_date < as_of:
-            state = SupplierPaymentState.FORFALT
-            overdue = True
-        elif paid > ZERO:
-            state = SupplierPaymentState.DELVIS_BETALT
-            overdue = False
-        else:
-            state = SupplierPaymentState.UBETALT
-            overdue = False
-        result[inv.id] = SupplierSettlement(
-            paid_amount=paid,
-            outstanding=outstanding,
-            payment_state=state,
-            overdue=overdue,
-            reversed_by_voucher_id=None,
-            payments=tuple(listed.get(inv.id, ())),
-            paid_nok=paid_nok,
-            outstanding_nok=outstanding_nok,
-        )
-    return result
-
-
-async def settlement_of(
-    db: AsyncSession,
-    *,
-    company: Company,
-    invoice: SupplierInvoice,
-    today: date | None = None,
-) -> SupplierSettlement:
-    return (await settlements(db, company=company, invoices=[invoice], today=today))[invoice.id]
 
 
 async def register_payment(
@@ -1044,7 +793,16 @@ async def reverse_supplier_invoice(
     supplier_invoice_id: int,
     created_by_user_id: int | None = None,
 ) -> tuple[SupplierInvoice, Transaction, SupplierSettlement]:
-    """Reverse an unpaid supplier invoice by posting a reversal in journal KJOP."""
+    """Reverse a supplier invoice by posting a reversal in journal KJOP.
+
+    Refuses if any ordinary bank/cash payment stands against the invoice. When
+    the only standing settlement voucher(s) are prepayment applications
+    (``SUPPLIER_PREPAYMENT_APPLICATION_VOUCHER_TYPE``, such as the automatic
+    prepaid offset booked from an incoming EHF carrying ``PrepaidAmount``),
+    those settlement vouchers and any linked :class:`SupplierPrepaymentApplication`
+    records are reversed atomically in the same transaction so the user is never
+    deadlocked between the bill and the payment register.
+    """
     locked = await db.scalar(
         select(SupplierInvoice.id)
         .where(
@@ -1062,11 +820,82 @@ async def reverse_supplier_invoice(
     current = await settlement_of(db, company=company, invoice=invoice)
     if current.payment_state is SupplierPaymentState.REVERSERT:
         raise SupplierInvoiceAlreadyReversedError("leverandørfakturaen er allerede reversert")
+
+    auto_prepayment_voucher_ids: list[int] = []
     if current.payments or current.paid_amount != ZERO:
-        raise SupplierInvoiceHasPaymentsError(
-            "leverandørfakturaen har registrerte betalinger og kan ikke reverseres før "
-            "betalingene er reversert i betalingsregisteret"
+        if not current.payments:
+            raise SupplierInvoiceHasPaymentsError(
+                "leverandørfakturaen har registrerte betalinger og kan ikke reverseres før "
+                "betalingene er reversert i betalingsregisteret"
+            )
+        payment_ids = [p.voucher_id for p in current.payments]
+        tx_rows = (
+            await db.execute(
+                select(Transaction.id, Transaction.voucher_type)
+                .join(Journal, Journal.id == Transaction.journal_id)
+                .where(Journal.company_id == company.id, Transaction.id.in_(payment_ids))
+            )
+        ).all()
+        types_by_id = {int(tx_id): vtype for tx_id, vtype in tx_rows}
+        all_prepayment_apps = len(types_by_id) == len(set(payment_ids)) and all(
+            vtype == SUPPLIER_PREPAYMENT_APPLICATION_VOUCHER_TYPE for vtype in types_by_id.values()
         )
+        if not all_prepayment_apps:
+            raise SupplierInvoiceHasPaymentsError(
+                "leverandørfakturaen har registrerte betalinger og kan ikke reverseres før "
+                "betalingene er reversert i betalingsregisteret"
+            )
+        auto_prepayment_voucher_ids = list(dict.fromkeys(payment_ids))
+
+    # Reverse any automatic/linked prepayment application settlement vouchers first
+    # inside the same transaction so 2400 and 1480/1570 zero out cleanly.
+    for prep_voucher_id in auto_prepayment_voucher_ids:
+        prep_orig = await ledger_service.get_voucher(
+            db, company=company, voucher_pk=prep_voucher_id
+        )
+        prep_fy = await ledger_service.ensure_financial_year(
+            db, company, prep_orig.financial_year, on=prep_orig.gl_posting_date
+        )
+        prep_rev = posting.build_reversal(
+            prep_orig,
+            transaction_id=await ledger_service._next_voucher_number(
+                db, prep_orig.journal_id, prep_fy.year
+            ),
+            gl_posting_date=prep_orig.gl_posting_date,
+            period=prep_orig.period,
+            financial_year=prep_fy.year,
+            description=f"Reversering av forskuddsavregning ({prep_orig.transaction_id})",
+        )
+        prep_rev.reverses_transaction_pk = prep_orig.id
+        prep_rev.created_by_user_id = created_by_user_id
+        posting.post(prep_rev)
+        db.add(prep_rev)
+        await db.flush()
+
+        linked_apps = list(
+            await db.scalars(
+                select(SupplierPrepaymentApplication)
+                .where(
+                    SupplierPrepaymentApplication.company_id == company.id,
+                    SupplierPrepaymentApplication.supplier_invoice_id == invoice.id,
+                    SupplierPrepaymentApplication.voucher_id == prep_orig.id,
+                    SupplierPrepaymentApplication.reversed_by_voucher_id.is_(None),
+                )
+                .with_for_update()
+            )
+        )
+        for linked_app in linked_apps:
+            await db.execute(
+                select(SupplierPrepayment.id)
+                .where(
+                    SupplierPrepayment.id == linked_app.prepayment_id,
+                    SupplierPrepayment.company_id == company.id,
+                )
+                .with_for_update()
+            )
+            linked_app.reversed_by_voucher_id = prep_rev.id
+        if linked_apps:
+            await db.flush()
 
     original = await ledger_service.get_voucher(
         db, company=company, voucher_pk=invoice.transaction_pk
@@ -1091,127 +920,3 @@ async def reverse_supplier_invoice(
 
     updated = await settlement_of(db, company=company, invoice=invoice)
     return invoice, reversal, updated
-
-
-async def list_supplier_invoices(
-    db: AsyncSession,
-    *,
-    company: Company,
-    status_filter: str | None = None,
-    party_id: int | None = None,
-    fra: date | None = None,
-    til: date | None = None,
-    sok: str | None = None,
-    today: date | None = None,
-) -> tuple[list[tuple[SupplierInvoice, SupplierSettlement]], PayablesSummary]:
-    """List supplier invoices with derived payment state and open-payables summary."""
-    query = _supplier_invoice_query().where(SupplierInvoice.company_id == company.id)
-    if party_id is not None:
-        query = query.where(SupplierInvoice.party_id == party_id)
-    all_invoices = list(
-        await db.scalars(query.order_by(SupplierInvoice.due_date, SupplierInvoice.id))
-    )
-    as_of = today or today_in_norway()
-    settled = await settlements(db, company=company, invoices=all_invoices, today=as_of)
-
-    unpaid_total = ZERO
-    unpaid_count = 0
-    overdue_total = ZERO
-    overdue_count = 0
-    for inv in all_invoices:
-        st = settled[inv.id]
-        if st.payment_state in (
-            SupplierPaymentState.UBETALT,
-            SupplierPaymentState.DELVIS_BETALT,
-            SupplierPaymentState.FORFALT,
-        ):
-            unpaid_count += 1
-            if inv.is_credit_note:
-                unpaid_total -= st.outstanding_nok
-            else:
-                unpaid_total += st.outstanding_nok
-            if st.overdue:
-                overdue_count += 1
-                overdue_total += st.outstanding_nok
-
-    summary = PayablesSummary(
-        unpaid_total=unpaid_total,
-        unpaid_count=unpaid_count,
-        overdue_total=overdue_total,
-        overdue_count=overdue_count,
-    )
-
-    open_states = {
-        SupplierPaymentState.UBETALT,
-        SupplierPaymentState.DELVIS_BETALT,
-        SupplierPaymentState.FORFALT,
-    }
-    needle = sok.strip().casefold() if sok and sok.strip() else None
-    filtered: list[tuple[SupplierInvoice, SupplierSettlement]] = []
-    for inv in all_invoices:
-        if fra is not None and inv.invoice_date < fra:
-            continue
-        if til is not None and inv.invoice_date > til:
-            continue
-        if needle is not None:
-            haystack = (
-                inv.invoice_number,
-                inv.payment_reference or "",
-                inv.party.name if inv.party is not None else "",
-                inv.description,
-            )
-            if not any(needle in value.casefold() for value in haystack):
-                continue
-        st = settled[inv.id]
-        if status_filter is None or status_filter == "alle":
-            filtered.append((inv, st))
-        elif status_filter == "ubetalt":
-            if st.payment_state in open_states:
-                filtered.append((inv, st))
-        elif status_filter == "forfalt":
-            if st.payment_state is SupplierPaymentState.FORFALT:
-                filtered.append((inv, st))
-        elif status_filter == "betalt":
-            if st.payment_state is SupplierPaymentState.BETALT:
-                filtered.append((inv, st))
-        elif status_filter == "reversert":
-            if st.payment_state is SupplierPaymentState.REVERSERT:
-                filtered.append((inv, st))
-        elif (
-            status_filter == "delvis_betalt"
-            and st.payment_state is SupplierPaymentState.DELVIS_BETALT
-        ):
-            filtered.append((inv, st))
-
-    if status_filter in ("ubetalt", "forfalt", "delvis_betalt"):
-        filtered.sort(key=lambda pair: (pair[0].due_date, pair[0].id))
-    else:
-        filtered.sort(key=lambda pair: (pair[0].invoice_date, pair[0].id), reverse=True)
-
-    return filtered, summary
-
-
-async def open_supplier_invoices(
-    db: AsyncSession, *, company: Company, today: date | None = None
-) -> list[tuple[SupplierInvoice, SupplierSettlement]]:
-    """All unpaid/partially-paid non-credit-note supplier invoices, for bank matching."""
-    rows, _ = await list_supplier_invoices(
-        db, company=company, status_filter="ubetalt", today=today
-    )
-    return [(inv, st) for inv, st in rows if not inv.is_credit_note and st.outstanding > ZERO]
-
-
-async def supplier_invoice_ids_by_voucher(
-    db: AsyncSession, *, company: Company, voucher_pks: Sequence[int]
-) -> dict[int, int]:
-    """``{transaction_pk: supplier_invoice.id}`` for linking mottatt records to AP."""
-    wanted = [pk for pk in voucher_pks if pk is not None]
-    if not wanted:
-        return {}
-    rows = await db.execute(
-        select(SupplierInvoice.transaction_pk, SupplierInvoice.id).where(
-            SupplierInvoice.company_id == company.id,
-            SupplierInvoice.transaction_pk.in_(wanted),
-        )
-    )
-    return {int(tx_pk): int(inv_id) for tx_pk, inv_id in rows}

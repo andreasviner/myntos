@@ -115,6 +115,8 @@ async def _finish_link(
     _identity, became_bankid = await service.link_provider(db, signed_in, provider, profile)
     if became_bankid:
         assert current is not None  # noqa: S101 - BankID always has a live session
+        current.auth_method = IdentityProvider.BANKID.value
+        current.mfa_verified_at = utc_now()
         await revoke_all_sessions(db, signed_in.id, except_session_id=current.id)
         # A BankID account holds no keys until BankID says its terms allow it
         # (docs/integrations/bankid.md), so the ones it made before go too.
@@ -426,6 +428,8 @@ async def _complete_provider_callback(
         user,
         user_agent=request.headers.get("User-Agent"),
         ip_address=request.client.host if request.client else None,
+        auth_method=identity_provider.value,
+        mfa_verified_at=now if identity_provider is IdentityProvider.BANKID else None,
     )
     target = attempt.redirect_to or "/"
     if created and target == "/":

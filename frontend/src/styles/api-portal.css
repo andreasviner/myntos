@@ -259,6 +259,47 @@
   margin-top: 1rem;
 }
 
+.api-page .mcp-guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.api-page .mcp-guide-card .card-links {
+  margin-top: auto;
+  padding-top: 0.35rem;
+}
+
+.api-page .mcp-public-url-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+}
+
+.api-page .mcp-public-url-bar code {
+  font-family: var(--font-numeric);
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+  word-break: break-all;
+}
+
+.api-page .mcp-public-steps {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
 /* --- Interaktiv OpenAPI-utforsker --- */
 .api-page .explorer-shell {
   display: flex;

@@ -1,0 +1,144 @@
+/* Spørsmålsboksen for 1-trykks avklaringer på /kontantstrom/.
+   Skilt ut fra kontantstrom.astro for å holde sidemalen ryddig og la knapper
+   bygget med createElement (bl.a. `data-action="add_pages"`) få rene regler
+   uten :global()-omveier. */
+
+.ask-box {
+  margin: 0 0 1rem;
+  padding: 0.75rem 0.9rem 0.7rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+  background: var(--accent-soft);
+}
+
+/* Fokuset står i boksen bare mens neste spørsmål er på vei, og boksen er
+   ikke noe man kan trykke på. En ring rundt den ville sett ut som det. */
+.ask-box:focus {
+  outline: none;
+}
+
+/* «Spørsmål 1 av 2 · Spurt av KI»: liten og dempet, så spørsmålet selv er
+   det man leser først. */
+.ask-head {
+  margin: 0 0 0.25rem;
+  font-size: 0.78rem;
+  font-weight: 620;
+  color: var(--muted);
+}
+
+/* Gjetning, ikke avlesning: et spørsmål modellen fant på skal ikke se like
+   sikkert ut som et registeret utledet av sin egen lesning. Samme gullfarge
+   som merket «Foreslått av KI» på feltene. */
+.ask-source {
+  font-weight: 400;
+}
+
+.ask-source::before {
+  content: '·';
+  margin: 0 0.4rem 0 0.2rem;
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.ask-text {
+  margin: 0 0 0.6rem;
+  font-size: 0.98rem;
+}
+
+/* Svarene som knapper. De brytes over flere linjer på en smal skjerm i
+   stedet for å presse siden bredere. */
+.ask-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.ask-options .ask-option {
+  padding: 0.4rem 0.85rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.9rem;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ask-options .ask-option:hover {
+  border-color: var(--accent);
+}
+
+.ask-options .ask-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 1-trykks handling for manglende sider («Side 1 av 2»): åpner filvelgeren og
+   leser alle sidene samlet, med primærkontrast over begge temaer. */
+.ask-options .ask-option[data-action='add_pages'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--accent-fill-fg);
+  font-weight: 600;
+}
+
+.ask-options .ask-option[data-action='add_pages']:hover {
+  border-color: var(--accent-fill-hover);
+  background: var(--accent-fill-hover);
+}
+
+.ask-options .ask-option[data-action='add_pages'] svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  flex: 0 0 auto;
+}
+
+/* Svarlinjen: feltet tar bredden, knappen står ved siden av, også på en
+   telefon. min-width: 0 fordi et tekstfelt ellers ikke krymper under sin
+   egen standardbredde, og da skyver det knappen ut av rammen. */
+.ask-reply {
+  display: flex;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+
+/* Kvalifisert med .ask-box + type-attributt så regelen slår BaseLayout sin
+   generelle input:not([type='checkbox']):not([type='radio']) (0,2,1). */
+.ask-box .ask-reply input[type='text'] {
+  flex: 1;
+  min-width: 0;
+  padding: 0.45rem 0.7rem;
+  background: var(--surface);
+}
+
+.ask-options:not([hidden]) + .ask-reply:not([hidden]) {
+  margin-top: 0.55rem;
+}
+
+.ask-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1.1rem;
+  margin: 0.55rem 0 0;
+  font-size: 0.85rem;
+}
+
+/* Å hoppe over er lov, men det er ikke det rammen ber om. */
+.ask-skip {
+  color: var(--muted);
+}
+
+.ask-status {
+  margin: 0.55rem 0 0;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+#ask-turn[hidden] + .ask-status {
+  margin-top: 0;
+}

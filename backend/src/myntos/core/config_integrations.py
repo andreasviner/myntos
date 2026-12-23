@@ -73,6 +73,7 @@ class IntegrationSettingsMixin(BaseModel):
     # ``ztl_environment`` cleanly (sandbox vs production).
     ztl_api_base_url: str | None = None
     ztl_oidc_base_url: str | None = None
+    ztl_onboarding_base_url: str | None = None
     ztl_oauth_scope: str | None = None
     # Inbound ZTL lifecycle webhooks (``POST /api/v1/webhooks/ztl``).
     # Signing secret is used as raw UTF-8 bytes for HMAC-SHA256 over
@@ -85,6 +86,9 @@ class IntegrationSettingsMixin(BaseModel):
     # Background recurring-invoice sweep cadence (seconds) for unattended
     # auto_utkast and auto_send templates; 0 disables the loop.
     recurring_invoice_sweep_interval_seconds: int = 1800
+    # Background auto-purring sweep cadence (seconds) for enabled purreplan
+    # schedules during daytime Oslo hours; 0 disables the loop.
+    auto_purring_sweep_interval_seconds: int = 3600
     # Background ZTL sweep cadence (seconds) for polling non-final onboardings,
     # payments, consent expiries, and unattended AIS syncs; 0 disables the loop.
     ztl_sweep_interval_seconds: int = 3600

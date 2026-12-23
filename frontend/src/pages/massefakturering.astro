@@ -30,7 +30,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     last ned pakksedler.
   </p>
 
-  <p class="status" id="page-status" hidden></p>
+  <p class="status" id="page-status" role="status" aria-live="polite" hidden></p>
 
   <div class="loading-box" id="loading">
     <Loader variant="screen" label="Henter utsendelse og purreplan …" />
@@ -82,7 +82,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <div id="panel-grupper" class="tab-panel">
       <div class="card" id="new-group-card">
         <h2 class="card-title">Ny kundegruppe</h2>
-        <p class="status" id="group-form-status" hidden></p>
+        <p class="status" id="group-form-status" role="status" aria-live="polite" hidden></p>
         <form id="create-group-form" novalidate>
           <div class="field-grid-3">
             <label class="field">
@@ -120,7 +120,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       <div class="card">
         <h2 class="card-title">Kundegrupper</h2>
-        <p class="status" id="groups-list-status" hidden></p>
+        <p class="status" id="groups-list-status" role="status" aria-live="polite" hidden></p>
         <div id="groups-empty" class="empty-box empty-box-compact" hidden>
           <Mascot pose="tom" width={110} />
           <p>Ingen kundegrupper ennå. Opprett en gruppe over og legg til kunder.</p>
@@ -134,8 +134,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           Lager ett fakturautkast per kunde i gruppen i samme operasjon. Fakturaene utstedes aldri
           automatisk. Du går gjennom og utsteder dem under «Faktura».
         </p>
-        <p class="status" id="mass-status" hidden></p>
-        <div class="notice-banner" id="mass-result-banner" hidden>
+        <p class="status" id="mass-status" role="status" aria-live="polite" hidden></p>
+        <div class="notice-banner" id="mass-result-banner" role="status" aria-live="polite" hidden>
           <p id="mass-result-text"></p>
           <a class="btn btn-primary btn-small" href="/faktura/#fakturaer">Åpne utkast under Faktura →</a>
         </div>
@@ -168,7 +168,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <span>Leveringsdato <span class="muted">(valgfritt)</span></span>
               <input type="date" name="delivery_date" id="mass-delivery-date" />
             </label>
+            <label class="field">
+              <span>Kundetype for kunder uten org.nr.</span>
+              <select name="buyer_is_business" id="mass-buyer-is-business">
+                <option value="">Bruk kundens innstilling (standard: bedrift)</option>
+                <option value="false">Privatperson / forbruker</option>
+                <option value="true">Bedrift / næringsdrivende</option>
+              </select>
+              <span class="field-hint">
+                Kunder med org.nr. faktureres alltid som bedrift. Velg «Privatperson» for
+                foreningsmedlemmer, leietakere og forbrukere uten org.nr.
+              </span>
+            </label>
           </div>
+          <p class="field-hint" id="mass-group-orgnr-note" role="status" aria-live="polite" hidden></p>
           <label class="field">
             <span>Merknad på faktura <span class="muted">(valgfritt)</span></span>
             <textarea
@@ -205,7 +218,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           purregebyr tidligst 14 dager etter forfall og minst 14 dager mellom formell purring og
           inkassovarsel.
         </p>
-        <p class="status" id="purreplan-status" hidden></p>
+        <p class="status" id="purreplan-status" role="status" aria-live="polite" hidden></p>
 
         <form id="purreplan-form" novalidate>
           <label class="check-field">
@@ -287,7 +300,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
         </div>
 
-        <p class="status" id="due-status" hidden></p>
+        <p class="status" id="due-status" role="status" aria-live="polite" hidden></p>
         <div id="due-empty" class="empty-box empty-box-compact" hidden>
           <p>Ingen forfalte fakturaer står klare for neste varsel i dag.</p>
         </div>
@@ -329,7 +342,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
         </div>
 
-        <p class="status" id="inkasso-status" hidden></p>
+        <p class="status" id="inkasso-status" role="status" aria-live="polite" hidden></p>
         <div id="inkasso-summary" class="summary-tiles" hidden></div>
         <div class="table-scroll" id="inkasso-table-wrap" hidden>
           <table class="data">
@@ -365,7 +378,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           Velg en utstedt faktura eller et tilbud for å lage en delbar kundelenke til
           <code>/vis-dokument/</code>, laste ned pakkseddel eller sende direkte via EØS-post.
         </p>
-        <p class="status" id="share-form-status" hidden></p>
+        <p class="status" id="share-form-status" role="status" aria-live="polite" hidden></p>
 
         <div class="field-grid-3">
           <label class="field">
@@ -416,7 +429,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <hr class="divider" />
 
         <h3 class="sub-heading">Send på e-post via EØS-leverandør</h3>
-        <p class="status" id="email-send-status" hidden></p>
+        <p class="status" id="email-send-status" role="status" aria-live="polite" hidden></p>
         <form id="send-email-form" novalidate>
           <div class="field-grid-2">
             <label class="field">
@@ -904,11 +917,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { t } from '../lib/i18n';
   import { safePortalLinkUrl } from '../lib/links';
   import {
+    describeMassGroupBuyerStatus,
+    formatMassInvoiceResultMessage,
+    formatMemberClassificationSuffix,
+    parseMassBuyerTypeSelect,
+    renderInkassoBundleIntoDom,
+  } from '../lib/massefakturering_page';
+  import {
     formatTimestampNb,
     readReceiptSummary,
     reminderKindLabel,
     shareLinkStatusMeta,
-    summarizeInkassoCases,
     validateAutoPurringDays,
   } from '../lib/portal';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
@@ -971,7 +990,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const groupsEmptyEl = el('#groups-empty');
   const groupsListStatus = el('#groups-list-status');
   const massGroupSelect = el<HTMLSelectElement>('#mass-group-select');
+  const massBuyerTypeSelect = el<HTMLSelectElement>('#mass-buyer-is-business');
+  const massGroupOrgnrNote = el<HTMLParagraphElement>('#mass-group-orgnr-note');
   const massLinesContainer = el('#mass-lines-container');
+
+  function syncMassGroupBuyerNote(): void {
+    const groupId = Number(massGroupSelect.value);
+    const group = groups.find((g) => g.id === groupId);
+    const note = describeMassGroupBuyerStatus(
+      group,
+      parseMassBuyerTypeSelect(massBuyerTypeSelect.value),
+    );
+    massGroupOrgnrNote.textContent = note;
+    show(massGroupOrgnrNote, note !== '');
+  }
+
+  massGroupSelect.addEventListener('change', syncMassGroupBuyerNote);
+  massBuyerTypeSelect.addEventListener('change', syncMassGroupBuyerNote);
 
   function addMassLineRow(): void {
     const row = document.createElement('div');
@@ -1001,8 +1036,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       { tax_code: '0', label: 'Ikke mva-registrert', income_account: '3100', note: '', rate_percent: '0' },
     ];
     const options =
-      activeCompany && activeCompany.orgnr === null
-        ? rawOptions.filter((opt) => Number(opt.rate_percent) === 0 || opt.tax_code === '0')
+      activeCompany && !activeCompany.vat_registered
+        ? rawOptions.filter((opt) => opt.tax_code === '0')
         : rawOptions;
     for (const opt of options) {
       const optionEl = document.createElement('option');
@@ -1112,7 +1147,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           const chip = document.createElement('span');
           chip.className = 'member-chip';
           const nameSpan = document.createElement('span');
-          nameSpan.textContent = member.name;
+          nameSpan.textContent = `${member.name}${formatMemberClassificationSuffix(member)}`;
           chip.append(nameSpan);
           if (writable) {
             const rm = document.createElement('button');
@@ -1180,6 +1215,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       groupsListEl.append(card);
     }
+    syncMassGroupBuyerNote();
   }
 
   async function reloadGroups(): Promise<void> {
@@ -1274,6 +1310,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const deliveryDate = String(fd.get('delivery_date') ?? '').trim() || null;
     const orderRef = String(fd.get('order_reference') ?? '').trim() || null;
     const note = String(fd.get('note') ?? '').trim() || null;
+    const buyerIsBusiness = parseMassBuyerTypeSelect(massBuyerTypeSelect.value);
 
     submitBtn.disabled = true;
     void createMassInvoiceDrafts(activeCompany.id, groupId, {
@@ -1281,11 +1318,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       delivery_date: deliveryDate,
       order_reference: orderRef,
       note,
+      ...(buyerIsBusiness !== null ? { buyer_is_business: buyerIsBusiness } : {}),
       lines,
     })
       .then((res) => {
-        el('#mass-result-text').textContent =
-          `Opprettet ${res.draft_count} fakturautkast for «${res.group_name}» (samlet ${kroner(res.total_gross)}).`;
+        el('#mass-result-text').textContent = formatMassInvoiceResultMessage(res);
         show(el('#mass-result-banner'), true);
       })
       .catch((error: unknown) => {
@@ -1438,71 +1475,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function renderInkassoBundle(bundle: InkassoExportBundle): void {
     lastInkassoBundle = bundle;
-    const stats = summarizeInkassoCases(bundle.cases);
     const summaryEl = el('#inkasso-summary');
-    summaryEl.replaceChildren();
-    const tiles: [string, string][] = [
-      ['Forfalte saker', String(stats.totalCases)],
-      ['Klare for inkasso', String(stats.readyCount)],
-      ['Rest hovedstol', kroner(bundle.total_principal)],
-      ['Totalt krav', kroner(bundle.total_claim)],
-    ];
-    for (const [label, value] of tiles) {
-      const tile = document.createElement('div');
-      tile.className = 'summary-tile';
-      const lbl = document.createElement('span');
-      lbl.className = 'summary-label';
-      lbl.textContent = label;
-      const val = document.createElement('span');
-      val.className = 'summary-val';
-      val.textContent = value;
-      tile.append(lbl, val);
-      summaryEl.append(tile);
-    }
+    renderInkassoBundleIntoDom(bundle, summaryEl, el('#inkasso-table-body'));
     show(summaryEl, true);
     show(el('#download-inkasso-csv-btn'), bundle.cases.length > 0);
-
-    const tbody = el('#inkasso-table-body');
-    tbody.replaceChildren();
     show(el('#inkasso-table-wrap'), bundle.cases.length > 0);
-    for (const c of bundle.cases) {
-      const tr = document.createElement('tr');
-      const tdNo = document.createElement('td');
-      tdNo.textContent = c.document_number;
-      const tdDebtor = document.createElement('td');
-      tdDebtor.textContent = c.debtor_name;
-      if (c.debtor_orgnr) {
-        const sub = document.createElement('span');
-        sub.className = 'cell-sub';
-        sub.textContent = `Org.nr. ${c.debtor_orgnr}`;
-        tdDebtor.append(sub);
-      }
-      const tdPrincipal = document.createElement('td');
-      tdPrincipal.className = 'num';
-      tdPrincipal.textContent = kroner(c.remaining_principal);
-      const tdExtras = document.createElement('td');
-      tdExtras.className = 'num';
-      const extrasSum =
-        Number(c.booked_fees) + Number(c.booked_interest) + Number(c.accrued_unbilled_interest);
-      tdExtras.textContent = kroner(extrasSum.toFixed(2));
-      const tdClaim = document.createElement('td');
-      tdClaim.className = 'num';
-      tdClaim.textContent = kroner(c.total_claim_amount);
-      const tdReady = document.createElement('td');
-      const badge = document.createElement('span');
-      badge.className = 'row-badge';
-      badge.dataset.tone = c.ready_for_inkasso ? 'ok' : 'warn';
-      badge.textContent = c.ready_for_inkasso ? 'Klar' : 'Ikke klar';
-      tdReady.append(badge);
-      if (c.warnings.length > 0) {
-        const warn = document.createElement('span');
-        warn.className = 'cell-sub';
-        warn.textContent = c.warnings[0] ?? '';
-        tdReady.append(warn);
-      }
-      tr.append(tdNo, tdDebtor, tdPrincipal, tdExtras, tdClaim, tdReady);
-      tbody.append(tr);
-    }
   }
 
   el('#build-inkasso-btn').addEventListener('click', () => {

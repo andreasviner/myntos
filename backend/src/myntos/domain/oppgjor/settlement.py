@@ -24,7 +24,9 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from sqlalchemy import exists, func, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased, selectinload
 
 from myntos.domain.identity.models import User
 from myntos.domain.ledger import kontoplan, posting, vatstatus
@@ -32,12 +34,20 @@ from myntos.domain.ledger.chart import (
     BANK_ACCOUNT,
     CASH_ACCOUNT,
     NO_VAT_CODE,
+    OPPGJOR_JOURNAL_ID,
     OUTPUT_VAT_ACCOUNT,
     PAYMENT_CLEARING_ACCOUNT,
     PAYMENT_FEE_ACCOUNT,
     PAYMENT_SETTLEMENT_VOUCHER_TYPE,
 )
-from myntos.domain.ledger.models import Account, AccountType, Company, TaxCode
+from myntos.domain.ledger.models import (
+    Account,
+    AccountType,
+    Company,
+    Journal,
+    TaxCode,
+    Transaction,
+)
 from myntos.domain.oppgjor.common import (
     ZERO,
     BookedOppgjorVoucher,
@@ -53,7 +63,7 @@ from myntos.domain.oppgjor.common import (
     resolve_account_preview,
     validate_sales_tax_code,
 )
-from myntos.domain.oppgjor.errors import InvalidOppgjorError
+from myntos.domain.oppgjor.errors import DuplicateSettlementError, InvalidOppgjorError
 from myntos.domain.oppgjor.parsers import ParsedSettlement, PaymentProvider
 
 ALLOWED_PAYOUT_BASE_ACCOUNTS: frozenset[str] = frozenset(
@@ -526,6 +536,66 @@ async def preview_settlement(
     return preview
 
 
+def _voucher_matches_provider(voucher: Transaction, provider: PaymentProvider) -> bool:
+    """True when a posted settlement voucher belongs to ``provider``."""
+    label_cf = provider.label.casefold()
+    desc_cf = (voucher.description or "").casefold()
+    # Match against line descriptions (always prefixed with "<provider.label> - ...")
+    # or the default header "Betalingsoppgjør <provider.label> ...", never against
+    # the settlement reference itself (e.g. a Stripe ref containing "VIPPS").
+    if any((line.description or "").casefold().startswith(label_cf) for line in voucher.lines):
+        return True
+    return desc_cf.startswith(f"betalingsoppgjør {label_cf}")
+
+
+async def _find_standing_duplicate_settlement(
+    db: AsyncSession,
+    *,
+    company: Company,
+    provider: PaymentProvider,
+    reference: str,
+) -> Transaction | None:
+    """Return an unreversed settlement voucher for ``(company, provider, reference)``."""
+    # Lock the company's BILAG journal row if present to serialize concurrent bookings.
+    await db.scalar(
+        select(Journal.id)
+        .where(Journal.company_id == company.id, Journal.journal_id == OPPGJOR_JOURNAL_ID)
+        .with_for_update()
+    )
+    rev = aliased(Transaction)
+    rev_journal = aliased(Journal)
+    candidates = list(
+        await db.scalars(
+            select(Transaction)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company.id,
+                Transaction.posted_at.is_not(None),
+                Transaction.reverses_transaction_pk.is_(None),
+                Transaction.voucher_type == PAYMENT_SETTLEMENT_VOUCHER_TYPE,
+                func.lower(func.trim(Transaction.source_document_id)) == reference.lower(),
+                not_(
+                    exists(
+                        select(rev.id)
+                        .join(rev_journal, rev_journal.id == rev.journal_id)
+                        .where(
+                            rev_journal.company_id == company.id,
+                            rev.reverses_transaction_pk == Transaction.id,
+                            rev.posted_at.is_not(None),
+                        )
+                    )
+                ),
+            )
+            .options(selectinload(Transaction.lines))
+            .order_by(Transaction.id.desc())
+        )
+    )
+    for voucher in candidates:
+        if _voucher_matches_provider(voucher, provider):
+            return voucher
+    return None
+
+
 async def book_settlement(
     db: AsyncSession,
     company: Company,
@@ -541,6 +611,26 @@ async def book_settlement(
     agent_key_id: int | None = None,
 ) -> BookedOppgjorVoucher:
     """Post an immutable balanced payment settlement voucher in journal ``BILAG``."""
+    data, _ = _coerce_input(
+        parsed,
+        tax_code=tax_code,
+        income_account=income_account,
+        payout_account=payout_account,
+        fee_account=fee_account,
+        use_clearing_account=use_clearing_account,
+        description=description,
+    )
+    ref = clean_source_document_id(data.settlement_reference, label="oppgjørsreferanse")
+    if ref:
+        existing = await _find_standing_duplicate_settlement(
+            db, company=company, provider=data.provider, reference=ref
+        )
+        if existing is not None:
+            raise DuplicateSettlementError(
+                f"Oppgjøret {ref} fra {data.provider.label} er allerede bokført "
+                f"(bilag {existing.transaction_id}). Reverser det eksisterende bilaget først "
+                "dersom du vil bokføre oppgjøret på nytt."
+            )
     preview, accounts, tax_codes = await _plan_settlement(
         db,
         company,

@@ -1,0 +1,359 @@
+/* --------------------------------------------------------------------------
+   Skoesken og det lille Myntos-vinduet på overkanten av samtalen med Myntos KI
+   (HomeShoebox.astro, lib/home_shoebox.ts), og øynene til Mynt.
+
+   Øverst står det ferdige bildet: esken er åpen, Mynt titter ut, og alle tre
+   linjene har fått hake. Det er det man ser uten skript og med redusert
+   bevegelse.
+
+   Nederst står veien dit, som vanlige CSS-animasjoner på en tidslinje fra 0 til
+   1000 ms. De står på pause, og det er rullingen som flytter dem fram og tilbake.
+   ----------------------------------------------------------------------- */
+
+/* Esken bruker den tomme plassen under teksten i seksjonen over. Litt ekstra
+   luft gjør at lokket går fri av den når det åpner seg. */
+[data-home-section='public'] #lokal-ki {
+  margin-top: calc(clamp(3.75rem, 6.2vw, 5.5rem) + 4.5rem);
+}
+
+[data-home-section='public'] #lokal-ki .local-ki-stage {
+  --stage-pad: clamp(0.6rem, 1.4vw, 1.1rem);
+
+  position: relative;
+}
+
+[data-home-section='public'] .shoebox {
+  /* Papp blandet av gulltonene, så begge temaene følger tokenene. */
+  --box-card: color-mix(in srgb, var(--gold-line) 80%, var(--gold));
+  --box-card-light: color-mix(in srgb, var(--gold-line) 95%, var(--gold));
+  --box-inside: color-mix(in srgb, var(--gold) 58%, var(--mascot-rim));
+
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% - var(--stage-pad));
+  z-index: 1;
+  /* På en lav skjerm må hele esken få plass mens den åpner seg. */
+  width: min(100% - 2 * var(--stage-pad) - 2.4rem, 36.5rem, 104svh);
+  height: auto;
+  margin-inline: auto;
+  overflow: visible;
+  pointer-events: none;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:root[data-theme='dark'] [data-home-section='public'] .shoebox {
+  --box-card: color-mix(in srgb, var(--gold-line) 82%, var(--gold));
+  --box-card-light: color-mix(in srgb, var(--gold-line) 66%, var(--gold));
+  --box-inside: color-mix(in srgb, var(--gold-soft) 60%, var(--bg));
+  --mascot-paper: var(--surface-3);
+}
+
+.shoebox :is(.shoebox-paper, .shoebox-ink, .shoebox-inside, .shoebox-wall, .shoebox-lid) {
+  stroke: var(--mascot-ink);
+}
+
+.shoebox-paper {
+  fill: var(--mascot-paper);
+}
+
+.shoebox-inside {
+  fill: var(--box-inside);
+}
+
+.shoebox-wall {
+  fill: var(--box-card);
+}
+
+.shoebox-lid {
+  fill: var(--box-card-light);
+}
+
+.shoebox-print {
+  stroke: var(--mascot-paper-line);
+}
+
+.shoebox-label {
+  fill: var(--fg-strong);
+  font-family: var(--font-numeric);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.shoebox-barcode {
+  fill: var(--mascot-ink);
+}
+
+.shoebox-rail {
+  fill: var(--mascot-mint-soft);
+}
+
+.shoebox-window {
+  transform-origin: 502px 240px;
+}
+
+.shoebox-todo {
+  stroke: var(--mascot-paper-line);
+  stroke-width: 2;
+}
+
+.shoebox-bar {
+  stroke: var(--mascot-paper-line);
+  stroke-width: 5.4;
+}
+
+.shoebox-todo-bar {
+  opacity: 0.4;
+}
+
+.shoebox-done {
+  fill: var(--mascot-coin);
+}
+
+.shoebox-tick {
+  stroke: var(--mascot-glint);
+  stroke-width: 2.6;
+  stroke-dasharray: 1;
+}
+
+.shoebox-done-bar {
+  transform-origin: 17px 0;
+}
+
+/* De tre som hopper, er borte når de er ført. */
+.shoebox-hop {
+  translate: 394px 0;
+}
+
+.shoebox-receipt {
+  opacity: 0;
+}
+
+/* --- En spalte: mellom teksten og samtalen -------------------------------- */
+@media (max-width: 60rem) {
+  [data-home-section='public'] #lokal-ki {
+    margin-top: clamp(3.75rem, 6.2vw, 5.5rem);
+  }
+
+  [data-home-section='public'] .shoebox {
+    position: relative;
+    bottom: 0;
+    display: block;
+  }
+}
+
+@media (max-width: 38rem) {
+  [data-home-section='public'] #lokal-ki {
+    margin-top: 2.85rem;
+  }
+
+  [data-home-section='public'] #lokal-ki .local-ki-stage {
+    --stage-pad: 0px;
+  }
+
+  [data-home-section='public'] .shoebox {
+    width: min(100% - 0.9rem, 104svh);
+  }
+}
+
+/* --- Øynene til Mynt ------------------------------------------------------ */
+.mynt-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: translate 260ms cubic-bezier(0.3, 0, 0.2, 1);
+}
+
+/* --- Bevegelsen -----------------------------------------------------------
+      0    lokket letter, og går opp
+    170    Mynt og kvitteringene kommer opp
+    430    første kvittering hopper, og så en ny for hver 125
+    900    vinduet nikker når den siste er ført
+   ----------------------------------------------------------------------- */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  /* Eget lag, så resten av siden ikke tegnes på nytt mens esken åpner seg. */
+  [data-home-section='public'] .shoebox {
+    will-change: transform;
+  }
+
+  .shoebox :is(.shoebox-lid, .shoebox-standing, .shoebox-mynt, .shoebox-hand),
+  .shoebox :is(.shoebox-hop, .shoebox-receipt, .shoebox-window),
+  .shoebox :is(.shoebox-done, .shoebox-tick, .shoebox-done-bar) {
+    /* Når kvitteringen slipper esken, og når den er framme. */
+    --leaves: calc(430ms + var(--row, 0) * 125ms);
+    --lands: calc(var(--leaves) + 205ms);
+
+    animation: 230ms linear var(--leaves) both paused;
+  }
+
+  .shoebox .shoebox-lid {
+    animation-name: shoebox-open;
+    animation-duration: 430ms;
+    animation-delay: 0ms;
+  }
+
+  .shoebox .shoebox-standing {
+    animation-name: shoebox-rise;
+    animation-duration: 290ms;
+    animation-delay: 130ms;
+  }
+
+  .shoebox .shoebox-mynt {
+    animation-name: shoebox-peek;
+    animation-duration: 260ms;
+    animation-delay: 170ms;
+  }
+
+  .shoebox .shoebox-hand {
+    animation-name: shoebox-grip;
+    animation-duration: 55ms;
+    animation-delay: 400ms;
+  }
+
+  .shoebox .shoebox-hop {
+    animation-name: shoebox-over;
+    animation-timing-function: cubic-bezier(0.45, 0.1, 0.75, 0.85);
+  }
+
+  .shoebox .shoebox-receipt {
+    animation-name: shoebox-arc;
+  }
+
+  .shoebox .shoebox-done {
+    animation-name: shoebox-pop;
+    animation-duration: 80ms;
+    animation-delay: var(--lands);
+  }
+
+  .shoebox .shoebox-tick {
+    animation-name: shoebox-check;
+    animation-duration: 65ms;
+    animation-delay: calc(var(--lands) + 35ms);
+  }
+
+  .shoebox .shoebox-done-bar {
+    animation-name: shoebox-fill;
+    animation-duration: 95ms;
+    animation-delay: calc(var(--lands) + 15ms);
+    animation-timing-function: ease-out;
+  }
+
+  .shoebox .shoebox-window {
+    animation-name: shoebox-nod;
+    animation-duration: 110ms;
+    animation-delay: 885ms;
+  }
+}
+
+/* Lukket ligger lokket rett over kanten. Det letter først, og går så opp. */
+@keyframes shoebox-open {
+  from {
+    translate: 11px 40px;
+    rotate: 12deg;
+  }
+  35% {
+    translate: 7px 24px;
+    rotate: 8deg;
+    animation-timing-function: cubic-bezier(0.35, 0.3, 0.5, 1);
+  }
+  88% {
+    translate: 0 -4px;
+    rotate: -2.6deg;
+    animation-timing-function: ease-in-out;
+  }
+}
+
+@keyframes shoebox-rise {
+  from {
+    translate: 0 66px;
+    rotate: var(--upright);
+    animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1);
+  }
+}
+
+@keyframes shoebox-peek {
+  from {
+    translate: 0 71px;
+    animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1);
+  }
+  80% {
+    translate: 0 -4px;
+  }
+}
+
+@keyframes shoebox-grip {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+  }
+}
+
+@keyframes shoebox-over {
+  from {
+    translate: 236px 0;
+  }
+}
+
+/* Opp under lokket, over kanten og ned på linjen sin. Den krymper til haken. */
+@keyframes shoebox-arc {
+  from {
+    opacity: 1;
+    translate: 0 186px;
+    rotate: -6deg;
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.45, 1);
+  }
+  46% {
+    translate: 0 62px;
+    rotate: 16deg;
+    scale: 1;
+    animation-timing-function: cubic-bezier(0.5, 0, 0.85, 0.6);
+  }
+  92% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    translate: 0 calc(163px + var(--row) * 26px);
+    rotate: 3deg;
+    scale: 0.32;
+  }
+}
+
+@keyframes shoebox-pop {
+  from {
+    opacity: 0;
+    scale: 0.3;
+  }
+  60% {
+    opacity: 1;
+    scale: 1.18;
+  }
+}
+
+@keyframes shoebox-check {
+  from {
+    opacity: 0;
+    stroke-dashoffset: 1;
+  }
+  1% {
+    opacity: 1;
+  }
+}
+
+@keyframes shoebox-fill {
+  from {
+    opacity: 0;
+    scale: 0 1;
+  }
+  1% {
+    opacity: 1;
+  }
+}
+
+/* Den siste kvitteringen treffer fra venstre, og vinduet vipper så vidt. */
+@keyframes shoebox-nod {
+  40% {
+    rotate: 1.8deg;
+    animation-timing-function: ease-in-out;
+  }
+}

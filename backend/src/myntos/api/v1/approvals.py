@@ -87,7 +87,7 @@ from myntos.api.v1.approvals_schemas import (
     FilingRequest as FilingRequest,
 )
 from myntos.api.v1.skatt import has_usable_login
-from myntos.auth import approvals
+from myntos.auth import approval_fingerprints, approvals
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.domain.bilag import service as bilag_service
@@ -316,11 +316,30 @@ async def withdraw_approval(
     if caller.key is None and approval.key.user_id != user.id:
         raise NotYourAgentError("bare den som laget nøkkelen kan trekke tilbake det den ba om")
     _require_pending(approval)
-    approval.status = AgentApprovalStatus.WITHDRAWN
-    approval.decided_at = utc_now()
-    approval.decided_by_user_id = None if caller.key is not None else user.id
-    for item in approval.files:
-        item.content = None
+    # Atomic conditional UPDATE matching approve() so a concurrent approval
+    # cannot run while withdraw also reports success (or wipe files mid-run).
+    claim = await db.execute(
+        update(AgentApproval)
+        .where(
+            AgentApproval.id == approval.id,
+            AgentApproval.company_id == context.company.id,
+            AgentApproval.status == AgentApprovalStatus.PENDING,
+        )
+        .values(
+            status=AgentApprovalStatus.WITHDRAWN,
+            decided_at=utc_now(),
+            decided_by_user_id=None if caller.key is not None else user.id,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if getattr(claim, "rowcount", 0) != 1:
+        raise ApprovalNotPendingError("forespørselen ble avgjort i samme øyeblikk et annet sted")
+    await db.execute(
+        update(AgentApprovalFile)
+        .where(AgentApprovalFile.approval_id == approval.id)
+        .values(content=None)
+        .execution_options(synchronize_session=False)
+    )
 
 
 @router.post(
@@ -528,7 +547,10 @@ async def approve(
     receipt to what waits at any moment, so a request that carries other files
     than those is refused with 409 ``approval_changed``, still waits, and is to
     be looked at again: a yes covers what was on the screen, and nothing the
-    key added after that.
+    key added after that. Likewise, if the underlying document or record named
+    by the request (for example a draft invoice or quote) was modified after
+    the approval request was created, approval is refused with 409
+    ``approval_target_changed`` so the agent must submit a fresh request.
 
     For a PSD2 bank-data approval (``is_psd2=true`` and ``sends_out=false``),
     setting ``allow_psd2_future=true`` also enables ongoing PSD2 bank access on
@@ -557,6 +579,20 @@ async def approve(
             "forespørselen har fått andre filer enn dem du så. Se over den igjen før du godkjenner."
         )
     app = request.app
+    if approval.target_fingerprint is not None:
+        current_fp = await approval_fingerprints.compute_target_fingerprint(
+            db,
+            app,
+            context.company,
+            approval.method,
+            approval.path,
+            body=approval.body,
+        )
+        if current_fp != approval.target_fingerprint:
+            raise approval_fingerprints.ApprovalTargetChangedError(
+                "grunnlaget for forespørselen er endret etter at den ble sendt til godkjenning. "
+                "Avvis denne forespørselen og be agenten sende en ny forespørsel."
+            )
     declared = _declared(app, approval)
     is_psd2 = bool(approval.is_psd2 or declared.get(KEY_PSD2_EXTENSION) is True)
     is_mottak_mail = bool(
@@ -711,12 +747,34 @@ async def decline(
         raise NotYourAgentError("bare den som laget nøkkelen kan avvise det den ber om")
     if approval.status is not AgentApprovalStatus.PENDING:
         raise ApprovalNotPendingError("forespørselen er allerede avgjort")
-    approval.status = AgentApprovalStatus.DECLINED
-    approval.decided_at = utc_now()
-    approval.decided_by_user_id = user.id
     note = " ".join((payload.note or "").split())
-    approval.decision_note = note or None
-    for item in approval.files:
-        item.content = None
-    await db.flush()
-    return _response(approval, user_id=user.id, app=request.app)
+    # Atomic conditional UPDATE matching approve(): if another request just
+    # claimed the row for execution, return 409 instead of reporting declined
+    # while the approved action runs.
+    claim = await db.execute(
+        update(AgentApproval)
+        .where(
+            AgentApproval.id == approval.id,
+            AgentApproval.company_id == context.company.id,
+            AgentApproval.status == AgentApprovalStatus.PENDING,
+        )
+        .values(
+            status=AgentApprovalStatus.DECLINED,
+            decided_at=utc_now(),
+            decided_by_user_id=user.id,
+            decision_note=note or None,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if getattr(claim, "rowcount", 0) != 1:
+        raise ApprovalNotPendingError("forespørselen ble avgjort i samme øyeblikk et annet sted")
+    await db.execute(
+        update(AgentApprovalFile)
+        .where(AgentApprovalFile.approval_id == approval.id)
+        .values(content=None)
+        .execution_options(synchronize_session=False)
+    )
+    fresh = await approvals.get_approval(
+        db, company_id=context.company.id, approval_id=approval.id, reload=True
+    )
+    return _response(fresh, user_id=user.id, app=request.app)

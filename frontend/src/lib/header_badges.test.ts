@@ -75,6 +75,11 @@ describe('startHeaderBadgeWatcher', () => {
     vi.unstubAllGlobals();
   });
 
+  it('uses a 6-minute active poll interval so open tabs stay above Neon 5-minute scale-to-zero', () => {
+    expect(BADGE_POLL_INTERVAL_MS).toBe(6 * 60_000);
+    expect(BADGE_POLL_INTERVAL_MS).toBeGreaterThan(5 * 60_000);
+  });
+
   it('polls while active, pauses after 10 minutes idle, and refreshes immediately on next interaction', async () => {
     const env = createBrowserEnv();
     let clock = 1_000_000;

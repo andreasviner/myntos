@@ -24,7 +24,7 @@ _NORWEGIAN_LEAK_MARKERS = (
     "mangler",
     "fordelt på",
     "vederlagsaksje",
-    "—",
+    "\u2014",
 )
 
 

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
 from myntos.auth import agent_keys
 from myntos.auth.oauth_models import SandboxCompany
-from myntos.core.clock import as_utc, utc_now
+from myntos.core.clock import as_utc, oslo_today, utc_now
 from myntos.domain.avtaler.models import PropertyLease
 from myntos.domain.bank.payment_models import PaymentBatch
 from myntos.domain.bilag.models import Attachment
@@ -36,6 +36,7 @@ from myntos.domain.identity.models import (
     Organization,
     OrganizationMembership,
     User,
+    UserSession,
 )
 from myntos.domain.lager.models import PurchaseOrder
 from myntos.domain.ledger import parties as party_service
@@ -121,8 +122,8 @@ async def _find_user_organization(db: AsyncSession, user: User) -> Organization:
 async def _seed_sandbox_data(db: AsyncSession, *, company: Company, user: User) -> None:
     """Populate deterministic synthetic Norwegian AS demo data in ``company``."""
     company.agent_access_enabled = True
-    year = utc_now().year
-    today = utc_now().date()
+    today = oslo_today()
+    year = today.year
 
     # Ensure primary synthetic bank account exists.
     existing_bank = await db.scalar(
@@ -353,7 +354,7 @@ async def create_sandbox_company(
         created_by_user_id=user.id,
         orgnr=orgnr,
         name=resolved_name[:200],
-        first_financial_year=utc_now().year,
+        first_financial_year=oslo_today().year,
         address_line="Sandkasseveien 1",
         postal_code="0150",
         city="Oslo",
@@ -387,7 +388,11 @@ async def create_sandbox_company(
 
 
 async def _load_owned_sandbox(
-    db: AsyncSession, user: User, company_id: int
+    db: AsyncSession,
+    user: User,
+    company_id: int,
+    *,
+    session: UserSession | None = None,
 ) -> tuple[SandboxCompany, Company, CompanyMembership]:
     row = (
         await db.execute(
@@ -406,7 +411,7 @@ async def _load_owned_sandbox(
     sb, company, membership = row
     from myntos.auth import passkeys as passkey_auth
 
-    await passkey_auth.assert_company_2fa_satisfied(db, company, user)
+    await passkey_auth.assert_company_2fa_satisfied(db, company, user, session=session)
     require_permission(membership.role, Permission.ORGANIZATION_MANAGE)
     return sb, company, membership
 
@@ -614,9 +619,10 @@ async def reset_sandbox_company(
     *,
     company_id: int,
     storage: DocumentStorage | None = None,
+    session: UserSession | None = None,
 ) -> SandboxSummary:
     """Wipe transactional data in a sandbox company and re-seed fresh deterministic demo data."""
-    sb, company, _ = await _load_owned_sandbox(db, user, company_id)
+    sb, company, _ = await _load_owned_sandbox(db, user, company_id, session=session)
     removed_keys = await _clear_sandbox_transactional_data(db, company.id)
     await _seed_sandbox_data(db, company=company, user=user)
     sb.last_reset_at = utc_now()
@@ -648,9 +654,10 @@ async def delete_sandbox_company(
     *,
     company_id: int,
     storage: DocumentStorage | None = None,
+    session: UserSession | None = None,
 ) -> None:
     """Permanently delete a synthetic sandbox company and all of its demo data and blobs."""
-    sb, company, membership = await _load_owned_sandbox(db, user, company_id)
+    sb, company, membership = await _load_owned_sandbox(db, user, company_id, session=session)
     require_permission(membership.role, Permission.ORGANIZATION_DELETE)
     target_company_id = company.id
 

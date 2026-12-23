@@ -349,6 +349,10 @@ async def _apply_delivery(
         if transmission is None:
             # Sent outside Myntos or unknown to this database.
             return None
+        if peppol_service.is_uncertain_transmission(transmission):
+            # Never overwrite an uncertain local placeholder with Ademico's
+            # "unknown -> pending" answer; wait for explicit user settlement.
+            return None
         company_id = transmission.company_id
         status = TransmissionStatus(delivery.status)
         changed = transmission.status != status
@@ -561,6 +565,14 @@ async def _drain_queue(sessions: async_sessionmaker[AsyncSession], tally: _Tally
                     )
                 tally.skipped += 1
                 continue
+            except Exception:
+                logger.exception(
+                    "Unexpected error while processing Ademico notification id=%s event=%s",
+                    notification_id,
+                    item.event_type,
+                )
+                tally.skipped += 1
+                continue
             if not should_consume:
                 tally.skipped += 1
                 continue
@@ -582,6 +594,13 @@ async def _drain_queue(sessions: async_sessionmaker[AsyncSession], tally: _Tally
                         "Could not consume Ademico notification id=%s after commit",
                         notification_id,
                     )
+                tally.skipped += 1
+                continue
+            except Exception:
+                logger.exception(
+                    "Unexpected error consuming Ademico notification id=%s after commit",
+                    notification_id,
+                )
                 tally.skipped += 1
                 continue
             tally.consumed += 1
@@ -654,6 +673,8 @@ async def _sweep_pending(sessions: async_sessionmaker[AsyncSession], tally: _Tal
             ),
         )
     for transmission_id in pending:
+        if transmission_id.startswith(peppol_service.UNCERTAIN_REMOTE_ID_PREFIXES):
+            continue
         try:
             delivery = await ademico.delivery(transmission_id)
             company_id = await _apply_delivery(sessions, transmission_id, delivery)

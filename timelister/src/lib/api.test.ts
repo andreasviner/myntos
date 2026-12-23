@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
   WrongCompanyError,
+  api,
+  clearPendingIdempotencyKeys,
+  json,
   request,
   requestBlob,
   streamEmployeeChat,
@@ -176,5 +179,104 @@ describe('timelister api client', () => {
         new AbortController().signal,
       ),
     ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('forwards optional target payroll options in transferPeriodToPayroll', async () => {
+    setActiveCompany(makeCompany(12));
+    vi.stubGlobal('window', {
+      location: { origin: 'https://timelister.myntos.no', pathname: '/godkjenning/' },
+    });
+
+    const bodies: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(String(init?.body ?? ''));
+        return new Response(
+          JSON.stringify({
+            company_id: 12,
+            payroll_run_id: 44,
+            payroll_period: '2026-05',
+            created_new_draft: false,
+            total_transferred_amount: '2400.00',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }),
+    );
+
+    const resDefault = await api.transferPeriodToPayroll(12, 7);
+    expect(resDefault.payroll_run_id).toBe(44);
+    expect(resDefault.created_new_draft).toBe(false);
+    expect(JSON.parse(bodies[0])).toEqual({});
+
+    const resTargeted = await api.transferPeriodToPayroll(12, 8, {
+      payroll_run_id: 44,
+      include_normal_hours: true,
+    });
+    expect(resTargeted.payroll_period).toBe('2026-05');
+    expect(JSON.parse(bodies[1])).toEqual({ payroll_run_id: 44, include_normal_hours: true });
+  });
+
+  it('attaches Idempotency-Key on writes, reuses on network failure, and rotates after 2xx', async () => {
+    setActiveCompany(makeCompany(12));
+    clearPendingIdempotencyKeys();
+    const seenKeys: (string | null)[] = [];
+    let failFirst = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const hdrs = init?.headers as Record<string, string> | undefined;
+        seenKeys.push(hdrs?.['Idempotency-Key'] ?? null);
+        if (failFirst) {
+          failFirst = false;
+          throw new TypeError('Network failure');
+        }
+        return new Response(JSON.stringify({ company_id: 12, ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    const payload = { date: '2026-05-04', hours: '7.5' };
+    await expect(json('/api/v1/companies/12/timelister/meg/registreringer', 'POST', payload)).rejects.toThrow();
+    await json('/api/v1/companies/12/timelister/meg/registreringer', 'POST', payload);
+    await json('/api/v1/companies/12/timelister/meg/registreringer', 'POST', payload);
+
+    expect(seenKeys[0]).toBeTruthy();
+    expect(seenKeys[1]).toBe(seenKeys[0]);
+    expect(seenKeys[2]).toBeTruthy();
+    expect(seenKeys[2]).not.toBe(seenKeys[0]);
+  });
+
+  it('rotates Idempotency-Key on toggle ON -> OFF -> ON even after a transient failure', async () => {
+    setActiveCompany(makeCompany(12));
+    clearPendingIdempotencyKeys();
+    const seenKeys: (string | null)[] = [];
+    let attempt = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const hdrs = init?.headers as Record<string, string> | undefined;
+        seenKeys.push(hdrs?.['Idempotency-Key'] ?? null);
+        attempt += 1;
+        if (attempt === 1) return new Response('Bad Gateway', { status: 502 });
+        return new Response(JSON.stringify({ company_id: 12, ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    await expect(
+      json('/api/v1/companies/12/timelister/innstillinger', 'PATCH', { active: true }),
+    ).rejects.toMatchObject({ status: 502 });
+    await json('/api/v1/companies/12/timelister/innstillinger', 'PATCH', { active: false });
+    await json('/api/v1/companies/12/timelister/innstillinger', 'PATCH', { active: true });
+
+    expect(seenKeys[0]).toBeTruthy();
+    expect(seenKeys[2]).toBeTruthy();
+    expect(seenKeys[2]).not.toBe(seenKeys[0]);
   });
 });

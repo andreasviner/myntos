@@ -9,7 +9,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
 from myntos.domain.faktura.errors import InvoiceNotFoundError, NotACustomerError
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
@@ -22,6 +22,7 @@ from myntos.domain.faktura.models import (
     SalesDocumentLine,
 )
 from myntos.domain.faktura.portal_models import InvoiceExtraAttachment
+from myntos.domain.ledger import dimensions as dimension_service
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.country import validate_country_code
@@ -80,6 +81,9 @@ async def create_draft(
     inherit_party_reference: bool = True,
     sales_order_reference: str | None = None,
     project_reference: str | None = None,
+    project_id: int | None = None,
+    dimension_value_ids: Sequence[int] = (),
+    require_active_project: bool = True,
 ) -> SalesDocument:
     """Start a new faktura.
 
@@ -99,7 +103,7 @@ async def create_draft(
     request carried either reference key, even as null, so a person who cleared
     the field on the form does not see it come back.
     """
-    now = today or utc_now().date()
+    now = today or oslo_today()
     chosen_issue_date = _validate_issue_date(issue_date) if issue_date is not None else None
     effective_issue_anchor = chosen_issue_date or now
     chosen_party: Party | None = None
@@ -148,6 +152,24 @@ async def create_draft(
     checked_doc_rate, checked_doc_amount = _validate_document_discount(
         document_discount_rate, document_discount_amount, lines=built_lines
     )
+
+    from myntos.domain.timer import project_dimension
+
+    resolved_project, merged_dim_ids = await project_dimension.resolve_project_dimension_ids(
+        db,
+        company=company,
+        project_id=project_id,
+        dimension_value_ids=dimension_value_ids,
+        require_active=require_active_project,
+    )
+    if merged_dim_ids and require_active_project:
+        await dimension_service.resolve(db, company=company, value_ids=merged_dim_ids)
+    elif merged_dim_ids:
+        for dim_id in merged_dim_ids:
+            await dimension_service.get_value(db, company=company, value_pk=dim_id)
+    resolved_project_ref = _clean_reference(project_reference)
+    if resolved_project_ref is None and resolved_project is not None:
+        resolved_project_ref = _clean_reference(resolved_project.code)
 
     chosen_bank: CompanyBankAccount | None = None
     if bank_account_pk is not None:
@@ -210,7 +232,8 @@ async def create_draft(
         buyer_reference=buyer_reference,
         order_reference=order_reference,
         sales_order_reference=_clean_reference(sales_order_reference),
-        project_reference=_clean_reference(project_reference),
+        project_reference=resolved_project_ref,
+        project_id=resolved_project.id if resolved_project is not None else None,
         # A manual reference and an automatic one are mutually exclusive.
         payment_reference=None if resolved_payment_ref_auto else cleaned_payment_ref,
         payment_reference_auto=resolved_payment_ref_auto,
@@ -237,6 +260,9 @@ async def create_draft(
         document.buyer_country = resolved_buyer_country
 
     document.lines = built_lines
+    document.set_dimension_value_ids(merged_dim_ids)
+    if resolved_project is not None:
+        document.project = resolved_project
     db.add(document)
     await db.flush()
     return document
@@ -283,6 +309,9 @@ async def update_draft(
     today: date | None = None,
     sales_order_reference: str | None = None,
     project_reference: str | None = None,
+    project_id: int | None = None,
+    clear_project: bool = False,
+    dimension_value_ids: Sequence[int] | None = None,
 ) -> SalesDocument:
     """Change a draft. Refuses once the document has been issued."""
     # Lock the draft row before checking status or calling Norges Bank so two
@@ -342,7 +371,7 @@ async def update_draft(
         document.delivery_date = None
     elif delivery_date is not None:
         document.delivery_date = delivery_date
-    effective_anchor = document.delivery_date or document.issue_date or today or utc_now().date()
+    effective_anchor = document.delivery_date or document.issue_date or today or oslo_today()
     _snapshot_seller(document, company, on=effective_anchor)
     if clear_delivery_place:
         document.delivery_place = None
@@ -361,6 +390,59 @@ async def update_draft(
         document.sales_order_reference = _clean_reference(sales_order_reference)
     if project_reference is not None:
         document.project_reference = _clean_reference(project_reference)
+    if clear_project or project_id is not None or dimension_value_ids is not None:
+        from myntos.domain.timer import project_dimension
+
+        old_project_dim_id: int | None = None
+        if document.project is not None:
+            old_project_dim_id = document.project.dimension_value_id
+
+        base_dims = (
+            list(dimension_value_ids)
+            if dimension_value_ids is not None
+            else document.get_dimension_value_ids()
+        )
+        if clear_project:
+            if old_project_dim_id is not None and dimension_value_ids is None:
+                base_dims = [d for d in base_dims if d != old_project_dim_id]
+            document.project_id = None
+            document.project = None
+            if base_dims:
+                await dimension_service.resolve(db, company=company, value_ids=base_dims)
+            document.set_dimension_value_ids(base_dims)
+        elif project_id is not None:
+            if old_project_dim_id is not None and dimension_value_ids is None:
+                base_dims = [d for d in base_dims if d != old_project_dim_id]
+            resolved_project, merged_dims = await project_dimension.resolve_project_dimension_ids(
+                db,
+                company=company,
+                project_id=project_id,
+                dimension_value_ids=base_dims,
+            )
+            if merged_dims:
+                await dimension_service.resolve(db, company=company, value_ids=merged_dims)
+            document.project_id = resolved_project.id if resolved_project is not None else None
+            document.project = resolved_project
+            document.set_dimension_value_ids(merged_dims)
+            if (
+                project_reference is None
+                and document.project_reference is None
+                and resolved_project is not None
+            ):
+                document.project_reference = _clean_reference(resolved_project.code)
+        else:
+            effective_dims = list(base_dims)
+            if document.project_id is not None:
+                _, effective_dims = await project_dimension.resolve_project_dimension_ids(
+                    db,
+                    company=company,
+                    project_id=document.project_id,
+                    dimension_value_ids=effective_dims,
+                    require_active=False,
+                )
+            if effective_dims:
+                await dimension_service.resolve(db, company=company, value_ids=effective_dims)
+            document.set_dimension_value_ids(effective_dims)
     if payment_reference is not None:
         document.payment_reference = payment_reference.strip() or None
         document.payment_reference_auto = False
@@ -466,6 +548,28 @@ async def delete_draft(
             )
         )
     )
+    # Restore any quote that was converted into this draft so deleting an
+    # unissued draft never leaves the source quote stuck in status 'fakturert'.
+    from myntos.domain.tilbud.models import Quote, QuoteStatus
+
+    linked_quotes = list(
+        await db.scalars(
+            select(Quote)
+            .where(
+                Quote.company_id == company.id,
+                Quote.converted_invoice_id == document.id,
+            )
+            .with_for_update()
+        )
+    )
+    for linked_quote in linked_quotes:
+        linked_quote.converted_invoice_id = None
+        if linked_quote.status is QuoteStatus.FAKTURERT:
+            linked_quote.status = (
+                QuoteStatus.AKSEPTERT if linked_quote.accepted_at is not None else QuoteStatus.SENDT
+            )
+            linked_quote.updated_at = utc_now()
+
     await db.delete(document)
     await db.flush()
     if storage is not None:
@@ -495,7 +599,7 @@ async def copy_as_draft(
     collide in OCR reconciliation), or stale foreign-currency exchange rates.
     """
     source = await get_document(db, company=company, document_pk=document_pk)
-    now = today or utc_now().date()
+    now = today or oslo_today()
 
     # Preserve the original payment-term span (e.g. 30 days) when sensible,
     # anchored to today so a copied invoice never inherits a past due date.
@@ -544,6 +648,12 @@ async def copy_as_draft(
         order_reference=source.order_reference,
         sales_order_reference=source.sales_order_reference,
         project_reference=source.project_reference,
+        project_id=(
+            source.project_id if source.project is not None and source.project.active else None
+        ),
+        dimension_value_ids=source.get_dimension_value_ids()
+        if source.project_id is None or (source.project is not None and source.project.active)
+        else (),
         payment_reference=None,
         payment_reference_auto=False if not source.payment_reference_auto else None,
         bank_account_pk=active_bank_account_pk,

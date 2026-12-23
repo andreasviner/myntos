@@ -269,15 +269,7 @@ async def test_company_connection(
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     require_non_test_company(context.company, feature="tredjepartstilkoblinger")
     conn = await koblinger_service.get_connection(db, context.company, connection_id)
-    provider_slug = conn.provider
-    stored_creds = koblinger_service.parse_stored_credentials(conn)
-    stored_cfg = dict(conn.config_json or {})
-    await release_db_before_io(db)
-    result = await koblinger_sync.test_connection_live(
-        provider=provider_slug,
-        credentials=stored_creds,
-        config=stored_cfg,
-    )
+    result = await koblinger_sync.test_saved_connection_live(db, connection=conn)
     return test_result_response(result, is_en=current_language() == "en")
 
 

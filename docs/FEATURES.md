@@ -50,11 +50,15 @@ Inside a tier, items are ordered by how many customers they touch.
   thumbnails), Løynd KI bilag reading in the EEA (with foreign-currency
   receipts at Norges Bank's rate), unified «Mottatt» inbox (`/innkommende/`)
   combining received Peppol EHF and per-company `@myntos.no` email intake, and
-  private Expo iOS/Android receipt-capture app (`myntos-mobile`) with biometric
-  login, offline queue and KI chat.
+  private Expo iOS/Android companion app (`myntos-mobile`) with biometric
+  login, receipt scanning, offline queue, KI chat, weekly `timelister` &
+  stopwatch, native GPS kjørebok, private outlays & travel claims, native
+  `attestering` & AI `godkjenning` approvals, mobile invoicing & quotes, and
+  employee self-service (`/min-lonn`, `/fravaer`, `/vakter`).
 - **Sales, receivables & purchases:** Products register (`/produkter/`), quotes
-  and order confirmations (`/tilbud/`) with 1-click invoice conversion, basic
-  project time tracking and re-invoicing (`/timer/`), § 5-1 compliant invoicing
+  and order confirmations (`/tilbud/`) with 1-click invoice conversion, full
+  project accounting, WIP, margin & employee timesheets (`/timer/`,
+  `/timelister/`), § 5-1 compliant invoicing
   (`/faktura/`) with gapless numbering, EHF / Peppol BIS Billing 3.0 sending
   and receiving via Ademico, KID generation, full and partial kreditnota, line
   and document discounts, English PDFs, company logo, customizable recurring
@@ -108,12 +112,14 @@ Inside a tier, items are ordered by how many customers they touch.
   + Skatteetaten Krav og betalinger (`/meldinger/`).
 - **Analyse, KI, Help & API:** `/analyse/` with charts, background KI
   categorisation, «Dyp KI-analyse» and «KI-revisor» anomaly review; `/ki/`
-  multi-thread chat with inline charts; annual/monthly P&L budgets
-  (`/budsjett/`); multi-month cash flow forecast (`/likviditet/`); Kontohjelp,
-  Regnskapsordbok & `? Hjelp` contextual drawer (`/kontohjelp/`); public
-  OpenAPI 3.1 developer portal (`/api/`), agent keys with `/godkjenning/`,
-  invoicing integration keys, `Idempotency-Key`, and live 9-event HMAC-signed
-  webhooks (`/webhooks/`).
+  multi-thread chat with inline charts; P&L, balance sheet, liquidity, scenario
+  and dimension budgets (`/budsjett/`); multi-month cash flow forecast
+  (`/likviditet/`); Kontohjelp, Regnskapsordbok & `? Hjelp` contextual drawer
+  (`/kontohjelp/`); public OpenAPI 3.1 developer portal (`/api/`), agent keys
+  with `/godkjenning/`, OAuth 2.1 + Remote MCP (`/oauth-godkjenn/`,
+  `/api/v1/mcp`), developer sandbox companies (`/utvikler/`), invoicing
+  integration keys, `Idempotency-Key`, and live 12-event HMAC-signed webhooks
+  (`/webhooks/`).
 - **Farming add-on (`landbruk`):** NIBIO accounts & categories, livestock/feed
   year-end valuation (`/buskap/`), private uttak (`/private-uttak/`), farm tax
   cards (`jordbrukskonto`, `skogOgToemmerkonto`, `jordbruksfradrag` + spouse
@@ -141,7 +147,6 @@ is tracked under `#61`, and RF-1321 / RF-1199 under `#62`.
 |---|---|---|---|
 | 15 | **Debt collection API hand-off** *(auto-purring & inkasso export built)* | Direct API partner agreements with Norwegian inkasso agencies (Kravia, Kredinor, Intrum, Svea) for 1-click live case submission & status sync | All of them |
 | 29 | **eFaktura 2.0 (B2C), AvtaleGiro, Vipps invoice, SMS & postal delivery** | Commercial agreements with Nets/Mastercard (eFaktura 2.0 / AvtaleGiro), Vipps MobilePay, EEA SMS gateway and print/postal dispatch partner | Fiken, Tripletex, PowerOffice Go, Conta, Uni, Luca |
-| 75 | **Full mobile app module parity (`myntos-mobile`)** | Add mobile `timelister`/stopwatch, travel/GPS kjørebok, push `attestering` approvals, mobile invoicing/quotes and employee self-service in the separate private `myntos-mobile` Expo repository | Tripletex, PowerOffice Go, Fiken, Visma, Conta, 24SevenOffice |
 
 ---
 
@@ -254,6 +259,7 @@ comments remain unambiguous):
 | 72 | Complete Norwegian payroll depth & employee portal (`Min lønn`) | 2026-11-30 | `/lonn/`, `/min-lonn/` (`naturalytelser`, `utleggstrekk`, custom `lønnsarter`, `styrehonorar`/`frilanser`/`kår`) |
 | 73 | Multi-bank-account GL mapping, FX `camt.053` & voucher splits | 2026-11-30 | `/betalinger/`, `/bank/` (GL account per bank account, FX statements, many-to-one voucher splits) |
 | 74 | Foreign-currency supplier invoices (`2400`) & year-end `valutavurdering` | 2026-11-30 | `/leverandorfaktura/` (FX bills, `8060`/`8160` realized agio/disagio, year-end revaluation) |
+| 75 | Full mobile app module parity (`myntos-mobile`) | 2026-12-23 | Private Expo iOS/Android repo (`myntos-mobile`): weekly `timelister` & stopwatch, native GPS kjørebok, private outlays & travel claims, native push-linked `attestering` & AI `godkjenning` approvals, mobile invoicing & quotes (`tilbud`), and employee self-service (`/min-lonn`, `/fravaer`, `/vakter`) |
 | 76 | Live NAV Inntektsmelding & Sykmelding LPS API integration | 2026-11-30 / 12-13 | `/fravaer/` (live Sykepenger, Foreldrepenger & K9/SIF LPS API sync, sykmelding import/PDF, A-inntekt comparison, direct NAV submission & status polling, plus XML/A4 PDF fallback; [integrations/nav-inntektsmelding.md](integrations/nav-inntektsmelding.md)) |
 | 77 | Corporate credit cards (`firmakort`) | 2026-11-30 | `/firmakort/` (Eurocard/DNB/Nordea/Pleo/Mynt CSV, receipt matching, `2490`/`1920`, settlement) |
 | 78 | Full project accounting (`prosjektregnskap`, fastpris, WIP & margin) | 2026-11-30 | `/timer/` (a-konto milestones, NOK budgets, internal cost rates, gross margin, WIP, sub-projects) |

@@ -1175,7 +1175,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import {
     ApiError,
     applySupplierPrepayment,
-    attachSupplierInvoiceDocument,
     createSupplierPrepayment,
     getCompanyCatalogue,
     listAttesteringRequests,
@@ -1192,11 +1191,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Dimension,
     type Party,
     type SupplierInvoiceFilter,
-    type SupplierInvoiceLinePayload,
     type SupplierPrepayment,
   } from '../lib/api';
   import {
-    createSupplierInvoiceFx,
     getSupplierExchangeRate,
     listSupplierInvoicesFx,
     registerSupplierPaymentFx,
@@ -1221,9 +1218,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     appendLineDimensionSelects,
     dimensionValueLookup,
     formatLineDimensionTags,
-    readLineDimensionIds,
   } from '../lib/leverandor_page/dimensions';
+  import { buildSupplierInvoiceAmountSummary } from '../lib/leverandor_page/amount_summary';
+  import {
+    bindSupplierInvoiceForm,
+    type SupplierInvoiceFormController,
+  } from '../lib/leverandor_page/invoice_form';
   import { initRevaluationSection } from '../lib/leverandor_page/revaluation';
+  import { normalizeNorwegianDecimal } from '../lib/number_parse';
   import {
     canApplyPrepayment,
     canPaySupplierInvoice,
@@ -1284,6 +1286,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let dimLookup = new Map<number, string>();
   let suppliers: Party[] = [];
   let quickSupplier: MottakQuickSupplierController | null = null;
+  let invoiceFormController: SupplierInvoiceFormController | null = null;
   let openInvoicesCache: SupplierInvoiceFx[] = [];
   let visibleInvoicesCache: SupplierInvoiceFx[] = [];
   let activeFilter: SupplierInvoiceFilter = 'ubetalt';
@@ -1547,6 +1550,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function resetForm(): void {
+    invoiceFormController?.resetPendingState();
     el<HTMLFormElement>('#supplier-invoice-form').reset();
     creditNoteCheck.checked = false;
     currencySelect.value = 'NOK';
@@ -1669,53 +1673,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     left.append(titleRow, node('p', metaParts.join(' · '), 'inv-meta'));
 
     const right = node('div', undefined, 'inv-amounts');
-    const signPrefix = invoice.is_credit_note ? '−' : '';
-    const mainAmount =
-      invoice.payment_state === 'reversert'
-        ? formatCurrencyAmount('0.00', invoice.currency)
-        : `${signPrefix}${formatCurrencyAmount(invoice.outstanding, invoice.currency)}`;
-    const mainLabel =
-      invoice.payment_state === 'betalt'
-        ? t(
-            `Betalt ${signPrefix}${formatCurrencyAmount(invoice.gross_amount, invoice.currency)}`,
-            `Paid ${signPrefix}${formatCurrencyAmount(invoice.gross_amount, invoice.currency)}`,
-          )
-        : invoice.payment_state === 'reversert'
-          ? t('Reversert', 'Reversed')
-          : t(`Gjenstår ${mainAmount}`, `Remaining ${mainAmount}`);
-    const subParts = [
-      t(
-        `Fakturabeløp ${signPrefix}${formatCurrencyAmount(invoice.gross_amount, invoice.currency)}`,
-        `Invoice amount ${signPrefix}${formatCurrencyAmount(invoice.gross_amount, invoice.currency)}`,
-      ),
-    ];
-    if (isForeign) {
-      subParts.push(
-        t(
-          `Bokført ${signPrefix}${kroner(invoice.nok_gross_total)}`,
-          `Booked ${signPrefix}${kroner(invoice.nok_gross_total)}`,
-        ),
-      );
-      if (invoice.payment_state !== 'betalt' && invoice.payment_state !== 'reversert') {
-        subParts.push(
-          t(
-            `Åpent i NOK ${kroner(invoice.outstanding_nok)}`,
-            `Open in NOK ${kroner(invoice.outstanding_nok)}`,
-          ),
-        );
-      }
-    }
-    if (invoice.paid_amount !== '0.00') {
-      subParts.push(
-        t(
-          `Betalt ${formatCurrencyAmount(invoice.paid_amount, invoice.currency)}`,
-          `Paid ${formatCurrencyAmount(invoice.paid_amount, invoice.currency)}`,
-        ),
-      );
-    }
+    const amountSummary = buildSupplierInvoiceAmountSummary(invoice);
     right.append(
-      node('div', mainLabel, 'inv-outstanding'),
-      node('div', subParts.join(' · '), 'inv-sub-amount'),
+      node('div', amountSummary.mainLabel, 'inv-outstanding'),
+      node('div', amountSummary.subText, 'inv-sub-amount'),
     );
     top.append(left, right);
     card.append(top);
@@ -1845,8 +1806,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           payFxHint = node('p', undefined, 'pay-fx-hint');
           const updatePayFxPreview = (): void => {
             if (payFxHint === null || nokPaidInput === null) return;
-            const rawForeign = amountInput.value.trim().replace(/\s+/g, '').replace(',', '.');
-            const rawNok = nokPaidInput.value.trim().replace(/\s+/g, '').replace(',', '.');
+            const rawForeign = normalizeNorwegianDecimal(amountInput.value, { decimals: 2 });
+            const rawNok = normalizeNorwegianDecimal(nokPaidInput.value, { decimals: 2 });
             const isFull = Number(rawForeign) === Number(invoice.outstanding);
             const carryingNok = isFull
               ? invoice.outstanding_nok
@@ -1907,10 +1868,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         payForm.addEventListener('submit', (event) => {
           event.preventDefault();
-          const cleaned = amountInput.value.trim().replace(/\s+/g, '').replace(',', '.');
+          const cleaned = normalizeNorwegianDecimal(amountInput.value, { decimals: 2 });
           const cleanedNok =
             nokPaidInput !== null
-              ? nokPaidInput.value.trim().replace(/\s+/g, '').replace(',', '.')
+              ? normalizeNorwegianDecimal(nokPaidInput.value, { decimals: 2 })
               : '';
           if (!dateInput.value || !cleaned) {
             setStatus(
@@ -2283,7 +2244,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         applyForm.addEventListener('submit', (event) => {
           event.preventDefault();
-          const cleaned = amountInput.value.trim().replace(/\s+/g, '').replace(',', '.');
+          const cleaned = normalizeNorwegianDecimal(amountInput.value, { decimals: 2 });
           if (!invSelect.value || !dateInput.value || !cleaned) {
             setStatus(
               applyStatus,
@@ -2508,6 +2469,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setFormOpen(opening, opening);
     });
     el<HTMLButtonElement>('#close-form-btn').addEventListener('click', () => {
+      if (invoiceFormController?.isAwaitingAttachmentRetry()) {
+        resetForm();
+      }
       setFormOpen(false);
     });
     el<HTMLButtonElement>('#psd2-pay-selected-btn').addEventListener('click', () => {
@@ -2579,132 +2543,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       },
     });
 
-    const form = el<HTMLFormElement>('#supplier-invoice-form');
-    const submitBtn = el<HTMLButtonElement>('#submit-invoice-btn');
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      clearStatus(formStatus);
-
-      const partyRaw = partySelect.value;
-      const invoiceNumber = el<HTMLInputElement>('#invoice-number').value.trim();
-      const invoiceDate = el<HTMLInputElement>('#invoice-date').value;
-      const dueDate = el<HTMLInputElement>('#due-date').value;
-      if (!partyRaw) {
-        setStatus(
-          formStatus,
-          t(
-            'Velg en leverandør før du registrerer fakturaen.',
-            'Select a supplier before recording the invoice.',
-          ),
-        );
-        return;
-      }
-      if (!invoiceNumber || !invoiceDate || !dueDate) {
-        setStatus(
-          formStatus,
-          t(
-            'Fyll ut fakturanummer, fakturadato og forfallsdato.',
-            'Fill in invoice number, invoice date, and due date.',
-          ),
-        );
-        return;
-      }
-
-      const linePayloads: SupplierInvoiceLinePayload[] = [];
-      for (const row of linesContainer.querySelectorAll<HTMLElement>('.line-row')) {
-        const typeCode = row.querySelector<HTMLSelectElement>('.line-type')?.value ?? '';
-        const taxCode = row.querySelector<HTMLSelectElement>('.line-tax')?.value || null;
-        const rawAmount =
-          row.querySelector<HTMLInputElement>('.line-amount')?.value.trim().replace(/\s+/g, '').replace(',', '.') ?? '';
-        const lineDesc = row.querySelector<HTMLInputElement>('.line-desc')?.value.trim() || null;
-        if (!typeCode || !rawAmount) {
-          setStatus(
-            formStatus,
-            t(
-              'Hver linje må ha både kostnadskategori og beløp.',
-              'Each line must have both an expense category and an amount.',
-            ),
-          );
-          return;
-        }
-        const dimIds = readLineDimensionIds(row);
-        linePayloads.push({
-          type_code: typeCode,
-          gross_amount: rawAmount,
-          tax_code: taxCode,
-          description: lineDesc,
-          ...(dimIds.length > 0 ? { dimension_value_ids: dimIds } : {}),
-        });
-      }
-      if (linePayloads.length === 0) {
-        setStatus(
-          formStatus,
-          t('Legg til minst en kostnadslinje.', 'Add at least one expense line.'),
-        );
-        return;
-      }
-
-      submitBtn.disabled = true;
-      const files = Array.from(el<HTMLInputElement>('#bilag-files').files ?? []);
-      const currency = (currencySelect.value || 'NOK').toUpperCase();
-      const rawExchangeRate = exchangeRateInput.value
-        .trim()
-        .replace(/\s+/g, '')
-        .replace(',', '.');
-      const exchangeRateDate = exchangeRateDateInput.value || null;
-
-      void createSupplierInvoiceFx(selskap.id, {
-        party_id: Number(partyRaw),
-        invoice_number: invoiceNumber,
-        invoice_date: invoiceDate,
-        due_date: dueDate,
-        payment_reference: el<HTMLInputElement>('#payment-reference').value.trim() || null,
-        supplier_bank_account: el<HTMLInputElement>('#supplier-bank-account').value.trim() || null,
-        currency,
-        exchange_rate: currency !== 'NOK' && rawExchangeRate ? rawExchangeRate : null,
-        exchange_rate_date: currency !== 'NOK' ? exchangeRateDate : null,
-        is_credit_note: creditNoteCheck.checked,
-        description: el<HTMLInputElement>('#invoice-description').value.trim() || null,
-        lines: linePayloads,
-      })
-        .then(async (created) => {
-          for (const file of files) {
-            await attachSupplierInvoiceDocument(selskap.id, created.id, file);
-          }
-          resetForm();
-          const fxNote =
-            created.currency !== 'NOK'
-              ? t(
-                  ` (${formatCurrencyAmount(created.gross_amount, created.currency)} = ${kroner(created.nok_gross_total)}, kurs ${formatExchangeRate(created.exchange_rate)})`,
-                  ` (${formatCurrencyAmount(created.gross_amount, created.currency)} = ${kroner(created.nok_gross_total)}, rate ${formatExchangeRate(created.exchange_rate)})`,
-                )
-              : '';
-          setStatus(
-            formStatus,
-            created.is_credit_note
-              ? t(
-                  `Registrerte leverandørkreditnota nr. ${created.invoice_number}${fxNote} (bilag ${created.voucher_no}).`,
-                  `Recorded supplier credit note no. ${created.invoice_number}${fxNote} (voucher ${created.voucher_no}).`,
-                )
-              : t(
-                  `Registrerte leverandørfaktura nr. ${created.invoice_number}${fxNote} (bilag ${created.voucher_no}).`,
-                  `Recorded supplier invoice no. ${created.invoice_number}${fxNote} (voucher ${created.voucher_no}).`,
-                ),
-            'ok',
-          );
-          await refreshList();
-        })
-        .catch((error: unknown) => {
-          setStatus(
-            formStatus,
-            error instanceof ApiError
-              ? error.message
-              : t('Vi fikk ikke registrert leverandørfakturaen.', 'Could not record the supplier invoice.'),
-          );
-        })
-        .finally(() => {
-          submitBtn.disabled = false;
-        });
+    invoiceFormController = bindSupplierInvoiceForm({
+      getCompanyId: () => selskap.id,
+      form: el<HTMLFormElement>('#supplier-invoice-form'),
+      submitBtn: el<HTMLButtonElement>('#submit-invoice-btn'),
+      formStatus,
+      partySelect,
+      linesContainer,
+      creditNoteCheck,
+      currencySelect,
+      exchangeRateInput,
+      exchangeRateDateInput,
+      filesInput: el<HTMLInputElement>('#bilag-files'),
+      resetForm,
+      refreshList,
     });
 
     for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-status-tab]')) {
@@ -2773,10 +2625,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       clearStatus(prepFormStatus);
       const partyRaw = prepPartySelect.value;
       const paymentDate = el<HTMLInputElement>('#prep-date').value;
-      const rawAmount = el<HTMLInputElement>('#prep-amount')
-        .value.trim()
-        .replace(/\s+/g, '')
-        .replace(',', '.');
+      const rawAmount = normalizeNorwegianDecimal(el<HTMLInputElement>('#prep-amount').value, {
+        decimals: 2,
+      });
       if (!partyRaw || !paymentDate || !rawAmount) {
         setStatus(
           prepFormStatus,

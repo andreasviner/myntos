@@ -80,16 +80,23 @@ Send a one-sentence `Myntos-Note` header on every write.
    `annet_program` (withdraw the mark first before sending a replacement).
    Always returns 202 `approval_pending` for a key.
 2. `POST /api/v1/companies/{company_id}/amelding/annet-program`: body
-   `{"year": 2026, "month": 1, "filed_on": "2026-02-05", "note": "Fiken"}`
-   (optional decimal string fields `total_gross`, `total_forskuddstrekk`,
-   `total_aga` default to the month's posted `LONN` balances). Records a past
+   `{"year": 2026, "month": 1, "filed_on": "2026-02-05", "external_meldings_id": "...", "note": "Fiken"}`
+   (optional `external_meldings_id` stores the other program's Skatteetaten
+   `meldingsId` in case a replacement must be sent from Myntos later; optional
+   decimal string fields `total_gross`, `total_forskuddstrekk`, `total_aga`
+   default to the month's posted `LONN` balances). Records a past
    month as «Sendt fra et annet program» (`status: "annet_program"`) without
    sending anything to Skatteetaten or posting vouchers, clearing the month's
    overdue deadline on «Frister». Needs `write` scope (`key_write`).
 3. `POST /api/v1/companies/{company_id}/amelding/innsendinger/{amelding_id}/angre`:
    withdraws an `annet_program` mark (`status: "opphevet"`, kept for audit
-   history) so the month can be re-marked or submitted from Myntos. Needs
-   `write` scope (`key_write`).
+   history). Because Skatteetaten adds multiple original A-meldinger for the
+   same month together, withdrawing requires either an external `meldingsId`
+   already stored on the row (from A07 or `external_meldings_id`) or passed in
+   `{"replacement_meldings_id": "..."}` (automatically linked as
+   `erstatterMeldingsId` on the next Myntos submission), OR
+   `{"confirm_not_filed_at_skatteetaten": true}` when the mark was created by
+   mistake and never sent to Skatteetaten. Needs `write` scope (`key_write`).
 4. `GET /api/v1/companies/{company_id}/amelding/innsendinger/{amelding_id}`:
    inspect a stored submission's status, `forsendelses_id`, A03 messages, KIDs,
    and due dates.
@@ -169,7 +176,7 @@ plaintext fødselsnummer.
 | --- | --- | --- |
 | 404 `amelding_not_found` | Submission id does not belong to this company | Read `GET /api/v1/companies/{company_id}/amelding` |
 | 409 `amelding_not_ready` | Blocking pre-flight findings (e.g. missing `underenhet_orgnr` or no employments/runs) | Fix settings in `myntos-lonn` or post the month's payroll run, then preview again |
-| 409 `amelding_already_closed` | The month already has an accepted Myntos A-melding or is marked `annet_program` | Do not re-submit over an external filing; if sending a replacement from Myntos is intentional, call `POST /api/v1/companies/{company_id}/amelding/innsendinger/{amelding_id}/angre` first |
+| 409 `amelding_already_closed` | The month already has an accepted Myntos A-melding or is marked `annet_program` | Do not re-submit over an external filing; if sending a replacement from Myntos is intentional, call `POST /api/v1/companies/{company_id}/amelding/innsendinger/{amelding_id}/angre` with the other program's `replacement_meldings_id` (from A07/Altinn) so Myntos links `erstatterMeldingsId` |
 | 409 `amelding_not_filed_elsewhere` | Tried to withdraw a row that is not an active `annet_program` mark | Only rows with `status: "annet_program"` can be withdrawn; real submissions are replaced by submitting a new A-melding |
 | 422 `invalid_amelding_data` | Invalid year/month range, malformed or scanned/encrypted PDF or A07 JSON/XML, file belongs to a different organisation number, or `import_ytd_payroll=true` was passed | Correct period parameters, verify the report matches this company's orgnr (or use JSON/XML for scanned PDFs), and omit `import_ytd_payroll` (historical accounting figures go through SAF-T or opening balance) |
 | 502 `amelding_remote` | Skatteetaten or Maskinporten rejected or failed the call | Read `detail` (and `a03_messages` if rejected), fix any validation error, and send a replacement |

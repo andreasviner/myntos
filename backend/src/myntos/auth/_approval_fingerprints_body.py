@@ -1,0 +1,707 @@
+"""TOCTOU snapshotters for JSON-body-addressed outbound send & filing routes.
+
+Split out of :mod:`myntos.auth._approval_fingerprints_extra` so both modules
+stay concise and easy to audit. Covers ``/utsendelse/epost/send``,
+``/utsendelse/delingslenker``, ``/utsendelse/purreplan/kjor``,
+``/mva/termin/{send,kontroll}``, ``/amelding/send``,
+``/aarsregnskap/{send,klargjor}``, ``/skattemelding/kontroll``, and
+``/aksjonaer/send``.
+
+Each statutory filing snapshots the **actual computed filing payload** for the
+target period/year rather than hashing the entire company's raw ledger:
+- Unrelated vouchers (another VAT term, non-VAT accounts, or a newer financial
+  year) never falsely invalidate a waiting filing approval.
+- Every field that reaches Skatteetaten or Brønnøysundregistrene (employment
+  end dates/reasons/FTE %, shareholder opening holdings, annual account notes,
+  account mappings, prior-year comparatives, and contact/representative details)
+  is included so post-hold mutations always trigger ``approval_target_changed``.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import enum
+import json
+from collections.abc import Awaitable, Callable
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from myntos.aarsregnskap import service as aarsregnskap_service
+from myntos.aarsregnskap.models import AarsregnskapFiling
+from myntos.aksjonaer import compute as aksjonaer_compute
+from myntos.aksjonaer import service as aksjonaer_service
+from myntos.aksjonaer.models import AksjonaerFiling
+from myntos.amelding import builder as amelding_builder
+from myntos.amelding.models import AmeldingSubmission
+from myntos.domain.faktura.models import InvoiceReminder, InvoiceStatus, SalesDocument
+from myntos.domain.faktura.portal_models import AutoPurringPlan
+from myntos.domain.identity.models import User
+from myntos.domain.ledger.models import Company
+from myntos.domain.lonn.models import PayrollRunLine
+from myntos.domain.mva import naering as mva_naering
+from myntos.domain.mva import service as mva_service
+from myntos.skattemelding import service as skattemelding_service
+from myntos.skattemelding.models import SkattemeldingFiling, SkattemeldingGrunnlag
+
+SnapshotFn = Callable[[AsyncSession, Company, str, int], Awaitable[dict[str, Any]]]
+
+# Read-only placeholder passed to ``skattemelding_service.prepare`` (which only
+# puts ``user.id`` / ``user.full_name`` into the in-memory SAF-T header metadata
+# and never persists or exposes it).
+_FINGERPRINT_USER = User(id=0, email="", full_name="Myntos")
+
+
+class SnapshotTargetMissingError(LookupError):
+    """Raised when a company-scoped target row does not exist during fingerprinting."""
+
+
+def _str(value: Any) -> str | None:
+    if value is None:
+        return None
+    return str(value)
+
+
+def _json_safe(value: Any) -> Any:
+    """Convert nested dataclasses, Decimals, dates, and enums into canonical JSON primitives."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, enum.Enum):
+        return value.value
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {
+            field.name: _json_safe(value.__dict__[field.name])
+            for field in dataclasses.fields(value)
+        }
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted(_json_safe(item) for item in value)
+    return str(value)
+
+
+async def _snap_payslip_line(
+    db: AsyncSession, company: Company, _path: str, pk: int
+) -> dict[str, Any]:
+    row = await db.scalar(
+        select(PayrollRunLine).where(
+            PayrollRunLine.id == pk, PayrollRunLine.company_id == company.id
+        )
+    )
+    if row is None:
+        raise SnapshotTargetMissingError("finner ikke lønnsslippen")
+    return {
+        "kind": "payroll_run_line",
+        "id": row.id,
+        "payroll_run_id": row.payroll_run_id,
+        "employee_id": row.employee_id,
+        "employee_name": row.employee_name,
+        "gross_salary": _str(row.gross_salary),
+        "forskuddstrekk": _str(row.forskuddstrekk),
+        "net_pay": _str(row.net_pay),
+    }
+
+
+async def _mva_body_snapshot(
+    db: AsyncSession,
+    company: Company,
+    parsed: dict[str, Any],
+    *,
+    is_handled_error: Callable[[Exception], bool],
+) -> list[dict[str, Any]]:
+    """Snapshot the computed MVA melding for the target ``(aar, termin, naering)`` only."""
+    aar = parsed.get("aar")
+    termin_idx = parsed.get("termin")
+    naering_code = parsed.get("naering")
+    if not (isinstance(aar, int) and not isinstance(aar, bool)):
+        return []
+    if not (isinstance(termin_idx, int) and not isinstance(termin_idx, bool)):
+        return []
+    naering_arg = naering_code if isinstance(naering_code, str) else None
+    try:
+        setup = await mva_naering.load(db, company)
+        chosen = await mva_service.effective_naering_for_year(
+            db, company, setup.get(naering_arg), setup, aar
+        )
+        period_ = chosen.termin(aar, termin_idx)
+        melding = await mva_service.build_melding(db, company, period_, chosen, setup)
+        filings = await mva_service.filings_for(db, company, period_, chosen, setup)
+    except Exception as exc:
+        if not is_handled_error(exc):
+            raise
+        return [
+            {
+                "kind": "mva_period_melding",
+                "year": aar,
+                "termin": termin_idx,
+                "naering": naering_arg,
+                "error": type(exc).__name__,
+            }
+        ]
+    return [
+        {
+            "kind": "mva_period_melding",
+            "year": aar,
+            "termin": termin_idx,
+            "period_type": period_.period_type.value,
+            "category": chosen.category.value,
+            "content_hash": mva_service.content_hash(melding),
+            "fastsatt_merverdiavgift": _str(melding.fastsatt_merverdiavgift),
+            "booked_output_vat": _str(melding.booked_output_vat),
+            "booked_input_vat": _str(melding.booked_input_vat),
+            "rounding": _str(melding.rounding),
+            "lines": [
+                {
+                    "mva_kode": ln.mva_kode,
+                    "grunnlag": _str(ln.grunnlag),
+                    "sats": _str(ln.sats),
+                    "merverdiavgift": _str(ln.merverdiavgift),
+                    "spesifikasjon": ln.spesifikasjon,
+                }
+                for ln in melding.lines
+            ],
+            "filings": [
+                {
+                    "id": f.id,
+                    "status": f.status,
+                    "content_hash": f.content_hash,
+                    "fastsatt_merverdiavgift": _str(f.fastsatt_merverdiavgift),
+                }
+                for f in filings
+            ],
+        }
+    ]
+
+
+async def _amelding_body_snapshot(
+    db: AsyncSession,
+    company: Company,
+    parsed: dict[str, Any],
+    *,
+    is_handled_error: Callable[[Exception], bool],
+) -> list[dict[str, Any]]:
+    """Snapshot the complete computed A-melding payload (employments, incomes, tax, AGA)."""
+    year = parsed.get("year")
+    month = parsed.get("month")
+    if not (
+        isinstance(year, int)
+        and not isinstance(year, bool)
+        and isinstance(month, int)
+        and not isinstance(month, bool)
+    ):
+        return []
+    try:
+        payload = await amelding_builder.build_amelding(
+            db, company=company, year=year, month=month, include_fnr=False
+        )
+    except Exception as exc:
+        if not is_handled_error(exc):
+            raise
+        return [
+            {
+                "kind": "amelding_month_payload",
+                "year": year,
+                "month": month,
+                "error": type(exc).__name__,
+            }
+        ]
+    submissions = list(
+        await db.scalars(
+            select(AmeldingSubmission)
+            .where(
+                AmeldingSubmission.company_id == company.id,
+                AmeldingSubmission.year == year,
+                AmeldingSubmission.month == month,
+            )
+            .order_by(AmeldingSubmission.id)
+        )
+    )
+    return [
+        {
+            "kind": "amelding_month_payload",
+            "year": year,
+            "month": month,
+            "payload": _json_safe(payload),
+            "submissions": [
+                {
+                    "id": s.id,
+                    "status": s.status,
+                    "is_replacement": bool(s.is_replacement),
+                    "forsendelses_id": s.forsendelses_id,
+                }
+                for s in submissions
+            ],
+        }
+    ]
+
+
+async def _aarsregnskap_body_snapshot(
+    db: AsyncSession,
+    company: Company,
+    parsed: dict[str, Any],
+    *,
+    is_handled_error: Callable[[Exception], bool],
+) -> list[dict[str, Any]]:
+    """Snapshot the full computed annual accounts (statements, notes, mappings, comparatives)."""
+    aar = parsed.get("aar")
+    if not (isinstance(aar, int) and not isinstance(aar, bool)):
+        return []
+    try:
+        computed = await aarsregnskap_service.build_computed(db, company, aar)
+    except Exception as exc:
+        if not is_handled_error(exc):
+            raise
+        return [
+            {
+                "kind": "aarsregnskap_computed",
+                "year": aar,
+                "error": type(exc).__name__,
+            }
+        ]
+    aars_filings = list(
+        await db.scalars(
+            select(AarsregnskapFiling)
+            .where(AarsregnskapFiling.company_id == company.id, AarsregnskapFiling.year == aar)
+            .order_by(AarsregnskapFiling.id)
+        )
+    )
+    return [
+        {
+            "kind": "aarsregnskap_computed",
+            "year": aar,
+            "content_hash": computed.content_hash,
+            "company": {
+                "name": company.name,
+                "orgnr": company.orgnr,
+                "email": company.email,
+                "phone": company.phone,
+                "address_line": company.address_line,
+                "postal_code": company.postal_code,
+                "city": company.city,
+            },
+            "computed": _json_safe(computed),
+            "filings": [
+                {
+                    "id": f.id,
+                    "status": f.status,
+                    "content_hash": f.content_hash,
+                    "aarsresultat": _str(f.aarsresultat),
+                    "sum_eiendeler": _str(f.sum_eiendeler),
+                }
+                for f in aars_filings
+            ],
+        }
+    ]
+
+
+async def _skattemelding_body_snapshot(
+    db: AsyncSession,
+    company: Company,
+    parsed: dict[str, Any],
+    *,
+    is_handled_error: Callable[[Exception], bool],
+) -> list[dict[str, Any]]:
+    """Snapshot the computed tax return (næringsspesifikasjon, formue, grunnlag) for ``aar``."""
+    aar = parsed.get("aar")
+    if not (isinstance(aar, int) and not isinstance(aar, bool)):
+        return []
+    revisor_answer = parsed.get("revisor")
+    auditor_answer = revisor_answer if isinstance(revisor_answer, bool) else None
+    grunnlag = await db.scalar(
+        select(SkattemeldingGrunnlag).where(
+            SkattemeldingGrunnlag.company_id == company.id,
+            SkattemeldingGrunnlag.year == aar,
+        )
+    )
+    skatt_filings = list(
+        await db.scalars(
+            select(SkattemeldingFiling)
+            .where(
+                SkattemeldingFiling.company_id == company.id,
+                SkattemeldingFiling.year == aar,
+            )
+            .order_by(SkattemeldingFiling.id)
+        )
+    )
+    grunnlag_snap = (
+        {
+            "fremfoert_underskudd": _str(grunnlag.fremfoert_underskudd),
+            "midlertidige_forskjeller": grunnlag.midlertidige_forskjeller,
+            "inngaaende_egenkapital_overstyring": _str(grunnlag.inngaaende_egenkapital_overstyring),
+        }
+        if grunnlag is not None
+        else None
+    )
+    filings_snap = [
+        {"id": f.id, "status": f.status, "content_hash": f.content_hash} for f in skatt_filings
+    ]
+    try:
+        prepared = await skattemelding_service.prepare(
+            db,
+            company=company,
+            year=aar,
+            user=_FINGERPRINT_USER,
+            auditor_answer=auditor_answer,
+        )
+    except Exception as exc:
+        if not is_handled_error(exc):
+            raise
+        return [
+            {
+                "kind": "skattemelding_computed",
+                "year": aar,
+                "error": type(exc).__name__,
+                "grunnlag": grunnlag_snap,
+                "filings": filings_snap,
+            }
+        ]
+    return [
+        {
+            "kind": "skattemelding_computed",
+            "year": aar,
+            "nsp": _json_safe(prepared.nsp),
+            "formue": _json_safe(prepared.formue),
+            "personinntekt": _json_safe(prepared.personinntekt),
+            "accounts": _json_safe(prepared.accounts),
+            "auditor": _json_safe(prepared.auditor),
+            "fremfoert_underskudd": _str(prepared.fremfoert_underskudd),
+            "opening_equity_override": _str(prepared.opening_equity_override),
+            "temporary_differences": (
+                _json_safe(prepared.raw.temporary_differences) if prepared.raw is not None else []
+            ),
+            "formue_valuations": [
+                {
+                    "id": v.id,
+                    "tax_year": v.tax_year,
+                    "asset_kind": v.asset_kind,
+                    "security_id": v.security_id,
+                    "fixed_asset_id": v.fixed_asset_id,
+                    "label": v.label,
+                    "kommune_nr": v.kommune_nr,
+                    "gnr_bnr": v.gnr_bnr,
+                    "book_value": _str(v.book_value),
+                    "formue_value": _str(v.formue_value),
+                }
+                for v in prepared.formue_valuations
+            ],
+            "farm_tax_card": _json_safe(prepared.farm_tax_card),
+            "fritaksmetoden": _json_safe(prepared.fritaksmetoden),
+            "grunnlag": grunnlag_snap,
+            "filings": filings_snap,
+        }
+    ]
+
+
+async def _aksjonaer_body_snapshot(
+    db: AsyncSession,
+    company: Company,
+    parsed: dict[str, Any],
+    *,
+    is_handled_error: Callable[[Exception], bool],
+) -> list[dict[str, Any]]:
+    """Snapshot the full computed RF-1086 register (opening holdings, events, capital, contacts)."""
+    aar = parsed.get("aar")
+    if not (isinstance(aar, int) and not isinstance(aar, bool)):
+        return []
+    raw_class_id = parsed.get("share_class_id")
+    share_class_id = (
+        raw_class_id
+        if isinstance(raw_class_id, int) and not isinstance(raw_class_id, bool)
+        else None
+    )
+    contact_email = (
+        (parsed.get("contact_email") if isinstance(parsed.get("contact_email"), str) else None)
+        or company.email
+        or ""
+    ).strip() or None
+    try:
+        classes = await aksjonaer_service.list_share_classes(db, company)
+        shareholders = await aksjonaer_service.list_shareholders(db, company)
+        ledger_cap = await aksjonaer_service.ledger_share_capital_for_year(db, company, aar)
+        computed = aksjonaer_compute.compute_year(
+            company=company,
+            year=aar,
+            share_classes=classes,
+            shareholders=shareholders,
+            contact_email=contact_email,
+            ledger_share_capital=ledger_cap,
+        )
+    except Exception as exc:
+        if not is_handled_error(exc):
+            raise
+        return [
+            {
+                "kind": "aksjonaer_computed",
+                "year": aar,
+                "share_class_id": share_class_id,
+                "error": type(exc).__name__,
+            }
+        ]
+
+    target_classes = (
+        [c for c in computed.classes if c.share_class.id == share_class_id]
+        if share_class_id is not None
+        else list(computed.classes)
+    )
+    ak_filings = list(
+        await db.scalars(
+            select(AksjonaerFiling)
+            .where(AksjonaerFiling.company_id == company.id, AksjonaerFiling.year == aar)
+            .order_by(AksjonaerFiling.id)
+        )
+    )
+    return [
+        {
+            "kind": "aksjonaer_computed",
+            "year": aar,
+            "share_class_id": share_class_id,
+            "company": {
+                "name": company.name,
+                "orgnr": company.orgnr,
+                "email": company.email,
+                "phone": company.phone,
+            },
+            "company_opening_capital": _str(computed.company_opening_capital),
+            "company_closing_capital": _str(computed.company_closing_capital),
+            "ledger_share_capital": _str(computed.ledger_share_capital),
+            "findings": _json_safe(computed.findings),
+            "classes": [
+                {
+                    "id": c.share_class.id,
+                    "code": c.share_class.code,
+                    "name": c.share_class.name,
+                    "isin": c.share_class.isin,
+                    "opening_year": c.share_class.opening_year,
+                    "opening_shares": c.share_class.opening_shares,
+                    "opening_par_value": _str(c.share_class.opening_par_value),
+                    "opening_share_capital": _str(c.share_class.opening_share_capital),
+                    "opening_paid_in_capital": _str(c.share_class.opening_paid_in_capital),
+                    "opening_paid_in_premium": _str(c.share_class.opening_paid_in_premium),
+                    "opening_holdings": [
+                        {
+                            "shareholder_id": oh.shareholder_id,
+                            "shares": oh.shares,
+                        }
+                        for oh in c.share_class.opening_holdings
+                    ],
+                    "opening": _json_safe(c.opening),
+                    "closing": _json_safe(c.closing),
+                    "liquidated": bool(c.liquidated),
+                    "event_timestamps": _json_safe(c.event_timestamps),
+                    "findings": _json_safe(c.findings),
+                    "year_events": [
+                        {
+                            "id": ev.id,
+                            "event_type": ev.event_type,
+                            "subtype": ev.subtype,
+                            "event_date": _str(ev.event_date),
+                            "description": ev.description,
+                            "total_shares": ev.total_shares,
+                            "par_value_after": _str(ev.par_value_after),
+                            "total_amount": _str(ev.total_amount),
+                            "premium_amount": _str(ev.premium_amount),
+                            "amount_per_share": _str(ev.amount_per_share),
+                            "details": _json_safe(ev.details),
+                            "shares_after": shares_after,
+                            "capital_after": _str(cap_after),
+                        }
+                        for ev, shares_after, cap_after in c.year_events
+                    ],
+                    "shareholders": [
+                        {
+                            "id": sh.shareholder.id,
+                            "kind": sh.shareholder.kind,
+                            "name": sh.shareholder.name,
+                            "orgnr": sh.shareholder.orgnr,
+                            "foreign_id": sh.shareholder.foreign_id,
+                            "address": sh.shareholder.address,
+                            "postal_code": sh.shareholder.postal_code,
+                            "city": sh.shareholder.city,
+                            "country_code": sh.shareholder.country_code,
+                            "email": sh.shareholder.email,
+                            "is_own_shares": bool(sh.shareholder.is_own_shares),
+                            "opening_shares": sh.opening_shares,
+                            "closing_shares": sh.closing_shares,
+                            "ownership_percent": _str(sh.ownership_percent),
+                            "dividends_total": _str(sh.dividends_total),
+                            "events": [
+                                {
+                                    "event_id": se.event.id,
+                                    "event_type": se.event.event_type,
+                                    "event_date": _str(se.event.event_date),
+                                    "role": se.line.role,
+                                    "shares": se.line.shares,
+                                    "amount": _str(se.line.amount),
+                                    "paid_in_premium": _str(se.line.paid_in_premium),
+                                    "withholding_tax": _str(se.line.withholding_tax),
+                                    "withholding_tax_rate": se.line.withholding_tax_rate,
+                                    "withholding_tax_country": se.line.withholding_tax_country,
+                                    "counterparty_orgnr": se.line.counterparty_orgnr,
+                                }
+                                for se in sh.events
+                            ],
+                        }
+                        for sh in c.shareholders
+                    ],
+                }
+                for c in target_classes
+            ],
+            "filings": [
+                {"id": f.id, "status": f.status, "content_hash": f.content_hash} for f in ak_filings
+            ],
+        }
+    ]
+
+
+async def compute_body_snapshots(
+    db: AsyncSession,
+    company: Company,
+    path: str,
+    body: bytes | None,
+    *,
+    snap_sales_document: SnapshotFn,
+    snap_quote: SnapshotFn,
+    snap_reminder: SnapshotFn,
+    is_handled_error: Callable[[Exception], bool],
+) -> list[dict[str, Any]]:
+    """Snapshot mutable DB state referenced via JSON body on outbound send routes."""
+    if not body:
+        return []
+    try:
+        parsed: Any = json.loads(body)
+    except ValueError:
+        return []
+    if not isinstance(parsed, dict):
+        return []
+
+    normalized = path.rstrip("/")
+    if normalized.endswith("/utsendelse/epost/send"):
+        kind = str(parsed.get("document_kind") or "").strip().lower()
+        ref_id = parsed.get("document_ref_id")
+        if not isinstance(ref_id, int) or isinstance(ref_id, bool) or ref_id <= 0:
+            return []
+        snappers: dict[str, SnapshotFn] = {
+            "faktura": snap_sales_document,
+            "tilbud": snap_quote,
+            "purring": snap_reminder,
+            "lonnsslipp": _snap_payslip_line,
+        }
+        fn = snappers.get(kind)
+        if fn is None:
+            return []
+        try:
+            return [await fn(db, company, path, ref_id)]
+        except Exception as exc:
+            if not (isinstance(exc, SnapshotTargetMissingError) or is_handled_error(exc)):
+                raise
+            return [{"body_kind": kind, "pk": ref_id, "missing": True}]
+
+    if normalized.endswith("/utsendelse/delingslenker"):
+        kind = str(parsed.get("document_kind") or "").strip().lower()
+        doc_id = parsed.get("sales_document_id") if kind == "faktura" else parsed.get("quote_id")
+        if not isinstance(doc_id, int) or isinstance(doc_id, bool) or doc_id <= 0:
+            return []
+        target_fn = snap_sales_document if kind == "faktura" else snap_quote
+        try:
+            return [await target_fn(db, company, path, doc_id)]
+        except Exception as exc:
+            if not (isinstance(exc, SnapshotTargetMissingError) or is_handled_error(exc)):
+                raise
+            return [{"body_kind": kind, "pk": doc_id, "missing": True}]
+
+    if normalized.endswith(("/mva/termin/send", "/mva/termin/kontroll")):
+        return await _mva_body_snapshot(db, company, parsed, is_handled_error=is_handled_error)
+
+    if normalized.endswith("/amelding/send"):
+        return await _amelding_body_snapshot(db, company, parsed, is_handled_error=is_handled_error)
+
+    if normalized.endswith(("/aarsregnskap/send", "/aarsregnskap/klargjor")):
+        return await _aarsregnskap_body_snapshot(
+            db, company, parsed, is_handled_error=is_handled_error
+        )
+
+    if normalized.endswith("/skattemelding/kontroll"):
+        return await _skattemelding_body_snapshot(
+            db, company, parsed, is_handled_error=is_handled_error
+        )
+
+    if normalized.endswith("/aksjonaer/send"):
+        return await _aksjonaer_body_snapshot(
+            db, company, parsed, is_handled_error=is_handled_error
+        )
+
+    if normalized.endswith("/utsendelse/purreplan/kjor"):
+        plan = await db.scalar(
+            select(AutoPurringPlan).where(AutoPurringPlan.company_id == company.id)
+        )
+        doc_ids = parsed.get("document_ids")
+        target_docs: list[dict[str, Any]] = []
+        if isinstance(doc_ids, list) and doc_ids:
+            for raw_id in doc_ids:
+                if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id > 0:
+                    try:
+                        target_docs.append(await snap_sales_document(db, company, path, raw_id))
+                    except Exception as exc:
+                        if not is_handled_error(exc):
+                            raise
+                        target_docs.append({"document_id": raw_id, "missing": True})
+        else:
+            issued_docs = list(
+                await db.scalars(
+                    select(SalesDocument)
+                    .where(
+                        SalesDocument.company_id == company.id,
+                        SalesDocument.status == InvoiceStatus.UTSTEDT,
+                    )
+                    .order_by(SalesDocument.id)
+                )
+            )
+            reminder_rows = (
+                await db.execute(
+                    select(InvoiceReminder.sales_document_id, func.count(InvoiceReminder.id))
+                    .where(InvoiceReminder.company_id == company.id)
+                    .group_by(InvoiceReminder.sales_document_id)
+                )
+            ).all()
+            reminder_counts: dict[int, int] = {
+                int(doc_id): int(cnt) for doc_id, cnt in reminder_rows
+            }
+            target_docs = [
+                {
+                    "id": d.id,
+                    "document_number": d.document_number,
+                    "due_date": _str(d.due_date),
+                    "buyer_name": d.buyer_name,
+                    "reminder_count": int(reminder_counts.get(d.id, 0)),
+                }
+                for d in issued_docs
+            ]
+        return [
+            {
+                "kind": "auto_purring_run",
+                "plan": (
+                    {
+                        "enabled": bool(plan.enabled),
+                        "reminder_days_after_due": plan.reminder_days_after_due,
+                        "purring_days_after_due": plan.purring_days_after_due,
+                        "inkassovarsel_days_after_due": plan.inkassovarsel_days_after_due,
+                        "include_default_interest": bool(plan.include_default_interest),
+                        "auto_email_via_eea": bool(plan.auto_email_via_eea),
+                    }
+                    if plan is not None
+                    else None
+                ),
+                "documents": target_docs,
+            }
+        ]
+
+    return []

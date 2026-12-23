@@ -18,6 +18,7 @@ from myntos.api.v1.bank.helpers import _line_response, _parse_dimension_ids_form
 from myntos.api.v1.bank.schemas import (
     BookIncomingEhfFromLineRequest,
     BookIncomingMailFromLineRequest,
+    CompositeFromLineItemRequest,
     CreateCompositeFromLineRequest,
     CreateFromLineRequest,
     LineResponse,
@@ -32,10 +33,49 @@ from myntos.domain.bank.multi_match import (
 from myntos.domain.bilag.errors import UnsupportedDocumentError
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger.cashflow import CashFlowDirection
+from myntos.domain.ledger.errors import InvalidAccountNumberError
+from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.service import CompositePart
 from myntos.domain.mottak import service as mottak_service
+from myntos.domain.timer import project_dimension
 
 router = APIRouter(tags=["bank"])
+
+
+async def _composite_line_parts(
+    db: DbSession,
+    *,
+    company: Company,
+    items: list[CompositeFromLineItemRequest] | None,
+    default_project_id: int | None = None,
+) -> list[tuple[CompositePart, CashFlowDirection | None]] | None:
+    if not items:
+        return None
+    result: list[tuple[CompositePart, CashFlowDirection | None]] = []
+    for item in items:
+        eff_project = item.project_id if item.project_id is not None else default_project_id
+        _, dim_ids = await project_dimension.resolve_project_dimension_ids(
+            db,
+            company=company,
+            project_id=eff_project,
+            dimension_value_ids=item.dimension_value_ids,
+        )
+        result.append(
+            (
+                CompositePart(
+                    type_code=(item.type_code or "").strip(),
+                    gross_amount=item.gross_amount,
+                    tax_code=item.tax_code,
+                    account_number=item.account_number,
+                    description=item.description,
+                    dimension_value_ids=tuple(dim_ids),
+                    party_pk=item.party_id,
+                ),
+                item.direction,
+            )
+        )
+    return result
 
 
 @router.post(
@@ -62,6 +102,12 @@ async def create_from_line(
     Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    _, dimension_value_ids = await project_dimension.resolve_project_dimension_ids(
+        db,
+        company=context.company,
+        project_id=payload.project_id,
+        dimension_value_ids=payload.dimension_value_ids,
+    )
     line, _ = await bank_service.create_entry_from_line(
         db,
         company=context.company,
@@ -71,7 +117,7 @@ async def create_from_line(
         tax_code=payload.tax_code,
         party_pk=payload.party_id,
         account_number=payload.account_number,
-        dimension_value_ids=payload.dimension_value_ids,
+        dimension_value_ids=dimension_value_ids,
         # From the session, never the payload, for the reason record_entry gives.
         created_by_user_id=user.id,
     )
@@ -89,12 +135,13 @@ async def create_from_line_with_attachments(
     db: DbSession,
     user: CurrentUser,
     storage: Storage,
-    type_code: Annotated[str, Form(min_length=1, max_length=64)],
     description: Annotated[str, Form(min_length=1, max_length=255)],
     files: Annotated[list[UploadFile], File()],
+    type_code: Annotated[str | None, Form(max_length=64)] = None,
     tax_code: Annotated[str | None, Form(max_length=32)] = None,
     party_id: Annotated[int | None, Form()] = None,
     account_number: Annotated[str | None, Form(max_length=32)] = None,
+    project_id: Annotated[int | None, Form()] = None,
     dimension_value_ids: Annotated[str | None, Form()] = None,
 ) -> LineResponse:
     """Post a new voucher from a bank line, archive 1-10 receipt files, and reconcile atomically.
@@ -127,20 +174,31 @@ async def create_from_line_with_attachments(
     for upload in files:
         raw = await upload.read(MAX_ATTACHMENT_BYTES + 1)
         uploads.append((upload.filename, raw))
+    cleaned_type = (type_code or "").strip() or None
     cleaned_tax = (tax_code or "").strip() or None
     cleaned_account = (account_number or "").strip() or None
+    if cleaned_type is None and cleaned_account is None:
+        raise InvalidAccountNumberError(
+            "oppgi enten kategori (type_code) eller kontonummer (account_number)"
+        )
+    _, merged_dim_ids = await project_dimension.resolve_project_dimension_ids(
+        db,
+        company=context.company,
+        project_id=project_id,
+        dimension_value_ids=dim_ids,
+    )
     line, _ = await bank_service.create_entry_from_line_with_attachments(
         db,
         storage,
         company=context.company,
         line_pk=line_id,
-        type_code=type_code,
+        type_code=cleaned_type,
         description=description.strip(),
         tax_code=cleaned_tax,
         party_pk=party_id,
         files=uploads,
         account_number=cleaned_account,
-        dimension_value_ids=dim_ids,
+        dimension_value_ids=merged_dim_ids,
         created_by_user_id=user.id,
     )
     return _line_response(line)
@@ -181,6 +239,18 @@ async def book_incoming_ehf_from_line(
     ``tax_code_not_allowed``. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    _, dimension_value_ids = await project_dimension.resolve_project_dimension_ids(
+        db,
+        company=context.company,
+        project_id=payload.project_id,
+        dimension_value_ids=payload.dimension_value_ids,
+    )
+    composite_parts = await _composite_line_parts(
+        db,
+        company=context.company,
+        items=payload.lines,
+        default_project_id=payload.project_id,
+    )
     line, _, _ = await bank_service.book_incoming_ehf_from_line(
         db,
         storage,
@@ -193,7 +263,9 @@ async def book_incoming_ehf_from_line(
         party_pk=payload.party_id,
         create_supplier=payload.create_supplier,
         account_number=payload.account_number,
-        dimension_value_ids=payload.dimension_value_ids,
+        dimension_value_ids=dimension_value_ids,
+        lines=composite_parts,
+        vat_amount=payload.vat_amount,
         created_by_user_id=user.id,
         created_via_agent_key_id=context.agent_key.id if context.agent_key is not None else None,
     )
@@ -233,6 +305,18 @@ async def book_incoming_mail_from_line(
     ``tax_code_not_allowed``. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    _, dimension_value_ids = await project_dimension.resolve_project_dimension_ids(
+        db,
+        company=context.company,
+        project_id=payload.project_id,
+        dimension_value_ids=payload.dimension_value_ids,
+    )
+    composite_parts = await _composite_line_parts(
+        db,
+        company=context.company,
+        items=payload.lines,
+        default_project_id=payload.project_id,
+    )
     line, _, _ = await bank_service.book_incoming_mail_from_line(
         db,
         storage,
@@ -244,7 +328,9 @@ async def book_incoming_mail_from_line(
         tax_code=payload.tax_code,
         party_pk=payload.party_id,
         account_number=payload.account_number,
-        dimension_value_ids=payload.dimension_value_ids,
+        dimension_value_ids=dimension_value_ids,
+        lines=composite_parts,
+        vat_amount=payload.vat_amount,
         created_by_user_id=user.id,
         created_via_agent_key_id=context.agent_key.id if context.agent_key is not None else None,
     )
@@ -472,21 +558,8 @@ async def create_composite_from_line(
     Irreversible; undo via voucher reversal. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    parts = [
-        (
-            CompositePart(
-                type_code=item.type_code,
-                gross_amount=item.gross_amount,
-                tax_code=item.tax_code,
-                account_number=item.account_number,
-                description=item.description,
-                dimension_value_ids=tuple(item.dimension_value_ids),
-                party_pk=item.party_id,
-            ),
-            item.direction,
-        )
-        for item in payload.lines
-    ]
+    parts = await _composite_line_parts(db, company=context.company, items=payload.lines)
+    assert parts is not None  # noqa: S101 - min_length=2 on payload.lines
     line, _ = await bank_service.create_composite_from_line(
         db,
         company=context.company,

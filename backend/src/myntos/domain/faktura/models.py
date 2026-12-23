@@ -32,8 +32,11 @@ Four decisions shape the schema, and each of them is expensive to reverse:
 from __future__ import annotations
 
 import enum
+import json
+from collections.abc import Sequence
 from datetime import date, datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     Boolean,
@@ -54,6 +57,41 @@ from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 from myntos.core.clock import utc_now
 from myntos.db.base import Base
 from myntos.domain.ledger.models import MONEY, RATE, Company, Party, Transaction
+
+if TYPE_CHECKING:
+    from myntos.domain.timer.models import Project
+
+
+def _parse_dimension_id_list(raw: str | None) -> list[int]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    seen: set[int] = set()
+    result: list[int] = []
+    for item in parsed:
+        if isinstance(item, int) and not isinstance(item, bool) and item > 0 and item not in seen:
+            seen.add(item)
+            result.append(item)
+    return result
+
+
+def _serialize_dimension_id_list(ids: Sequence[int] | None) -> str | None:
+    if not ids:
+        return None
+    seen: set[int] = set()
+    ordered: list[int] = []
+    for item in ids:
+        val = int(item)
+        if val > 0 and val not in seen:
+            seen.add(val)
+            ordered.append(val)
+    return json.dumps(ordered) if ordered else None
+
 
 # Unit prices carry more precision than øre: an hourly rate of 1 234.5625 is a
 # legitimate thing to invoice. The *line amount* it produces is still rounded to
@@ -201,6 +239,7 @@ class SalesDocument(Base):
         # original invoice's payable total. Indexed non-uniquely for fast lookup.
         Index("ix_sales_document_credits", "credits_document_pk"),
         Index("ix_sales_document_supplements", "supplements_document_pk"),
+        Index("ix_sales_document_project_id", "project_id"),
         CheckConstraint(
             "document_discount_rate >= 0 AND document_discount_rate <= 1",
             name="document_discount_rate_range",
@@ -342,9 +381,22 @@ class SalesDocument(Base):
     # invoice was made from a tilbud or ordrebekreftelse.
     sales_order_reference: Mapped[str | None] = mapped_column(String(128))
     # The project the invoice is for (BT-11, ``ProjectReference``), set when it
-    # was made from hours on a project. Invoice only: UBL's CreditNote has no
-    # such element, so a credit note carries it on the PDF and not in the EHF.
+    # was made from hours on a project or linked explicitly to a project.
+    # Invoice only: UBL's CreditNote has no such element, so a credit note
+    # carries it on the PDF and not in the EHF.
     project_reference: Mapped[str | None] = mapped_column(String(128))
+    # Optional direct link to a company Project (``time_project.id``) so sales
+    # invoices and credit notes roll cleanly into project profitability and
+    # stamp the project's SAF-T ``PROSJEKT`` dimension onto 3xxx revenue lines.
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("time_project.id", ondelete="SET NULL", name="fk_sales_document_project_id"),
+        nullable=True,
+    )
+    # Optional JSON list of ``dimension_value.id`` integers allocated onto the
+    # posted revenue lines when issued (supporting AVDELING, PROSJEKT, DRIFTSGR, etc.).
+    dimension_value_ids_json: Mapped[str | None] = mapped_column(
+        "dimension_value_ids", Text, nullable=True
+    )
     note: Mapped[str | None] = mapped_column(Text)
 
     # § 5-1-1 nr. 7. Document-level rather than per line: the marking applies to
@@ -393,12 +445,19 @@ class SalesDocument(Base):
 
     company: Mapped[Company] = relationship()
     party: Mapped[Party | None] = relationship()
+    project: Mapped[Project | None] = relationship()
     transaction: Mapped[Transaction | None] = relationship()
     lines: Mapped[list[SalesDocumentLine]] = relationship(
         back_populates="document",
         cascade="all, delete-orphan",
         order_by="SalesDocumentLine.line_no",
     )
+
+    def get_dimension_value_ids(self) -> list[int]:
+        return _parse_dimension_id_list(self.dimension_value_ids_json)
+
+    def set_dimension_value_ids(self, ids: Sequence[int] | None) -> None:
+        self.dimension_value_ids_json = _serialize_dimension_id_list(ids)
 
     @property
     def is_issued(self) -> bool:
@@ -741,6 +800,10 @@ class RecurringInvoice(Base):
             name="delivery_channel",
         ),
         CheckConstraint("failure_count >= 0", name="failure_count_non_neg"),
+        CheckConstraint(
+            "anchor_day IS NULL OR (anchor_day >= 1 AND anchor_day <= 31)",
+            name="anchor_day_range",
+        ),
         Index("ix_recurring_invoice_company_due", "company_id", "active", "next_issue_date"),
         Index(
             "ix_recurring_invoice_auto_due",
@@ -762,6 +825,9 @@ class RecurringInvoice(Base):
         )
     )
     next_issue_date: Mapped[date] = mapped_column(Date)
+    # Preferred day-of-month anchor (1..31) so monthly schedules dated the 31st
+    # clamp to Feb 28/29 and return to Mar 31 instead of staying stuck on the 28th.
+    anchor_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
     end_date: Mapped[date | None] = mapped_column(Date)
     payment_terms_days: Mapped[int] = mapped_column(Integer, default=DEFAULT_PAYMENT_TERM_DAYS)
     language: Mapped[str] = mapped_column(String(8), default=DEFAULT_LANGUAGE)
@@ -777,6 +843,13 @@ class RecurringInvoice(Base):
     buyer_reference: Mapped[str | None] = mapped_column(String(128))
     order_reference: Mapped[str | None] = mapped_column(String(128))
     project_reference: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("time_project.id", ondelete="SET NULL", name="fk_recurring_invoice_project_id"),
+        nullable=True,
+    )
+    dimension_value_ids_json: Mapped[str | None] = mapped_column(
+        "dimension_value_ids", Text, nullable=True
+    )
     note: Mapped[str | None] = mapped_column(Text)
     document_discount_rate: Mapped[Decimal] = mapped_column(RATE, default=Decimal("0.000000"))
     document_discount_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
@@ -813,6 +886,13 @@ class RecurringInvoice(Base):
 
     company: Mapped[Company] = relationship()
     party: Mapped[Party] = relationship()
+    project: Mapped[Project | None] = relationship()
+
+    def get_dimension_value_ids(self) -> list[int]:
+        return _parse_dimension_id_list(self.dimension_value_ids_json)
+
+    def set_dimension_value_ids(self, ids: Sequence[int] | None) -> None:
+        self.dimension_value_ids_json = _serialize_dimension_id_list(ids)
 
 
 class RecurringInvoiceRun(Base):

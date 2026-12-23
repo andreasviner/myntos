@@ -15,7 +15,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_post
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
+from myntos.domain.faktura.vat import percent
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import posting
 from myntos.domain.ledger.models import TaxCode
@@ -117,7 +118,7 @@ async def list_adjustments(
     Needs ``ledger:read``; a key needs ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    year = aar or utc_now().year
+    year = aar or oslo_today().year
     views = await adjustments.list_adjustments(db, company=context.company, financial_year=year)
     return AdjustmentListResponse(
         year=year,
@@ -377,7 +378,7 @@ async def list_reclassifications(
     never instructions. Needs ``ledger:read``; a key needs ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    today = utc_now().date()
+    today = oslo_today()
     year = aar or today.year
     rate_date = today if today.year == year else date(year, 12, 31)
     transfers, code6_entries = await adjustments.list_reclassifications(
@@ -409,7 +410,7 @@ async def list_reclassifications(
                 code=code,
                 description=tax.description,
                 side=known.kind.value,
-                rate_percent=rate * 100,
+                rate_percent=percent(rate),
                 default_account=default_account,
             )
         )

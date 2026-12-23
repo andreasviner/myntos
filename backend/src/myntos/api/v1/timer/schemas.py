@@ -417,6 +417,14 @@ class MilestoneInvoiceItemResponse(BaseModel):
     created_at: datetime
 
 
+class ProjectAccountBreakdownResponse(BaseModel):
+    account_number: str
+    account_name: str
+    account_type: Literal["inntekt", "kostnad"]
+    amount_nok: Decimal
+    voucher_count: int
+
+
 class ProjectProfitabilityResponse(BaseModel):
     company_id: int
     project_id: int
@@ -447,6 +455,7 @@ class ProjectProfitabilityResponse(BaseModel):
     billed_duration_seconds: int = 0
     billed_revenue_nok: Decimal
     draft_billed_nok: Decimal
+    gl_dimension_revenue_nok: Decimal = Decimal("0.00")
     unbilled_wip_nok: Decimal
     total_revenue_nok: Decimal
     internal_labor_cost_nok: Decimal
@@ -458,6 +467,12 @@ class ProjectProfitabilityResponse(BaseModel):
     gross_margin_percent: Decimal | None
     remaining_contract_value_nok: Decimal | None
     milestone_invoices: list[MilestoneInvoiceItemResponse]
+    gl_revenue_total_nok: Decimal = Decimal("0.00")
+    gl_cost_total_nok: Decimal = Decimal("0.00")
+    gl_result_nok: Decimal = Decimal("0.00")
+    accounts: list[ProjectAccountBreakdownResponse] = Field(default_factory=list)
+    available_years: list[int] = Field(default_factory=list)
+    year: int | None = None
 
 
 class BillMilestoneRequest(BaseModel):

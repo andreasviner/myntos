@@ -321,7 +321,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type ClimateScope,
   } from '../lib/api_spesial';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { createRequestSequence, refreshAfterWrite } from '../lib/async_guards';
   import { el, setStatus, show } from '../lib/dom';
+  import { t } from '../lib/i18n';
+  import { parseNorwegianNumber } from '../lib/number_parse';
   import { companyFileSlug, companyOrgnrLabel, kroner } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
@@ -379,17 +382,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function formatActivityQuantity(rawAmount: string, unit: string): string {
-    const parsed = Number(rawAmount.replace(',', '.'));
-    const num = Number.isFinite(parsed)
-      ? ACTIVITY_QTY_FMT.format(parsed)
-      : rawAmount.replace('.', ',');
+    const parsed = parseNorwegianNumber(rawAmount, { decimals: 3, allowThousandsDot: false });
+    const num = parsed !== null ? ACTIVITY_QTY_FMT.format(parsed) : rawAmount.replace('.', ',');
     const unitLabel = ACTIVITY_UNIT_DISPLAY[unit] ?? unit;
     return `${num} ${unitLabel}`;
   }
 
   function formatSpendFactor(raw: string): string {
-    const parsed = Number(raw.replace(',', '.'));
-    return Number.isFinite(parsed) ? FACTOR_FMT.format(parsed) : raw.replace('.', ',');
+    const parsed = parseNorwegianNumber(raw, { decimals: 4, allowThousandsDot: false });
+    return parsed !== null ? FACTOR_FMT.format(parsed) : raw.replace('.', ',');
   }
 
   function mayWrite(): boolean {
@@ -429,9 +430,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     });
   }
 
+  const reportSeq = createRequestSequence();
   async function refreshReport(): Promise<void> {
+    const ticket = reportSeq.next();
     show(el('#ov-write-actions'), mayWrite());
     const rep = await getClimateReport(company.id, selectedYear());
+    if (!reportSeq.isCurrent(ticket)) return;
 
     el('#kpi-s1').textContent = formatKgCo2e(rep.scope_1_kg);
     el('#kpi-s2').textContent = formatKgCo2e(rep.scope_2_kg);
@@ -470,7 +474,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         del.className = 'btn btn-ghost btn-small';
         del.textContent = 'Slett';
         del.addEventListener('click', () => {
-          void deleteClimateOverride(company.id, ov.id).then(() => refreshReport());
+          if (
+            !window.confirm(
+              t(
+                `Slette aktivitetsmålingen «${ov.description}»?`,
+                `Delete activity record "${ov.description}"?`,
+              ),
+            )
+          )
+            return;
+          del.disabled = true;
+          void deleteClimateOverride(company.id, ov.id)
+            .then(() =>
+              refreshAfterWrite(
+                refreshReport,
+                el('#ov-status'),
+                t('Aktivitetsmålingen er slettet.', 'Activity record deleted.'),
+              ),
+            )
+            .catch((err: unknown) => {
+              del.disabled = false;
+              setStatus(
+                el('#ov-status'),
+                err instanceof ApiError
+                  ? err.message
+                  : t('Klarte ikke å slette aktivitetsmålingen.', 'Could not delete activity record.'),
+              );
+            });
         });
         tdAct.appendChild(del);
       }
@@ -533,8 +563,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then(() => {
         el<HTMLFormElement>('#ov-form').reset();
         show(el('#ov-form'), false);
-        setStatus(el('#ov-status'), 'Aktivitetsdata er lagret.', 'ok');
-        return refreshReport();
+        return refreshAfterWrite(refreshReport, el('#ov-status'), 'Aktivitetsdata er lagret.');
       })
       .catch((err: unknown) =>
         setStatus(
@@ -574,7 +603,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   yearInput.value = String(new Date().getFullYear());
-  yearInput.addEventListener('change', () => void refreshReport());
+  yearInput.addEventListener('change', () => {
+    void refreshReport().catch((err: unknown) =>
+      setStatus(
+        pageStatus,
+        err instanceof ApiError
+          ? err.message
+          : t('Klarte ikke å hente klimaregnskapet for valgt år.', 'Could not load climate report for the selected year.'),
+      ),
+    );
+  });
   populateSelects();
 
   void loadSession().then(async (session) => {

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, status
 
-from myntos.api.deps import CurrentUser, DbSession, Storage
+from myntos.api.deps import CurrentSession, CurrentUser, DbSession, Storage
 from myntos.auth import oauth_mcp
 
 from .schemas import CreateSandboxRequest, SandboxCompanyResponse
@@ -72,6 +72,7 @@ async def sandbox_create(
 async def sandbox_reset(
     company_id: int,
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
     storage: Storage,
 ) -> SandboxCompanyResponse:
@@ -81,7 +82,7 @@ async def sandbox_reset(
     companies always answer 404 ``sandbox_not_found``. Browser sessions only.
     """
     refreshed = await oauth_mcp.reset_sandbox_company(
-        db, user, company_id=company_id, storage=storage
+        db, user, company_id=company_id, storage=storage, session=session
     )
     return _sandbox_response(refreshed)
 
@@ -95,6 +96,7 @@ async def sandbox_reset(
 async def sandbox_delete(
     company_id: int,
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
     storage: Storage,
 ) -> None:
@@ -104,4 +106,6 @@ async def sandbox_delete(
     deleted here; real companies always answer 404 ``sandbox_not_found``.
     Browser sessions only; closed to API keys.
     """
-    await oauth_mcp.delete_sandbox_company(db, user, company_id=company_id, storage=storage)
+    await oauth_mcp.delete_sandbox_company(
+        db, user, company_id=company_id, storage=storage, session=session
+    )

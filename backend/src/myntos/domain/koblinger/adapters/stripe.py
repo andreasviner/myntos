@@ -8,6 +8,7 @@ Stripe account. Every Stripe minor-unit integer amount is converted via
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import hmac
 import time
@@ -23,8 +24,10 @@ from myntos.core.config import Settings
 from myntos.domain.koblinger.adapters.base import (
     BaseConnectorAdapter,
     ConnectionTestResult,
+    ConnectorEventBatch,
     ConnectorFieldSpec,
     ConnectorManifest,
+    compute_expires_at,
     fetch_bounded_bytes,
     oslo_date_range_to_utc,
     parse_decimal_json,
@@ -51,6 +54,8 @@ from myntos.domain.koblinger.errors import (
 
 _STRIPE_API_BASE = "https://api.stripe.com/v1"
 _WEBHOOK_TOLERANCE_SECONDS = 300
+_STRIPE_MAX_PAYOUT_PAGES = 20
+_STRIPE_MAX_TX_PAGES = 50
 
 
 def _stripe_headers(api_key: str) -> dict[str, str]:
@@ -77,6 +82,7 @@ def _parse_stripe_signature(header_value: str) -> tuple[int, list[str]]:
 class StripeAdapter(BaseConnectorAdapter):
     """Translates Stripe payouts and balance transactions into canonical settlement events."""
 
+    supports_oauth_refresh = True
     manifest = ConnectorManifest(
         slug="stripe",
         name="Stripe",
@@ -195,10 +201,12 @@ class StripeAdapter(BaseConnectorAdapter):
         api_key: str,
         payout_id: str,
         http_client: httpx.AsyncClient,
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], bool]:
         txs: list[dict[str, Any]] = []
         starting_after: str | None = None
-        for _ in range(20):
+        seen_cursors: set[str] = set()
+        truncated = False
+        for page in range(1, _STRIPE_MAX_TX_PAGES + 1):
             params: dict[str, Any] = {"payout": payout_id, "limit": 100}
             if starting_after:
                 params["starting_after"] = starting_after
@@ -216,16 +224,27 @@ class StripeAdapter(BaseConnectorAdapter):
                 raise ConnectorSyncError(f"Stripe balance_transactions ga HTTP {status_code}")
             body = parse_decimal_json(raw_body, provider_name="Stripe")
             batch = (body.get("data") or []) if isinstance(body, dict) else []
-            txs.extend(batch)
-            if not (isinstance(body, dict) and body.get("has_more")) or not batch:
+            if isinstance(batch, list):
+                txs.extend(tx for tx in batch if isinstance(tx, dict))
+            has_more = bool(isinstance(body, dict) and body.get("has_more"))
+            if not has_more or not batch:
                 break
-            starting_after = str(batch[-1]["id"])
-        return txs
+            next_cursor = (
+                str(batch[-1].get("id") or "").strip() if isinstance(batch[-1], dict) else ""
+            )
+            if not next_cursor or next_cursor in seen_cursors or page >= _STRIPE_MAX_TX_PAGES:
+                truncated = True
+                break
+            seen_cursors.add(next_cursor)
+            starting_after = next_cursor
+        return txs, truncated
 
     def _translate_payout(
         self,
         payout: dict[str, Any],
         transactions: list[dict[str, Any]],
+        *,
+        tx_truncated: bool = False,
     ) -> CanonicalCommerceEvent:
         payout_id = str(payout["id"])
         currency = str(payout.get("currency") or "nok").upper()
@@ -280,6 +299,11 @@ class StripeAdapter(BaseConnectorAdapter):
 
         net_sales = gross_sales - refunds
         computed_net = net_sales - fees
+        if tx_truncated:
+            warnings.append(
+                "Stripe nådde maks sidegrense for balansebevegelser i denne utbetalingen; "
+                "kontroller at oppgjøret er fullstendig før bokføring."
+            )
         if transactions and computed_net != reported_net:
             warnings.append(
                 f"Beregnet netto ({computed_net} {currency}) avviker fra rapportert "
@@ -351,33 +375,79 @@ class StripeAdapter(BaseConnectorAdapter):
         start_utc, end_utc = oslo_date_range_to_utc(since, until)
         gte = int(start_utc.timestamp())
         lte = int(end_utc.timestamp()) - 1
-        status_code, raw_body = await fetch_bounded_bytes(
-            http_client,
-            "GET",
-            f"{_STRIPE_API_BASE}/payouts",
-            provider_name="Stripe",
-            headers=_stripe_headers(api_key),
-            params={
+
+        payouts: list[dict[str, Any]] = []
+        seen_payout_ids: set[str] = set()
+        starting_after: str | None = None
+        seen_cursors: set[str] = set()
+        payouts_truncated = False
+
+        for page in range(1, _STRIPE_MAX_PAYOUT_PAGES + 1):
+            params: dict[str, Any] = {
                 "status": "paid",
                 "arrival_date[gte]": gte,
                 "arrival_date[lte]": lte,
                 "limit": 100,
-            },
-        )
-        if status_code in {401, 403}:
-            raise ConnectorAuthError("Stripe avviste tilgang til utbetalinger (payouts)")
-        if status_code >= 400:
-            raise ConnectorSyncError(f"Stripe payouts ga HTTP {status_code}")
+            }
+            if starting_after:
+                params["starting_after"] = starting_after
+            status_code, raw_body = await fetch_bounded_bytes(
+                http_client,
+                "GET",
+                f"{_STRIPE_API_BASE}/payouts",
+                provider_name="Stripe",
+                headers=_stripe_headers(api_key),
+                params=params,
+            )
+            if status_code in {401, 403}:
+                raise ConnectorAuthError("Stripe avviste tilgang til utbetalinger (payouts)")
+            if status_code >= 400:
+                raise ConnectorSyncError(f"Stripe payouts ga HTTP {status_code}")
 
-        payload = parse_decimal_json(raw_body, provider_name="Stripe")
+            payload = parse_decimal_json(raw_body, provider_name="Stripe")
+            batch = (payload.get("data") or []) if isinstance(payload, dict) else []
+            if isinstance(batch, list):
+                for payout in batch:
+                    if not isinstance(payout, dict):
+                        continue
+                    pid = str(payout.get("id") or "").strip()
+                    if not pid or pid in seen_payout_ids:
+                        continue
+                    seen_payout_ids.add(pid)
+                    payouts.append(payout)
+            has_more = bool(isinstance(payload, dict) and payload.get("has_more"))
+            if not has_more or not batch:
+                break
+            next_cursor = (
+                str(batch[-1].get("id") or "").strip() if isinstance(batch[-1], dict) else ""
+            )
+            if not next_cursor or next_cursor in seen_cursors or page >= _STRIPE_MAX_PAYOUT_PAGES:
+                payouts_truncated = True
+                break
+            seen_cursors.add(next_cursor)
+            starting_after = next_cursor
+
         events: list[CanonicalCommerceEvent] = []
-        for payout in (payload.get("data") or []) if isinstance(payload, dict) else []:
+        any_tx_truncated = False
+        for payout in payouts:
             payout_id = str(payout["id"])
-            txs = await self._fetch_payout_transactions(
+            txs, tx_truncated = await self._fetch_payout_transactions(
                 api_key=api_key, payout_id=payout_id, http_client=http_client
             )
-            events.append(self._translate_payout(payout, txs))
-        return events
+            if tx_truncated:
+                any_tx_truncated = True
+            events.append(self._translate_payout(payout, txs, tx_truncated=tx_truncated))
+
+        if payouts_truncated:
+            trunc_warn = (
+                "Stripe nådde maks sidegrense for utbetalinger i perioden; "
+                "kontroller at alle utbetalinger er kommet med før bokføring."
+            )
+            events = [
+                dataclasses.replace(ev, warnings=(*ev.warnings, trunc_warn), needs_review=True)
+                for ev in events
+            ]
+        return ConnectorEventBatch(events, truncated=payouts_truncated or any_tx_truncated)
 
     def verify_and_parse_webhook(
         self,
@@ -396,10 +466,12 @@ class StripeAdapter(BaseConnectorAdapter):
         if abs(int(time.time()) - ts) > _WEBHOOK_TOLERANCE_SECONDS:
             raise ConnectorAuthError("Stripe webhook-tidsstempel er utenfor tillatt vindu")
         signed_payload = f"{ts}.".encode() + raw_body
-        expected = hmac.new(
-            webhook_secret.encode("utf-8"), signed_payload, hashlib.sha256
-        ).hexdigest()
-        if not any(hmac.compare_digest(expected, candidate) for candidate in sigs):
+        expected = (
+            hmac.new(webhook_secret.encode("utf-8"), signed_payload, hashlib.sha256)
+            .hexdigest()
+            .encode("ascii")
+        )
+        if not any(hmac.compare_digest(expected, candidate.encode("utf-8")) for candidate in sigs):
             raise ConnectorAuthError("ugyldig Stripe webhook-signatur")
 
         try:
@@ -475,4 +547,48 @@ class StripeAdapter(BaseConnectorAdapter):
         creds: dict[str, Any] = {"api_key": token}
         if body.get("refresh_token"):
             creds["refresh_token"] = str(body["refresh_token"]).strip()
+        expires_at = compute_expires_at(body.get("expires_in"))
+        if expires_at is not None:
+            creds["expires_at"] = expires_at
+        return creds
+
+    async def refresh_oauth_token(
+        self,
+        *,
+        settings: Settings,
+        credentials: dict[str, Any],
+        config: dict[str, Any],
+        http_client: httpx.AsyncClient,
+    ) -> dict[str, Any]:
+        del config
+        client_secret = settings.stripe_connect_client_secret.get_secret_value().strip()
+        if not settings.stripe_connect_client_id.strip() or not client_secret:
+            raise ConnectorOAuthNotConfiguredError("Stripe OAuth er ikke konfigurert")
+        refresh_token = require_non_empty(credentials, "refresh_token", label="refresh_token")
+        status_code, raw_body = await fetch_bounded_bytes(
+            http_client,
+            "POST",
+            "https://connect.stripe.com/oauth/token",
+            provider_name="Stripe",
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+                "client_secret": client_secret,
+            },
+        )
+        if status_code in {400, 401, 403}:
+            raise ConnectorAuthError("Stripe avviste fornyelse av OAuth-token (koble til på nytt)")
+        if status_code >= 400:
+            raise ConnectorSyncError(f"Stripe OAuth-fornyelse ga HTTP {status_code}")
+        body = parse_decimal_json(raw_body, provider_name="Stripe")
+        if not isinstance(body, dict):
+            raise ConnectorAuthError("Stripe returnerte ugyldig OAuth-svar")
+        token = str(body.get("access_token") or "").strip()
+        if not token:
+            raise ConnectorAuthError("Stripe returnerte ingen access_token")
+        rotated_refresh = str(body.get("refresh_token") or "").strip() or refresh_token
+        creds: dict[str, Any] = {"api_key": token, "refresh_token": rotated_refresh}
+        expires_at = compute_expires_at(body.get("expires_in"))
+        if expires_at is not None:
+            creds["expires_at"] = expires_at
         return creds

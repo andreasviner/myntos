@@ -50,6 +50,63 @@ describe('canShowCompactBookingCard', () => {
     expect(canShowCompactBookingCard({ ...base, grossAmount: '' })).toBe(false);
     expect(canShowCompactBookingCard({ ...base, grossAmount: '0' })).toBe(false);
   });
+
+  it('allows compact card for complete AI-proposed composite vouchers and rejects incomplete ones', () => {
+    const base = {
+      isEditingExisting: false,
+      isSplitting: true,
+      userOpenedEditor: false,
+      direction: null,
+      typeCode: '',
+      occurredOn: '2026-11-13',
+      grossAmount: '',
+    };
+    expect(
+      canShowCompactBookingCard({
+        ...base,
+        composite: {
+          lineCount: 2,
+          allComplete: true,
+          netDirection: 'ut',
+          netAmount: '1124.00',
+        },
+      }),
+    ).toBe(true);
+    expect(
+      canShowCompactBookingCard({
+        ...base,
+        composite: {
+          lineCount: 2,
+          allComplete: false,
+          netDirection: 'ut',
+          netAmount: '1124.00',
+        },
+      }),
+    ).toBe(false);
+    expect(
+      canShowCompactBookingCard({
+        ...base,
+        composite: {
+          lineCount: 2,
+          allComplete: true,
+          netDirection: null,
+          netAmount: '0.00',
+        },
+      }),
+    ).toBe(false);
+    expect(
+      canShowCompactBookingCard({
+        ...base,
+        isEditingExisting: true,
+        composite: {
+          lineCount: 2,
+          allComplete: true,
+          netDirection: 'ut',
+          netAmount: '1124.00',
+        },
+      }),
+    ).toBe(false);
+  });
 });
 
 describe('compactBookingTitle', () => {

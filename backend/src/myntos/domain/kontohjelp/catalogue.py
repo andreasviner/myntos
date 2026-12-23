@@ -142,19 +142,22 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "kontor hjemme",
             "bolig",
             "husleie hjemme",
+            "2240",
+            "2 240",
         ),
         summary=(
             "I ENK kan du kreve fradrag for eget rom i boligen som utelukkende brukes til "
-            "næringsvirksomhet. Du velger hvert år mellom standardfradraget på 2 250 kr eller "
-            "faktiske, dokumenterte utgifter (strøm, forsikring, kommunale avgifter) fordelt "
-            "etter areal. Føres vanligvis ved årsslutt mot privatkonto 2060 via manuelt bilag."
+            "næringsvirksomhet. Du velger hvert år mellom standardfradraget på 2 240 kr per år "
+            "(2026-sats) eller faktiske, dokumenterte utgifter (strøm, forsikring, kommunale "
+            "avgifter) fordelt etter areal. Føres vanligvis ved årsslutt mot privatkonto 2060 "
+            "via manuelt bilag."
         ),
         recommended_account="6300",
         alternative_accounts=("2060", "6340"),
         vat_rule="Ingen merverdiavgift (kode 0). Privat bolig er utenfor mva-området.",
         tax_deductible="ja",
         applies_to="ENK",
-        legal_ref="Skatteloven § 6-1, FSFIN § 6-1-3",
+        legal_ref="Skatteloven § 6-1, FSFIN § 6-13-2",
         app_path="/manuelt-bilag/",
     ),
     ScenarioEntry(
@@ -164,7 +167,8 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "hjemmekontor",
             "as",
             "leieavtale",
-            "aksjonær",
+            "leie av kontor fra aksjonær",
+            "utleie fra eier",
             "leie av rom",
             "kontor hjemme",
         ),
@@ -281,25 +285,35 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
     ),
     ScenarioEntry(
         id="pc-mobil-under-30000",
-        title="PC, mobil og utstyr under 30 000 kr",
+        title="PC, mobil, verktøy og utstyr under 30 000 kr",
         keywords=(
             "pc",
             "mac",
+            "macbook",
             "laptop",
             "datamaskin",
             "skjerm",
             "mobiltelefon",
             "iphone",
+            "verktøy",
+            "verktoy",
+            "håndverktøy",
+            "elektroverktøy",
+            "drill",
+            "verktøykasse",
+            "småutstyr",
             "utstyr",
             "30000",
             "30 000",
+            "6500",
+            "6551",
             "direkte kostnadsføring",
         ),
         summary=(
-            "Utstyr og datautstyr som koster under 30 000 kr (ekskl. mva hvis du har "
+            "Verktøy, utstyr og datautstyr som koster under 30 000 kr (ekskl. mva hvis du har "
             "mva-fradrag, inkl. mva hvis du ikke har fradrag), eller har kortere levetid enn "
-            "3 år, kan kostnadsføres direkte i kjøpsåret. Bruk 6551 Datautstyr eller 6500 "
-            "Verktøy og inventar."
+            "3 år, kan kostnadsføres direkte i kjøpsåret. Bruk 6500 Verktøy og inventar eller "
+            "6551 Datautstyr."
         ),
         recommended_account="6500",
         alternative_accounts=("6551", "6540", "6810"),
@@ -485,18 +499,27 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "middag",
             "lunsj med kunde",
             "bevertning",
+            "bevertningsgrense",
+            "592",
+            "608",
             "alkohol",
+            "brennevin",
             "vin",
             "øl",
+            "deltakerliste",
             "forretningsforbindelse",
         ),
         summary=(
             "Utgifter til mat og drikke for kunder, leverandører og forretningsforbindelser "
             "(representasjon) er som hovedregel IKKE skattemessig fradragsberettiget og gir "
-            "ALDRI fradrag for mva. Før på 7360 Representasjon, ikke fradragsberettiget. Kun "
-            "beskjeden bevertning innenfor beløpsgrensen (uten brennevin, i forretningstiden "
-            "eller i direkte tilknytning til forhandlinger) kan føres på 7350 med skattefradrag. "
-            "Noter alltid navn på deltakere, bedrift og formål på bilaget."
+            "ALDRI fradrag for mva (mval. § 8-3). Før på 7360 Representasjon, ikke "
+            "fradragsberettiget. Kun beskjeden bevertning innenfor beløpsgrensen på 592 kr per "
+            "person i 2026 og 608 kr per person i 2027 (FSFIN § 6-21-2, i forretningstiden eller "
+            "i direkte tilknytning til forhandlinger, og helt uten brennevin; øl og vin i rimelig "
+            "mengde kan inngå) gir skattefradrag på 7350. Grensen er absolutt: overstiges "
+            "beløpsgrensen per person (592 kr i 2026 / 608 kr i 2027) eller serveres det "
+            "brennevin, faller skattefradraget bort for hele beløpet. Noter alltid "
+            "navn på deltakere, bedrift og formål på kvitteringen (bokføringsforskriften § 5-11)."
         ),
         recommended_account="7360",
         alternative_accounts=("7350", "7790"),
@@ -516,12 +539,13 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "pizza",
             "takeaway",
             "kveldsarbeid",
+            "200 kr",
         ),
         summary=(
-            "Arbeidsgiver kan dekke overtidsmat skattefritt opptil 200 kr per dag når den "
-            "ansatte har sammenhengende fravær fra hjemmet på minst 10 timer (arbeidstid + "
-            "reisevei). Føres på 5910 Kantinekostnad og overtidsmat (eller 7790). Det er ikke "
-            "mva-fradrag på mat og servering til ansatte."
+            "Arbeidsgiver kan dekke overtidsmat skattefritt opptil 200 kr per døgn (2026-sats) "
+            "når den ansatte har sammenhengende fravær fra hjemmet på minst 10 timer "
+            "(arbeidstid + reisevei). Føres på 5910 Kantinekostnad og overtidsmat (eller 7790). "
+            "Det er ikke mva-fradrag på mat og servering til ansatte."
         ),
         recommended_account="5910",
         alternative_accounts=("7790", "7160"),
@@ -574,13 +598,18 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "ansatt",
             "gavekort",
             "blomster",
+            "5000",
+            "4000",
+            "8000",
         ),
         summary=(
-            "Bedriften kan gi skattefrie gaver til ansatte opptil 5 000 kr per år i alminnelige "
-            "gaver (må være naturalytelse eller gavekort som ikke kan veksles inn i kontanter). "
-            "I tillegg finnes egne satser for jubileums- og anledningsgaver (for eksempel "
-            "bryllup, rundt tall fra 50 år, 20 års tjenestetid). Før på 5900 Gaver til ansatte. "
-            "Ingen mva-fradrag på gaver."
+            "Bedriften kan gi skattefrie alminnelige gaver til ansatte opptil 5 000 kr per år "
+            "(2026, må være naturalytelse eller gavekort som ikke kan veksles inn i kontanter). "
+            "I tillegg gjelder egne skattefrie satser for anlednings- og oppmerksomhetsgaver "
+            "opptil 4 000 kr (bryllup, 50-, 60-, 70-, 75- eller 80-årsdag, pensjonering eller "
+            "slutt etter minst 10 år, og bedriftens 25-årsjubileum mfl.) og opptil 8 000 kr ved "
+            "lang tjenestetid (20 år i bedriften, og deretter hvert 10. år). Før på 5900 Gaver "
+            "til ansatte. Ingen mva-fradrag på gaver."
         ),
         recommended_account="5900",
         alternative_accounts=("7420", "7790"),
@@ -601,18 +630,20 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "vin til kunde",
             "profilartikkel",
             "merch",
+            "324",
         ),
         summary=(
             "Gaver til kunder er som hovedregel ikke fradragsberettiget (konto 7430, ingen "
             "mva-fradrag). Unntaket er enkle reklamegjenstander med firmalogo og bagatellmessig "
-            "verdi (inntil 316 kr inkl. mva for skatt, og maks 100 kr inkl. mva for mva-fradrag "
-            "på profilartikler). Slike reklameartikler føres på 7420 eller 7320."
+            "verdi (inntil 324 kr inkl. mva i 2026 for skatt etter FSFIN § 6-21-5, og maks "
+            "100 kr inkl. mva for mva-fradrag på profilartikler etter mval. § 8-3). Slike "
+            "reklameartikler føres på 7420 eller 7320."
         ),
         recommended_account="7430",
         alternative_accounts=("7420", "7320"),
         vat_rule=(
             "Ingen mva-fradrag (kode 0) på gaver over 100 kr inkl. mva. Reklameartikler med "
-            "verdi inntil 100 kr kan gi 25 % mva-fradrag (kode 1)."
+            "verdi inntil 100 kr inkl. mva kan gi 25 % mva-fradrag (kode 1)."
         ),
         tax_deductible="delvis",
         applies_to="alle",
@@ -1014,6 +1045,7 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
         id="firmabil-drivstoff-vedlikehold",
         title="Firmabil og næringsbil (drivstoff, lading, service, dekk)",
         keywords=(
+            "bil",
             "firmabil",
             "næringsbil",
             "drivstoff",
@@ -1111,6 +1143,19 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "innforsel",
             "toll",
             "tollpass",
+            "tollgebyr",
+            "omfortolling",
+            "utleggsgebyr",
+            "utlegg mva",
+            "voec",
+            "kina",
+            "aliexpress",
+            "temu",
+            "amazon",
+            "alibaba",
+            "ebay",
+            "kjøp fra utlandet",
+            "pakke fra utlandet",
             "speditør",
             "dhl",
             "fedex",
@@ -1120,18 +1165,21 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "kode 14",
         ),
         summary=(
-            "Når en mva-registrert bedrift importerer varer fra utlandet, fakturerer "
-            "leverandøren uten norsk mva. Selve varekjøpet føres på 4000 med kode 81 (25 % "
-            "innførselsmva med fradragsrett) eller kode 83 (15 % matvarer) basert på "
-            "tolldeklarasjonen. Har du betalt mva ved grensen på faktura fra speditør eller "
-            "Tolletaten (ikke-registrert eller eldre ordning), brukes typen «Mva betalt ved "
-            "innførsel» mot konto 2710 med kode 14 (eller 15)."
+            "Når en mva-registrert bedrift importerer varer fra utlandet (for eksempel fra Kina, "
+            "EU, USA, AliExpress, Temu eller Amazon), fakturerer leverandøren uten norsk mva "
+            "(VOEC-ordningen gjelder bare forbrukere, ikke næringsdrivende). Selve varekjøpet "
+            "føres på 4000 med kode 81 (25 % innførselsmva med fradragsrett) eller kode 83 "
+            "(15 % matvarer) basert på tolldeklarasjonen. Får du regning fra speditør (UPS, "
+            "DHL, FedEx eller Posten) med både «Utlegg MVA» og mva-fritt «Utleggsgebyr» / "
+            "omfortolling, føres det som et sammensatt bilag: mva-beløpet på 2710 med kode 14 "
+            "(eller 15) og utleggsgebyret på 4000 (eller 6100) med kode 0."
         ),
         recommended_account="4000",
         alternative_accounts=("2710", "6100"),
         vat_rule=(
             "Innførsel med omvendt avgiftsplikt: kode 81 (25 %, fradragsrett) eller kode 83 "
-            "(15 %, mat). Ren mva-faktura fra speditør/tollpass: kode 14 (25 %) eller 15 (15 %)."
+            "(15 %, mat). Ren mva-faktura fra speditør/tollpass: kode 14 (25 %) eller 15 (15 %), "
+            "og kode 0 på mva-fritt utleggsgebyr."
         ),
         tax_deductible="ja",
         applies_to="alle",
@@ -1228,6 +1276,14 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "lønn",
             "lonn",
             "fastlønn",
+            "ta ut penger",
+            "ta ut lønn",
+            "lønn til eier",
+            "eierlønn",
+            "uttak fra as",
+            "privat forbruk",
+            "lønn til meg selv",
+            "ansette meg selv",
             "feriepenger",
             "arbeidsgiveravgift",
             "aga",
@@ -1238,12 +1294,12 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "a-melding",
         ),
         summary=(
-            "Lønn til ansatte (inkludert deg selv hvis du er ansatt i eget AS) skal kjøres "
-            "gjennom /lonn/ og innrapporteres i a-meldingen på /amelding/. Myntos posterer "
-            "bruttolønn på 5000, feriepenger på 5020, arbeidsgiveravgift på 5400/5401 og OTP "
-            "på 5940 automatisk. Fra 1. januar 2026 er skattetrekkskonto (1950) avviklet: "
-            "forskuddstrekk på 2600 betales direkte til Skatteetaten senest første virkedag "
-            "etter lønnsutbetaling."
+            "Lønn til ansatte (inkludert deg selv når du vil ta ut penger fra eget AS) skal "
+            "kjøres gjennom /lonn/ og innrapporteres i a-meldingen på /amelding/. Myntos "
+            "posterer bruttolønn på 5000, feriepenger på 5020, arbeidsgiveravgift på "
+            "5400/5401 og OTP på 5940 automatisk. Fra 1. januar 2026 er skattetrekkskonto "
+            "(1950) avviklet: forskuddstrekk på 2600 betales direkte til Skatteetaten senest "
+            "første virkedag etter lønnsutbetaling."
         ),
         recommended_account="5000",
         alternative_accounts=("5020", "5400", "5940", "2600"),
@@ -1253,10 +1309,53 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
         legal_ref="Skattebetalingsloven § 5-12 (2026-reformen), a-opplysningsloven, OTP-loven",
         app_path="/lonn/",
     ),
+    ScenarioEntry(
+        id="sykepenger-arbeidsgiverperiode",
+        title="Sykepenger, arbeidsgiverperiode (16 dager) og refusjon fra NAV",
+        keywords=(
+            "sykepenger",
+            "sykmelding",
+            "sykemelding",
+            "sykefravær",
+            "sykefravaer",
+            "syk",
+            "syk ansatt",
+            "arbeidsgiverperiode",
+            "arbeidsgiverperioden",
+            "16 dager",
+            "nav",
+            "nav refusjon",
+            "refusjon nav",
+            "refusjon sykepenger",
+            "inntektsmelding",
+            "6g",
+            "48 dager",
+            "1579",
+            "5800",
+        ),
+        summary=(
+            "Når en ansatt er sykmeldt, betaler arbeidsgiver sykepenger i arbeidsgiverperioden "
+            "de første 16 kalenderdagene som vanlig lønn på konto 5000 (med arbeidsgiveravgift "
+            "på 5400 og feriepenger på 5020). Fra og med dag 17 overtar NAV sykepengene etter "
+            "at du sender inntektsmelding fra /fravaer/ (begrenset oppad til 6G). Forskutterer "
+            "bedriften lønn utover dag 16, bokføres refusjonskravet mot NAV på debet 1579 Krav "
+            "på refusjon fra NAV mot kredit 5800 Refusjon av sykepenger (samt tilhørende "
+            "reduksjon av arbeidsgiveravgift på 5400). NAV dekker feriepenger av sykepenger "
+            "kun for de første 48 sykepengedagene i opptjeningsåret. I et ENK har eier uten "
+            "ansatte 16 dagers ventetid før eventuell utbetaling direkte fra NAV."
+        ),
+        recommended_account="1579",
+        alternative_accounts=("5000", "5800", "5400", "5020"),
+        vat_rule="Ingen merverdiavgift (kode 0). Lønn og NAV-refusjoner er utenfor mva-loven.",
+        tax_deductible="ja",
+        applies_to="alle",
+        legal_ref="Folketrygdloven § 8-19, § 8-22 og § 8-33, ferieloven § 10 nr. 4",
+        app_path="/lonn/",
+    ),
     # --- Egenkapital, utbytte, privatuttak og skatt ---
     ScenarioEntry(
         id="utbytte-as",
-        title="Utbytte til aksjonærer i AS",
+        title="Utbytte og uttak av penger til aksjonærer i AS",
         keywords=(
             "utbytte",
             "aksjeutbytte",
@@ -1264,22 +1363,42 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "generalforsamling",
             "rf-1086",
             "aksjonær",
+            "aksjonærlån",
+            "aksjonaerlan",
+            "låne av eget as",
+            "ta ut penger",
+            "ta ut penger fra as",
+            "ta ut penger fra selskapet",
+            "uttak",
+            "uttak fra as",
+            "privatuttak as",
+            "privat forbruk",
+            "eieruttak",
+            "penger ut av selskapet",
             "8920",
             "2800",
         ),
         summary=(
-            "Utbytte i et AS er disponering av overskudd, ikke en kostnad i selskapet. Ved "
-            "årsavslutning avsettes utbytte ved å debitere 8920 Avsatt utbytte og kreditere "
-            "2800 Avsatt utbytte (gjeld til aksjonærer). Når pengene utbetales etter vedtak på "
-            "generalforsamling, debiteres 2800 og krediteres 1920 Bankinnskudd. Utbytte må "
-            "registreres på /aksjonaer/ for riktig Aksjonærregisteroppgave (RF-1086)."
+            "I et AS er selskapet en egen juridisk person, så du kan ikke gjøre vanlig "
+            "privatuttak slik som i ENK. Lovlige måter å ta ut penger fra et AS på er vanlig "
+            "lønn (5000 via /lonn/), vedtatt utbytte fra fri egenkapital, eller tilbakebetaling "
+            "av dokumenterte utlegg (2910) og lån du tidligere har gitt selskapet (2255/2915). "
+            "Utbytte er disponering av overskudd (ikke kostnad): ved årsavslutning debiteres "
+            "8920 og krediteres 2800 Avsatt utbytte, og ved utbetaling etter "
+            "generalforsamlingsvedtak debiteres 2800 mot 1920 Bankinnskudd. Registrer utbytte "
+            "på /aksjonaer/ for riktig RF-1086. Advarsel: lån eller uformelle uttak fra AS "
+            "til personlig aksjonær (aksjonærlån) beskattes som hovedregel umiddelbart som "
+            "utbytte etter skatteloven § 10-11 uten fradrag for selskapet."
         ),
         recommended_account="8920",
-        alternative_accounts=("2800", "2050"),
+        alternative_accounts=("2800", "2050", "5000", "2255"),
         vat_rule="Ingen merverdiavgift (kode 0).",
         tax_deductible="nei",
         applies_to="AS",
-        legal_ref="Aksjeloven § 8-1 og § 8-2, skatteforvaltningsloven § 7-7 (RF-1086)",
+        legal_ref=(
+            "Aksjeloven § 8-1 og § 8-2, skatteloven § 10-11, "
+            "skatteforvaltningsloven § 7-7 (RF-1086)"
+        ),
         app_path="/aksjonaer/",
     ),
     ScenarioEntry(
@@ -1288,8 +1407,14 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
         keywords=(
             "privatuttak",
             "uttak",
+            "privat forbruk",
+            "privat bruk",
             "lønn i enk",
+            "lønn til meg selv",
             "ta ut penger",
+            "ta ut penger fra enk",
+            "ta ut penger fra selskapet",
+            "overføre til privatkonto",
             "eieruttak",
             "privatkonto",
             "egenkapitalinnskudd",
@@ -1298,10 +1423,10 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
         ),
         summary=(
             "I et enkeltpersonforetak (ENK) kan du ikke ansette deg selv eller ta ut lønn. "
-            "Penger du overfører fra firmakonto til privat bruk føres som «Uttak til eier» på "
-            "2060 Privatkonto (ikke en kostnad). Setter du inn egne penger i foretaket, føres "
-            "det som «Innskudd fra eier» på 2050 (ikke inntekt). Du skatter av overskuddet i "
-            "foretaket uansett hvor mye du tar ut."
+            "Penger du overfører fra firmakonto til privat forbruk føres som «Uttak til eier» "
+            "på 2060 Privatkonto (ikke en kostnad). Setter du inn egne penger i foretaket, "
+            "føres det som «Innskudd fra eier» på 2050 (ikke inntekt). Du skatter av "
+            "overskuddet i foretaket uansett hvor mye du tar ut."
         ),
         recommended_account="2060",
         alternative_accounts=("2050",),
@@ -1478,22 +1603,22 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
     ),
     ScenarioEntry(
         id="boter-parkeringsbot",
-        title="Bøter, parkeringsgebyr og forsinkelsesgebyr til det offentlige",
+        title="Bøter, parkeringsbot og fartsbot",
         keywords=(
             "bot",
             "bøter",
             "parkeringsbot",
+            "parkeringsgebyr",
             "fartsbot",
-            "tvangsmulkt",
-            "tilleggsskatt",
-            "forsinkelsesgebyr",
-            "straffegebyr",
+            "kontrollsanksjon",
+            "forelegg",
+            "trafikkbot",
         ),
         summary=(
-            "Bøter, fartsbøter, parkeringsgebyrer, tvangsmulkt og forsinkelsesgebyr til "
-            "Skatteetaten eller Brønnøysund gir IKKE skattefradrag. Før på 7798 Annen kostnad, "
-            "ikke fradragsberettiget (eller egen ikke-fradragsberettiget konto i 779x) slik at "
-            "den er enkel å skille ut ved skattemeldingen."
+            "Bøter, fartsbøter, parkeringsgebyrer og kontrollsanksjoner gir IKKE skattefradrag "
+            "(det samme gjelder tvangsmulkt og forsinkelsesgebyr til det offentlige). Før på "
+            "7798 Annen kostnad, ikke fradragsberettiget slik at posten er enkel å skille ut "
+            "ved skattemeldingen."
         ),
         recommended_account="7798",
         alternative_accounts=("7790",),
@@ -1502,6 +1627,51 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
         applies_to="alle",
         legal_ref="Skatteloven § 6-1 (ikke-fradragsberettigede sanksjoner)",
         app_path="/kontantstrom/",
+    ),
+    ScenarioEntry(
+        id="tvangsmulkt-og-forsinkelsesgebyr",
+        title="Tvangsmulkt, forsinkelsesgebyr og tilleggsskatt",
+        keywords=(
+            "tvangsmulkt",
+            "forsinkelsesgebyr",
+            "tilleggsskatt",
+            "rettsgebyr",
+            "for sen levering",
+            "sen levering",
+            "for sent",
+            "brønnøysund gebyr",
+            "skatteetaten gebyr",
+            "årsregnskap for sent",
+            "a-melding for sent",
+            "mva-melding for sent",
+            "skattemelding for sent",
+            "straffegebyr",
+            "1345",
+            "1380",
+            "7798",
+        ),
+        summary=(
+            "Tvangsmulkt fra Skatteetaten (ved for sen mva-melding, a-melding, "
+            "aksjonærregisteroppgave eller skattemelding), forsinkelsesgebyr fra "
+            "Brønnøysundregistrene (ved for sent årsregnskap) og tilleggsskatt gir IKKE "
+            "skattefradrag (skatteloven § 6-1). Før beløpet på 7798 Annen kostnad, ikke "
+            "fradragsberettiget med kode 0. Satsene beregnes i rettsgebyr (R), der "
+            "1 R er 1 380 kr i 2027 (1 345 kr i 2026): tvangsmulkt hos Skatteetaten er "
+            "normalt 0,5 R per dag (0,1 R per ansatt per dag for a-melding), mens "
+            "forsinkelsesgebyr for årsregnskap er 1 R per uke (uke 1-8), 2 R per uke "
+            "(uke 9-18) og 3 R per uke (uke 19-26). Følg alle lovpålagte frister på "
+            "/frister/ for å unngå gebyrer."
+        ),
+        recommended_account="7798",
+        alternative_accounts=("7790",),
+        vat_rule="Ingen merverdiavgift (kode 0). Offentlige sanksjoner er utenfor mva-loven.",
+        tax_deductible="nei",
+        applies_to="alle",
+        legal_ref=(
+            "Skatteloven § 6-1, skatteforvaltningsloven § 14-1, regnskapsloven § 8-3, "
+            "rettsgebyrloven § 1 (2027: 1 R = 1 380 kr; 2026: 1 345 kr)"
+        ),
+        app_path="/frister/",
     ),
     # --- Salg, fordringer, mva-oppgjør, lån og periodisering ---
     ScenarioEntry(
@@ -1619,24 +1789,37 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
         keywords=(
             "purring",
             "purregebyr",
+            "inkasso",
             "inkassovarsel",
+            "inkassosats",
+            "standardkompensasjon",
             "forsinkelsesrente",
             "morarente",
+            "38 kr",
             "3900",
             "8050",
         ),
         summary=(
-            "Purregebyr føres på 3900 Annen driftsinntekt og forsinkelsesrente på 8050 "
-            "Renteinntekt. Begge deler er unntatt mva (erstatning/finans) og skal faktureres "
-            "uten mva. Send purring og inkassovarsel direkte fra den forfalte fakturaen på "
-            "/faktura/."
+            "Purregebyr og B2B standardkompensasjon føres på 3900 Annen driftsinntekt og "
+            "forsinkelsesrente på 8050 Renteinntekt, begge uten mva. Maksimalt purregebyr "
+            "er 38 kr (1/20 av inkassosatsen på 750 kr fra 2026, tidligst 14 dager etter "
+            "forfall med minst 14 dagers ny frist, maks to gebyrbelagte varsler). Ved salg "
+            "til næringsdrivende (B2B) kan du i stedet kreve standardkompensasjon på "
+            "420 kr i 1. halvår 2027 (2026: 460 kr i 1. halvår og 430 kr i 2. halvår), "
+            "som ikke kan kombineres med purregebyr på samme krav. Lovbestemt "
+            "forsinkelsesrente er 12,50 % p.a. i 1. halvår 2027 (FOR-2026-12-17-2976; "
+            "2026: 12,00 % i 1. halvår og 12,25 % i 2. halvår). Send purring og "
+            "inkassovarsel direkte fra den forfalte fakturaen på /faktura/."
         ),
         recommended_account="3900",
         alternative_accounts=("8050", "1500"),
         vat_rule="Ingen merverdiavgift (kode 0). Purregebyr og forsinkelsesrente er unntatt mva.",
         tax_deductible="ja",
         applies_to="alle",
-        legal_ref="Inkassoforskriften § 1-2, forsinkelsesrenteloven, mval. § 3-6",
+        legal_ref=(
+            "Inkassoforskriften § 1-2 og § 1-3, forsinkelsesrenteloven § 3 og § 3a, "
+            "FOR-2026-12-17-2976, mval. § 3-6"
+        ),
         app_path="/faktura/",
     ),
     ScenarioEntry(
@@ -1845,6 +2028,8 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
         title="Innbetaling av aksjekapital ved oppstart av AS",
         keywords=(
             "aksjekapital",
+            "aksjonær",
+            "aksjeeierbok",
             "starte as",
             "stiftelse",
             "innskudd as",
@@ -1864,6 +2049,49 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
         tax_deductible="nei",
         applies_to="AS",
         legal_ref="Aksjeloven § 3-1 og § 2-18",
+        app_path="/inngaende-balanse/",
+    ),
+    ScenarioEntry(
+        id="inngaende-balanse-oppstart",
+        title="Inngående balanse (startverdier) ved oppstart med bankkontoer og egenkapital",
+        keywords=(
+            "inngående balanse",
+            "startverdier",
+            "startverdi",
+            "startbalanse",
+            "startsaldo",
+            "åpningsbalanse",
+            "forening",
+            "stiftelse",
+            "brukskonto",
+            "sparekonto",
+            "flere bankkontoer",
+            "egenkapital",
+            "annen egenkapital",
+            "1920",
+            "1921",
+            "2050",
+        ),
+        summary=(
+            "Startverdier (inngående balanse) ved oppstart i Myntos føres på /inngaende-balanse/, "
+            "ikke som vanlig manuelt bilag. Før bankbeholdningen i debet på 1920 Bankinnskudd "
+            "(brukskonto). Har foreningen eller bedriften også en sparekonto, opprett for eksempel "
+            "1921 Sparekonto på /kontoplan/, klikk «Merk som bankkonto», registrer begge "
+            "kontonumrene på /organisasjon/#selskap og koble dem under /betalinger/ -> "
+            "Kontoavstemming. Før motposten i kredit på egenkapital: 2050 Annen egenkapital for "
+            "forening og stiftelse (2000 Aksjekapital / 2050 for AS, 2050 / 2060 for ENK), samt "
+            "eventuell gjeld på riktige 2xxx-kontoer. Bruk aldri 1500 Kundefordringer eller "
+            "8xxx-kontoer som egenkapital."
+        ),
+        recommended_account="2050",
+        alternative_accounts=("1920", "2000", "2060"),
+        vat_rule=(
+            "Ingen mva-kode på inngående balanse (ubetalt mva fra tidligere år føres på 2740, "
+            "ikke 2700 eller 2710)."
+        ),
+        tax_deductible="nei",
+        applies_to="alle",
+        legal_ref="Bokføringsloven § 4, regnskapsloven § 6-2",
         app_path="/inngaende-balanse/",
     ),
     ScenarioEntry(
@@ -1988,6 +2216,96 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
         applies_to="alle",
         legal_ref="Skatteloven § 14-40, mval. § 8-1",
         app_path="/kontantstrom/",
+    ),
+    # --- Sammensatte bilag og retting / reversering av feil ---
+    ScenarioEntry(
+        id="sammensatt-bilag",
+        title="Sammensatt bilag (dele opp én betaling på flere linjer eller mva-satser)",
+        keywords=(
+            "sammensatt bilag",
+            "splitt",
+            "splitte",
+            "splitt betaling",
+            "dele opp betaling",
+            "flere linjer",
+            "flere kontoer",
+            "flere mva-satser",
+            "blandet mva",
+            "utleggsgebyr",
+            "utlegg mva",
+            "ups",
+            "dhl",
+            "fedex",
+            "speditør",
+            "avdrag og renter",
+            "avregning",
+        ),
+        summary=(
+            "Når én betaling eller kvittering gjelder to eller flere kostnadstyper eller ulike "
+            "mva-satser, fører du et sammensatt bilag på /kontantstrom/ («Legg til linje») "
+            "slik at hver del får riktig konto og mva-kode. Typiske eksempler er faktura fra "
+            "UPS, DHL eller FedEx der «Utlegg MVA» føres på 2710 med kode 14 (25 % "
+            "innførselsmva) og mva-fritt «Utleggsgebyr» føres på 4000 (eller 6100) med kode 0, "
+            "kvittering med både 15 % mat og 25 % utstyr, hotellregning (rom 12 % kode 13, "
+            "frokost kode 0), lånetrekk (avdrag på 2220 og renter på 8150) eller "
+            "gårdsavregninger fra Tine og Nortura med trekk og tillegg."
+        ),
+        recommended_account="1920",
+        alternative_accounts=("2710", "4000", "6800", "7140", "2220", "8150"),
+        vat_rule=(
+            "Velg riktig mva-kode på hver linje (for eksempel kode 14 på 2710 for utlegg mva "
+            "og kode 0 på 4000 for utleggsgebyr, eller kode 11 for 15 % og kode 1 for 25 %)."
+        ),
+        tax_deductible="ja",
+        applies_to="alle",
+        legal_ref="Bokføringsloven § 7, bokføringsforskriften § 5-1, mval. § 8-1",
+        app_path="/kontantstrom/",
+    ),
+    ScenarioEntry(
+        id="reversere-rette-bilag",
+        title="Rette feil eller reversere bokført bilag (kan ikke slettes)",
+        keywords=(
+            "slette bilag",
+            "slett bilag",
+            "slette",
+            "feil",
+            "feilføring",
+            "feilforing",
+            "rette bilag",
+            "rette feil",
+            "reversere",
+            "reversering",
+            "reversere bilag",
+            "korrigere",
+            "korrigering",
+            "angre bilag",
+            "angre",
+            "motpostere",
+            "motpostering",
+            "omklassifisere",
+            "feil konto",
+            "feil mva",
+            "feil beløp",
+        ),
+        summary=(
+            "Etter bokføringsloven kan et bokført bilag aldri slettes eller endres i ettertid, "
+            "fordi hele revisjonssporet må bevares i fem år. Gjorde du en feil (feil beløp, "
+            "dato, konto eller mva-kode), reverserer du bilaget med et motbilag som nuller det "
+            "ut, og fører deretter et nytt, riktig bilag med kryssreferanse. På /kontantstrom/ "
+            "velger du «Rett opp / reverser» på betalingen, på /leverandorfaktura/ og "
+            "/manuelt-bilag/ klikker du «Reverser», og en utstedt salgsfaktura på /faktura/ "
+            "må alltid rettes med kreditnota."
+        ),
+        recommended_account="1920",
+        alternative_accounts=("1500", "2400", "7790"),
+        vat_rule=(
+            "Reverseringen bruker samme mva-kode med motsatt fortegn slik at mva-meldingen "
+            "korrigeres automatisk."
+        ),
+        tax_deductible="nei",
+        applies_to="alle",
+        legal_ref="Bokføringsloven § 9 og § 13, bokføringsforskriften § 5-1 og § 5-2-8",
+        app_path="/bilag/",
     ),
 )
 
@@ -2529,11 +2847,12 @@ GLOSSARY_TERMS: tuple[GlossaryTerm, ...] = (
         short_definition=(
             "Tiltak som retter seg utad mot personer som ikke er knyttet til bedriften "
             "(kunder, leverandører, forretningsforbindelser), typisk mat og drikke på "
-            "restaurant. Som hovedregel uten skattefradrag og alltid uten mva-fradrag."
+            "restaurant. Som hovedregel uten skattefradrag (unntatt beskjeden bevertning "
+            "inntil 592 kr per person i 2026 uten brennevin) og alltid uten mva-fradrag."
         ),
         example=(
             "En kundemiddag på 2 400 kr med vin føres på 7360 med mva-kode 0 og deltakerliste "
-            "på bilaget."
+            "med navn, bedrift og formål på bilaget."
         ),
         related_path="/kontantstrom/",
     ),
@@ -2603,6 +2922,8 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         ),
         scenario_ids=(
             "programvare-utland",
+            "sammensatt-bilag",
+            "reversere-rette-bilag",
             "representasjon-kundemiddag",
             "pc-mobil-under-30000",
             "telefon-mobil",
@@ -2788,6 +3109,7 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         ),
         scenario_ids=(
             "bankgebyr-kortgebyr",
+            "sammensatt-bilag",
             "renteinntekt-bank",
             "lan-avdrag-renter",
             "mva-oppgjor",
@@ -2835,6 +3157,7 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         ),
         scenario_ids=(
             "lonn-feriepenger-aga-otp",
+            "sykepenger-arbeidsgiverperiode",
             "gaver-til-ansatte",
             "overtidsmat",
             "yrkesskadeforsikring",
@@ -3151,10 +3474,12 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         route="/kontoplan/",
         page_title="Kontoplan",
         summary=(
-            "Se bedriftens kontoer etter NS 4102, legg til nye kontoer, deaktiver ubrukte "
+            "Se bedriftens kontoer etter NS 4102, legg til nye kontoer (for eksempel 1921 "
+            "Sparekonto), merk ekstra bankkontoer med «Merk som bankkonto», deaktiver ubrukte "
             "kontoer og velg riktig post i næringsspesifikasjonen for hvert år."
         ),
         scenario_ids=(
+            "inngaende-balanse-oppstart",
             "representasjon-kundemiddag",
             "utbytte-as",
             "driftsmiddel-over-30000",
@@ -3166,6 +3491,10 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
                 "chart-of-accounts/understand-the-chart-of-accounts", "Forstå kontoplanen"
             ),
             HelpArticleRef("chart-of-accounts/add-an-account", "Legg til en ny konto"),
+            HelpArticleRef(
+                "chart-of-accounts/mark-an-account-as-a-bank-account",
+                "Merk en konto som bankkonto",
+            ),
             HelpArticleRef(
                 "chart-of-accounts/change-an-accounts-post", "Endre post i næringsspesifikasjonen"
             ),
@@ -3224,7 +3553,12 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
             "Alle lovpålagte frister for mva, a-melding, forskuddsskatt, RF-1086, "
             "skattemelding og årsregnskap for ditt selskap, med kalenderabonnement (.ics)."
         ),
-        scenario_ids=("mva-oppgjor", "forskuddsskatt-as", "lonn-feriepenger-aga-otp"),
+        scenario_ids=(
+            "mva-oppgjor",
+            "tvangsmulkt-og-forsinkelsesgebyr",
+            "forskuddsskatt-as",
+            "lonn-feriepenger-aga-otp",
+        ),
         glossary_ids=(
             "mva-melding",
             "a-melding",
@@ -3341,7 +3675,7 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
             "Alle bokførte bilag fra samtlige journaler på ett sted, med mulighet til å "
             "filtrere per konto og se alle vedlegg."
         ),
-        scenario_ids=("periodisering-forskudd", "mva-oppgjor"),
+        scenario_ids=("reversere-rette-bilag", "periodisering-forskudd", "mva-oppgjor"),
         glossary_ids=("bilag", "hovedbok", "dobbel-bokforing"),
         help_articles=(
             HelpArticleRef("vouchers/see-every-voucher", "Se alle bilag i regnskapet"),
@@ -3354,10 +3688,11 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         route="/inngaende-balanse/",
         page_title="Inngående balanse",
         summary=(
-            "Legg inn startbalansen fra forrige regnskapsår eller forrige program, enten "
-            "manuelt, fra saldobalanse eller fra en SAF-T-fil."
+            "Legg inn startverdier og startbalanse fra forrige regnskapsår eller forrige "
+            "program (inkludert brukskonto, sparekonto og egenkapital), enten manuelt, fra "
+            "saldobalanse eller fra en SAF-T-fil."
         ),
-        scenario_ids=("aksjekapital-innskudd", "lan-avdrag-renter"),
+        scenario_ids=("inngaende-balanse-oppstart", "aksjekapital-innskudd", "lan-avdrag-renter"),
         glossary_ids=("inngaende-balanse", "balanse", "saldobalanse"),
         help_articles=(
             HelpArticleRef(
@@ -3404,6 +3739,7 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         ),
         scenario_ids=(
             "hjemmekontor-enk",
+            "reversere-rette-bilag",
             "forskuddsskatt-as",
             "utbytte-as",
             "aksjekapital-innskudd",

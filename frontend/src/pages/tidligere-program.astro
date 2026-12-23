@@ -1349,8 +1349,6 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     ApiError,
     detectImportFiles,
     discardSaftImport,
-    getDocumentImport,
-    getSaftImport,
     getOpeningState,
     importedDocumentUrl,
     listDocumentImports,
@@ -1383,6 +1381,7 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     syncStartYearOptions,
   } from '../lib/tidligere_program/start_year';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { createImportPoller } from '../lib/saftimport_poll';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, fileSize, isoDate } from '../lib/format';
   import {
@@ -1434,7 +1433,6 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
   let program: Program | null = null;
   // Innlesingen siden sist rettet programvalget etter, så valget bare rettes en gang.
   let correctedFor: number | null = null;
-  let timer: number | undefined;
   let kept: ImportedDocument[] = [];
   let keptTotal = 0;
   // Det siste søket vinner: et tregt svar på et eldre søk skal ikke tegne over det.
@@ -1677,43 +1675,36 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     );
   }
 
+  const poller = createImportPoller({
+    baseIntervalMs: POLL_MS,
+    getCompanyId: () => company.id,
+    getImportJob: () => importJob,
+    getCompareJob: () => compareJob,
+    getDocumentJob: () => printoutsImport.getJob(),
+    onJobsUpdated: (fresh, freshDocs) => {
+      for (const job of fresh) {
+        if (job.purpose === 'import') {
+          if (importJob?.status === 'posting' && job.status !== 'posting') void loadKept();
+          importJob = job;
+        } else {
+          compareJob = job;
+        }
+        history = [job, ...history.filter((item) => item.id !== job.id)];
+      }
+      if (freshDocs !== null) printoutsImport.setJob(freshDocs);
+      correctProgram(importJob);
+      renderImport();
+      renderComparison();
+      renderHistory();
+      printoutsImport.render();
+    },
+    onError: (error) => reportUnexpectedError(error),
+    onStopped: (msg) => setStatus(pageStatus, msg),
+  });
+  window.addEventListener('pagehide', () => poller.destroy());
+
   function schedule(): void {
-    window.clearTimeout(timer);
-    const working = [importJob, compareJob].filter(
-      (job): job is SaftImport => job !== null && isWorking(job),
-    );
-    const currentDocs = printoutsImport.getJob();
-    const docs = currentDocs !== null && isWorking(currentDocs) ? currentDocs : null;
-    if (working.length === 0 && docs === null) return;
-    timer = window.setTimeout(() => {
-      void Promise.all([
-        Promise.all(working.map((job) => getSaftImport(company.id, job.id))),
-        docs === null ? Promise.resolve(null) : getDocumentImport(company.id, docs.id),
-      ])
-        .then(([fresh, freshDocs]) => {
-          for (const job of fresh) {
-            if (job.purpose === 'import') {
-              // Dokumentene i eksporten er tatt vare på når føringen er ferdig.
-              if (importJob?.status === 'posting' && job.status !== 'posting') void loadKept();
-              importJob = job;
-            } else {
-              compareJob = job;
-            }
-            history = [job, ...history.filter((item) => item.id !== job.id)];
-          }
-          if (freshDocs !== null) printoutsImport.setJob(freshDocs);
-          correctProgram(importJob);
-          renderImport();
-          renderComparison();
-          renderHistory();
-          printoutsImport.render();
-        })
-        .catch((error: unknown) => {
-          // Et mistet svar er ikke en feil ved innlesingen: neste runde spør igjen.
-          reportUnexpectedError(error);
-        })
-        .finally(schedule);
-    }, POLL_MS);
+    poller.schedule();
   }
 
   // --- Opplasting og automatisk gjenkjenning ----------------------------------

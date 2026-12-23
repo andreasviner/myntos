@@ -112,22 +112,50 @@ const schema = [
     </div>
   </div>
 
-  <section class="summary-strip card">
-    <h2>Kort oppsummert</h2>
-    <p>
-      Leter du etter et <strong>helt gratis norsk regnskapsprogram uten tidsbegrensning</strong>,
-      står valget i 2027 først og fremst mellom <a href="/priser/">Myntos</a> (0 kr for alltid for
-      AS, ENK, holding og forening, inkludert 0 kr Peppol EHF, lønn, mva, skattemelding, RF-1086,
-      årsregnskap og offentlig kildekode), søsterprogrammet{' '}
-      <a href="https://kronel.no" target="_blank" rel="noopener noreferrer">Kronel</a>
-      (0 kr, 100 % manuelt uten KI) og <a href="/sammenlign/gratisregnskap/">Gratisregnskap.no</a>
-      (0 kr i grunnpakke for mindre foretak, men uten lønn og ENK-skattemelding). I tillegg tilbyr{' '}
-      <a href="/sammenlign/easypeasy/">Easypeasy</a> 0 kr i grunnprogram med bankhenting men betalt
-      årsoppgjør (1 290–1 590 kr/år), <a href="/sammenlign/regnio/">Regnio</a> gratis manuell
-      kjerne (inntil 2 selskaper) med stykkpris på KI, e-postfaktura og SAF-T, og{' '}
-      <a href="/sammenlign/reai/">ReAI</a> en gratis PDF-generator pluss betalte bilagspakker fra
-      500 kr/år.
-    </p>
+  <section class="summary-strip card" aria-labelledby="kort-oppsummert-tittel">
+    <div class="summary-main">
+      <h2 id="kort-oppsummert-tittel">Kort oppsummert</h2>
+      <p>
+        Leter du etter et <strong>helt gratis norsk regnskapsprogram uten tidsbegrensning</strong>,
+        står valget i 2027 først og fremst mellom <a href="/priser/">Myntos</a> (0 kr for alltid for
+        AS, ENK, holding og forening, inkludert 0 kr Peppol EHF, lønn, mva, skattemelding, RF-1086,
+        årsregnskap og offentlig kildekode), søsterprogrammet{' '}
+        <a href="https://kronel.no" target="_blank" rel="noopener noreferrer">Kronel</a>
+        (0 kr, 100 % manuelt uten KI) og <a href="/sammenlign/gratisregnskap/">Gratisregnskap.no</a>
+        (0 kr i grunnpakke for mindre foretak, men uten lønn og ENK-skattemelding). I tillegg tilbyr{' '}
+        <a href="/sammenlign/easypeasy/">Easypeasy</a> 0 kr i grunnprogram med bankhenting men betalt
+        årsoppgjør (1 290–1 590 kr/år), <a href="/sammenlign/regnio/">Regnio</a> gratis manuell
+        kjerne (inntil 2 selskaper) med stykkpris på KI, e-postfaktura og SAF-T, og{' '}
+        <a href="/sammenlign/reai/">ReAI</a> en gratis PDF-generator pluss betalte bilagspakker fra
+        500 kr/år.
+      </p>
+    </div>
+    <dl class="summary-facts" aria-label="Oversikt over alternativene">
+      <div class="summary-fact">
+        <dt><a href="/priser/">Myntos</a></dt>
+        <dd>0 kr for alltid · AS, ENK, holding, forening, EHF og lønn</dd>
+      </div>
+      <div class="summary-fact">
+        <dt><a href="https://kronel.no" target="_blank" rel="noopener noreferrer">Kronel</a></dt>
+        <dd>0 kr for alltid · 100 % manuelt uten KI</dd>
+      </div>
+      <div class="summary-fact">
+        <dt><a href="/sammenlign/gratisregnskap/">Gratisregnskap.no</a></dt>
+        <dd>0 kr grunnpakke · uten lønn og ENK-skattemelding</dd>
+      </div>
+      <div class="summary-fact">
+        <dt><a href="/sammenlign/easypeasy/">Easypeasy</a></dt>
+        <dd>0 kr kjerne + bank · årsoppgjør 1 290–1 590 kr/år</dd>
+      </div>
+      <div class="summary-fact">
+        <dt><a href="/sammenlign/regnio/">Regnio</a></dt>
+        <dd>0 kr manuell kjerne · stykkpris på KI, e-post og SAF-T</dd>
+      </div>
+      <div class="summary-fact">
+        <dt><a href="/sammenlign/reai/">ReAI</a></dt>
+        <dd>Gratis PDF-generator · regnskap fra 500 kr/år</dd>
+      </div>
+    </dl>
   </section>
 
   <h2>Alle alternativene side om side</h2>
@@ -261,32 +289,36 @@ const schema = [
     <a class="chip" href="/sammenlign/reai/">Myntos mot ReAI</a>
   </div>
 
-  <h2>Vanlige spørsmål om gratis regnskapsprogram</h2>
-  <div class="faq-list">
-    {
-      sporsmal.map((item, idx) => (
-        <details class="card faq-item" open={idx === 0}>
-          <summary>{item.q}</summary>
-          <p>{item.a}</p>
-        </details>
-      ))
-    }
-  </div>
+  <section class="faq-section" aria-labelledby="faq-heading">
+    <h2 id="faq-heading">Vanlige spørsmål om gratis regnskapsprogram</h2>
+    <div class="faq-list">
+      {
+        sporsmal.map((item, idx) => (
+          <details class="card faq-item" open={idx === 0}>
+            <summary>{item.q}</summary>
+            <p>{item.a}</p>
+          </details>
+        ))
+      }
+    </div>
+  </section>
 
   <section class="methodology card" id="metodikk">
     <h2>Om oversikten og redaksjonell åpenhet</h2>
-    <p>
-      Denne siden er skrevet og vedlikeholdt av <strong>Lindeman Technologies AS</strong> (org.nr.
-      938 193 045 MVA, Trondheim), som utvikler både <strong>Myntos</strong> og søsterprogrammet
-      <strong>Kronel</strong>. Fordi vi selv er leverandør i tabellen, stiller vi ekstra strenge
-      krav til etterprøvbarhet: alle priser er kontrollert mot konkurrentenes egne offentlige
-      prissider per {sjekketNorsk}, og funksjoner Myntos mangler (som B2C eFaktura, AvtaleGiro,
-      brevpost og egen mobilapp) står oppført like tydelig som fordelene.
-    </p>
-    <p class="methodology-contact">
-      Ser du en utdatert pris eller noe som bør rettes? Send en kort e-post til{' '}
-      <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a>, så oppdaterer vi tabellen.
-    </p>
+    <div class="methodology-body">
+      <p>
+        Denne siden er skrevet og vedlikeholdt av <strong>Lindeman Technologies AS</strong> (org.nr.
+        938 193 045 MVA, Trondheim), som utvikler både <strong>Myntos</strong> og søsterprogrammet
+        <strong>Kronel</strong>. Fordi vi selv er leverandør i tabellen, stiller vi ekstra strenge
+        krav til etterprøvbarhet: alle priser er kontrollert mot konkurrentenes egne offentlige
+        prissider per {sjekketNorsk}, og funksjoner Myntos mangler (som B2C eFaktura, AvtaleGiro,
+        brevpost og egen mobilapp) står oppført like tydelig som fordelene.
+      </p>
+      <p class="methodology-contact">
+        Ser du en utdatert pris eller noe som bør rettes? Send en kort e-post til{' '}
+        <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a>, så oppdaterer vi tabellen.
+      </p>
+    </div>
   </section>
 
   <h2>Kilder</h2>
@@ -349,6 +381,18 @@ const schema = [
   .head .page-banner-copy {
     max-width: 46rem;
   }
+  @media (width < 36rem) {
+    .head.page-banner {
+      grid-template-columns: 1fr;
+    }
+    .head .page-banner-art {
+      display: none;
+    }
+    .head h1 {
+      font-size: clamp(1.7rem, 7.2vw, 2.2rem);
+      overflow-wrap: break-word;
+    }
+  }
   .page-meta {
     margin: 0.45rem 0 0;
     font-size: 0.88rem;
@@ -356,47 +400,122 @@ const schema = [
     color: var(--muted);
   }
   .summary-strip {
+    display: grid;
+    grid-template-columns: minmax(0, 1.26fr) minmax(20rem, 0.94fr);
+    gap: 1.5rem 2.5rem;
+    align-items: start;
     border-color: var(--accent-line);
     background: linear-gradient(
-      140deg,
-      color-mix(in srgb, var(--accent-soft) 55%, var(--surface)) 0%,
-      var(--surface) 55%
+      155deg,
+      color-mix(in srgb, var(--accent-soft) 52%, var(--surface)) 0%,
+      var(--surface) 74%
     );
   }
-  .summary-strip h2,
+  .summary-main h2,
   .ehf-callout h2,
   .methodology h2 {
     margin: 0 0 0.45rem;
     font-size: 1.15rem;
+    text-wrap: balance;
   }
-  .summary-strip p,
+  .summary-main p,
   .ehf-callout p,
-  .methodology p {
+  .methodology-body p {
     margin: 0;
     line-height: 1.65;
-    max-width: 58ch;
     text-wrap: pretty;
   }
-  .ehf-callout {
+  .summary-facts {
+    margin: 0;
+    padding-left: 2rem;
+    border-left: 1px solid var(--accent-line);
+    display: grid;
+    gap: 0.5rem;
+  }
+  .summary-fact {
+    display: grid;
+    grid-template-columns: minmax(8.5rem, auto) minmax(0, 1fr);
+    gap: 0.2rem 0.9rem;
+    align-items: baseline;
+    font-size: 0.9rem;
+    line-height: 1.45;
+  }
+  .summary-fact + .summary-fact {
+    padding-top: 0.5rem;
+    border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  }
+  .summary-fact dt {
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .summary-fact dt a {
+    color: var(--fg-strong);
+    text-decoration: none;
+  }
+  .summary-fact dt a:hover,
+  .summary-fact dt a:focus-visible {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .summary-fact dd {
+    margin: 0;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .ehf-callout,
+  .methodology {
+    display: grid;
+    grid-template-columns: minmax(16rem, 23rem) minmax(0, 1fr);
+    gap: 0.75rem 2.5rem;
+    align-items: start;
     margin-top: 2.5rem;
+  }
+  .ehf-callout h2,
+  .methodology h2 {
+    margin-bottom: 0;
+  }
+  .ehf-callout {
     border-color: var(--accent-line);
     background: var(--surface);
   }
   .methodology {
-    margin-top: 2.5rem;
     border-color: var(--border);
     background: var(--surface-2);
   }
   .methodology-contact {
-    margin-top: 0.7rem !important;
+    margin-top: 0.75rem !important;
     font-size: 0.92rem;
     color: var(--muted);
+  }
+  @media (width < 60rem) {
+    .summary-strip {
+      grid-template-columns: 1fr;
+    }
+    .summary-facts {
+      padding-left: 0;
+      padding-top: 1.15rem;
+      border-left: 0;
+      border-top: 1px solid var(--accent-line);
+    }
+  }
+  @media (width < 52rem) {
+    .ehf-callout,
+    .methodology {
+      grid-template-columns: 1fr;
+      gap: 0.55rem;
+    }
+  }
+  @media (width < 34rem) {
+    .summary-fact {
+      grid-template-columns: 1fr;
+      gap: 0.1rem;
+    }
   }
   h2 {
     margin-top: 2.6rem;
   }
   .intro-note {
-    max-width: 58ch;
+    max-width: 68ch;
     margin-top: 0.35rem;
     text-wrap: pretty;
   }
@@ -476,7 +595,7 @@ const schema = [
     }
   }
   .form-cards {
-    grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(21rem, 100%), 1fr));
     margin-top: 1rem;
   }
   .form-cards > .card {
@@ -510,7 +629,7 @@ const schema = [
     font-size: 0.9rem;
   }
   .check-grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(21rem, 100%), 1fr));
     margin-top: 1rem;
   }
   .check-grid > .card {
@@ -553,16 +672,31 @@ const schema = [
     border-color: var(--accent-line);
     color: var(--accent);
   }
+  .faq-section {
+    display: grid;
+    grid-template-columns: minmax(16rem, 23rem) minmax(0, 1fr);
+    gap: 1rem 2.5rem;
+    align-items: start;
+    margin-top: 2.8rem;
+  }
+  .faq-section > h2 {
+    margin: 0;
+    text-wrap: balance;
+  }
   .faq-list {
     display: grid;
     gap: 0.75rem;
-    margin-top: 1rem;
+    margin-top: 0;
   }
   .faq-item {
     margin-top: 0;
-    padding: 1rem 1.2rem;
+    padding: 1rem 1.25rem;
   }
   .faq-item summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
     cursor: pointer;
     font-weight: 650;
     color: var(--fg-strong);
@@ -571,15 +705,40 @@ const schema = [
   .faq-item summary::-webkit-details-marker {
     display: none;
   }
+  .faq-item summary::after {
+    content: '+';
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 1rem;
+    line-height: 1;
+  }
+  .faq-item[open] summary::after {
+    content: '−';
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
   .faq-item p {
     margin: 0.65rem 0 0;
     color: var(--muted);
-    line-height: 1.6;
-    max-width: 58ch;
+    line-height: 1.65;
+    max-width: 74ch;
     text-wrap: pretty;
   }
+  @media (width < 56rem) {
+    .faq-section {
+      grid-template-columns: 1fr;
+      gap: 0.9rem;
+    }
+  }
   .kilde-intro {
-    max-width: 58ch;
+    max-width: 68ch;
     text-wrap: pretty;
   }
   .kilder {

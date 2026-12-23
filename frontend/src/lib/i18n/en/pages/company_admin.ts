@@ -16,8 +16,8 @@ const bundle: TranslationBundle = {
       'Set up books for a company with an organisation number, as a private individual without a business, or create a test company to try Myntos first.',
     'Vil du bare prøve først?': 'Just want to try it out first?',
     'Testforetak for øving og testing': 'Test company for practice and testing',
-    'Et tomt øvingsregnskap med full NS 4102-kontoplan, mva-koder og en syntetisk testkonto (1234.56.78903). Du kan øve på bilag, faktura og rapporter uten å påvirke ekte regnskap.':
-      'A blank practice set of books with the full NS 4102 chart of accounts, VAT codes, and a synthetic bank account (1234.56.78903). You can practice bookkeeping, invoicing, and reports without affecting real accounts.',
+    'Et øvingsregnskap med full NS 4102-kontoplan, mva-koder og en syntetisk testkonto (1234.56.78903). Du kan øve på bilag, faktura og rapporter uten å påvirke ekte regnskap.':
+      'A practice set of books with the full NS 4102 chart of accounts, VAT codes, and a synthetic bank account (1234.56.78903). You can practice bookkeeping, invoicing, and reports without affecting real accounts.',
     'Fakturaer i et testforetak får ikke lovpålagt fakturanummer og merkes som testfaktura. Innsending til Altinn, Skatteetaten, EHF, bank og e-post er deaktivert, og du kan slette testforetaket med en gang uten fem års oppbevaringsplikt.':
       'Invoices in a test company do not receive statutory invoice numbers and are marked as test invoices. Submissions to Altinn, Skatteetaten, EHF, bank, and email are disabled, and you can delete the test company immediately without the five-year retention lock.',
     Eksempelnavn: 'Example name',
@@ -34,6 +34,10 @@ const bundle: TranslationBundle = {
       'VAT-registered (recommended for testing VAT and invoices)',
     'Du kan ha opptil 3 testforetak samtidig på kontoen.':
       'You can have up to 3 test companies on your account at the same time.',
+    'Fyll inn eksempeltall (kunder, bilag og fakturautkast)':
+      'Pre-fill sample data (customers, vouchers, and invoice drafts)',
+    'Gir deg et ferdig utfylt øvingsregnskap å klikke rundt i. Fjern haken hvis du vil starte helt tomt.':
+      'Gives you a ready-made practice ledger to click around in. Uncheck if you want to start completely blank.',
     'Dette er et testforetak. Alle testbilag, testfakturaer og opplastede vedlegg slettes med en gang uten fem års oppbevaringsplikt, og kan ikke hentes tilbake.':
       'This is a test company. All test vouchers, test invoices, and uploaded attachments are deleted immediately with no five-year retention lock, and cannot be recovered.',
     'er slettet. Alle testdata er fjernet med en gang.':

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 
 from myntos import __version__
 from myntos.api.deps import (
@@ -30,8 +32,10 @@ from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.mva import melding as melding_module
 from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva import service
+from myntos.domain.mva import settlement as settlement_module
 from myntos.domain.mva.errors import (
     ConfirmationRequiredError,
+    FiledLinesWouldMoveError,
     FilingNotSubmittableError,
     MeldingChangedError,
 )
@@ -63,6 +67,68 @@ from .mva_schemas import (
 )
 
 router = APIRouter()
+
+
+async def _validate_and_record(
+    db: DbSession,
+    *,
+    company: Company,
+    user: User,
+    melding: Melding,
+    merknad: str | None,
+    client: mva_integration.MvaMeldingClient,
+    government_token: str,
+) -> tuple[MvaFiling, melding_module.Valideringsresultat]:
+    """Serialize ``melding``, validate at Skatteetaten, and persist the ``MvaFiling`` row."""
+    reference = str(uuid.uuid4())
+    xml = melding_module.melding_xml(
+        melding, reference=reference, system_version=__version__, merknad=merknad
+    )
+    try:
+        answer = await client.validate(xml, id_porten_token=government_token)
+    except mva_integration.MvaError as error:
+        # At ERROR, as every failure on the way to Skatteetaten in this file:
+        # it is what puts it on the operator's page and in their mail
+        # (docs/operator.md). On 2026-11-02 a melding stopped at Altinn with a
+        # 500 logged as a warning, and the operator heard of it from the person.
+        logger.exception(
+            "MVA validation failed for company %s (%s)", company.id, type(error).__name__
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Skatteetatens kontroll av mva-meldingen svarte ikke. Prøv igjen om litt.",
+        ) from error
+
+    result = melding_module.parse_validation(answer.content)
+    filing = await service.record_validation(
+        db,
+        company=company,
+        melding=melding,
+        reference=reference,
+        xml=xml,
+        validation_xml=answer.content,
+        result=result,
+        merknad=merknad,
+        user_id=user.id,
+    )
+    return filing, result
+
+
+def _refuse_if_inflight_submission(
+    filings: list[MvaFiling], *, exclude_filing_id: int | None = None
+) -> None:
+    """Stop a second concurrent send while another filing already holds an Altinn instance."""
+    for existing in filings:
+        if exclude_filing_id is not None and existing.id == exclude_filing_id:
+            continue
+        if (
+            existing.status == FilingStatus.VALIDERT.value
+            and existing.altinn_instance_id is not None
+        ):
+            raise FilingNotSubmittableError(
+                "det pågår allerede en innsending av mva-melding for denne terminen; "
+                "kontroller status i Altinn før du prøver igjen"
+            )
 
 
 @router.post(
@@ -116,7 +182,9 @@ async def validate_period(
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
     setup = await naering_module.load(db, company)
-    chosen = setup.get(payload.naering)
+    chosen = await service.effective_naering_for_year(
+        db, company, setup.get(payload.naering), setup, payload.aar
+    )
     period_ = chosen.termin(payload.aar, payload.termin)
     _require_fileable(company, period_, category=chosen.category)
     filings = await service.filings_for(db, company, period_, chosen, setup)
@@ -125,40 +193,18 @@ async def validate_period(
     _refuse_if_nothing_new(filings, period_, service.content_hash(melding))
     client = _call_client()
 
-    reference = str(uuid.uuid4())
     merknad = (payload.merknad or "").strip() or None
-    xml = melding_module.melding_xml(
-        melding, reference=reference, system_version=__version__, merknad=merknad
-    )
     _, government_token = await _call_government_login_for(
         db, user, missing=_NO_LOGIN, purpose="mva"
     )
-    try:
-        answer = await client.validate(xml, id_porten_token=government_token)
-    except mva_integration.MvaError as error:
-        # At ERROR, as every failure on the way to Skatteetaten in this file:
-        # it is what puts it on the operator's page and in their mail
-        # (docs/operator.md). On 2026-11-02 a melding stopped at Altinn with a
-        # 500 logged as a warning, and the operator heard of it from the person.
-        logger.exception(
-            "MVA validation failed for company %s (%s)", company.id, type(error).__name__
-        )
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Skatteetatens kontroll av mva-meldingen svarte ikke. Prøv igjen om litt.",
-        ) from error
-
-    result = melding_module.parse_validation(answer.content)
-    filing = await service.record_validation(
+    filing, _ = await _validate_and_record(
         db,
         company=company,
+        user=user,
         melding=melding,
-        reference=reference,
-        xml=xml,
-        validation_xml=answer.content,
-        result=result,
         merknad=merknad,
-        user_id=user.id,
+        client=client,
+        government_token=government_token,
     )
     return _filing_response(filing)
 
@@ -250,11 +296,24 @@ async def _submit_validated_filing(
     feedback retrieval behave identically across both paths.
     """
     filer = await _filer_name(db, user)
-
     try:
         altinn_token = (await _call_exchange_id_porten_token(government_token)).value
     except AltinnError as error:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error)) from error
+
+    # Serialize concurrent submissions (one-step or two-tab) on the company row
+    # before instantiating in Altinn, then commit altinn_instance_id immediately.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    filing = await service.get_filing(db, company, filing.id, lock=True)
+    if filing.status != FilingStatus.VALIDERT.value or filing.altinn_instance_id is not None:
+        raise FilingNotSubmittableError(
+            "denne meldingen har allerede en Altinn-instans; kontroller status i Altinn og "
+            "kontroller meldingen på nytt hvis den ikke ble sendt"
+        )
+    latest_filings = await service.filings_for(db, company, termin, chosen, setup)
+    _refuse_if_filed_elsewhere(latest_filings, termin)
+    _refuse_if_inflight_submission(latest_filings, exclude_filing_id=filing.id)
+    _refuse_if_nothing_new(latest_filings, termin, filing.content_hash)
 
     envelope = melding_module.envelope_xml(current, created_by=filer, created_at=utc_now())
     try:
@@ -265,8 +324,14 @@ async def _submit_validated_filing(
         logger.exception(
             "MVA instance creation failed for company %s: %s", company.id, type(error).__name__
         )
-        return _failed(filing, f"opprettelse av instans: {error}")
+        response = _failed(filing, f"opprettelse av instans: {error}")
+        await db.commit()
+        return response
+    # Persist altinn_instance_id immediately so a crash mid-upload never loses
+    # track of the live Altinn instance or lets this filing be resubmitted blindly.
     filing.altinn_instance_id = instance.ref.path
+    await db.commit()
+
     try:
         await client.upload_melding(
             instance,
@@ -279,45 +344,62 @@ async def _submit_validated_filing(
         logger.exception(
             "MVA submission failed for company %s (%s)", company.id, type(error).__name__
         )
-        return _failed(filing, str(error))
+        response = _failed(filing, str(error))
+        await db.commit()
+        return response
+    except Exception as error:
+        filing.status = FilingStatus.FEILET.value
+        filing.error = str(error)[:1000]
+        await db.commit()
+        raise
 
+    # Commit SENDT immediately after Altinn accepts the submission, before
+    # posting the 2740 settlement or polling feedback, so a post-submission
+    # crash or error can never roll back the filed state.
+    filing_id = filing.id
+    user_id = user.id
     filing.status = FilingStatus.SENDT.value
     filing.submitted_at = utc_now()
-    filing.submitted_by_user_id = user.id
+    filing.submitted_by_user_id = user_id
     filing.submitted_by_name = filer
-    await db.flush()
+    await db.commit()
 
-    # From here on the melding is filed, and nothing may undo the row that says
-    # so. An exception would roll the request back, and a filed melding that
-    # Myntos believes unfiled is one it offers to file again. So both steps
-    # below are allowed to fail, and say so on the filing instead.
     try:
-        async with db.begin_nested():
-            settlement = await service.post_settlement(
-                db,
-                company=company,
-                termin=termin,
-                created_by_user_id=user.id,
-                naering=chosen,
-                setup=setup,
-            )
-        filing.settlement_transaction_pk = settlement.id if settlement is not None else None
-    except (LedgerError, PostingError) as error:
-        logger.exception(
-            "MVA settlement failed for filing %s (%s)", filing.id, type(error).__name__
+        settlement = await service.post_settlement(
+            db,
+            company=company,
+            termin=termin,
+            created_by_user_id=user_id,
+            naering=chosen,
+            setup=setup,
         )
-        filing.error = f"Meldingen er sendt, men oppgjøret mot 2740 ble ikke ført: {error}"[:1000]
+        filing.settlement_transaction_pk = settlement.id if settlement is not None else None
+        await db.commit()
+    except (LedgerError, PostingError) as error:
+        await db.rollback()
+        await db.refresh(company)
+        filing = await service.get_filing(db, company, filing_id)
+        logger.exception(
+            "MVA settlement failed for filing %s (%s)", filing_id, type(error).__name__
+        )
+        filing.error = (
+            f"Meldingen er sendt og godkjent av Altinn, men oppgjøret mot 2740 ble ikke ført: "
+            f"{error}"
+        )[:1000]
+        await db.commit()
 
     # The payment information is produced while the submission completes, so
     # it is usually there already. The receipt may not be; a miss here is the
     # ordinary case and /tilbakemelding fetches the rest.
     try:
-        async with db.begin_nested():
-            feedback = await client.feedback(instance.ref, altinn_token=altinn_token)
-            await _store_feedback(db, storage, filing, feedback)
+        feedback = await client.feedback(instance.ref, altinn_token=altinn_token)
+        await _store_feedback(db, storage, filing, feedback)
+        await db.commit()
     except Exception:  # see above: nothing may undo the filing
-        logger.exception("MVA feedback not stored yet for filing %s", filing.id)
-    await db.flush()
+        await db.rollback()
+        await db.refresh(company)
+        logger.exception("MVA feedback not stored yet for filing %s", filing_id)
+    filing = await service.get_filing(db, company, filing_id)
     return _filing_response(filing)
 
 
@@ -385,12 +467,18 @@ async def validate_and_submit_period(
             "bekreft at du har gjennomgått mva-meldingen før kontroll og innsending"
         )
     company = context.company
+    # Serialize concurrent one-step MVA sends per company before reading filings
+    # and validating so two requests cannot file identical figures twice.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     setup = await naering_module.load(db, company)
-    chosen = setup.get(payload.naering)
+    chosen = await service.effective_naering_for_year(
+        db, company, setup.get(payload.naering), setup, payload.aar
+    )
     period_ = chosen.termin(payload.aar, payload.termin)
     orgnr = _require_fileable(company, period_, category=chosen.category)
     filings = await service.filings_for(db, company, period_, chosen, setup)
     _refuse_if_filed_elsewhere(filings, period_)
+    _refuse_if_inflight_submission(filings)
     melding = await service.build_melding(db, company, period_, chosen, setup)
     if (
         payload.fastsatt_merverdiavgift is not None
@@ -403,36 +491,18 @@ async def validate_and_submit_period(
     _refuse_if_nothing_new(filings, period_, service.content_hash(melding))
     client = _call_client()
 
-    reference = str(uuid.uuid4())
     merknad = (payload.merknad or "").strip() or None
-    xml = melding_module.melding_xml(
-        melding, reference=reference, system_version=__version__, merknad=merknad
-    )
     _, government_token = await _call_government_login_for(
         db, user, missing=_NO_LOGIN, purpose="mva"
     )
-    try:
-        answer = await client.validate(xml, id_porten_token=government_token)
-    except mva_integration.MvaError as error:
-        logger.exception(
-            "MVA validation failed for company %s (%s)", company.id, type(error).__name__
-        )
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Skatteetatens kontroll av mva-meldingen svarte ikke. Prøv igjen om litt.",
-        ) from error
-
-    result = melding_module.parse_validation(answer.content)
-    filing = await service.record_validation(
+    filing, result = await _validate_and_record(
         db,
         company=company,
+        user=user,
         melding=melding,
-        reference=reference,
-        xml=xml,
-        validation_xml=answer.content,
-        result=result,
         merknad=merknad,
-        user_id=user.id,
+        client=client,
+        government_token=government_token,
     )
     # Persist the validated/rejected row before touching Altinn 3 so a later
     # token-exchange or delivery error leaves the validated filing saved for
@@ -517,7 +587,7 @@ async def submit_filing(
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
     filing = await service.get_filing(db, company, filing_id, lock=True)
-    if filing.status != FilingStatus.VALIDERT.value:
+    if filing.status != FilingStatus.VALIDERT.value or filing.altinn_instance_id is not None:
         raise FilingNotSubmittableError(
             "denne meldingen kan ikke sendes: "
             + (
@@ -535,7 +605,17 @@ async def submit_filing(
     # With one melding it is the company's, as it always was: a category
     # changed since the check shows up as a changed melding below. With two,
     # the filing's own category says which of them it is.
-    chosen = setup.get(filing.category) if setup.is_split else setup.main
+    base_chosen = setup.get(filing.category) if setup.is_split else setup.main
+    effective = await service.effective_naering_for_year(
+        db, company, base_chosen, setup, termin.year
+    )
+    if effective.period_type is not termin.period_type:
+        raise FiledLinesWouldMoveError(
+            f"året {termin.year} har allerede sendte mva-meldinger med "
+            f"«{effective.period_type.label.lower()}», så en melding med annen terminlengde "
+            "kan ikke sendes for samme år"
+        )
+    chosen = replace(base_chosen, period_type=termin.period_type)
     orgnr = _require_fileable(company, termin, category=chosen.category)
     filings = await service.filings_for(db, company, termin, chosen, setup)
     _refuse_if_filed_elsewhere(filings, termin)
@@ -605,11 +685,29 @@ async def fetch_feedback(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     require_non_test_company(context.company, feature="Tilbakemelding fra Altinn på MVA-melding")
-    filing = await service.get_filing(db, context.company, filing_id)
-    if not FilingStatus(filing.status).is_filed or filing.altinn_instance_id is None:
+    company = context.company
+    filing = await service.get_filing(db, company, filing_id, lock=True)
+    # Inspect any filing with a stored altinn_instance_id (including feilet or
+    # interrupted validert rows): if Altinn's reply timed out after accepting the
+    # submission, this reconciles the local row, stores receipt/KID, and posts 2740.
+    if filing.altinn_instance_id is None:
         raise FilingNotSubmittableError(
             "denne meldingen er ikke sendt, så det finnes ingen kvittering"
         )
+    was_filed = FilingStatus(filing.status).is_filed
+    altinn_instance_id = filing.altinn_instance_id
+    # If settlement onto 2740 failed during submission (e.g. locked year/period),
+    # retry posting it now that the books may have been unlocked.
+    if was_filed and filing.settlement_transaction_pk is None:
+        try:
+            await settlement_module.post_settlement_for_filing(
+                db, company=company, filing=filing, created_by_user_id=user.id
+            )
+            await db.commit()
+        except (LedgerError, PostingError):
+            await db.rollback()
+            await db.refresh(company)
+        filing = await service.get_filing(db, company, filing_id)
     if filing.status == FilingStatus.MOTTATT.value:
         return _filing_response(filing)
     client = _call_client()
@@ -619,11 +717,48 @@ async def fetch_feedback(
     try:
         altinn_token = (await _call_exchange_id_porten_token(government_token)).value
         feedback = await client.feedback(
-            InstanceRef.parse(filing.altinn_instance_id), altinn_token=altinn_token
+            InstanceRef.parse(altinn_instance_id), altinn_token=altinn_token
         )
     except (AltinnError, AltinnInstanceError) as error:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error)) from error
+
+    if not was_filed:
+        if not feedback.instance.process_ended and not feedback.documents:
+            # Altinn confirms the instance was never submitted; keep local status.
+            return _filing_response(filing)
+        filer = filing.submitted_by_name or await _filer_name(db, user)
+        filing.status = FilingStatus.SENDT.value
+        filing.submitted_at = filing.submitted_at or utc_now()
+        filing.submitted_by_user_id = filing.submitted_by_user_id or user.id
+        filing.submitted_by_name = filer
+        filing.error = None
+
     await _store_feedback(db, storage, filing, feedback)
+    await db.commit()
+
+    filing = await service.get_filing(db, company, filing_id)
+    if not was_filed and filing.settlement_transaction_pk is None:
+        try:
+            await settlement_module.post_settlement_for_filing(
+                db,
+                company=company,
+                filing=filing,
+                created_by_user_id=filing.submitted_by_user_id or user.id,
+            )
+            await db.commit()
+        except (LedgerError, PostingError) as error:
+            await db.rollback()
+            await db.refresh(company)
+            filing = await service.get_filing(db, company, filing_id)
+            logger.exception(
+                "MVA settlement failed for filing %s (%s)", filing_id, type(error).__name__
+            )
+            filing.error = (
+                f"Meldingen er sendt og godkjent av Altinn, men oppgjøret mot 2740 ble ikke ført: "
+                f"{error}"
+            )[:1000]
+            await db.commit()
+        filing = await service.get_filing(db, company, filing_id)
     return _filing_response(filing)
 
 

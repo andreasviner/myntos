@@ -16,6 +16,11 @@ import { forwardFilesToInput, pastedFiles } from '../kiinput';
 import { mountInlineThinking, type LiveThinkingController } from '../kithinking';
 import { countLabel, howToAnswer, nextLabel, remember, stillOpen } from '../questions';
 import {
+  applyQuestionChoice,
+  buildAskOptionButton,
+  shouldKeepDescription,
+} from './question_choice';
+import {
   currentDirection,
   resetReadingIndicators,
   setReadingProgress,
@@ -100,6 +105,17 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     showQuestion();
   }
 
+  function keepCurrentDescription(): boolean {
+    return shouldKeepDescription({
+      chosenCount: ctx.chosen.length,
+      descriptionValue: ctx.descriptionBox.value,
+      ownDescription: ctx.ownDescription,
+      touchedDescription: ctx.touched.has('description'),
+      writtenByAi: ctx.written,
+      lastSuggestionDescription: ctx.lastSuggestion?.description ?? null,
+    });
+  }
+
   /** Forget the questions: the bilag is being read anew, or is gone. */
   function dropQuestions(): void {
     ctx.asked = [];
@@ -108,6 +124,7 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     ctx.before = 0;
     ctx.unsent = false;
     ctx.sending = false;
+    ctx.pendingAddPagesReread = false;
     ctx.askStatus.hidden = true;
     showQuestion();
   }
@@ -137,7 +154,11 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     }
     if (question === null) {
       ctx.shown = null;
-      ctx.actions.refreshCompactCard();
+      if (!ctx.sending && !ctx.aiFillBusy && ctx.lastSuggestion !== null) {
+        ctx.actions.syncCompactCard();
+      } else {
+        ctx.actions.refreshCompactCard();
+      }
       return;
     }
     const way = howToAnswer(question);
@@ -149,14 +170,9 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
       ctx.askSource.hidden = !question.asked_by_model;
       ctx.askText.textContent = question.text;
       ctx.askOptions.replaceChildren(
-        ...question.options.map((choice) => {
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.className = 'ask-option';
-          button.textContent = choice.label;
-          button.addEventListener('click', () => choose(question, choice));
-          return button;
-        }),
+        ...question.options.map((choice) =>
+          buildAskOptionButton(choice, () => choose(question, choice)),
+        ),
       );
       ctx.askOptions.hidden = way !== 'options';
       // A question with buttons has a line too, behind «Skriv et annet svar»:
@@ -181,6 +197,7 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
    * settle the second question, and «Spørsmål 2 av 2» then never came.
    */
   function advance(): void {
+    ctx.pendingAddPagesReread = false;
     ctx.at += 1;
     // Past a question answered some other way meanwhile: the amount, typed
     // into its own field.
@@ -203,32 +220,22 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
    * press could not.
    */
   function choose(question: SuggestionQuestion, choice: SuggestionOption): void {
-    ctx.answers = remember(ctx.answers, {
-      key: question.key,
-      question: question.text,
-      answer: choice.label,
-    });
-    if (!ctx.splitting && choice.type_code !== null) {
-      const offered = [...ctx.typeSelect.options].some((opt) => opt.value === choice.type_code);
-      if (offered) {
-        ctx.typeSelect.value = choice.type_code;
-        ctx.actions.applyType();
-        ctx.touched.add('type_code');
-        ctx.byAnswer.add('type_code');
-        ctx.actions.markField('type_code', 'Ditt svar');
-        ctx.actions.markField('tax_code', null);
-      }
+    if (choice.action !== 'add_pages') {
+      ctx.pendingAddPagesReread = false;
     }
-    if (!ctx.splitting && choice.tax_code !== null) {
-      ctx.taxSelect.value = choice.tax_code;
-      ctx.touched.add('tax_code');
-      ctx.byAnswer.add('tax_code');
-      ctx.actions.markField('tax_code', 'Ditt svar');
-      ctx.actions.syncPartialVatVisibility();
-    }
-    if (!ctx.splitting && choice.split) ctx.actions.openSplit();
-    ctx.unsent = true;
-    advance();
+    applyQuestionChoice(
+      {
+        ctx,
+        advance,
+        onAddPages: () => {
+          ctx.pendingAddPagesReread = true;
+          ctx.fileInput.value = '';
+          ctx.fileInput.click();
+        },
+      },
+      question,
+      choice,
+    );
   }
 
   /**
@@ -249,7 +256,12 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     if (howToAnswer(question) === 'amount') {
       const amount = normaliseAmount(typed);
       if (amount === null || Number(amount) <= 0) {
-        ctx.askInput.setCustomValidity('Skriv beløpet i kroner, for eksempel 1 250,00.');
+        ctx.askInput.setCustomValidity(
+          t(
+            'Skriv beløpet i kroner, for eksempel 1 250,00.',
+            'Enter the amount in NOK, for example 1,250.00.',
+          ),
+        );
         ctx.askInput.reportValidity();
         return;
       }
@@ -258,7 +270,7 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
         field.value = amount;
         ctx.touched.add('gross_amount');
         ctx.byAnswer.add('gross_amount');
-        ctx.actions.markField('gross_amount', 'Ditt svar');
+        ctx.actions.markField('gross_amount', t('Ditt svar', 'Your answer'));
       }
       ctx.answers = remember(ctx.answers, {
         key: question.key,
@@ -320,7 +332,7 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     }
     ctx.reads += 1;
     const read = ctx.reads;
-    const keepDescription = ctx.ownDescription && ctx.descriptionBox.value.trim() !== '';
+    const keepDescription = keepCurrentDescription();
     // What the model is getting, so leaving the box unchanged sends nothing.
     if (keepDescription) ctx.readWith = ctx.descriptionBox.value;
     else ctx.actions.describing(true);
@@ -416,9 +428,7 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     ctx.actions.syncFormLabels();
 
     const isTextOnly = ctx.chosen.length === 0;
-    const keepDescription = isTextOnly
-      ? true
-      : ctx.ownDescription && ctx.descriptionBox.value.trim() !== '';
+    const keepDescription = keepCurrentDescription();
 
     if (pendingId === null) {
       await readDocuments({ keepDescription, bekreftetRetning: true });
@@ -427,8 +437,10 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
 
     ctx.reads += 1;
     const read = ctx.reads;
+    const previousAiDescription = !keepDescription ? ctx.descriptionBox.value : '';
     if (!keepDescription) {
       ctx.written = '';
+      ctx.descriptionBox.value = '';
       ctx.actions.describing(true);
     } else {
       ctx.readWith = ctx.descriptionBox.value;
@@ -480,6 +492,10 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     } catch (error: unknown) {
       if (read !== ctx.reads) return;
       clearThinking();
+      if (!keepDescription && ctx.descriptionBox.value === '' && previousAiDescription !== '') {
+        ctx.descriptionBox.value = previousAiDescription;
+        ctx.written = previousAiDescription;
+      }
       if (error instanceof ApiError && error.code === 'reading_not_found') {
         void readDocuments({ keepDescription, bekreftetRetning: true });
         return;
@@ -527,7 +543,7 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
    * gone) is answered as the one before it was.
    */
   async function readDocuments({
-    keepDescription = ctx.ownDescription && ctx.descriptionBox.value.trim() !== '',
+    keepDescription = keepCurrentDescription(),
     bekreftetRetning = ctx.directionConfirmed,
   } = {}): Promise<void> {
     if (!isKiAvailable()) {
@@ -546,8 +562,10 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     ctx.lastWarnedReadingKey = null;
     ctx.actions.hideDirectionConfirm();
     const effectiveKeep = isTextOnly ? true : keepDescription;
+    const previousAiDescription = !effectiveKeep ? ctx.descriptionBox.value : '';
     if (!effectiveKeep) {
       ctx.written = '';
+      ctx.descriptionBox.value = '';
       ctx.actions.describing(true);
     } else {
       ctx.readWith = ctx.descriptionBox.value;
@@ -664,6 +682,10 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     } catch (error: unknown) {
       if (read !== ctx.reads) return;
       clearThinking();
+      if (!effectiveKeep && ctx.descriptionBox.value === '' && previousAiDescription !== '') {
+        ctx.descriptionBox.value = previousAiDescription;
+        ctx.written = previousAiDescription;
+      }
       ctx.actions.revealFields();
       setStatus(
         ctx.formStatus,
@@ -722,7 +744,10 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
   }
 
   ctx.descriptionBox.addEventListener('input', () => {
-    ctx.ownDescription = true;
+    const trimmed = ctx.descriptionBox.value.trim();
+    const aiWritten = ctx.written.trim();
+    ctx.ownDescription = trimmed !== '' && (aiWritten === '' || trimmed !== aiWritten);
+    if (!ctx.ownDescription) ctx.touched.delete('description');
     if (ctx.lastSuggestion === null) {
       ctx.directionConfirmed = false;
       ctx.actions.hideDirectionConfirm();

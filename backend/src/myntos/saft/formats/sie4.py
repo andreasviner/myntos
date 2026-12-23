@@ -21,6 +21,7 @@ import re
 from datetime import date
 from decimal import Decimal
 
+from myntos.core.clock import oslo_today
 from myntos.saft.errors import InvalidSaftFileError, SaftWrongCompanyError
 from myntos.saft.formats.common import (
     ORE,
@@ -350,7 +351,7 @@ def parse_sie4(
         min_d = min(tx.on for tx in transactions)
         max_d = max(tx.on for tx in transactions)
         start_d = date(min_d.year, 1, 1)
-        end_d = date(max_d.year, 12, 31) if max_d.year < date.today().year else max_d
+        end_d = date(max_d.year, 12, 31) if max_d.year < oslo_today().year else max_d
     else:
         raise InvalidSaftFileError("SIE4-filen mangler både regnskapsår (#RAR) og bilag (#VER)")
 

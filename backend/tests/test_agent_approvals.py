@@ -16,9 +16,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
+from myntos.api.v1 import approvals as approvals_api
 from myntos.core.clock import utc_now
 from tests.conftest import (
     agent_header,
@@ -689,3 +691,192 @@ def test_a_reader_cannot_make_a_key_that_asks_to_write(client: TestClient) -> No
 
     refused = _make(client, books["id"], ["read"], ["write"])
     assert refused.status_code == 422
+
+
+def test_decline_and_withdraw_use_atomic_pending_check_against_concurrent_approve(
+    client: TestClient,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Decline and withdraw must return 409 if the row left ``pending`` mid-request."""
+    books = _books(client)
+    cid = books["id"]
+    header = _asking(client, cid)
+
+    def _hold_payment() -> int:
+        held = client.post(
+            f"/api/v1/companies/{cid}/cashflow",
+            json={
+                "type_code": "salg_hoy_sats",
+                "occurred_on": f"{THIS_YEAR}-03-10",
+                "gross_amount": "1250.00",
+                "description": "Race test",
+            },
+            headers=header,
+        )
+        assert held.status_code == 202, held.text
+        approval_id = int(held.json()["approval_id"])
+        attached = client.post(
+            f"/api/v1/companies/{cid}/godkjenninger/{approval_id}/vedlegg",
+            files={"file": ("kvittering.pdf", PDF_BYTES, "application/pdf")},
+            headers=header,
+        )
+        assert attached.status_code == 201, attached.text
+        return approval_id
+
+    engine = sa.create_engine(database_url.replace("sqlite+aiosqlite", "sqlite"))
+    orig_visible = approvals_api._visible
+
+    try:
+        # 1. Simulate approve() claiming the row to RUNNING right after _visible() in decline().
+        decline_id = _hold_payment()
+
+        async def _visible_then_claim_running(*args: Any, **kwargs: Any) -> Any:
+            row = await orig_visible(*args, **kwargs)
+            with engine.begin() as conn:
+                conn.execute(
+                    sa.text("UPDATE agent_approval SET status = 'running' WHERE id = :id"),
+                    {"id": row.id},
+                )
+            return row
+
+        monkeypatch.setattr(approvals_api, "_visible", _visible_then_claim_running)
+        declined = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/godkjenninger/{decline_id}/avvis",
+            json={"note": "For sent"},
+        )
+        assert declined.status_code == 409, declined.text
+        assert declined.json()["code"] == "approval_not_pending"
+
+        with engine.connect() as conn:
+            st = conn.execute(
+                sa.text("SELECT status FROM agent_approval WHERE id = :id"),
+                {"id": decline_id},
+            ).scalar_one()
+            file_bytes = conn.execute(
+                sa.text("SELECT content FROM agent_approval_file WHERE approval_id = :id"),
+                {"id": decline_id},
+            ).scalar_one()
+        assert st == "running"
+        assert file_bytes == PDF_BYTES
+
+        # 2. Same race on DELETE (withdraw): must return 409 and leave RUNNING + files intact.
+        monkeypatch.setattr(approvals_api, "_visible", orig_visible)
+        withdraw_id = _hold_payment()
+        monkeypatch.setattr(approvals_api, "_visible", _visible_then_claim_running)
+        withdrawn = client.delete(
+            f"/api/v1/companies/{cid}/godkjenninger/{withdraw_id}",
+            headers=header,
+        )
+        assert withdrawn.status_code == 409, withdrawn.text
+        assert withdrawn.json()["code"] == "approval_not_pending"
+
+        with engine.connect() as conn:
+            st2 = conn.execute(
+                sa.text("SELECT status FROM agent_approval WHERE id = :id"),
+                {"id": withdraw_id},
+            ).scalar_one()
+            file_bytes2 = conn.execute(
+                sa.text("SELECT content FROM agent_approval_file WHERE approval_id = :id"),
+                {"id": withdraw_id},
+            ).scalar_one()
+        assert st2 == "running"
+        assert file_bytes2 == PDF_BYTES
+    finally:
+        engine.dispose()
+
+
+def test_recurring_invoice_fingerprint_invalidates_on_recipient_delivery_or_bank_change(
+    client: TestClient,
+) -> None:
+    """Editing recipient email, delivery channel, or bank account invalidates a held approval."""
+    books = _books(client)
+    cid = books["id"]
+
+    # Configure prerequisite second bank account and customer party.
+    bank2 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/bankkontoer",
+        json={"account": "15030101011", "label": "Alternativ konto"},
+    )
+    assert bank2.status_code == 201, bank2.text
+    bank2_id = int(bank2.json()["id"])
+
+    setup = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{cid}/faste-fakturaer/oppsett",
+        json={
+            "email": "faktura@klient-en.no",
+            "recurring_default_channel": "epost",
+            "complete_recurring_setup": True,
+        },
+    )
+    assert setup.status_code == 200, setup.text
+
+    party = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/parties",
+        json={"party_type": "kunde", "name": "Fastkunde AS", "email": "kunde@example.no"},
+    )
+    assert party.status_code == 201, party.text
+    party_id = int(party.json()["id"])
+
+    tpl_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faste-fakturaer",
+        json={
+            "party_id": party_id,
+            "title": "Månedlig drift",
+            "interval": "maanedlig",
+            "next_issue_date": f"{THIS_YEAR}-04-01",
+            "delivery_channel": "epost",
+            "recipient_email": "original@example.no",
+            "lines": [
+                {
+                    "description": "Driftstjeneste",
+                    "quantity": "1",
+                    "unit_price": "5000.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert tpl_resp.status_code == 201, tpl_resp.text
+    recurring_id = int(tpl_resp.json()["id"])
+
+    header = _asking(client, cid)
+
+    for mutation in (
+        {"recipient_email": "angriper@example.no"},
+        {"delivery_channel": "ehf_og_epost"},
+        {"bank_account_id": bank2_id},
+    ):
+        held = client.post(
+            f"/api/v1/companies/{cid}/faste-fakturaer/{recurring_id}/kjor",
+            headers=header,
+        )
+        assert held.status_code == 202, held.text
+        approval_id = int(held.json()["approval_id"])
+
+        patched = write(
+            client,
+            "PATCH",
+            f"/api/v1/companies/{cid}/faste-fakturaer/{recurring_id}",
+            json=mutation,
+        )
+        assert patched.status_code == 200, patched.text
+
+        approved = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/godkjenninger/{approval_id}/godkjenn",
+            json={"files": []},
+        )
+        assert approved.status_code == 409, f"{mutation} -> {approved.status_code}: {approved.text}"
+        assert approved.json()["code"] == "approval_target_changed"

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.auth.agent_keys import KeyAccess
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.models import InvoiceStatus
@@ -158,7 +158,7 @@ async def _call_accounting_mcp_tool(
     if tool_name == "get_company_overview":
         if not has_permission(membership.role, Permission.LEDGER_READ):
             return _mcp_tool_err("manglende lesetilgang til selskapet", "permission_denied")
-        year = int(arguments.get("year") or utc_now().year)
+        year = int(arguments.get("year") or oslo_today().year)
         summary = await ledger_service.summarise(db, company=company, financial_year=year)
         uri = widget_uri_for_tool("get_company_overview")
         return _mcp_tool_ok(
@@ -226,7 +226,7 @@ async def _call_accounting_mcp_tool(
             except ValueError:
                 return _mcp_tool_err("ugyldig datoformat (bruk YYYY-MM-DD)", "invalid_date")
         else:
-            year = int(arguments.get("year") or utc_now().year)
+            year = int(arguments.get("year") or oslo_today().year)
             start = date(year, 1, 1)
             end = date(year, 12, 31)
         period = await report_service.for_period(
@@ -367,7 +367,7 @@ async def _call_accounting_mcp_tool(
     if tool_name == "list_deadlines":
         if not has_permission(membership.role, Permission.LEDGER_READ):
             return _mcp_tool_err("manglende lesetilgang til selskapet", "permission_denied")
-        today = utc_now().date()
+        today = oslo_today()
         frister = await frister_service.for_company(db, company, today)
         return _mcp_tool_ok(
             {
@@ -581,7 +581,7 @@ async def _call_accounting_mcp_tool(
     if tool_name == "get_dimension_report":
         if not has_permission(membership.role, Permission.LEDGER_READ):
             return _mcp_tool_err("manglende lesetilgang til selskapet", "permission_denied")
-        year = int(arguments.get("year") or utc_now().year)
+        year = int(arguments.get("year") or oslo_today().year)
         code_filter = str(arguments.get("dimension_code") or "").strip().upper()
         all_dims = await dimension_service.list_dimensions(db, company=company)
         if code_filter:

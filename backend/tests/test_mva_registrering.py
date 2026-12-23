@@ -945,7 +945,12 @@ def test_already_vat_registered_company_hides_goal_on_home(client: TestClient) -
     """Already VAT-registered companies never show the homescreen «Bli mva-registrert» goal."""
     session = register(client)
     org_id = session["memberships"][0]["organization_id"]
-    company = make_company(client, org_id, vat_registered=True)
+    company = make_company(
+        client,
+        org_id,
+        vat_registered=True,
+        first_financial_year=(TODAY - timedelta(days=10)).year,
+    )
     cid = company["id"]
 
     # Even with an uncoded purchase on 4000 that surfaces as a retroactive candidate,
@@ -975,3 +980,103 @@ def test_already_vat_registered_company_hides_goal_on_home(client: TestClient) -
     )
     assert unhide.status_code == 200, unhide.text
     assert unhide.json()["show_on_home"] is False
+
+
+def test_mva_threshold_crossed_alert_does_not_repeat_when_sliding_window_shifts(
+    client: TestClient, database_url: str
+) -> None:
+    """Once the VAT limit passed alert has fired, sliding window rollover must NOT re-fire it."""
+    from myntos.domain.mva.registration import compute_threshold_snapshot
+    from myntos.domain.notifications import mva_threshold as mva_push
+    from myntos.domain.notifications import transport
+    from myntos.domain.notifications.models import PushPlatform
+    from myntos.domain.notifications.transport import DeliveryOutcome
+
+    session = register(client, "sliding-mva@example.no")
+    org_id = session["memberships"][0]["organization_id"]
+    company = make_company(
+        client,
+        org_id,
+        vat_registered=False,
+        first_financial_year=2025,
+    )
+    cid = company["id"]
+
+    reg_dev = write(
+        client,
+        "PUT",
+        "/api/v1/account/notifications/devices",
+        json={
+            "installation_id": "22222222-3333-4444-8555-666666666666",
+            "platform": PushPlatform.IOS.value,
+            "expo_push_token": "ExponentPushToken[slidingMvaToken12345]",
+            "device_name": "iPhone sliding",
+        },
+    )
+    assert reg_dev.status_code in {200, 201}, reg_dev.text
+
+    sent: list[PushPayload] = []
+
+    async def fake_send(_device: Any, payload: PushPayload, _settings: Any) -> DeliveryOutcome:
+        sent.append(payload)
+        return DeliveryOutcome(sent=True, provider="test")
+
+    async def _run_at(as_of: date) -> tuple[int, date | None]:
+        engine = create_async_engine(database_url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with factory() as db_session:
+                comp = await db_session.scalar(select(Company).where(Company.id == cid))
+                assert comp is not None
+                snap = await compute_threshold_snapshot(
+                    db_session, company=comp, as_of=as_of, include_drafts=False
+                )
+                count = await mva_push.notify_mva_threshold_for_company(
+                    db_session, company=comp, as_of=as_of
+                )
+                await db_session.commit()
+                return count, snap.crossed_on
+        finally:
+            await engine.dispose()
+
+    # Post 3 sales spanning 2025 so that when the 2025-02-01 sale ages out of the
+    # 12-month window on 2026-02-05, rolling turnover stays > 50 000 kr and
+    # snap.crossed_on shifts from 2025-06-01 to 2025-08-01!
+    for day, amount in (
+        (date(2025, 2, 1), "25000.00"),
+        (date(2025, 6, 1), "30000.00"),
+        (date(2025, 8, 1), "25000.00"),
+    ):
+        r = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/manuelt-bilag",
+            json={
+                "occurred_on": day.isoformat(),
+                "description": f"Salg {day.isoformat()}",
+                "explanation": "Avgiftspliktig salg før mva-registrering",
+                "lines": [
+                    {"account_number": "1920", "debit": amount, "credit": "0.00"},
+                    {"account_number": "3000", "debit": "0.00", "credit": amount},
+                ],
+            },
+        )
+        assert r.status_code == 201, r.text
+
+    transport.set_sender_override(fake_send)
+    try:
+        # Day 1 (2026-01-15): crossed_on = 2025-06-01 -> fires once.
+        c1, crossed1 = asyncio.run(_run_at(date(2026, 1, 15)))
+        assert crossed1 == date(2025, 6, 1)
+        assert c1 == 1
+        assert len(sent) == 1
+        assert sent[0].data["milestone"] == "crossed"
+
+        # Day 2 (2026-02-05): 2025-02-01 drops out -> crossed_on shifts to 2025-08-01!
+        # Deduplication key must remain stable and send ZERO duplicate notifications.
+        c2, crossed2 = asyncio.run(_run_at(date(2026, 2, 5)))
+        assert crossed2 == date(2025, 8, 1)
+        assert c2 == 0
+        assert len(sent) == 1
+    finally:
+        transport.set_sender_override(None)

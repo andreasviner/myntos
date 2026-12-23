@@ -163,6 +163,8 @@ class BookCardTransactionRequest(BaseModel):
     description: str | None = Field(default=None, max_length=255)
     receipt_received: bool = False
     dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    nok_amount: Decimal | None = Field(default=None, gt=0)
+    exchange_rate: Decimal | None = Field(default=None, gt=0)
 
 
 class ReverseCardTransactionRequest(BaseModel):
@@ -482,6 +484,7 @@ async def import_corporate_card_csv(
     db: DbSession,
     file: UploadFile = File(...),  # noqa: B008
     inverter_fortegn: Annotated[bool, Form()] = False,
+    valutakurs: Annotated[Decimal | None, Form()] = None,
 ) -> CardImportResponse:
     """Import transactions from a Eurocard, Mastercard, Visa, Pleo, Mynt, or bank card CSV.
 
@@ -489,10 +492,8 @@ async def import_corporate_card_csv(
     delimiters, Norwegian and English decimals, and issuer headers. Deduplicates
     lines deterministically via SHA-256 on ``(company_id, card_id, dedup_hash)``
     so re-uploading overlapping statements never creates duplicate card lines.
-
-    Positive amounts represent purchases/charges and negative amounts represent
-    refunds. Pass form field ``inverter_fortegn=true`` if the bank exports card
-    charges as negative numbers.
+    Foreign-currency rows without NOK amounts convert via ``valutakurs`` or
+    Norges Bank midkurs, and refuse 1:1 NOK import if no rate is available.
 
     Refusals: 404 ``corporate_card_not_found``, 422 ``invalid_card_statement``.
     Requires role Medlem or above and scope ``write``.
@@ -505,6 +506,7 @@ async def import_corporate_card_csv(
         card_id=card_id,
         content=content,
         invert_signs=inverter_fortegn,
+        exchange_rate=valutakurs,
         created_by_user_id=user.id,
     )
     return CardImportResponse(
@@ -732,6 +734,8 @@ async def book_corporate_card_transaction(
         description=payload.description,
         receipt_received=payload.receipt_received,
         dimension_value_ids=payload.dimension_value_ids,
+        nok_amount=payload.nok_amount,
+        exchange_rate=payload.exchange_rate,
         user_id=user.id,
     )
     return CardBookingActionResponse(

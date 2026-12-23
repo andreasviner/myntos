@@ -4,7 +4,9 @@ import {
   ALL_QUICK_NAV_ITEMS,
   APP_MODULE_GROUPS,
   filterQuickNav,
+  findNavItemByHref,
   isActiveNavPath,
+  isSpecialtyCompacted,
 } from './quicknav';
 
 describe('quicknav module directory and filtering', () => {
@@ -104,5 +106,59 @@ describe('quicknav module directory and filtering', () => {
     expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'offentlig forside')[0]?.href).toBe('/?forside=1');
     expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'public front page')[0]?.href).toBe('/?forside=1');
     expect(filterQuickNav(ALL_QUICK_NAV_ITEMS, 'myntos.no').some((i) => i.href === '/?forside=1')).toBe(true);
+  });
+
+  it('auto-compacts specialty modules based on company form, VAT, count, active route, and favorites (#46)', () => {
+    const aksjonaer = findNavItemByHref('/aksjonaer/')!;
+    const forening = findNavItemByHref('/forening/')!;
+    const byraa = findNavItemByHref('/byraa/')!;
+    const mvaReg = findNavItemByHref('/mva-registrering/')!;
+    const konsern = findNavItemByHref('/konsern/')!;
+    const firmakort = findNavItemByHref('/firmakort/')!;
+    const bank = findNavItemByHref('/bank/')!;
+
+    expect(bank.specialty).toBeUndefined();
+    expect(isSpecialtyCompacted(bank, { orgForm: 'ENK' })).toBe(false);
+
+    // ENK compacts AS-only, association, bureau (1 company), group, and always-specialty modules.
+    expect(isSpecialtyCompacted(aksjonaer, { orgForm: 'ENK', companyCount: 1 })).toBe(true);
+    expect(isSpecialtyCompacted(forening, { orgForm: 'ENK', companyCount: 1 })).toBe(true);
+    expect(isSpecialtyCompacted(byraa, { orgForm: 'ENK', companyCount: 1 })).toBe(true);
+    expect(isSpecialtyCompacted(konsern, { orgForm: 'ENK', companyCount: 1 })).toBe(true);
+    expect(isSpecialtyCompacted(firmakort, { orgForm: 'ENK', companyCount: 1 })).toBe(true);
+
+    // AS promotes AS-only (aksjonaer) while still compacting forening and single-company byraa.
+    expect(isSpecialtyCompacted(aksjonaer, { orgForm: 'AS', companyCount: 1 })).toBe(false);
+    expect(isSpecialtyCompacted(forening, { orgForm: 'AS', companyCount: 1 })).toBe(true);
+
+    // FLI / STI promotes forening; multi-company (>= 2) promotes byraa & konsern.
+    expect(isSpecialtyCompacted(forening, { orgForm: 'FLI', companyCount: 1 })).toBe(false);
+    expect(isSpecialtyCompacted(byraa, { orgForm: 'AS', companyCount: 3 })).toBe(false);
+    expect(isSpecialtyCompacted(konsern, { orgForm: 'AS', companyCount: 2 })).toBe(false);
+
+    // VAT-registered company compacts /mva-registrering/; non-VAT keeps it visible.
+    expect(isSpecialtyCompacted(mvaReg, { orgForm: 'AS', vatRegistered: true })).toBe(true);
+    expect(isSpecialtyCompacted(mvaReg, { orgForm: 'AS', vatRegistered: false })).toBe(false);
+
+    // Starred favorite or currently active route is NEVER compacted.
+    expect(
+      isSpecialtyCompacted(firmakort, {
+        orgForm: 'ENK',
+        favoritePaths: new Set(['/firmakort/']),
+      }),
+    ).toBe(false);
+    expect(
+      isSpecialtyCompacted(firmakort, {
+        orgForm: 'ENK',
+        currentPathname: '/firmakort/',
+      }),
+    ).toBe(false);
+  });
+
+  it('finds nav items by exact allowlisted href', () => {
+    expect(findNavItemByHref('/bank/')?.label).toBe('Bankavstemming');
+    expect(findNavItemByHref('/organisasjon/#bankintegrasjon')?.label).toBe('Bankintegrasjon');
+    expect(findNavItemByHref('/bank')).toBeUndefined();
+    expect(findNavItemByHref('/does-not-exist/')).toBeUndefined();
   });
 });

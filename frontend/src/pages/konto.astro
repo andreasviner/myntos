@@ -625,6 +625,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <span class="field-hint">For å vise at det er du som sletter, og ikke bare nettleseren din.</span>
       </label>
 
+      <label class="field" id="slett-totp-felt" hidden>
+        <span>Engangskode (2FA)</span>
+        <input
+          type="text"
+          id="slett-totp"
+          name="totp_code"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          maxlength="32"
+          placeholder="6 siffer eller gjenopprettingskode"
+        />
+        <span class="field-hint">
+          Skriv inn koden fra autentiseringsappen eller en ubrukt gjenopprettingskode.
+        </span>
+      </label>
+
       {/* Kontoer uten passord har ingenting å skrive inn, så en fersk
           innlogging er beviset. */}
       <div id="ny-innlogging" hidden>
@@ -916,16 +932,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     disableTotp,
     endAccountSession,
     endOtherAccountSessions,
-    eraseAccount,
-    getErasurePlan,
     getProviders,
     getTotpStatus,
     listAccountIdentities,
     listAccountSessions,
-    listClosedCompanies,
     providerStartUrl,
     regenerateTotpRecoveryCodes,
-    reopenCompany,
     requestSwitchToEmail,
     sendVerificationMail,
     startBankidLink,
@@ -935,39 +947,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     updateAccountEmail,
     type AccountIdentity,
     type AccountSession,
-    type ClosedCompany,
-    type ErasurePlan,
     type ProviderSummary,
     type Session,
     type TotpStatus,
   } from '../lib/api';
-  import {
-    beginPasskeyRegistration,
-    finishPasskeyRegistration,
-    listPasskeys,
-    revokePasskey,
-    type PasskeyInfo,
-  } from '../lib/api_byraa_dev';
-  import {
-    base64UrlToBuffer,
-    bufferToBase64Url,
-    describePasskeyAlgorithm,
-  } from '../lib/byraa';
-  import { dayInWords } from '../lib/closure';
-  import { loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { orgnummer } from '../lib/format';
   import { t } from '../lib/i18n';
+  import { mountKontoErasure } from '../lib/konto/erasure';
+  import { mountKontoPasskeys } from '../lib/konto/passkeys';
   import { mountKontoBiometricDevices, mountKontoPreferences } from '../lib/konto_preferences';
   import { safeExternalHttpsUrl } from '../lib/links';
   import { callbackErrorMessage } from '../lib/providers';
   import { renderQrSvg } from '../lib/qrcode';
-  import {
-    clearClientSessionState,
-    loadSession,
-    redirectToLogin,
-    setActiveCompany,
-  } from '../lib/session';
+  import { loadSession, redirectToLogin } from '../lib/session';
   import { describeSignIn, isBankidAccount } from '../lib/signin';
 
   const TIME = new Intl.DateTimeFormat('nb-NO', { dateStyle: 'medium', timeStyle: 'short' });
@@ -1100,18 +1092,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const sessionStatus = el<HTMLParagraphElement>('#innlogging-status');
   const sessionList = el<HTMLUListElement>('#sesjoner');
   const endOthers = el<HTMLButtonElement>('#logg-ut-andre');
-  const eraseStatus = el<HTMLParagraphElement>('#slett-status');
-  const eraseStep = el<HTMLFormElement>('#slett-steg');
-  const eraseStart = el<HTMLButtonElement>('#slett-start');
-  const eraseConfirm = el<HTMLButtonElement>('#slett-bekreft');
-  const understood = el<HTMLInputElement>('#forstar');
-  const passwordInput = el<HTMLInputElement>('input[name="password"]');
 
   let session: Session;
   let sessionLoaded = false;
   let emailDeliveryAvailable = false;
   let emailInputTouched = false;
-  let plan: ErasurePlan | null = null;
 
   function message(error: unknown, fallback: string): string {
     return error instanceof ApiError ? error.message : fallback;
@@ -1302,7 +1287,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           // Økten må hentes på nytt: «logg inn på nytt med …» under sletting
           // skal ikke tilby en innlogging som nettopp ble fjernet.
           session = (await loadSession(true)) ?? session;
-          if (plan !== null) renderProof(plan);
+          erasure.syncProof();
           await refreshWays();
           setStatus(waysStatus, `Innlogging med ${identity.label} er fjernet.`, 'ok');
         })
@@ -1783,7 +1768,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then(async ({ recovery_codes: codes }) => {
         clearTotpSetupState();
         renderRecoveryCodes(codes);
+        session = { ...session, user: { ...session.user, totp_enabled: true } };
         await refreshTotp();
+        passkeys.syncProofFields();
+        await erasure.refreshPlan();
         setStatus(
           totpStatusEl,
           'Tofaktorautentisering er slått på. Husk å lagre gjenopprettingskodene under.',
@@ -1920,7 +1908,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         totpDisableForm.reset();
         show(totpDisableForm, false);
         clearRecoveryCodes();
+        session = { ...session, user: { ...session.user, totp_enabled: false } };
         await refreshTotp();
+        passkeys.syncProofFields();
+        await erasure.refreshPlan();
         setStatus(totpStatusEl, 'Tofaktorautentisering er slått av.', 'ok');
       })
       .catch((error: unknown) => {
@@ -2007,367 +1998,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // --- Mobilenheter med biometri -----------------------------------------------
   const biometricDevices = mountKontoBiometricDevices(TIME);
 
-  // --- Passnøkler (WebAuthn / FIDO2) ------------------------------------------
-
-  const passkeyStatus = el<HTMLParagraphElement>('#passkey-status');
-  const passkeyLoading = el<HTMLDivElement>('#passkey-laster');
-  const passkeyBankid = el<HTMLParagraphElement>('#passkey-bankid');
-  const passkeyUnsupported = el<HTMLParagraphElement>('#passkey-ikke-stottet');
-  const passkeyForm = el<HTMLFormElement>('#passkey-form');
-  const passkeyNameInput = el<HTMLInputElement>('#passkey-navn');
-  const passkeyPassField = el<HTMLLabelElement>('#passkey-passord-felt');
-  const passkeyPassInput = el<HTMLInputElement>('#passkey-passord');
-  const passkeyTotpField = el<HTMLLabelElement>('#passkey-totp-felt');
-  const passkeyTotpInput = el<HTMLInputElement>('#passkey-totp');
-  const passkeyAddBtn = el<HTMLButtonElement>('#passkey-legg-til');
-  const passkeyEmpty = el<HTMLParagraphElement>('#passkey-tom');
-  const passkeyList = el<HTMLUListElement>('#passkey-liste');
-
-  function passkeyRow(pk: PasskeyInfo): HTMLLIElement {
-    const item = document.createElement('li');
-    const text = document.createElement('div');
-    const title = document.createElement('strong');
-    title.textContent = pk.device_name;
-    const meta = document.createElement('span');
-    meta.className = 'tider';
-    const lastUsed = pk.last_used_at ? ` · Sist brukt ${TIME.format(new Date(pk.last_used_at))}` : '';
-    meta.textContent =
-      `${describePasskeyAlgorithm(pk.algorithm)} · Lagt til ${TIME.format(new Date(pk.created_at))}${lastUsed}`;
-    text.append(title, meta);
-
-    const removeBtn = document.createElement('button');
-    removeBtn.type = 'button';
-    removeBtn.className = 'btn btn-ghost btn-small';
-    removeBtn.textContent = 'Fjern';
-    removeBtn.addEventListener('click', () => {
-      removeBtn.disabled = true;
-      clearStatusOf(passkeyStatus);
-      void revokePasskey(pk.id)
-        .then(() => refreshPasskeys())
-        .then(() => {
-          setStatus(passkeyStatus, `Passnøkkelen «${pk.device_name}» er fjernet.`, 'ok');
-        })
-        .catch((error: unknown) => {
-          setStatus(passkeyStatus, message(error, 'Vi fikk ikke fjernet passnøkkelen.'));
-          removeBtn.disabled = false;
-        });
-    });
-
-    item.append(text, removeBtn);
-    return item;
-  }
-
-  async function refreshPasskeys(): Promise<void> {
-    const bankid = isBankidAccount(session.user);
-    const webauthnSupported =
-      typeof window !== 'undefined' &&
-      typeof window.PublicKeyCredential !== 'undefined' &&
-      typeof navigator.credentials?.create === 'function';
-
-    show(passkeyBankid, bankid);
-    show(passkeyUnsupported, !bankid && !webauthnSupported);
-    show(passkeyForm, !bankid && webauthnSupported);
-    show(passkeyPassField, !bankid && session.user.has_password);
-    show(passkeyTotpField, !bankid && Boolean(session.user.totp_enabled));
-
-    try {
-      const items = await listPasskeys();
-      passkeyList.replaceChildren(...items.map(passkeyRow));
-      show(passkeyEmpty, !bankid && items.length === 0);
-    } catch (error: unknown) {
-      setStatus(passkeyStatus, message(error, 'Vi fikk ikke hentet passnøklene dine.'));
-    } finally {
-      passkeyLoading.hidden = true;
-    }
-  }
-
-  passkeyForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    clearStatusOf(passkeyStatus);
-    const name = passkeyNameInput.value.trim() || 'Min passnøkkel';
-    passkeyAddBtn.disabled = true;
-    passkeyAddBtn.textContent = 'Venter på enheten …';
-
-    try {
-      const opts = await beginPasskeyRegistration({
-        password: session.user.has_password ? passkeyPassInput.value : null,
-        totp_code: session.user.totp_enabled ? passkeyTotpInput.value.trim() : null,
-      });
-      const publicKey: PublicKeyCredentialCreationOptions = {
-        challenge: base64UrlToBuffer(opts.challenge),
-        rp: opts.rp,
-        user: {
-          id: base64UrlToBuffer(opts.user.id),
-          name: opts.user.name,
-          displayName: opts.user.displayName,
-        },
-        pubKeyCredParams: opts.pubKeyCredParams,
-        timeout: opts.timeout,
-        attestation: opts.attestation,
-        excludeCredentials: opts.excludeCredentials.map((c) => ({
-          type: c.type,
-          id: base64UrlToBuffer(c.id),
-        })),
-        authenticatorSelection: opts.authenticatorSelection,
-      };
-      const created = await navigator.credentials.create({ publicKey });
-      if (created === null || !(created instanceof PublicKeyCredential)) {
-        throw new Error('Registreringen ble avbrutt.');
-      }
-      const response = created.response as AuthenticatorAttestationResponse;
-      const transports =
-        typeof response.getTransports === 'function' ? response.getTransports() : [];
-      await finishPasskeyRegistration({
-        credential_id: bufferToBase64Url(created.rawId),
-        client_data_json: bufferToBase64Url(response.clientDataJSON),
-        attestation_object: bufferToBase64Url(response.attestationObject),
-        device_name: name,
-        transports,
-      });
-      passkeyNameInput.value = '';
-      passkeyPassInput.value = '';
-      passkeyTotpInput.value = '';
-      await refreshPasskeys();
-      setStatus(passkeyStatus, `Passnøkkelen «${name}» er registrert og klar til bruk.`, 'ok');
-    } catch (error: unknown) {
-      setStatus(
-        passkeyStatus,
-        error instanceof ApiError
-          ? error.message
-          : 'Registrering av passnøkkel ble avbrutt eller feilet.',
-      );
-    } finally {
-      passkeyAddBtn.disabled = false;
-      passkeyAddBtn.textContent = 'Registrer ny passnøkkel';
-    }
+  // --- Passnøkler og kontosletting ---------------------------------------------
+  const passkeys = mountKontoPasskeys({
+    getSession: () => session,
+    timeFormatter: TIME,
   });
 
-  // --- Sletting -----------------------------------------------------------------
-
-  const FATE_TEXT: Record<string, string> = {
-    leaves: 'Tilgangen din fjernes. Regnskapet blir hos de andre eierne.',
-    deleted: 'Ingenting er ført, og ingen andre er med. Slettes sammen med kontoen.',
-    closed:
-      'Slettet og låst til oppbevaringstiden er ute. Etter at kontoen er slettet, kan ingen åpne det igjen.',
-    blocks_members: 'Du er eneste eier, og andre har tilgang. Gjør en av dem til eier først.',
-    blocks_books:
-      'Du er eneste eier, og regnskapet skal oppbevares i fem år. Inviter den som skal ta over som eier, eller slett selskapet.',
-  };
-
-  /** Bytter til selskapet og går dit eierskapet gis videre, eller dit det slettes. */
-  async function openCompany(companyId: number, where = '/organisasjon/#tilgang'): Promise<void> {
-    const companies = await loadCompanies();
-    const company = companies.find((candidate) => candidate.id === companyId);
-    if (company === undefined) return;
-    setActiveCompany(company);
-    window.location.href = where;
-  }
-
-  function companyRow(outcome: ErasurePlan['companies'][number]): HTMLLIElement {
-    const item = document.createElement('li');
-    const text = document.createElement('div');
-    const name = document.createElement('strong');
-    name.textContent = outcome.company_name;
-    const fate = document.createElement('span');
-    fate.className = 'utfall tider';
-    fate.textContent = FATE_TEXT[outcome.fate] ?? '';
-    const blocks = outcome.fate === 'blocks_members' || outcome.fate === 'blocks_books';
-    if (blocks) fate.dataset.tone = 'error';
-    text.append(name, fate);
-    item.append(text);
-    if (blocks) {
-      const actions = document.createElement('div');
-      actions.className = 'handlinger';
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'btn btn-ghost btn-small';
-      button.textContent = 'Gå til medlemmene';
-      button.addEventListener('click', () => {
-        void openCompany(outcome.company_id).catch((error: unknown) => {
-          setStatus(pageStatus, message(error, 'Vi fikk ikke åpnet selskapet.'));
-        });
-      });
-      actions.append(button);
-      if (outcome.fate === 'blocks_books') {
-        const remove = document.createElement('button');
-        remove.type = 'button';
-        remove.className = 'btn btn-ghost btn-small';
-        remove.textContent = 'Slett selskapet …';
-        remove.addEventListener('click', () => {
-          void openCompany(outcome.company_id, '/slett-selskap/').catch((error: unknown) => {
-            setStatus(pageStatus, message(error, 'Vi fikk ikke åpnet selskapet.'));
-          });
-        });
-        actions.append(remove);
-      }
-      item.append(actions);
-    }
-    return item;
-  }
-
-  // --- Slettede selskaper ---------------------------------------------------------
-
-  const closedStatus = el<HTMLParagraphElement>('#slettede-status');
-
-  function closedRow(closed: ClosedCompany): HTMLLIElement {
-    const item = document.createElement('li');
-    const text = document.createElement('div');
-    const name = document.createElement('strong');
-    name.textContent = closed.name;
-    const when = document.createElement('span');
-    when.className = 'tider';
-    const closedIdPart = closed.orgnr
-      ? `Org.nr. ${orgnummer(closed.orgnr)}`
-      : 'Privatperson (uten org.nr.)';
-    when.textContent =
-      `${closedIdPart}. Slettet ${DATE.format(new Date(closed.closed_at))}, ` +
-      `oppbevares til ${dayInWords(closed.retain_until)}.`;
-    text.append(name, when);
-    const reopen = document.createElement('button');
-    reopen.type = 'button';
-    reopen.className = 'btn btn-ghost btn-small';
-    reopen.textContent = 'Åpne igjen';
-    reopen.addEventListener('click', () => {
-      reopen.disabled = true;
-      reopen.textContent = 'Åpner …';
-      void reopenCompany(closed.id)
-        .then((company) => {
-          // Selskapet er tilbake og blir det som vises, så forsiden er om det.
-          setActiveCompany(company);
-          window.location.href = '/';
-        })
-        .catch((error: unknown) => {
-          setStatus(closedStatus, message(error, 'Vi fikk ikke åpnet selskapet igjen.'));
-          reopen.disabled = false;
-          reopen.textContent = 'Åpne igjen';
-        });
-    });
-    item.append(text, reopen);
-    return item;
-  }
-
-  async function refreshClosed(): Promise<void> {
-    try {
-      const closed = await listClosedCompanies();
-      el('#slettede-liste').replaceChildren(...closed.map(closedRow));
-      show(el('#slettede'), closed.length > 0);
-    } catch (error: unknown) {
-      show(el('#slettede'), true);
-      setStatus(closedStatus, message(error, 'Vi fikk ikke hentet de slettede selskapene.'));
-    }
-  }
-
-  function recentEnough(current: ErasurePlan): boolean {
-    return (
-      current.recent_login_until !== null && new Date(current.recent_login_until).getTime() > Date.now()
-    );
-  }
-
-  function renderProof(current: ErasurePlan): void {
-    show(el('#passord-felt'), current.requires_password);
-    const needsLogin = !current.requires_password && !recentEnough(current);
-    show(el('#ny-innlogging'), !current.requires_password);
-    el('#ny-innlogging-tekst').textContent = needsLogin
-      ? 'Kontoen din har ikke passord. Logg inn på nytt for å vise at det er du, og slett kontoen innen ti minutter etterpå.'
-      : 'Du logget inn nylig, så det holder som bekreftelse.';
-    const providers = el('#leverandorer');
-    providers.replaceChildren(
-      ...(needsLogin ? session.user.providers : []).map((code) => {
-        const link = document.createElement('a');
-        link.className = 'btn btn-ghost btn-small';
-        link.href = providerStartUrl(code, '/konto/#slett');
-        link.textContent = `Logg inn på nytt med ${PROVIDERS[code] ?? code}`;
-        return link;
-      }),
-    );
-    updateConfirm();
-  }
-
-  function updateConfirm(): void {
-    const ready =
-      plan !== null &&
-      !plan.blocked &&
-      understood.checked &&
-      (plan.requires_password ? passwordInput.value !== '' : recentEnough(plan));
-    eraseConfirm.disabled = !ready;
-  }
-
-  function renderPlan(current: ErasurePlan): void {
-    plan = current;
-    const list = el<HTMLUListElement>('#selskaper');
-    list.replaceChildren(...current.companies.map(companyRow));
-    show(list, current.companies.length > 0);
-    show(el('#sperre'), current.blocked);
-    show(eraseStart, !current.blocked && eraseStep.hidden);
-    if (current.blocked) show(eraseStep, false);
-    renderProof(current);
-  }
-
-  async function refreshPlan(): Promise<void> {
-    try {
-      renderPlan(await getErasurePlan());
-    } catch (error: unknown) {
-      setStatus(pageStatus, message(error, 'Vi fikk ikke hentet hva som skjer med regnskapene dine.'));
-    } finally {
-      el('#plan-laster').hidden = true;
-    }
-  }
-
-  eraseStart.addEventListener('click', () => {
-    show(eraseStep, true);
-    show(eraseStart, false);
-    if (plan?.requires_password) passwordInput.focus();
-  });
-
-  el('#slett-avbryt').addEventListener('click', () => {
-    eraseStep.reset();
-    clearStatusOf(eraseStatus);
-    show(eraseStep, false);
-    show(eraseStart, plan !== null && !plan.blocked);
-    updateConfirm();
-  });
-
-  understood.addEventListener('change', updateConfirm);
-  passwordInput.addEventListener('input', updateConfirm);
-
-  function leave(): void {
-    // Det lokale må bort også: hintet om innlogging, selskapsvalget og navnet
-    // i toppen hører til en konto som ikke finnes lenger.
-    clearClientSessionState();
-    for (const id of [
-      '#konto-tabs',
-      '#panel-sikkerhet',
-      '#panel-enheter',
-      '#panel-slett',
-      '#epost-kort',
-      '#innloggingsmater',
-      '#sprak-kort',
-      '#mottak-pref-kort',
-      '#tofaktor',
-      '#passnokler',
-      '#innlogginger',
-      '#mobilenheter',
-      '#slettede',
-      '#slett',
-      '#page-status',
-    ])
-      show(el(id), false);
-    show(el('#slettet'), true);
-  }
-
-  eraseStep.addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (eraseConfirm.disabled || plan === null) return;
-    eraseConfirm.disabled = true;
-    clearStatusOf(eraseStatus);
-    void eraseAccount(plan.requires_password ? passwordInput.value : null)
-      .then(leave)
-      .catch((error: unknown) => {
-        setStatus(eraseStatus, message(error, 'Vi fikk ikke slettet kontoen.'));
-        // Noen kan ha blitt med eller gått ut i mellomtiden; vis det som gjelder nå.
-        if (error instanceof ApiError && error.code === 'erasure_blocked') void refreshPlan();
-        updateConfirm();
-      });
+  const erasure = mountKontoErasure({
+    getSession: () => session,
+    dateFormatter: DATE,
+    pageStatus,
   });
 
   const kontoPrefs = mountKontoPreferences({
@@ -2403,10 +2043,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     void refreshWays();
     void refreshTotp();
-    void refreshPasskeys();
+    void passkeys.refresh();
     void refreshSessions();
     void biometricDevices.refresh();
-    void refreshPlan();
-    void refreshClosed();
+    void erasure.refreshPlan();
+    void erasure.refreshClosed();
   });
 </script>

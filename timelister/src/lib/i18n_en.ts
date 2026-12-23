@@ -57,8 +57,10 @@ export const EN_EXACT: Record<string, string> = {
   'Logg ut': 'Sign out',
   'Du byttet selskap i en annen fane.': 'You switched companies in another tab.',
   'Last siden på nytt': 'Reload page',
-  'Myntos Timelister · helt adskilt fra selskapets regnskap · © 2026 Lindeman Technologies':
-    'Myntos Timesheets · completely separate from company accounting · © 2026 Lindeman Technologies',
+  'Myntos Timelister · helt adskilt fra selskapets regnskap · © 2026 Lindeman Technologies AS (org.nr. 938 193 045)':
+    'Myntos Timesheets · completely separate from company accounting · © 2026 Lindeman Technologies AS (org. no. 938 193 045)',
+  'Myntos Timelister · helt adskilt fra selskapets regnskap · © 2026–2027 Lindeman Technologies AS (org.nr. 938 193 045)':
+    'Myntos Timesheets · completely separate from company accounting · © 2026–2027 Lindeman Technologies AS (org. no. 938 193 045)',
   'Gi tilbakemelding': 'Send feedback',
   'Konto & tilgang': 'Account & access',
   Personvern: 'Privacy policy',

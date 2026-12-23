@@ -658,6 +658,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type UpdateLoanPayload,
   } from '../lib/api';
   import { currentCompany as pickCompany, loadCompanies } from '../lib/company';
+  import { refreshAfterWrite } from '../lib/async_guards';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { documentsButtonLabel, documentsFor, replaceFiled } from '../lib/dokumentarkiv';
   import { buildDocumentPanel } from '../lib/dokumentpanel';
@@ -1590,8 +1591,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const updated = await updateLoan(currentCompany.id, loan.id, payload);
         show(slot, false);
         loadedSchedules.delete(loan.id);
-        await refreshAll();
-        setStatus(loansListStatus, `Lånet «${updated.name}» ble oppdatert.`, 'ok');
+        await refreshAfterWrite(refreshAll, loansListStatus, `Lånet «${updated.name}» ble oppdatert.`);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke oppdatere lånet.'));
         submitBtn.disabled = false;
@@ -1700,13 +1700,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           const res = await reverseAndDeleteLoan(currentCompany.id, loan.id, reason);
           loadedSchedules.delete(loan.id);
           openDocPanels.delete(loan.id);
-          await refreshAll();
           const voucherList = res.reversal_voucher_nos.join(', ');
           const msg =
             res.reversed_count === 1
               ? `Lånet «${loan.name}» ble slettet, og 1 bilag ble reversert (${voucherList}).`
               : `Lånet «${loan.name}» ble slettet, og ${res.reversed_count} bilag ble reversert (${voucherList}).`;
-          setStatus(loansListStatus, msg, 'ok');
+          await refreshAfterWrite(refreshAll, loansListStatus, msg);
         } catch (err) {
           setStatus(statusEl, errorMessage(err, 'Kunne ikke reversere og slette lånet.'));
           submitBtn.disabled = false;
@@ -1721,8 +1720,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         await deleteLoan(currentCompany.id, loan.id);
         loadedSchedules.delete(loan.id);
         openDocPanels.delete(loan.id);
-        await refreshAll();
-        setStatus(loansListStatus, `Lånet «${loan.name}» ble slettet.`, 'ok');
+        await refreshAfterWrite(refreshAll, loansListStatus, `Lånet «${loan.name}» ble slettet.`);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke slette lånet.'));
         submitBtn.disabled = false;
@@ -1794,12 +1792,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           payment_account: bankInput.value.trim() || '1920',
         });
         show(slot, false);
-        await refreshAll();
-        setStatus(
-          loansListStatus,
-          `Låneutbetaling bokført som bilag ${res.voucher_no} i journalen LAAN.`,
-          'ok',
-        );
+        await refreshAfterWrite(refreshAll, loansListStatus, `Låneutbetaling bokført som bilag ${res.voucher_no} i journalen LAAN.`);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre utbetalingen.'));
         submitBtn.disabled = false;
@@ -1899,12 +1892,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         });
         show(slot, false);
         loadedSchedules.delete(loan.id);
-        await refreshAll();
-        setStatus(
-          loansListStatus,
-          `Utvidelse av lån bokført som bilag ${res.voucher_no} i journalen LAAN.`,
-          'ok',
-        );
+        await refreshAfterWrite(refreshAll, loansListStatus, `Utvidelse av lån bokført som bilag ${res.voucher_no} i journalen LAAN.`);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre utvidelsen.'));
         submitBtn.disabled = false;
@@ -2106,13 +2094,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         });
         show(slot, false);
         loadedSchedules.delete(loan.id);
-        await refreshAll();
-        setStatus(
+        await refreshAfterWrite(
+          refreshAll,
           loansListStatus,
           flexible
             ? `Nedbetaling bokført som bilag ${res.voucher_no} i journalen LAAN.`
             : `Terminbetaling bokført som bilag ${res.voucher_no} i journalen LAAN.`,
-          'ok',
         );
       } catch (err) {
         setStatus(
@@ -2292,12 +2279,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         });
         show(slot, false);
         loadedSchedules.delete(loan.id);
-        await refreshAll();
-        setStatus(
-          loansListStatus,
-          `Renter og gebyr bokført som bilag ${res.voucher_no} i journalen LAAN.`,
-          'ok',
-        );
+        await refreshAfterWrite(refreshAll, loansListStatus, `Renter og gebyr bokført som bilag ${res.voucher_no} i journalen LAAN.`);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre renter og gebyr.'));
         submitBtn.disabled = false;
@@ -2398,12 +2380,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 if (!currentCompany) return;
                 const res = await reverseLoanEvent(currentCompany.id, loan.id, event.id, explanation);
                 loadedSchedules.delete(loan.id);
-                await refreshAll();
-                setStatus(
-                  loansListStatus,
-                  `Hendelsen ble reversert med bilag ${res.voucher_no}.`,
-                  'ok',
-                );
+                await refreshAfterWrite(refreshAll, loansListStatus, `Hendelsen ble reversert med bilag ${res.voucher_no}.`);
               },
             ),
           );
@@ -2600,12 +2577,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                   decision.id,
                   explanation,
                 );
-                await refreshAll();
-                setStatus(
-                  dividendsListStatus,
-                  `Utbytteavsetningen ble reversert med bilag ${res.voucher_no}.`,
-                  'ok',
-                );
+                await refreshAfterWrite(refreshAll, dividendsListStatus, `Utbytteavsetningen ble reversert med bilag ${res.voucher_no}.`);
               },
             ),
           );
@@ -2634,8 +2606,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           clearStatus(dividendsListStatus);
           try {
             await deleteDividend(currentCompany.id, decision.id);
-            await refreshAll();
-            setStatus(dividendsListStatus, 'Utkastet til utbyttevedtak ble slettet.', 'ok');
+            await refreshAfterWrite(refreshAll, dividendsListStatus, 'Utkastet til utbyttevedtak ble slettet.');
           } catch (err) {
             setStatus(dividendsListStatus, errorMessage(err, 'Kunne ikke slette utkastet.'));
             btnDel.disabled = false;
@@ -2710,12 +2681,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           dateInput.value || null,
         );
         show(slot, false);
-        await refreshAll();
-        setStatus(
-          dividendsListStatus,
-          `Utbytteavsetning bokført som bilag ${res.voucher_no} i journalen LAAN.`,
-          'ok',
-        );
+        await refreshAfterWrite(refreshAll, dividendsListStatus, `Utbytteavsetning bokført som bilag ${res.voucher_no} i journalen LAAN.`);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre avsetningen.'));
         submitBtn.disabled = false;
@@ -2803,12 +2769,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           payment_account: bankInput.value.trim() || '1920',
         });
         show(slot, false);
-        await refreshAll();
-        setStatus(
-          dividendsListStatus,
-          `Utbytteutbetaling bokført som bilag ${res.voucher_no} i journalen LAAN.`,
-          'ok',
-        );
+        await refreshAfterWrite(refreshAll, dividendsListStatus, `Utbytteutbetaling bokført som bilag ${res.voucher_no} i journalen LAAN.`);
       } catch (err) {
         setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre utbetalingen.'));
         submitBtn.disabled = false;
@@ -2891,12 +2852,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                   payout.id,
                   explanation,
                 );
-                await refreshAll();
-                setStatus(
-                  dividendsListStatus,
-                  `Utbytteutbetalingen ble reversert med bilag ${res.voucher_no}.`,
-                  'ok',
-                );
+                await refreshAfterWrite(refreshAll, dividendsListStatus, `Utbytteutbetalingen ble reversert med bilag ${res.voucher_no}.`);
               },
             ),
           );
@@ -3059,8 +3015,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       rateManuallyEdited = false;
       syncCreateRepaymentFields();
       loanFormExpanded = false;
-      await refreshAll();
-      setStatus(loansListStatus, 'Lånet er registrert i oversikten.', 'ok');
+      await refreshAfterWrite(refreshAll, loansListStatus, 'Lånet er registrert i oversikten.');
     } catch (err) {
       setStatus(loanFormStatus, errorMessage(err, 'Kunne ikke registrere lånet.'));
     } finally {
@@ -3097,8 +3052,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
       divAmountInput.value = '';
       divNotesInput.value = '';
-      setStatus(dividendFormStatus, 'Utbyttevedtaket er registrert som utkast.', 'ok');
-      await refreshAll();
+      await refreshAfterWrite(refreshAll, dividendFormStatus, 'Utbyttevedtaket er registrert som utkast.');
     } catch (err) {
       setStatus(dividendFormStatus, errorMessage(err, 'Kunne ikke registrere utbyttevedtaket.'));
     } finally {

@@ -5,6 +5,8 @@
  * statutory follow-up tones, eligibility checks, and decimal-string formatting.
  */
 
+import { t } from './i18n';
+import { parseNorwegianAmount } from './number_parse';
 import type {
   AbsenceKind,
   AbsenceListResponse,
@@ -314,8 +316,101 @@ export function summarizeFravaerKpis(
   };
 }
 
-/** Normalise a user-typed decimal amount/day input ("1 234,50" -> "1234.50"). */
-export function normaliseDecimalInput(raw: string): string | null {
-  const cleaned = raw.trim().replace(/\s+/g, '').replace(',', '.');
-  return cleaned === '' ? null : cleaned;
+/**
+ * Normalise a user-typed decimal amount/day input via the shared locale-aware
+ * parser ("45.000" -> "45000" in NB, "1 234,50" -> "1234.50", "12 500 kr" -> "12500").
+ * Returns `null` when empty or malformed so callers can reject invalid text
+ * instead of silently saving 0 or 1000x-shrunk figures.
+ */
+export function normaliseDecimalInput(raw: string, decimals = 2): string | null {
+  return parseNorwegianAmount(raw, {
+    decimals,
+    emptyAsZero: false,
+    allowThousandsDot: true,
+    stripCurrency: true,
+  });
+}
+
+export function parseAbsenceNumericFields(input: {
+  degreeRaw: string;
+  workdaysRaw: string;
+}):
+  | { ok: true; degree_percent: string; workdays: string | null }
+  | { ok: false; error: string } {
+  const degreeTrim = input.degreeRaw.trim();
+  const degree = degreeTrim === '' ? '100.00' : normaliseDecimalInput(degreeTrim, 2);
+  if (degree === null || Number(degree) <= 0 || Number(degree) > 100) {
+    return {
+      ok: false,
+      error: t(
+        'Oppgi en gyldig fraværsgrad mellom 1 og 100 %.',
+        'Enter a valid absence percentage between 1 and 100%.',
+      ),
+    };
+  }
+  const workdaysTrim = input.workdaysRaw.trim();
+  const workdays = workdaysTrim === '' ? null : normaliseDecimalInput(workdaysTrim, 2);
+  if (workdaysTrim !== '' && (workdays === null || Number(workdays) < 0)) {
+    return {
+      ok: false,
+      error: t(
+        'Oppgi et gyldig antall virkedager (0 eller høyere), eller la feltet stå tomt.',
+        'Enter a valid number of workdays (0 or higher), or leave the field blank.',
+      ),
+    };
+  }
+  return { ok: true, degree_percent: degree, workdays };
+}
+
+export function parseInntektsmeldingNumericFields(input: {
+  overrideIncomeRaw: string;
+  refundAmtRaw: string;
+  natDroppedRaw: string;
+}):
+  | {
+      ok: true;
+      overridden_monthly_income: string | null;
+      refund_amount_monthly: string | null;
+      naturalytelser_dropped_monthly: string;
+    }
+  | { ok: false; error: string } {
+  const overrideTrim = input.overrideIncomeRaw.trim();
+  const overridden = overrideTrim === '' ? null : normaliseDecimalInput(overrideTrim, 2);
+  if (overrideTrim !== '' && (overridden === null || Number(overridden) < 0)) {
+    return {
+      ok: false,
+      error: t(
+        'Oppgi et gyldig månedlig inntektsbeløp i kroner, eller la feltet stå tomt.',
+        'Enter a valid monthly income amount in NOK, or leave the field blank.',
+      ),
+    };
+  }
+  const refundTrim = input.refundAmtRaw.trim();
+  const refund = refundTrim === '' ? null : normaliseDecimalInput(refundTrim, 2);
+  if (refundTrim !== '' && (refund === null || Number(refund) < 0)) {
+    return {
+      ok: false,
+      error: t(
+        'Oppgi et gyldig månedlig refusjonsbeløp i kroner, eller la feltet stå tomt.',
+        'Enter a valid monthly refund amount in NOK, or leave the field blank.',
+      ),
+    };
+  }
+  const natTrim = input.natDroppedRaw.trim();
+  const natDropped = natTrim === '' ? '0.00' : normaliseDecimalInput(natTrim, 2);
+  if (natDropped === null || Number(natDropped) < 0) {
+    return {
+      ok: false,
+      error: t(
+        'Oppgi et gyldig beløp for bortfalte naturalytelser (0 eller høyere).',
+        'Enter a valid amount for discontinued benefits in kind (0 or higher).',
+      ),
+    };
+  }
+  return {
+    ok: true,
+    overridden_monthly_income: overridden,
+    refund_amount_monthly: refund,
+    naturalytelser_dropped_monthly: natDropped,
+  };
 }

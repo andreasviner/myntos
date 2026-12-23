@@ -256,6 +256,8 @@ export interface ExecuteChatActionPayload {
   action_id?: number | null;
   action_type?: ChatActionType | null;
   payload?: Record<string, unknown> | null;
+  buyer_suggestion_choice?: 'accept' | 'dismiss' | null;
+  clarification_answers?: Record<string, string> | null;
 }
 
 export interface ExecuteChatActionResponse {

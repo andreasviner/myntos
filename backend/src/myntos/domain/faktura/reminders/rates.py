@@ -18,9 +18,14 @@ INKASSOSATS_SCHEDULE: tuple[tuple[date, Decimal], ...] = (
     (date(2020, 10, 1), Decimal("700.00")),
     (date(2026, 1, 1), Decimal("750.00")),
 )
+# Last calendar date covered by an enacted inkassosats regulation. Dates beyond
+# this fall back to the latest known rate and are flagged as provisional so
+# users can verify the statutory fee cap once the new year's rate is published.
+INKASSOSATS_ENACTED_THROUGH = date(2026, 12, 31)
 
 # Statutory half-yearly default interest rates (forsinkelsesrenteloven § 3),
 # stored as annual fractions matching the ledger's RATE convention.
+# 2027 H1: FOR-2026-12-17-2976 (Finanstilsynet, 12.50 % p.a., standardkompensasjon 420 kr).
 DEFAULT_INTEREST_RATES: tuple[tuple[date, date, Decimal], ...] = (
     (date(2024, 1, 1), date(2024, 6, 30), Decimal("0.125000")),
     (date(2024, 7, 1), date(2024, 12, 31), Decimal("0.125000")),
@@ -28,6 +33,7 @@ DEFAULT_INTEREST_RATES: tuple[tuple[date, date, Decimal], ...] = (
     (date(2025, 7, 1), date(2025, 12, 31), Decimal("0.122500")),
     (date(2026, 1, 1), date(2026, 6, 30), Decimal("0.120000")),
     (date(2026, 7, 1), date(2026, 12, 31), Decimal("0.122500")),
+    (date(2027, 1, 1), date(2027, 6, 30), Decimal("0.125000")),
 )
 
 MIN_DAYS_BEFORE_FEE = 14
@@ -68,6 +74,17 @@ def inkassosats_on(on: date) -> Decimal:
         if on >= effective_from:
             chosen = sats
     return chosen
+
+
+def inkassosats_status_on(on: date) -> tuple[Decimal, bool]:
+    """Return ``(inkassosats, is_provisional)`` on ``on``.
+
+    ``is_provisional`` is ``True`` when ``on`` is later than
+    :data:`INKASSOSATS_ENACTED_THROUGH` (for example 2027+ before the statutory
+    regulation is published), in which case the latest enacted rate is returned
+    as a fallback alongside a clear warning.
+    """
+    return inkassosats_on(on), on > INKASSOSATS_ENACTED_THROUGH
 
 
 def max_purregebyr_on(on: date) -> Decimal:
@@ -203,6 +220,7 @@ class ReminderEligibility:
     write_off_voucher_id: int | None
     write_off_voucher_no: str | None
     write_off_date: date | None
+    inkassosats_is_provisional: bool = False
 
 
 @dataclass(frozen=True)
@@ -229,6 +247,7 @@ class ReminderPreview:
     warnings: tuple[str, ...]
     allowed: bool
     blocking_reason: str | None
+    inkassosats_is_provisional: bool = False
 
 
 @dataclass(frozen=True)

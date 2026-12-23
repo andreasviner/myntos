@@ -472,20 +472,21 @@ def test_woocommerce_refund_only_day_never_invents_25pct_vat_and_matches_order_b
     woo = WooCommerceAdapter()
 
     # 1. Refund-only order with no line items -> MUST NOT invent 25% VAT; needs_review=True
-    refund_only_events = woo._aggregate_orders(
-        [
-            {
-                "id": 3001,
-                "status": "refunded",
-                "currency": "NOK",
-                "date_created": "2026-04-18T12:00:00",
-                "total": "0.00",
-                "payment_method": "vipps",
-                "line_items": [],
-                "shipping_lines": [],
-                "refunds": [{"id": 91, "total": "-300.00"}],
-            }
-        ],
+    # Refunds are emitted as standalone events (gross sales stay separate so refunds are
+    # never booked twice as both a daily-sales delta and a standalone refund).
+    refund_only_order = {
+        "id": 3001,
+        "status": "refunded",
+        "currency": "NOK",
+        "date_created": "2026-04-18T12:00:00",
+        "total": "0.00",
+        "payment_method": "vipps",
+        "line_items": [],
+        "shipping_lines": [],
+        "refunds": [{"id": 91, "total": "-300.00"}],
+    }
+    refund_only_events = woo._extract_standalone_refund_events(
+        [refund_only_order],
         store_url="https://butikk.example.no",
     )
     assert len(refund_only_events) == 1
@@ -496,38 +497,45 @@ def test_woocommerce_refund_only_day_never_invents_25pct_vat_and_matches_order_b
     assert ev.sales_lines[0].vat_rate_pct is None
     assert ev.warnings
 
-    # 2. Same day has large 25% order + refunded 15% order -> refund deducts from 15%, NOT 25%
-    mixed_events = woo._aggregate_orders(
-        [
-            {
-                "id": 3002,
-                "status": "completed",
-                "currency": "NOK",
-                "date_paid": "2026-04-19T10:00:00",
-                "total": "2500.00",
-                "payment_method": "card",
-                "line_items": [{"total": "2000.00", "total_tax": "500.00"}],
-                "shipping_lines": [],
-                "refunds": [],
-            },
-            {
-                "id": 3003,
-                "status": "refunded",
-                "currency": "NOK",
-                "date_paid": "2026-04-19T11:00:00",
-                "total": "230.00",
-                "payment_method": "card",
-                "line_items": [{"total": "200.00", "total_tax": "30.00"}],
-                "shipping_lines": [],
-                "refunds": [{"id": 92, "total": "-115.00"}],
-            },
-        ],
-        store_url="https://butikk.example.no",
+    # 2. Same day has large 25% order + refunded 15% order -> gross sales stay intact and
+    # the standalone refund attributes strictly to the order's 15% bucket, NOT 25%
+    mixed_orders = [
+        {
+            "id": 3002,
+            "status": "completed",
+            "currency": "NOK",
+            "date_paid": "2026-04-19T10:00:00",
+            "total": "2500.00",
+            "payment_method": "card",
+            "line_items": [{"total": "2000.00", "total_tax": "500.00"}],
+            "shipping_lines": [],
+            "refunds": [],
+        },
+        {
+            "id": 3003,
+            "status": "refunded",
+            "currency": "NOK",
+            "date_paid": "2026-04-19T11:00:00",
+            "total": "230.00",
+            "payment_method": "card",
+            "line_items": [{"total": "200.00", "total_tax": "30.00"}],
+            "shipping_lines": [],
+            "refunds": [{"id": 92, "total": "-115.00"}],
+        },
+    ]
+    mixed_sales = woo._aggregate_orders(mixed_orders, store_url="https://butikk.example.no")
+    mixed_refunds = woo._extract_standalone_refund_events(
+        mixed_orders, store_url="https://butikk.example.no"
     )
-    assert len(mixed_events) == 1
-    by_rate = {sl.vat_rate_pct: sl.gross_amount for sl in mixed_events[0].sales_lines}
-    assert by_rate[Decimal("25")] == Decimal("2500.00")
-    assert by_rate[Decimal("15")] == Decimal("115.00")
+    assert len(mixed_sales) == 1
+    assert len(mixed_refunds) == 1
+    sales_by_rate = {sl.vat_rate_pct: sl.gross_amount for sl in mixed_sales[0].sales_lines}
+    refund_by_rate = {sl.vat_rate_pct: sl.gross_amount for sl in mixed_refunds[0].sales_lines}
+    assert sales_by_rate[Decimal("25")] == Decimal("2500.00")
+    assert sales_by_rate[Decimal("15")] == Decimal("230.00")
+    assert Decimal("25") not in refund_by_rate
+    assert refund_by_rate[Decimal("15")] == Decimal("-115.00")
+    assert sales_by_rate[Decimal("15")] + refund_by_rate[Decimal("15")] == Decimal("115.00")
 
 
 @pytest.mark.asyncio
@@ -537,10 +545,14 @@ async def test_daily_sales_auto_sync_caps_until_to_yesterday_oslo(
     company_dict = _create_company(client, email="cutoff@example.no")
     cid = company_dict["id"]
     sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
-    seen_max: list[str] = []
+    seen_created_max: list[str] = []
+    seen_updated_max: list[str] = []
 
     def handler(req: httpx.Request) -> httpx.Response:
-        seen_max.append(req.url.params.get("created_at_max", ""))
+        if "created_at_max" in req.url.params:
+            seen_created_max.append(req.url.params["created_at_max"])
+        if "updated_at_max" in req.url.params:
+            seen_updated_max.append(req.url.params["updated_at_max"])
         return httpx.Response(200, json={"orders": []})
 
     async with sessions() as db:
@@ -561,7 +573,8 @@ async def test_daily_sales_auto_sync_caps_until_to_yesterday_oslo(
             )
         expected_yesterday = oslo_today() - timedelta(days=1)
         _, expected_end_utc = oslo_date_range_to_utc(expected_yesterday, expected_yesterday)
-        assert seen_max == [expected_end_utc.isoformat()]
+        assert seen_created_max == [expected_end_utc.isoformat()]
+        assert seen_updated_max == [expected_end_utc.isoformat()]
 
 
 # --- 3. SumUp merchant_code validation & GenericWebhook 400 validation ---

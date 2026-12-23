@@ -78,8 +78,10 @@ The account works fully without it; see
   one company at a time: the person who sets up a company's books owns them,
   and colleagues are invited into that company's books, not into the account.
 - **No company details are needed at sign-up.** Signing up creates a personal
-  account first; company name and organisation number are added in the next step
-  when setting up the books.
+  account first; on the next step they can either start with a disposable
+  practice test company («Testforetak», optionally pre-filled with sample data
+  and deletable in one click) or add their real company name and organisation
+  number.
 - **Google or Microsoft accounts have no password.** They can set one later
   with «Glemt passordet?»; see
   [Change or set your password](https://myntos.no/llms/help/your-account/change-or-set-your-password.md).

@@ -225,6 +225,10 @@ class FakturaResponse(BaseModel):
     # flows that made the draft from a quote or from hours.
     sales_order_reference: str | None = None
     project_reference: str | None = None
+    project_id: int | None = None
+    project_code: str | None = None
+    project_name: str | None = None
+    dimension_value_ids: list[int] = Field(default_factory=list)
     payment_reference: str | None
     # Whether issue assigns the KID. On a draft that is the whole answer, since
     # payment_reference is still null; on an issued document the reference above
@@ -320,6 +324,8 @@ class CreateFakturaRequest(BaseModel):
     # Our own quote/order number (BT-14) and project code (BT-11).
     sales_order_reference: str | None = Field(default=None, max_length=128)
     project_reference: str | None = Field(default=None, max_length=128)
+    project_id: int | None = None
+    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
     payment_reference: str | None = Field(default=None, max_length=32)
     # Omitted follows the chosen seller bank account's ``ocr_enabled`` flag
     # (false unless the account has an active Nets OCR/KID agreement, because
@@ -365,6 +371,8 @@ class UpdateFakturaRequest(BaseModel):
     order_reference: str | None = Field(default=None, max_length=128)
     sales_order_reference: str | None = Field(default=None, max_length=128)
     project_reference: str | None = Field(default=None, max_length=128)
+    project_id: int | None = None
+    dimension_value_ids: list[int] | None = Field(default=None, max_length=9)
     # An empty string is the way to clear a KID: ``None`` means "leave it alone".
     payment_reference: str | None = Field(default=None, max_length=32)
     payment_reference_auto: bool | None = None

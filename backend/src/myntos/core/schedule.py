@@ -4,7 +4,7 @@ Myntos runs several low-frequency maintenance loops (status snapshots, Peppol
 reconciliation, notification sweeps, recurring invoices, Open Banking syncs, and
 plugin billing). When each loop sleeps a fixed ``interval`` after its own
 startup delay, their wakeups gradually drift apart and hit the database every
-few minutes around the clock — defeating serverless PostgreSQL scale-to-zero
+few minutes around the clock; defeating serverless PostgreSQL scale-to-zero
 (e.g. Neon's 5-minute idle suspend) even overnight when zero users are active.
 
 Aligning periodic sleeps onto shared UTC wall-clock boundaries (such as ``:00``

@@ -12,8 +12,9 @@ Under Norwegian bookkeeping law (bokføringsloven § 9 and bokføringsforskrifte
 ## They might ask
 
 - «Hvordan sletter eller endrer jeg et bokført bilag?»
+- «Hvordan sletter jeg en registrering i regnskapet?»
 - «Jeg førte på feil konto eller feil dato, hvordan retter jeg det?»
-- «Hvor reverserer jeg et bilag jeg fant under Bilag?»
+- «Hvor i systemet kan jeg reversere et bilag selv?»
 - "How do I edit or delete a posted voucher in Myntos?"
 
 ## Before they start
@@ -25,11 +26,11 @@ Under Norwegian bookkeeping law (bokføringsloven § 9 and bokføringsforskrifte
 
 1. Open «Mer» → «Bilag» (`https://myntos.no/bilag/`) and expand the voucher row (or check its journal prefix):
    - **`KONTANT` / `KB` (Betaling):** Click «Rediger betaling →» inside the expanded voucher drawer on «Bilag» to open the entry directly in edit mode on «Bokfør» (`/kontantstrom/`), or open «Bokfør» and click «Rediger» (reverses and replaces in one step), «Endre mva-kode på flere» (bulk VAT code updates), or «Reverser» (reverses without replacement). You can also ask Myntos KI (`/ki/`) to propose a reversal and confirm with «Bekreft og reverser».
-   - **`SALG` / `F` (Faktura):** Open «Faktura» (`/faktura/`) and issue a credit note (**kreditnota**): issued sales documents can only be corrected with a credit note (bokføringsforskriften § 5-2-7).
-   - **`KJOP` / `LF` (Leverandørfaktura):** Open «Leverandørfakturaer» (`/leverandorfaktura/`) and reverse the supplier invoice.
+   - **`SALG` / `F` (Faktura):** Click «Åpne under Faktura →» in the expanded drawer (or open `/faktura/`) and issue a credit note (**kreditnota**): issued sales documents can only be corrected with a credit note (bokføringsforskriften § 5-2-7).
+   - **`KJOP` / `LF` (Leverandørfaktura):** Click «Åpne under Leverandørfakturaer →» in the expanded drawer (or open `/leverandorfaktura/`) and reverse the supplier invoice (or ask Myntos KI on `/ki/` to reverse an unpaid supplier invoice or credit note).
    - **`MANUELT` / `M` (Manuelt bilag):** Click «Åpne under Manuelt bilag →» in the expanded drawer (or open `/manuelt-bilag/`), find the voucher, and click «Rett» or «Reverser» (or ask Myntos KI on `/ki/` to propose a reversal).
-   - **`LONN` (Lønn):** Open «Lønn» (`/lonn/`) and click «Reverser lønnskjøring» with a written reason.
-   - **`REISE` (Reise og kjørebok):** Open «Reise og kjørebok» (`/reise/`) and click «Reverser» with a written reason.
+   - **`LONN` (Lønn):** Click «Åpne under Lønn →» in the expanded drawer (or open `/lonn/`) and click «Reverser lønnskjøring» with a written reason.
+   - **`REISE` (Reise og kjørebok):** Click «Åpne under Reise og kjørebok →» in the expanded drawer (or open `/reise/`) and click «Reverser» with a written reason.
 2. If you only need to reclassify an amount between two accounts without reversing the original receipt (for example moving a cost from `6800` to `6553`), you can also post a balanced reclassification entry under «Manuelt bilag» (`/manuelt-bilag/`).
 
 ## Good to know

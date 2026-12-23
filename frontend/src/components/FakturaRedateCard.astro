@@ -1,0 +1,188 @@
+---
+// Redate issued invoice card on `/faktura/` (bokføringsforskriften § 5-2-7 & GBS 1).
+---
+
+<div class="card" id="redate-card" hidden>
+  <h2 class="card-title" id="redate-title">Endre fakturadato</h2>
+  <p class="card-hint">
+    En utstedt faktura kan ikke endres direkte etter norsk bokføringslov. Myntos krediterer
+    denne fakturaen automatisk i bakgrunnen og oppretter en ny faktura med nytt fakturanummer,
+    ny KID og den nye datoen.
+  </p>
+  <p class="status" id="redate-status" hidden></p>
+  <dl class="summary" id="redate-summary"></dl>
+
+  <form id="redate-form" novalidate>
+    <label class="field">
+      <span>Ny fakturadato</span>
+      <input type="date" name="redate_issue_date" id="redate-issue-date" required />
+      <span class="field-hint" id="redate-issue-date-hint">
+        Forfallsdato justeres automatisk etter opprinnelig betalingsfrist.
+        <button
+          type="button"
+          class="btn-link issue-date-shortcut"
+          id="redate-prev-month"
+          hidden
+        ></button>
+      </span>
+    </label>
+
+    <p class="field-hint redate-consequence" id="redate-consequence" hidden></p>
+
+    <div class="redate-findings-wrap" id="redate-findings-wrap" hidden>
+      <ul class="redate-findings" id="redate-blocking" hidden></ul>
+      <ul class="redate-findings" id="redate-warnings" hidden></ul>
+    </div>
+
+    <details class="redate-advanced" id="redate-advanced">
+      <summary>Avansert og regnskapsdetaljer</summary>
+      <div class="redate-advanced-body">
+        <div class="field-row">
+          <label class="field">
+            <span>Forfallsdato</span>
+            <input type="date" name="redate_due_date" id="redate-due-date" />
+            <span class="field-hint">Justert automatisk etter opprinnelig betalingsfrist.</span>
+          </label>
+          <label class="field">
+            <span>Leveringsdato</span>
+            <input type="date" name="redate_delivery_date" id="redate-delivery-date" />
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Merknad på kreditnotaen <span class="muted">(valgfritt)</span></span>
+          <input
+            type="text"
+            name="redate_note"
+            id="redate-note"
+            maxlength="500"
+            placeholder="For eksempel: Rettet fakturadato"
+          />
+        </label>
+
+        <div class="redate-preview" id="redate-preview-box" hidden>
+          <h3 class="findings-title">Regnskapsføring i bakgrunnen</h3>
+          <dl class="summary" id="redate-preview-summary"></dl>
+          <p class="field-hint redate-legal-note">
+            Etter bokføringsforskriften § 5-2-7 og GBS 1 reverseres den opprinnelige fakturaen
+            med en kreditnota datert i dag, før den nye fakturaen utstedes på valgt dato.
+          </p>
+        </div>
+      </div>
+    </details>
+
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit" id="redate-submit" disabled>
+        Endre fakturadato
+      </button>
+      <button class="btn btn-ghost" type="button" data-redate-close>Avbryt</button>
+    </div>
+  </form>
+</div>
+
+<style>
+  .summary {
+    display: grid;
+    grid-template-columns: minmax(7rem, auto) minmax(0, 1fr);
+    gap: 0.35rem 1rem;
+    margin: 0 0 1.1rem;
+    font-size: 0.92rem;
+  }
+  .summary :global(dt) {
+    color: var(--muted);
+  }
+  .summary :global(dd) {
+    margin: 0;
+  }
+  .summary :global(dd.grand) {
+    font-weight: 700;
+  }
+  .summary :global(dd[data-tone='warn']) {
+    color: var(--danger);
+    font-weight: 600;
+  }
+  .issue-date-shortcut {
+    display: inline;
+    margin-left: 0.35rem;
+    font-size: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+  .redate-findings-wrap {
+    margin: 0.85rem 0 0;
+  }
+  .redate-advanced {
+    margin: 1rem 0 1.05rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .redate-advanced > summary {
+    padding: 0.7rem 0.9rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--fg);
+    cursor: pointer;
+    border-radius: var(--radius-small);
+  }
+  .redate-advanced > summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .redate-advanced-body {
+    padding: 0.9rem 0.95rem 0.95rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  .redate-preview {
+    border-top: 1px solid var(--border);
+    padding-top: 0.85rem;
+    margin-top: 0.15rem;
+  }
+  .redate-legal-note {
+    margin: 0.55rem 0 0;
+  }
+  .redate-consequence {
+    margin: -0.25rem 0 0.75rem;
+    color: var(--fg);
+  }
+  .redate-findings {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+  .redate-findings + .redate-findings {
+    margin-top: 0.55rem;
+  }
+  #redate-warnings :global(li) {
+    background: var(--gold-soft);
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    color: var(--gold-ink);
+    padding: 0.6rem 0.8rem;
+    font-size: 0.88rem;
+    line-height: 1.45;
+  }
+  #redate-blocking :global(li) {
+    background: var(--danger-bg);
+    border: 1px solid var(--danger-line);
+    border-radius: var(--radius-small);
+    color: var(--danger);
+    padding: 0.6rem 0.8rem;
+    font-size: 0.88rem;
+    line-height: 1.45;
+  }
+  #redate-warnings :global(.rule),
+  #redate-blocking :global(.rule) {
+    display: block;
+    font-size: 0.76rem;
+    font-weight: 600;
+    margin-bottom: 0.15rem;
+    opacity: 0.9;
+  }
+</style>
+

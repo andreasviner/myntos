@@ -15,6 +15,7 @@ import type {
 } from './api_autopost';
 import { formatDecimalDisplay, isoDate, kroner, orgnummer } from './format';
 import { t } from './i18n';
+import { parseNorwegianAmount, parseNorwegianNumber } from './number_parse';
 
 export interface PurchaseVatOption {
   code: string;
@@ -116,10 +117,10 @@ export function validateRuleDraft(input: RuleDraftInput): string | null {
   if (input.taxCode.trim() === '') {
     return 'Velg en mva-kode for kjøp.';
   }
-  const rawMax = input.maxAmountNok.trim().replace(/\s+/g, '').replace(',', '.');
+  const rawMax = input.maxAmountNok.trim();
   if (rawMax !== '') {
-    const val = Number(rawMax);
-    if (!Number.isFinite(val) || val <= 0) {
+    const val = parseNorwegianNumber(rawMax, { decimals: 2 });
+    if (val === null || val <= 0) {
       return 'Maksbeløp på regelen må være større enn 0 kr.';
     }
   }
@@ -128,12 +129,11 @@ export function validateRuleDraft(input: RuleDraftInput): string | null {
 
 /** Normalise a user-entered Norwegian decimal string (e.g. `"25 000,50"`) into `"25000.50"`. */
 export function normaliseMoneyInput(raw: string): string | null {
-  const cleaned = raw.trim().replace(/\s+/g, '').replace(',', '.');
-  if (cleaned === '') return null;
-  if (!/^\d+(?:\.\d{1,2})?$/.test(cleaned)) return null;
-  const num = Number(cleaned);
+  const parsed = parseNorwegianAmount(raw, { decimals: 2, emptyAsZero: false });
+  if (parsed === null || parsed.startsWith('-')) return null;
+  const num = Number(parsed);
   if (!Number.isFinite(num) || num <= 0) return null;
-  return cleaned;
+  return parsed;
 }
 
 export interface AuditFilterOptions {
@@ -236,6 +236,61 @@ export interface ActionPreviewRow {
 function asString(value: unknown): string {
   if (typeof value === 'string') return value;
   if (typeof value === 'number') return String(value);
+  return '';
+}
+
+/**
+ * Derive a short, calm plain-language direction hint for an NS 4102 manual
+ * voucher line so flipped debit/credit proposals stand out at a glance.
+ */
+export function manualLineDirectionHint(accountNumber: string, isDebit: boolean): string {
+  const digits = accountNumber.trim();
+  if (!/^\d{4}/.test(digits)) return '';
+  if (digits.startsWith('190')) {
+    return isDebit ? t('Inn i kasse', 'Into cash') : t('Ut fra kasse', 'Out of cash');
+  }
+  if (digits.startsWith('19')) {
+    return isDebit ? t('Inn på bank', 'Into bank') : t('Ut fra bank', 'Out of bank');
+  }
+  if (digits.startsWith('15')) {
+    return isDebit
+      ? t('Øker kundefordring', 'Increases receivable')
+      : t('Reduserer kundefordring', 'Reduces receivable');
+  }
+  if (digits.startsWith('1')) {
+    return isDebit ? t('Øker eiendel', 'Increases asset') : t('Reduserer eiendel', 'Reduces asset');
+  }
+  if (digits.startsWith('20')) {
+    return isDebit
+      ? t('Reduserer egenkapital', 'Reduces equity')
+      : t('Øker egenkapital', 'Increases equity');
+  }
+  if (digits.startsWith('2')) {
+    return isDebit
+      ? t('Reduserer gjeld', 'Reduces liability')
+      : t('Øker gjeld', 'Increases liability');
+  }
+  if (digits.startsWith('3')) {
+    return isDebit
+      ? t('Reduserer inntekt', 'Reduces revenue')
+      : t('Øker inntekt', 'Increases revenue');
+  }
+  const first = digits[0];
+  if (first === '4' || first === '5' || first === '6' || first === '7') {
+    return isDebit
+      ? t('Øker kostnad', 'Increases expense')
+      : t('Reduserer kostnad', 'Reduces expense');
+  }
+  if (digits.startsWith('80')) {
+    return isDebit
+      ? t('Reduserer finansinntekt', 'Reduces finance income')
+      : t('Øker finansinntekt', 'Increases finance income');
+  }
+  if (digits.startsWith('81')) {
+    return isDebit
+      ? t('Øker finanskostnad', 'Increases finance cost')
+      : t('Reduserer finanskostnad', 'Reduces finance cost');
+  }
   return '';
 }
 
@@ -374,13 +429,19 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
       if (typeof raw !== 'object' || raw === null) continue;
       const line = raw as Record<string, unknown>;
       const acc = asString(line.account_number);
+      const accDesc = asString(line.account_description);
       const debit = asString(line.debit) || '0.00';
       const credit = asString(line.credit) || '0.00';
       const isDebit = Number(debit) > 0;
       const tax = asString(line.tax_code);
+      const directionHint = manualLineDirectionHint(acc, isDebit);
       rows.push({
-        label: t(`Konto ${acc}`, `Account ${acc}`),
-        detail: [asString(line.description), tax !== '' ? t(`mva ${tax}`, `VAT ${tax}`) : '']
+        label: accDesc !== '' ? `${acc} ${accDesc}` : t(`Konto ${acc}`, `Account ${acc}`),
+        detail: [
+          directionHint,
+          asString(line.description),
+          tax !== '' ? t(`mva ${tax}`, `VAT ${tax}`) : '',
+        ]
           .filter(Boolean)
           .join(' · '),
         amount: isDebit ? `D ${kroner(debit)}` : `K ${kroner(credit)}`,

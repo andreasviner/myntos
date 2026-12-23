@@ -83,6 +83,8 @@ export interface CompanyCatalogue extends Catalogue {
   vat_registered_until: string | null;
   /** Active accounts a category may be moved to, beside its own. */
   accounts: { number: string; description: string; account_type: AccountType }[];
+  /** Standard NS 4102 accounts not yet in the chart that auto-seed on direct booking (e.g. 8079). */
+  standard_accounts?: { number: string; description: string; account_type: AccountType }[];
   /** The add-ons these books have (`landbruk`), whose categories are in `types`. */
   segments: string[];
 }
@@ -216,6 +218,7 @@ export interface CompositeEntry {
     tax_code?: string | null;
     account_number?: string | null;
     description?: string | null;
+    project_id?: number | null;
     /** Per line, because one settlement can be several driftsgrener. */
     dimension_value_ids?: number[];
   }[];

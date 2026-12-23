@@ -1139,12 +1139,13 @@ def test_amelding_deadlines_honor_a07_and_annet_program_and_do_not_nag_pre_mynto
         (r["year"], r["termin"]) for r in after_feb if r["kind"] == "a_melding" and r["is_overdue"]
     ] == [(2026, 3)]
 
-    # Withdrawing February makes it overdue again.
+    # Withdrawing February (confirming it was marked by mistake) makes it overdue again.
     assert (
         write(
             client,
             "POST",
             f"/api/v1/companies/{company_id}/amelding/innsendinger/{feb_id}/angre",
+            json={"confirm_not_filed_at_skatteetaten": True},
         ).status_code
         == 200
     )
@@ -1153,7 +1154,7 @@ def test_amelding_deadlines_honor_a07_and_annet_program_and_do_not_nag_pre_mynto
         (r["year"], r["termin"]) for r in after_undo if r["kind"] == "a_melding" and r["is_overdue"]
     ] == [(2026, 2), (2026, 3)]
 
-    # Marking 2026-03 as filed from another program clears March AND supersedes older unclosed Feb.
+    # Marking 2026-03 as filed clears March, while unfiled February stays visible as overdue!
     mark_mar = write(
         client,
         "POST",
@@ -1164,5 +1165,93 @@ def test_amelding_deadlines_honor_a07_and_annet_program_and_do_not_nag_pre_mynto
     after_mar = client.get(f"/api/v1/companies/{company_id}/frister").json()["frister"]
     assert [
         (r["year"], r["termin"]) for r in after_mar if r["kind"] == "a_melding" and r["is_overdue"]
+    ] == [(2026, 2)]
+
+    # Filing February as well finally clears all overdue A-melding rows.
+    mark_feb2 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/amelding/annet-program",
+        json={"year": 2026, "month": 2, "filed_on": "2026-03-05"},
+    )
+    assert mark_feb2.status_code == 201, mark_feb2.text
+    after_all = client.get(f"/api/v1/companies/{company_id}/frister").json()["frister"]
+    assert [
+        (r["year"], r["termin"]) for r in after_all if r["kind"] == "a_melding" and r["is_overdue"]
     ] == []
     get_settings.cache_clear()
+
+
+def test_mva_deadlines_preserve_historical_filed_period_type_after_frequency_change(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Switching MVA terminlengde in 2026 must preserve 2025's filed period_type on /frister."""
+    monkeypatch.setattr(frister_api, "_today", lambda: date(2026, 4, 15))
+    company = books(client, form="AS", vat_registered=True, first_year=2025)
+    cid = int(company["id"])
+
+    # Book VAT sales in 2025 under bimonthly schedule; file terms 1..5, leave 6. termin unfiled.
+    book_entry(client, cid, "2025-02-10")
+    book_entry(client, cid, "2025-11-15")
+    for idx in range(1, 6):
+        insert_mva_filing(
+            client, cid, year=2025, index=idx, period_type="toMaaneder", status="mottatt"
+        )
+
+    # Switch 2026 to annual reporting (aar).
+    switched = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/mva/innstillinger",
+        json={"category": "alminnelig", "period_type": "aar"},
+    )
+    assert switched.status_code == 200, switched.text
+
+    rows = by_label(frister(client, cid))
+    # 2025 must NOT sprout a phantom annual «Hele 2025» deadline; 6. termin 2025 remains overdue.
+    assert "Mva-melding for Hele 2025" not in rows
+    term6_2025 = rows["Mva-melding for 6. termin 2025 (november-desember)"]
+    assert term6_2025["is_overdue"] is True
+    assert term6_2025["termin"] == 6
+    assert term6_2025["year"] == 2025
+    # 2026 (no closed filings yet) uses the new annual schedule.
+    yr_2026 = rows["Mva-melding for Hele 2026"]
+    assert yr_2026["deadline"] == "2027-03-10"
+    assert yr_2026["done"] is False
+    assert yr_2026["is_overdue"] is False
+
+    # Once 6. termin 2025 is filed under toMaaneder, 2025 has zero overdue MVA deadlines.
+    insert_mva_filing(client, cid, year=2025, index=6, period_type="toMaaneder", status="mottatt")
+    after_all_filed = by_label(frister(client, cid))
+    assert "Mva-melding for Hele 2025" not in after_all_filed
+    assert "Mva-melding for 6. termin 2025 (november-desember)" not in after_all_filed
+    assert "Mva-melding for Hele 2026" in after_all_filed
+
+    # Reverse direction: 2025 filed as annual (aar), then switched to toMaaneder for 2026.
+    write(client, "POST", "/api/v1/auth/logout")
+    session2 = register(client, "aar-til-to@example.no")
+    co2_resp = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": session2["memberships"][0]["organization_id"],
+            "orgnr": "910000012",
+            "name": "Byttefrekvens AS",
+            "first_financial_year": 2025,
+            "vat_registered": True,
+            "organisation_form": "AS",
+        },
+    )
+    assert co2_resp.status_code == 201, co2_resp.text
+    cid2 = int(co2_resp.json()["id"])
+    book_entry(client, cid2, "2025-11-20")
+    insert_mva_filing(client, cid2, year=2025, index=1, period_type="aar", status="mottatt")
+    # Default period_type is already toMaaneder; 2025 must stay closed under aar (no overdue 2025).
+    rows2 = by_label(frister(client, cid2))
+    assert not [
+        r
+        for r in rows2.values()
+        if r["kind"] == "mva_melding" and r["year"] == 2025 and r["is_overdue"]
+    ]
+    assert "Mva-melding for 2. termin 2026 (mars-april)" in rows2

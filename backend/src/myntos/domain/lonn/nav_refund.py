@@ -111,6 +111,7 @@ async def get_nav_refund(db: AsyncSession, company: Company, claim_id: int) -> N
         select(NavRefundClaim)
         .options(selectinload(NavRefundClaim.employee))
         .where(NavRefundClaim.id == claim_id, NavRefundClaim.company_id == company.id)
+        .execution_options(populate_existing=True)
     )
     if row is None:
         raise NavRefundNotFoundError("finner ikke NAV-refusjonskravet")
@@ -343,6 +344,15 @@ async def mark_nav_refund_paid(
     user_id: int | None = None,
 ) -> NavRefundClaim:
     """Book received NAV payout: Dr 1920 (or bank account) / Cr 1579."""
+    # Lock the NavRefundClaim row before checking status/payout so two simultaneous
+    # payout requests cannot both pass the status check and double-book Dr 1920 / Cr 1579.
+    locked = await db.scalar(
+        select(NavRefundClaim.id)
+        .where(NavRefundClaim.id == claim_id, NavRefundClaim.company_id == company.id)
+        .with_for_update()
+    )
+    if locked is None:
+        raise NavRefundNotFoundError("finner ikke NAV-refusjonskravet")
     claim = await get_nav_refund(db, company, claim_id)
     if claim.status != NavRefundStatus.BOKFORT.value or claim.payout_voucher_id is not None:
         raise NavRefundStateError(
@@ -418,6 +428,15 @@ async def reverse_nav_refund(
     if len(cleaned_reason) > MAX_REVERSAL_REASON:
         raise InvalidPayrollDataError(f"begrunnelsen kan være høyst {MAX_REVERSAL_REASON} tegn")
 
+    # Lock the NavRefundClaim row before checking reversal state so concurrent
+    # reversals cannot double-book counter-vouchers.
+    locked = await db.scalar(
+        select(NavRefundClaim.id)
+        .where(NavRefundClaim.id == claim_id, NavRefundClaim.company_id == company.id)
+        .with_for_update()
+    )
+    if locked is None:
+        raise NavRefundNotFoundError("finner ikke NAV-refusjonskravet")
     claim = await get_nav_refund(db, company, claim_id)
     if claim.status not in (NavRefundStatus.BOKFORT.value, NavRefundStatus.UTBETALT.value):
         raise NavRefundStateError("bare bokførte eller utbetalte NAV-refusjoner kan reverseres")

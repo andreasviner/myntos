@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from decimal import ROUND_HALF_UP, Decimal
 
+from myntos.core.clock import as_utc
 from myntos.domain.ledger import posting, vatstatus
 from myntos.domain.ledger.chart import (
     CAR_ALLOWANCE_ACCOUNT,
@@ -25,7 +26,13 @@ from myntos.domain.ledger.models import Account, AccountType, Company
 from myntos.domain.ledger.posting import ORE, ZERO
 from myntos.domain.reise import rates as rate_rules
 from myntos.domain.reise.errors import EnkDiettNotAllowedError, InvalidTravelClaimError
-from myntos.domain.reise.models import ClaimType, ItemKind, TravelClaim, TravelClaimItem
+from myntos.domain.reise.models import (
+    ClaimType,
+    ItemKind,
+    TrackingSource,
+    TravelClaim,
+    TravelClaimItem,
+)
 from myntos.domain.reise.rates import RateScheme
 from myntos.integrations import norgesbank
 
@@ -145,6 +152,42 @@ async def _resolve_fx_item(item: ClaimItemInput) -> ClaimItemInput:
     )
 
 
+def _check_optional_odometer(value: Decimal | None, *, field: str) -> Decimal | None:
+    if value is None:
+        return None
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise InvalidAmountError(f"{field} må være et gyldig desimaltall")
+    if value < ZERO:
+        raise InvalidAmountError(f"{field} kan ikke være negativ")
+    return value.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+
+
+def _validate_trip_metadata(item: ClaimItemInput) -> tuple[Decimal | None, Decimal | None, str]:
+    """Validate optional GPS/odometer/timestamp metadata on a mileage line."""
+    odo_start = _check_optional_odometer(item.odometer_start, field="kilometerstand ved start")
+    odo_end = _check_optional_odometer(item.odometer_end, field="kilometerstand ved slutt")
+    if odo_start is not None and odo_end is not None and odo_end < odo_start:
+        raise InvalidTravelClaimError("kilometerstand ved slutt kan ikke være lavere enn ved start")
+    if (
+        item.started_at is not None
+        and item.ended_at is not None
+        and as_utc(item.ended_at) < as_utc(item.started_at)
+    ):
+        raise InvalidTravelClaimError(
+            "sluttidspunkt for kjøreturen kan ikke være før starttidspunkt"
+        )
+    source = (
+        item.tracking_source.value
+        if isinstance(item.tracking_source, TrackingSource)
+        else str(item.tracking_source or TrackingSource.MANUAL.value).strip().lower()
+    )
+    if source not in {TrackingSource.MANUAL.value, TrackingSource.GPS.value}:
+        raise InvalidTravelClaimError(
+            "ugyldig registreringskilde for kjøretur (bruk manual eller gps)"
+        )
+    return odo_start, odo_end, source
+
+
 def _build_item(
     *,
     company: Company,
@@ -246,6 +289,7 @@ def _build_item(
                     "kjøregodtgjørelse på reiseregning føres på konto 7100"
                 )
 
+        odo_start, odo_end, tracking_source = _validate_trip_metadata(item)
         return TravelClaimItem(
             company_id=company.id,
             line_no=line_no,
@@ -256,6 +300,12 @@ def _build_item(
             to_place=to_place,
             vehicle_reg=vehicle_reg,
             km=item.km.quantize(ORE),
+            started_at=item.started_at,
+            ended_at=item.ended_at,
+            odometer_start=odo_start,
+            odometer_end=odo_end,
+            tracking_source=tracking_source,
+            project_id=item.project_id,
             passengers=item.passengers,
             trailer=item.trailer,
             off_road=item.off_road,
@@ -292,7 +342,9 @@ def _build_item(
             country_code=normalized_country,
         )
         if normalized_country is not None:
-            foreign_entry = rate_rules.foreign_diett_rate(normalized_country)
+            foreign_entry = rate_rules.foreign_diett_rate(
+                normalized_country, year=item.occurred_on.year
+            )
             default_label = f"{foreign_entry.label} ({rates.diett[item.diett_type].label})"
         else:
             default_label = rates.diett[item.diett_type].label
@@ -316,6 +368,12 @@ def _build_item(
             to_place=None,
             vehicle_reg=None,
             km=None,
+            started_at=None,
+            ended_at=None,
+            odometer_start=None,
+            odometer_end=None,
+            tracking_source=TrackingSource.MANUAL.value,
+            project_id=item.project_id,
             passengers=0,
             trailer=False,
             off_road=False,
@@ -359,6 +417,12 @@ def _build_item(
             to_place=None,
             vehicle_reg=None,
             km=None,
+            started_at=None,
+            ended_at=None,
+            odometer_start=None,
+            odometer_end=None,
+            tracking_source=TrackingSource.MANUAL.value,
+            project_id=item.project_id,
             passengers=0,
             trailer=False,
             off_road=False,

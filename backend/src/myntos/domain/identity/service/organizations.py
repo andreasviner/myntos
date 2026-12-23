@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -11,6 +11,7 @@ from myntos.domain.identity.errors import NotAMemberError
 from myntos.domain.identity.models import (
     CompanyMembership,
     Organization,
+    OrganizationInvitation,
     OrganizationMembership,
     OrganizationRole,
     User,
@@ -214,6 +215,33 @@ async def count_company_owners(db: AsyncSession, company_id: int) -> int:
     return int(total or 0)
 
 
+async def revoke_invitations_beyond_role(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    inviter_user_id: int,
+    new_role: OrganizationRole | None,
+) -> None:
+    """Revoke pending invitations in ``company_id`` that ``inviter_user_id`` may no longer grant.
+
+    When a member is removed (``new_role is None``) or downgraded below
+    ``member:manage``, every pending invitation they issued for this company is
+    deleted immediately so a removed or demoted administrator cannot return
+    through a pre-created backdoor invitation. When an owner is downgraded to
+    admin, only pending owner invitations they issued are revoked.
+    """
+    stmt = delete(OrganizationInvitation).where(
+        OrganizationInvitation.company_id == company_id,
+        OrganizationInvitation.invited_by_user_id == inviter_user_id,
+        OrganizationInvitation.accepted_at.is_(None),
+    )
+    if new_role is None or not access.has_permission(new_role, access.Permission.MEMBER_MANAGE):
+        await db.execute(stmt)
+        return
+    if new_role is not OrganizationRole.OWNER:
+        await db.execute(stmt.where(OrganizationInvitation.role == OrganizationRole.OWNER))
+
+
 async def change_member_role(
     db: AsyncSession,
     *,
@@ -234,6 +262,12 @@ async def change_member_role(
         new_role=role,
     )
     target.role = role
+    await revoke_invitations_beyond_role(
+        db,
+        company_id=target.company_id,
+        inviter_user_id=target.user_id,
+        new_role=role,
+    )
     from myntos.auth import idempotency
 
     await idempotency.purge_for_user(db, user_id=target.user_id, company_scope=target.company_id)
@@ -258,6 +292,12 @@ async def remove_member(
     access.require_owner_remains(
         owner_count=await count_company_owners(db, target.company_id),
         current_role=target.role,
+        new_role=None,
+    )
+    await revoke_invitations_beyond_role(
+        db,
+        company_id=target.company_id,
+        inviter_user_id=target.user_id,
         new_role=None,
     )
     from myntos.auth import idempotency

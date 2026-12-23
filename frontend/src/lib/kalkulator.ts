@@ -1,14 +1,21 @@
 /**
- * Pure 2026 Norwegian accounting calculator formulas.
+ * Pure 2026 and 2027 Norwegian accounting calculator formulas.
  *
- * Every rate here mirrors the verified 2026 statutory tables in
+ * Every rate here mirrors the verified 2026 and 2027 statutory tables in
  * `backend/src/myntos/domain/lonn/` and `backend/src/myntos/domain/reise/rates.py`
- * (Skatteetaten 2026 MVA, AGA zones, personal income tax brackets, dividend
- * upward adjustment factor 1.72, and mileage rates).
+ * (Skatteetaten MVA, AGA zones, personal income tax brackets, dividend upward
+ * adjustment factor 1.72, and mileage rates including PM-2026-11 for 2027).
  *
  * Monetary results are rounded to integer øre before returning kroner values so
  * the UI never displays floating-point artefacts like `249.99999999999997`.
  */
+
+export type CalculatorRateYear = 2026 | 2027;
+
+/** Default calculator rate year: 2027 from 1 Jan 2027 onward, 2026 during 2026. */
+export function defaultCalcYear(now: Date = new Date()): CalculatorRateYear {
+  return now.getFullYear() >= 2027 ? 2027 : 2026;
+}
 
 export type AgaZoneCode = '1' | '1a' | '2' | '3' | '4' | '4a' | '5';
 
@@ -19,7 +26,7 @@ export interface AgaZoneOption {
   labelEn: string;
 }
 
-/** Official 2026 Norwegian employer's national insurance (AGA) zone rates. */
+/** Official 2026 and 2027 Norwegian employer's national insurance (AGA) zone rates (unchanged in 2027). */
 export const AGA_ZONES_2026: readonly AgaZoneOption[] = [
   { code: '1', rate: 0.141, labelNb: 'Sone 1 (14,1 % – størsteparten av landet)', labelEn: 'Zone 1 (14.1% – most of Norway)' },
   { code: '1a', rate: 0.106, labelNb: 'Sone 1a (10,6 % – inntil fribeløp)', labelEn: 'Zone 1a (10.6% – up to allowance)' },
@@ -30,7 +37,16 @@ export const AGA_ZONES_2026: readonly AgaZoneOption[] = [
   { code: '5', rate: 0.0, labelNb: 'Sone 5 (0,0 % – Finnmark og Nord-Troms)', labelEn: 'Zone 5 (0.0% – Finnmark and North Troms)' },
 ];
 
-export const MILEAGE_RATES_2026 = {
+export interface MileageRateSet {
+  readonly taxFreePerKm: number;
+  readonly statensPerKm: number;
+  readonly passengerSupplementPerKm: number;
+  readonly trailerSupplementPerKm: number;
+  readonly offRoadSupplementPerKm: number;
+  readonly enkAnnualKmCap: number;
+}
+
+export const MILEAGE_RATES_2026: MileageRateSet = {
   taxFreePerKm: 3.5,
   statensPerKm: 5.3,
   passengerSupplementPerKm: 1.0,
@@ -39,8 +55,40 @@ export const MILEAGE_RATES_2026 = {
   enkAnnualKmCap: 6000,
 } as const;
 
+/** Official 2027 mileage rates (PM-2026-11: Statens reiseregulativ rises to 5.71 kr/km). */
+export const MILEAGE_RATES_2027: MileageRateSet = {
+  taxFreePerKm: 3.5,
+  statensPerKm: 5.71,
+  passengerSupplementPerKm: 1.0,
+  trailerSupplementPerKm: 1.0,
+  offRoadSupplementPerKm: 1.0,
+  enkAnnualKmCap: 6000,
+} as const;
+
+export const MILEAGE_RATES_BY_YEAR: Readonly<Record<CalculatorRateYear, MileageRateSet>> = {
+  2026: MILEAGE_RATES_2026,
+  2027: MILEAGE_RATES_2027,
+};
+
+export interface TaxYearRateParams {
+  readonly year: CalculatorRateYear;
+  readonly corporateRate: number;
+  readonly dividendAdjustmentFactor: number;
+  readonly dividendEffectiveRate: number;
+  readonly alminneligRate: number;
+  readonly personfradrag: number;
+  readonly minstefradragRate: number;
+  readonly minstefradragMax: number;
+  readonly trygdeavgiftRate: number;
+  readonly trygdeavgiftEnkRate: number;
+  readonly trygdeavgiftFribelop: number;
+  readonly trygdeavgiftPhaseInRate: number;
+  readonly trinnskatt: ReadonlyArray<{ readonly from: number; readonly to: number; readonly rate: number }>;
+}
+
 /** Official 2026 personal & corporate tax constants (matching `skattetrekk.py` PARAMS_2026). */
-export const TAX_PARAMS_2026 = {
+export const TAX_PARAMS_2026: TaxYearRateParams = {
+  year: 2026,
   corporateRate: 0.22,
   dividendAdjustmentFactor: 1.72,
   dividendEffectiveRate: 0.22 * 1.72, // 0.3784 (37.84%)
@@ -60,6 +108,34 @@ export const TAX_PARAMS_2026 = {
     { from: 1_467_200, to: Number.POSITIVE_INFINITY, rate: 0.178 },
   ],
 } as const;
+
+/** Official 2027 personal & corporate tax constants (matching `skattetrekk.py` PARAMS_2027 & regjeringen.no Skattesatser 2027). */
+export const TAX_PARAMS_2027: TaxYearRateParams = {
+  year: 2027,
+  corporateRate: 0.22,
+  dividendAdjustmentFactor: 1.72,
+  dividendEffectiveRate: 0.22 * 1.72, // 0.3784 (37.84%)
+  alminneligRate: 0.22,
+  personfradrag: 121_155,
+  minstefradragRate: 0.46,
+  minstefradragMax: 99_550,
+  trygdeavgiftRate: 0.075,
+  trygdeavgiftEnkRate: 0.107,
+  trygdeavgiftFribelop: 99_650,
+  trygdeavgiftPhaseInRate: 0.25,
+  trinnskatt: [
+    { from: 235_150, to: 331_050, rate: 0.017 },
+    { from: 331_050, to: 754_050, rate: 0.04 },
+    { from: 754_050, to: 1_019_300, rate: 0.137 },
+    { from: 1_019_300, to: 1_525_900, rate: 0.169 },
+    { from: 1_525_900, to: Number.POSITIVE_INFINITY, rate: 0.179 },
+  ],
+} as const;
+
+export const TAX_PARAMS_BY_YEAR: Readonly<Record<CalculatorRateYear, TaxYearRateParams>> = {
+  2026: TAX_PARAMS_2026,
+  2027: TAX_PARAMS_2027,
+};
 
 export function roundOre(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -170,6 +246,7 @@ export interface MileageInput {
   passengers: number;
   trailer: boolean;
   offRoad: boolean;
+  year?: CalculatorRateYear;
 }
 
 export interface MileageResult {
@@ -183,17 +260,17 @@ export interface MileageResult {
 }
 
 export function calculateMileage(input: MileageInput): MileageResult {
+  const rates = MILEAGE_RATES_BY_YEAR[input.year ?? 2026];
   const km = Math.max(0, Number.isFinite(input.km) ? input.km : 0);
   const passengers = Math.max(0, Math.min(8, Math.floor(Number.isFinite(input.passengers) ? input.passengers : 0)));
   const supplements =
-    passengers * MILEAGE_RATES_2026.passengerSupplementPerKm +
-    (input.trailer ? MILEAGE_RATES_2026.trailerSupplementPerKm : 0) +
-    (input.offRoad ? MILEAGE_RATES_2026.offRoadSupplementPerKm : 0);
+    passengers * rates.passengerSupplementPerKm +
+    (input.trailer ? rates.trailerSupplementPerKm : 0) +
+    (input.offRoad ? rates.offRoadSupplementPerKm : 0);
 
-  const baseRate =
-    input.scheme === 'statens' ? MILEAGE_RATES_2026.statensPerKm : MILEAGE_RATES_2026.taxFreePerKm;
+  const baseRate = input.scheme === 'statens' ? rates.statensPerKm : rates.taxFreePerKm;
   const ratePerKm = roundOre(baseRate + supplements);
-  const taxFreePerKm = roundOre(MILEAGE_RATES_2026.taxFreePerKm + supplements);
+  const taxFreePerKm = roundOre(rates.taxFreePerKm + supplements);
   const total = roundOre(km * ratePerKm);
   const taxFree = roundOre(km * taxFreePerKm);
   const taxable = roundOre(Math.max(0, total - taxFree));
@@ -205,20 +282,23 @@ export function calculateMileage(input: MileageInput): MileageResult {
     total,
     taxFree,
     taxable,
-    exceedsEnkCap: km >= MILEAGE_RATES_2026.enkAnnualKmCap,
+    exceedsEnkCap: km >= rates.enkAnnualKmCap,
   };
 }
 
 // ---------------------------------------------------------------------------
-// 4. Lønn vs. utbytte-kalkulator (AS, 2026)
+// 4. Lønn vs. utbytte-kalkulator (AS, 2026–2027)
 // ---------------------------------------------------------------------------
 
-/** Approximate 2026 Norwegian personal tax on gross employment income (single, no other deductions). */
-export function calculatePersonalSalaryTax2026(grossSalary: number): number {
+/** Approximate Norwegian personal tax on gross employment income (single, no other deductions). */
+export function calculatePersonalSalaryTax(
+  grossSalary: number,
+  year: CalculatorRateYear = 2026,
+): number {
   const income = Math.max(0, Number.isFinite(grossSalary) ? grossSalary : 0);
   if (income === 0) return 0;
 
-  const p = TAX_PARAMS_2026;
+  const p = TAX_PARAMS_BY_YEAR[year];
   const minstefradrag = Math.min(income * p.minstefradragRate, p.minstefradragMax);
   const alminneligInntekt = Math.max(0, income - minstefradrag - p.personfradrag);
   const alminneligSkatt = alminneligInntekt * p.alminneligRate;
@@ -241,12 +321,18 @@ export function calculatePersonalSalaryTax2026(grossSalary: number): number {
   return roundKr(alminneligSkatt + trygdeavgift + trinnskatt);
 }
 
+/** Approximate 2026 Norwegian personal tax on gross employment income. */
+export function calculatePersonalSalaryTax2026(grossSalary: number): number {
+  return calculatePersonalSalaryTax(grossSalary, 2026);
+}
+
 export interface SalaryVsDividendInput {
   /** Company pre-tax profit available for owner payout (before salary/AGA or corporate tax). */
   companyBudget: number;
   /** Gross annual salary taken before distributing the remainder as dividend. */
   chosenSalary: number;
   agaZone: AgaZoneCode;
+  year?: CalculatorRateYear;
 }
 
 export interface SalaryVsDividendResult {
@@ -271,14 +357,15 @@ export interface SalaryVsDividendResult {
 }
 
 export function calculateSalaryVsDividend(input: SalaryVsDividendInput): SalaryVsDividendResult {
+  const year = input.year ?? 2026;
   const budget = roundKr(Math.max(0, Number.isFinite(input.companyBudget) ? input.companyBudget : 0));
   const agaRate = agaRateForZone(input.agaZone);
-  const p = TAX_PARAMS_2026;
+  const p = TAX_PARAMS_BY_YEAR[year];
 
   // Scenario A: 100% salary (budget = gross * (1 + agaRate))
   const allSalaryGross = roundKr(budget / (1 + agaRate));
   const allSalaryAga = Math.max(0, budget - allSalaryGross);
-  const allSalaryPersonalTax = calculatePersonalSalaryTax2026(allSalaryGross);
+  const allSalaryPersonalTax = calculatePersonalSalaryTax(allSalaryGross, year);
   const allSalaryNet = Math.max(0, allSalaryGross - allSalaryPersonalTax);
   const allSalaryEffectiveTaxPercent =
     budget > 0 ? Math.round(((budget - allSalaryNet) / budget) * 1000) / 10 : 0;
@@ -300,7 +387,7 @@ export function calculateSalaryVsDividend(input: SalaryVsDividendInput): SalaryV
   const remainingProfit = Math.max(0, budget - mixSalaryGross - mixAga);
   const mixCorporateTax = roundKr(remainingProfit * p.corporateRate);
   const mixDividendGross = Math.max(0, remainingProfit - mixCorporateTax);
-  const mixSalaryTax = calculatePersonalSalaryTax2026(mixSalaryGross);
+  const mixSalaryTax = calculatePersonalSalaryTax(mixSalaryGross, year);
   const mixDividendTax = roundKr(mixDividendGross * p.dividendEffectiveRate);
   const mixNet = Math.max(0, mixSalaryGross - mixSalaryTax + (mixDividendGross - mixDividendTax));
   const mixTotalTax = Math.max(0, budget - mixNet);
@@ -388,15 +475,18 @@ export function calculateHourlyRate(input: HourlyRateInput): HourlyRateResult {
 }
 
 // ---------------------------------------------------------------------------
-// 6. ENK eller AS-kalkulator (2026)
+// 6. ENK eller AS-kalkulator (2026–2027)
 // ---------------------------------------------------------------------------
 
-/** Approximate 2026 Norwegian personal tax on ENK business profit (10.8% trygdeavgift, no minstefradrag). */
-export function calculateEnkTax2026(annualProfit: number): number {
+/** Approximate Norwegian personal tax on ENK business profit (no minstefradrag). */
+export function calculateEnkTax(
+  annualProfit: number,
+  year: CalculatorRateYear = 2026,
+): number {
   const profit = Math.max(0, Number.isFinite(annualProfit) ? annualProfit : 0);
   if (profit === 0) return 0;
 
-  const p = TAX_PARAMS_2026;
+  const p = TAX_PARAMS_BY_YEAR[year];
   const alminneligInntekt = Math.max(0, profit - p.personfradrag);
   const alminneligSkatt = alminneligInntekt * p.alminneligRate;
 
@@ -418,9 +508,15 @@ export function calculateEnkTax2026(annualProfit: number): number {
   return roundKr(alminneligSkatt + trygdeavgift + trinnskatt);
 }
 
+/** Approximate 2026 Norwegian personal tax on ENK business profit (10.8% trygdeavgift). */
+export function calculateEnkTax2026(annualProfit: number): number {
+  return calculateEnkTax(annualProfit, 2026);
+}
+
 export interface EnkVsAsInput {
   annualProfit: number;
   agaZone: AgaZoneCode;
+  year?: CalculatorRateYear;
 }
 
 export interface EnkVsAsResult {
@@ -439,23 +535,25 @@ export interface EnkVsAsResult {
 }
 
 export function calculateEnkVsAs(input: EnkVsAsInput): EnkVsAsResult {
+  const year = input.year ?? 2026;
   const profit = roundKr(Math.max(0, Number.isFinite(input.annualProfit) ? input.annualProfit : 0));
   const agaRate = agaRateForZone(input.agaZone);
+  const p = TAX_PARAMS_BY_YEAR[year];
 
-  const enkTax = calculateEnkTax2026(profit);
+  const enkTax = calculateEnkTax(profit, year);
   const enkNet = Math.max(0, profit - enkTax);
   const enkEffectiveTaxPercent = profit > 0 ? Math.round((enkTax / profit) * 1000) / 10 : 0;
 
   // Compare taking full profit out as AS salary (with AGA) vs ENK profit
   const asSalaryGross = roundKr(profit / (1 + agaRate));
   const asAga = Math.max(0, profit - asSalaryGross);
-  const asPersonalTax = calculatePersonalSalaryTax2026(asSalaryGross);
+  const asPersonalTax = calculatePersonalSalaryTax(asSalaryGross, year);
   const asNet = Math.max(0, asSalaryGross - asPersonalTax);
   const asEffectiveTaxPercent =
     profit > 0 ? Math.round(((profit - asNet) / profit) * 1000) / 10 : 0;
 
   // Keeping the profit inside an AS pays only 22% corporate tax until distributed
-  const asRetainedTax = roundKr(profit * TAX_PARAMS_2026.corporateRate);
+  const asRetainedTax = roundKr(profit * p.corporateRate);
   const asRetainedAfterTax = Math.max(0, profit - asRetainedTax);
 
   return {

@@ -141,6 +141,9 @@ class Quote(Base):
 
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # SHA-256 content fingerprint recorded when the customer accepted the quote,
+    # proving what exact totals/lines/terms were agreed and preventing silent edits.
+    accepted_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     declined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(

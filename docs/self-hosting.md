@@ -166,7 +166,7 @@ Back up PostgreSQL before upgrading. The backend entrypoint runs
 
 If you prefer running directly on Ubuntu/Debian without Docker:
 
-1. Install Python 3.12+, `uv`, Node 22+, `pnpm`, PostgreSQL 16+, and Caddy.
+1. Install Python 3.12+, `uv`, Node 22.23.4+, `pnpm`, PostgreSQL 16+, and Caddy.
 2. Copy `.env.example` to `.env`, set `DATABASE_URL` and Fernet keys
    (`TOTP_ENCRYPTION_KEY`, `GOVERNMENT_TOKEN_KEY`, `PAYROLL_PII_ENCRYPTION_KEY`,
    `STORAGE_ENCRYPTION_KEY`, `DATA_ENCRYPTION_KEY`).

@@ -63,6 +63,7 @@ from .balances import (
     update_bank_account_gl_mapping,
 )
 from .booking import (
+    _mark_matching_psd2_instruction_settled,
     _payment_account_for_line,
     book_incoming_ehf_from_line,
     book_incoming_mail_from_line,
@@ -158,6 +159,7 @@ __all__ = [
     "_existing_file",
     "_line_load_options",
     "_link",
+    "_mark_matching_psd2_instruction_settled",
     "_norm_kid",
     "_payment_account_for_line",
     "_plan_csv_rows",

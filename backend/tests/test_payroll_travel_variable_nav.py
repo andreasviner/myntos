@@ -35,8 +35,10 @@ from myntos.amelding.xmlwriter import AMELDING_NAMESPACE
 from myntos.core.config import get_settings
 from myntos.domain.ledger.models import Company
 from tests.conftest import register, write
-from tests.test_cashflow_api import THIS_YEAR, create_company
+from tests.test_faktura_api import make_company
 
+# Pin 2026 so exact Statens sats travel allowance figures stay stable across years.
+THIS_YEAR = 2026
 TENOR_FNR_1 = "26829398612"
 
 
@@ -61,7 +63,9 @@ def _setup_employer(
 ) -> tuple[int, int]:
     session = register(client, email, full_name="Arbeidsgiver AS")
     org_id = session["memberships"][0]["organization_id"]
-    company = create_company(client, org_id, orgnr=orgnr, name="Lønn Komplett AS")
+    company = make_company(
+        client, org_id, orgnr=orgnr, name="Lønn Komplett AS", first_financial_year=THIS_YEAR
+    )
     cid = int(company["id"])
 
     settings_res = write(

@@ -184,13 +184,14 @@ to "use the default".
 - `pnpm test` runs Vitest over `src/lib/*.test.ts`. It covers the company wall
   and is where a new invariant in `lib/` belongs; the `.astro` pages have no
   harness, so logic worth asserting is worth moving into `lib/`.
-- A token in a link Myntos mails (address confirmation, password reset) is in
-  the **fragment**, read with `tokenFromFragment(location.hash)` from
-  `lib/links.ts` and posted in a body. A fragment never reaches a server, so
-  the token is in no access log and no Referer. Take it off the address bar
-  with `forgetFragment()` once it is spent, not before: a reload halfway
-  through typing a new password must not cost the person a fresh mail. The
-  invitation link predates this and still uses `?token=`.
+- A token in a link Myntos mails (address confirmation, password reset,
+  company invitation) is in the **fragment**, read with
+  `tokenFromFragment(location.hash)` from `lib/links.ts` and posted in a body.
+  A fragment never reaches a server, so the token is in no access log and no
+  Referer. Take it off the address bar with `forgetFragment()` once it is
+  spent, not before: a reload halfway through typing a new password must not
+  cost the person a fresh mail. `/invitasjon/` reads `#token=` first and keeps
+  a legacy `?token=` fallback for older links.
 - Anything that only works when the deployment sends mail asks
   `getProviders().email_delivery` first and stays `hidden` otherwise.
 - A federated flow says what it is for: `providerStartUrl(code, redirectTo,
@@ -461,10 +462,10 @@ collapsed-by-default `<details class="org-acc">` showing live status pills so
 the tab stays scannable on one viewport; `scrollToOrgSubAnchor()` automatically
 opens the target `<details>` (or closest ancestor `<details>`) whenever a hash
 link, setup step, or search hit jumps directly to a setting. `/faktura/#innstillinger` mirrors this same collapsed-by-default accordion
-pattern in exactly two unified cards — `Vanlige fakturaer` (`Fakturanummerering`,
+pattern in exactly two unified cards; `Vanlige fakturaer` (`Fakturanummerering`,
 inline `KID og OCR på faktura`, `Firmalogo`, `Utseende på faktura-PDF`) and
 `Faste fakturaer` (`Oppsett for faste fakturaer` `#oppsett-faste`, `Utseende på
-e-post` `#epost-utseende`) — via the shared summary-pill formatters in
+e-post` `#epost-utseende`); via the shared summary-pill formatters in
 `lib/invoice-settings-summary.ts` and auto-opens targeted rows on
 `#nummerserie`, `#kid`, `#firmalogo`, `#utseende`, `#innstillinger-faste` /
 `#oppsett-faste`, and `#epost-utseende` jumps.
@@ -646,6 +647,55 @@ Edit `frontend/src/lib/mascot.ts`; never duplicate shapes across files:
   `MASCOT_TOKENS` is declared in both light and dark `BaseLayout.astro`, no hex
   colour leaks into any rendered SVG, every `<clipPath>` id is unique per call,
   and milled rim notches stay strictly inside the charcoal rim perimeter.
+
+### The living Mynt on the front page
+
+The signed-out hero has a Mynt with joints instead of a finished pose. He uses the
+same coin and the same tokens, and lives in these files under `frontend/src/lib/`:
+
+- `mynt_rig.ts`: the joints, the springs that move them, and the drawing that
+  follows from them. The still picture in the HTML comes from the same functions.
+- `mynt_acts.ts`: what he does, as lists of moments. `PACE` is the one number for
+  how fast. `STARTS` gives the phrases in the lead their CSS delays, so words and
+  figure stay in step when a time or the pace changes.
+- `mynt_actor.ts`: plays the acts without knowing about the page, so the tests can
+  run a whole act without a browser.
+- `mynt_art.ts`: draws him when the page is built.
+- `mynt_stage.ts`: puts the frames on screen, and only while he moves and is seen.
+- `home_hero.ts`: starts the acts, and listens to the pointer.
+
+Three things to keep:
+
+- **The first screen waits for nothing.** `home_hero.ts` is inlined in the page
+  (`assetsInlineLimit` in `astro.config.mjs`). An import it shares with another
+  script turns it into a file that has to be fetched, and he starts late again.
+- **The signed-in overview is fetched on demand.** `index.astro` imports
+  `dashboard_page.ts` only when there is a session. A static import sends every
+  visitor the whole overview before anything on the page moves.
+- **Nothing runs forever.** He comes to rest when nobody touches the page, stops
+  off screen, and stands still with his hand up under `prefers-reduced-motion`
+  and without JavaScript.
+
+**On the signed-in overview** he stands beside the question box
+(`mynt_overview.ts`, acts in `mynt_overview_acts.ts`). People work there, many times
+a day, so he only answers what they do: he looks at the box while they write, reads
+a receipt when they attach a file, counts while the AI thinks, and nods when the
+answer comes. He waves by himself once a day (`myntos.mynt-vinket`, listed on
+`/personvern/`). Keep it that way: no show when the page opens, and never a
+reaction to the company's figures. After three minutes without a touch he throws a
+paper plane, and a minute later he falls asleep until something moves.
+
+- `home_mynt.ts` fetches him when the figures are in place, never before, and not at
+  all with less motion or with the AI switched off. Until then he is a picture.
+- `home_ki_controller.ts` says what the AI is doing through `onWork`. Every way out
+  of a question has to say so, or he goes on counting.
+- He gets his own copy of the `mynt_*` files (`myntOwnCopy` in `astro.config.mjs`).
+  Without it the files he shares with the hero become a file of their own, and the
+  hero is no longer inlined. After a change to that, look in the built `index.html`:
+  the script with `hero-stage` must have no `import`.
+
+Further down, `HomeShoebox.astro` opens a box of receipts as the visitor scrolls.
+It is driven by the scroll position alone (`home_shoebox.ts`).
 
 ### Shared layout and breathing classes
 
@@ -914,7 +964,7 @@ In production PostgreSQL (Neon), fixed-scale columns (`Numeric(24, 6)`,
 decimal strings padded to the full column scale (`"1.000"`, `"10.0000"`,
 `"0.000"`, `"25.000000"`, `"11.42500000"`), whereas SQLite in pytest keeps
 unpadded values (`"1"`, `"10"`, `"25"`). Never render raw API decimal strings
-or bare `.replace('.', ',')` into inputs or labels — always format through the
+or bare `.replace('.', ',')` into inputs or labels; always format through the
 zero-float, locale-aware helpers in `src/lib/format.ts`:
 
 - `formatDecimalInput(raw)` for quantities, percentages, discounts, and hours

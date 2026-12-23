@@ -14,10 +14,6 @@ export interface FakturaDom {
   linesBox: HTMLDivElement;
   fillCard: HTMLDetailsElement;
   fillBuyerConfirm: HTMLDivElement;
-  fillBuyerConfirmQuestion: HTMLParagraphElement;
-  fillBuyerConfirmMeta: HTMLParagraphElement;
-  fillBuyerConfirmYes: HTMLButtonElement;
-  fillBuyerConfirmNo: HTMLButtonElement;
   fakturaFields: HTMLDivElement;
   manualRow: HTMLParagraphElement;
   noteDetails: HTMLDetailsElement;
@@ -222,10 +218,6 @@ export function queryFakturaDom(): FakturaDom {
     linesBox: el<HTMLDivElement>('#lines'),
     fillCard: el<HTMLDetailsElement>('#fill-card'),
     fillBuyerConfirm: el<HTMLDivElement>('#fill-buyer-confirm'),
-    fillBuyerConfirmQuestion: el<HTMLParagraphElement>('#fill-buyer-confirm-question'),
-    fillBuyerConfirmMeta: el<HTMLParagraphElement>('#fill-buyer-confirm-meta'),
-    fillBuyerConfirmYes: el<HTMLButtonElement>('#fill-buyer-confirm-yes'),
-    fillBuyerConfirmNo: el<HTMLButtonElement>('#fill-buyer-confirm-no'),
     fakturaFields: el<HTMLDivElement>('#faktura-fields'),
     manualRow: el<HTMLParagraphElement>('#manual-row'),
     noteDetails: el<HTMLDetailsElement>('#note-details'),

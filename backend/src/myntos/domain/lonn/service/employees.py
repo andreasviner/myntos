@@ -47,7 +47,7 @@ async def list_employees(
 ) -> list[Employee]:
     query = (
         select(Employee)
-        .options(selectinload(Employee.employments))
+        .options(selectinload(Employee.employments), selectinload(Employee.tax_cards))
         .where(Employee.company_id == company.id)
         .order_by(Employee.is_active.desc(), Employee.full_name, Employee.id)
     )
@@ -59,7 +59,7 @@ async def list_employees(
 async def get_employee(db: AsyncSession, company: Company, employee_id: int) -> Employee:
     emp = await db.scalar(
         select(Employee)
-        .options(selectinload(Employee.employments))
+        .options(selectinload(Employee.employments), selectinload(Employee.tax_cards))
         .where(Employee.id == employee_id, Employee.company_id == company.id)
     )
     if emp is None:
@@ -106,8 +106,12 @@ async def create_employee(
     clean_extra_amt = _validate_standing_extra_tax_amount(extra_tax_amount)
     clean_extra_pct = _validate_standing_extra_tax_min_percent(extra_tax_min_percent)
 
+    hmac_candidates = pii.fnr_hmac_candidates(company.id, clean_fnr, settings=settings)
     existing = await db.scalar(
-        select(Employee.id).where(Employee.company_id == company.id, Employee.fnr_hmac == digest)
+        select(Employee.id).where(
+            Employee.company_id == company.id,
+            Employee.fnr_hmac.in_(hmac_candidates),
+        )
     )
     if existing is not None:
         raise DuplicateEmployeeError(
@@ -136,6 +140,7 @@ async def create_employee(
         created_at=now,
         updated_at=now,
         employments=[],
+        tax_cards=[],
     )
     db.add(employee)
     try:
@@ -242,7 +247,7 @@ async def create_employment(
     fte_percent: Decimal = Decimal("100.00"),
     hours_per_week: Decimal = Decimal("37.50"),
     salary_type: str = "fastloenn",
-    remuneration_type: str = "fastloenn",
+    remuneration_type: str | None = None,
     working_time_scheme: str = "ikkeSkift",
     is_primary: bool = True,
 ) -> Employment:
@@ -260,6 +265,7 @@ async def create_employment(
     if end_date is not None and end_date < start_date:
         raise InvalidPayrollDataError("sluttdato kan ikke være før startdato")
     clean_occ = _validate_occupation_code(occupation_code)
+    resolved_remun = (remuneration_type or "").strip()[:32] or salary_type
 
     af_id = (arbeidsforhold_id or "").strip()[:64]
     if af_id:
@@ -289,7 +295,7 @@ async def create_employment(
         hours_per_week=hours_per_week.quantize(Decimal("0.01")),
         salary_type=salary_type,
         monthly_salary=quantize_money(monthly_salary),
-        remuneration_type=(remuneration_type or "fastloenn").strip()[:32],
+        remuneration_type=resolved_remun,
         working_time_scheme=(working_time_scheme or "ikkeSkift").strip()[:32],
         is_primary=is_primary,
         created_at=now,
@@ -326,6 +332,8 @@ async def update_employment(
     fte_percent: Decimal | None = None,
     hours_per_week: Decimal | None = None,
     occupation_code: str | None = None,
+    salary_type: str | None = None,
+    remuneration_type: str | None = None,
     end_date: date | None = None,
     clear_end_date: bool = False,
     end_reason: str | None = None,
@@ -352,6 +360,21 @@ async def update_employment(
         emp.hours_per_week = hours_per_week.quantize(Decimal("0.01"))
     if occupation_code is not None:
         emp.occupation_code = _validate_occupation_code(occupation_code)
+    if salary_type is not None:
+        clean_salary_type = salary_type.strip()
+        if clean_salary_type not in _VALID_SALARY_TYPES:
+            raise InvalidPayrollDataError(f"ugyldig lønnstype «{salary_type}»")
+        emp.salary_type = clean_salary_type
+        if remuneration_type is None:
+            # Keep A-melding avloenningstype synced when caller updates salary_type.
+            emp.remuneration_type = clean_salary_type
+    if remuneration_type is not None:
+        clean_remun = remuneration_type.strip()[:32]
+        if not clean_remun:
+            raise InvalidPayrollDataError("avlønningstype kan ikke være tom")
+        emp.remuneration_type = clean_remun
+        if salary_type is None and clean_remun in _VALID_SALARY_TYPES:
+            emp.salary_type = clean_remun
     if clear_end_date:
         emp.end_date = None
         emp.end_reason = None

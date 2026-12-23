@@ -21,6 +21,7 @@ is easier than typing.
 ## They might ask
 
 - «Hvordan fører jeg inngående balanse i Myntos?»
+- «Hvordan fører jeg startverdier / startbalanse for en forening med brukskonto og sparekonto?»
 - «Hvor legger jeg inn saldoen på bankkontoen fra i fjor?»
 - «Hvordan registrerer jeg aksjekapitalen og egenkapitalen ved oppstart i Myntos?»
 - "How do I enter opening balances in Myntos?"
@@ -78,6 +79,20 @@ is easier than typing.
 
 - It is posted as one voucher in its own journal, dated the first day of the
   company's first year in Myntos.
+- **Multiple bank accounts (brukskonto and sparekonto):** `1920 Bankinnskudd`
+  is seeded for the main operating account. To keep a savings account
+  (`sparekonto`) separate, add a balance account (for example `1921`
+  «Sparekonto») under «Kontoplan» (`https://myntos.no/kontoplan/` → «Legg til
+  konto») and press «Merk som bankkonto». Register both 11-digit bank account
+  numbers under «Innstillinger for selskapet» (`https://myntos.no/organisasjon/#selskap`
+  → «Selskapet» → «Kontonummer» → «Legg til konto»), and optionally map the
+  savings account to `1921` under «Betalinger og remittering»
+  (`https://myntos.no/betalinger/` → «Kontoavstemming» → «Bankkonto mot
+  hovedbok»). Then debit `1920` and `1921` on `/inngaende-balanse/`.
+- **Associations (`forening` / `FLI`) and foundations:** associations have no
+  share capital (`2000 Aksjekapital` is for AS). Enter opening equity in credit
+  on `2050 Annen egenkapital` (and any liabilities on their `2xxx` debt
+  accounts, never on `1500 Kundefordringer` or `8xxx`).
 - VAT that was not settled at the turn of the year goes on 2740, not 2700 or
   2710.
 - The file or figures they typed from are not stored; keep the previous year's

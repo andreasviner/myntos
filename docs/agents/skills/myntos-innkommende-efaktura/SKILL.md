@@ -11,7 +11,7 @@ Every company in Myntos has a unified **Innboks** inbox combining two channels:
    invoices and credit notes sent to the company's Norwegian organisation number
    (`0192:<orgnr>`) arrive automatically as Peppol BIS Billing 3.0 UBL XML.
    The access point tells Myntos as each one arrives (Myntos also checks by
-   itself every 15 minutes) and Myntos freezes each received XML verbatim with
+   itself every 30 minutes) and Myntos freezes each received XML verbatim with
    its SHA-256 digest (bokføringsloven § 13).
 2. **E-postfaktura (`<selskap>@myntos.no`) og direkte opplasting:** Every
    company automatically gets its own `@myntos.no` address (for example `Test
@@ -145,8 +145,10 @@ the actual e-mails via `GET …/mottak/epost`.
    invoices and credit notes newest first. Pass `?status=ny`, `?status=bokfort`,
    or `?status=avvist`, optional `sok` (seller name, orgnr, invoice number, or
    KID), `fra` / `til` (`YYYY-MM-DD` issue-date range), plus `limit` (1–500)
-   and `offset`. Each item includes `suggested_tax_code` (including reverse
-   charge `86`/`87` for `AE` 0 % lines) and `suggested_party_id`.
+   and `offset`. Each item includes `suggested_tax_code` (mapping 25 % → `1`,
+   15 % → `11`, 11,11 % raw fish → `12`, 12 % → `13`, 0 % → `0`, and reverse
+   charge `86`/`87` for `AE` 0 % lines), `has_mixed_vat` (`true` when the EHF
+   carries multiple distinct VAT rates), and `suggested_party_id`.
 
 4. **Read one received EHF in full.**
    `GET /api/v1/companies/{company_id}/peppol/innkommende/{incoming_id}` returns
@@ -198,6 +200,15 @@ the actual e-mails via `GET …/mottak/epost`.
      invoices.
    - Leave `"as_supplier_invoice": false` (default) and pass `"payment_method":
      "bank"` or `"kontant"` when the invoice has already been paid.
+   - **Mixed-VAT EHF invoices (`has_mixed_vat: true`):** Pass `"lines"` (2 to
+     40 lines, each with `type_code`, `gross_amount`, optional `tax_code`,
+     `account_number`, `description`, `dimension_value_ids`) to split the
+     invoice accurately across accounts and VAT rates in one voucher (works for
+     both paid cash-flow and `"as_supplier_invoice": true`), or pass explicit
+     `"vat_amount"` on a paid cash-flow booking. Booking a multi-rate EHF with
+     a single positive-rate `tax_code` without `lines` or `vat_amount` is
+     refused (`422 incoming_invoice_invalid`) to prevent over-deducting input
+     VAT.
    - `gross_amount` may be omitted for NOK invoices, and may also be omitted
      for supported foreign-currency invoices (EUR, USD, GBP, SEK, DKK, CHF,
      etc.) when `"as_supplier_invoice": true` to book onto account `2400` in
@@ -205,6 +216,10 @@ the actual e-mails via `GET …/mottak/epost`.
      optional `exchange_rate` / `exchange_rate_date`). When
      `"as_supplier_invoice": false` (already paid), `gross_amount` **must** be
      supplied in NOK for foreign-currency invoices.
+   - Pass `"project_id"` (a project from `/timer/prosjekter`) to tag the booked
+     voucher onto that project's `PROSJEKT` SAF-T dimension automatically, and
+     pass `"extra_mail_ids"` (up to 10 unhandled `ny` Innboks document IDs) to
+     bundle supporting PDFs or receipts from Innboks onto the same voucher.
    - `occurred_on` defaults to `issue_date`.
    - Needs `post`; may answer 202 `approval_pending`. **Irreversible.**
 
@@ -369,7 +384,11 @@ year-end deadlines), choose the best method in this order:
      "description": "Leverandør AS, faktura 4201"
    }
    ```
-   - `occurred_on` and `gross_amount` (in NOK) are required.
+   - `occurred_on` is required, along with either `gross_amount` (in NOK) for a
+     single line or `"lines"` (2 to 40 composite lines, each with `type_code`,
+     `gross_amount`, optional `tax_code`, `account_number`, `description`,
+     `dimension_value_ids`) for mixed-VAT or multi-account invoices (works both
+     for paid cash-flow vouchers and `"as_supplier_invoice": true`).
    - Pass either `"type_code"` (a category from `GET …/cashflow/types`) or
      `"account_number"` directly (any active, non-locked NS 4102 expense,
      asset, liability, or equity account in `GET …/cashflow/types` `accounts`,
@@ -382,11 +401,32 @@ year-end deadlines), choose the best method in this order:
      needed), `"invoice_number"`, and optionally `"due_date"`,
      `"payment_reference"` (KID), `"supplier_bank_account"`, and
      `"is_credit_note"`. The 201 answer then includes `supplier_invoice_id`.
+   - Pass `"project_id"` (a project from `/timer/prosjekter`) to tag the booked
+     voucher onto that project's `PROSJEKT` SAF-T dimension automatically, and
+     pass `"extra_mail_ids"` (up to 10 other unhandled `ny` Innboks document
+     IDs, such as multiple attachments from the same e-mail) to bundle them
+     onto the same voucher and mark every bundled item `bokfort`.
    - Needs `post`; may answer 202 `approval_pending`. **Irreversible.** Answers
      201 with `status: "bokfort"` and `voucher_id`, and files the attachment
      into the append-only bilag archive on that voucher.
 
-6. **Dismiss, reopen, or rescue from Søppelpost (Spam).**
+6. **Attach unhandled Innboks documents to an already-posted voucher.**
+   When supporting documents (e.g. a receipt, specification, or extra PDF)
+   arrive in Innboks for a voucher that has already been booked, call
+   `POST /api/v1/companies/{company_id}/mottak/koble-bilag`:
+   ```json
+   {
+     "voucher_id": 42,
+     "mail_ids": [101, 102]
+   }
+   ```
+   - Accepts 1 to 10 unhandled (`status: "ny"`) `mail_ids` in this company and
+     archives each file append-only onto `voucher_id` (`bokføringsloven § 13`),
+     marking every attached Innboks item `bokfort`.
+   - Needs `post` (`x-myntos-key-mottak-mail: true`); may answer 202
+     `approval_pending`.
+
+7. **Dismiss, reopen, or rescue from Søppelpost (Spam).**
    - `POST /api/v1/companies/{company_id}/mottak/epost/{mail_id}/avvis` moves an
      unbooked `ny` attachment to `avvist` (for example duplicate or not a
      bilag). Needs `write`. Cannot be called on `spam` (`409

@@ -211,9 +211,14 @@ def test_document_fixed_amount_discount_and_validation_refusals(client: TestClie
 
 
 def test_partial_credit_note_settlement_cap_ehf_and_reminder_principal(client: TestClient) -> None:
-    company = signed_in_company(client)
-    cid = company["id"]
     today = date.today()
+    session = register(client)
+    company = make_company(
+        client,
+        session["memberships"][0]["organization_id"],
+        first_financial_year=(today - timedelta(days=20)).year,
+    )
+    cid = company["id"]
 
     draft = create_draft(
         client,
@@ -451,7 +456,12 @@ def test_english_invoice_pdf_inherits_party_language_and_keeps_norwegian_legal_m
 
 
 def test_company_logo_upload_validation_pdf_embedding_and_delete(client: TestClient) -> None:
-    company = signed_in_company(client)
+    session = register(client)
+    company = make_company(
+        client,
+        session["memberships"][0]["organization_id"],
+        first_financial_year=(date.today() - timedelta(days=30)).year,
+    )
     cid = company["id"]
 
     # Initially no logo -> 404.
@@ -1039,7 +1049,7 @@ def test_draft_patch_clears_optional_fields_and_updates_preview_pdf(client: Test
     """Clearing draft fields on PATCH actually clears them and updates the preview PDF."""
     session = register(client, "clear-fields@example.no", full_name="Utkast Eier")
     org_id = session["memberships"][0]["organization_id"]
-    company = make_company(client, org_id, name="Utkast Test AS")
+    company = make_company(client, org_id, name="Utkast Test AS", first_financial_year=2026)
     cid = company["id"]
 
     draft = create_draft(

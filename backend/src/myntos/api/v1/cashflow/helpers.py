@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import date
 from zoneinfo import ZoneInfo
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from myntos.api.deps import CompanyContext
 from myntos.core.clock import utc_now
 from myntos.core.error_messages_en import translate_error_detail
@@ -35,6 +37,7 @@ from myntos.domain.ledger.chart import (
     Z_REPORT_VOUCHER_LABEL,
     Z_REPORT_VOUCHER_TYPE,
 )
+from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.service import (
     COMPOSITE_LABEL,
     COMPOSITE_TYPE,
@@ -42,6 +45,7 @@ from myntos.domain.ledger.service import (
     CashFlowView,
     CompositePart,
 )
+from myntos.domain.timer import project_dimension
 
 from .schemas import (
     AttachmentResponse,
@@ -63,18 +67,31 @@ def _oslo_today() -> date:
     return utc_now().astimezone(_OSLO).date()
 
 
-def _composite_parts(payload: CreateCompositeRequest) -> list[CompositePart]:
-    return [
-        CompositePart(
-            type_code=line.type_code,
-            gross_amount=line.gross_amount,
-            tax_code=line.tax_code,
-            account_number=line.account_number,
-            description=line.description,
-            dimension_value_ids=tuple(line.dimension_value_ids),
+async def _composite_parts(
+    db: AsyncSession,
+    *,
+    company: Company,
+    payload: CreateCompositeRequest,
+) -> list[CompositePart]:
+    parts: list[CompositePart] = []
+    for line in payload.lines:
+        _, dim_ids = await project_dimension.resolve_project_dimension_ids(
+            db,
+            company=company,
+            project_id=line.project_id,
+            dimension_value_ids=line.dimension_value_ids,
         )
-        for line in payload.lines
-    ]
+        parts.append(
+            CompositePart(
+                type_code=line.type_code,
+                gross_amount=line.gross_amount,
+                tax_code=line.tax_code,
+                account_number=line.account_number,
+                description=line.description,
+                dimension_value_ids=tuple(dim_ids),
+            )
+        )
+    return parts
 
 
 def _label_for(type_code: str | None) -> str | None:

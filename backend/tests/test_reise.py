@@ -179,16 +179,25 @@ def test_meal_deductions_and_nattillegg_and_year_bounds() -> None:
     assert nights.tax_free == Decimal("1356.00")
     assert nights.taxable == Decimal("0.00")
 
-    # Unsupported year (< 2026) refused; 2027 confirmed (712 kr hotel, 110 kr private);
-    # future year (> 2027) returns provisional 2027 rates.
+    # Unsupported year (< 2026) refused; 2027 confirmed (PM-2026-11 domestic state rates:
+    # 5.71 kr/km, 1080 kr hotel, 782 kr day >12h, 422 kr day 6-12h; tax-free 712/110 kr);
+    # foreign 2027 rates remain provisional; future year (> 2027) returns provisional 2027 rates.
     with pytest.raises(UnsupportedRateYearError):
         rates_for_year(2025)
     confirmed_2027 = rates_for_year(2027)
     assert confirmed_2027.provisional is False
+    assert confirmed_2027.foreign_provisional is True
     assert confirmed_2027.year == 2027
     assert confirmed_2027.km_tax_free == Decimal("3.50")
+    assert confirmed_2027.km_statens == Decimal("5.71")
+    assert confirmed_2027.km_excess == Decimal("2.21")
+    assert confirmed_2027.diett[DiettType.DAG_6_12].tax_free == Decimal("200.00")
+    assert confirmed_2027.diett[DiettType.DAG_6_12].statens == Decimal("422.00")
+    assert confirmed_2027.diett[DiettType.DAG_OVER_12].tax_free == Decimal("400.00")
+    assert confirmed_2027.diett[DiettType.DAG_OVER_12].statens == Decimal("782.00")
     assert confirmed_2027.diett[DiettType.OVER_HOTELL].tax_free == Decimal("712.00")
-    assert confirmed_2027.diett[DiettType.OVER_HOTELL].excess == Decimal("300.00")
+    assert confirmed_2027.diett[DiettType.OVER_HOTELL].statens == Decimal("1080.00")
+    assert confirmed_2027.diett[DiettType.OVER_HOTELL].excess == Decimal("368.00")
     assert confirmed_2027.diett[DiettType.OVER_HYBEL_MED_KOK].tax_free == Decimal("110.00")
 
     provisional = rates_for_year(2028)
@@ -384,17 +393,16 @@ def test_as_reiseregning_full_lifecycle_vat_split_pdf_and_reversal(client: TestC
     assert len(detail_after_att.json()["attachments"]) == 1
     assert detail_after_att.json()["attachments"][0]["filename"] == "togbillett.pdf"
 
-    # 7. Pay out booked claim (Dr 2910 / Cr 1920)
-    paid = write(
+    # 7. Direct payout on a claim with taxable excess (435.20 kr) MUST be refused so
+    # forskuddstrekk, AGA, and A-melding cannot be bypassed outside payroll.
+    paid_refused = write(
         client,
         "POST",
         f"/api/v1/companies/{cid}/reise/{cid_claim}/utbetal",
         json={"paid_on": "2026-03-15", "payment_method": "bank"},
     )
-    assert paid.status_code == 200, paid.text
-    paid_claim = paid.json()["claim"]
-    assert paid_claim["status"] == "utbetalt"
-    assert paid_claim["payout_voucher_no"] is not None
+    assert paid_refused.status_code == 409, paid_refused.text
+    assert paid_refused.json()["code"] == "claim_not_payable"
 
     # 8. Download printable PDF
     pdf_res = client.get(f"/api/v1/companies/{cid}/reise/{cid_claim}/pdf")
@@ -414,7 +422,7 @@ def test_as_reiseregning_full_lifecycle_vat_split_pdf_and_reversal(client: TestC
     assert short_rev.status_code == 422
     assert short_rev.json()["code"] == "invalid_travel_claim"
 
-    # Full reversal reverses both payout and booking vouchers atomically
+    # Full reversal reverses the booking voucher cleanly
     reversed_res = write(
         client,
         "POST",
@@ -424,7 +432,73 @@ def test_as_reiseregning_full_lifecycle_vat_split_pdf_and_reversal(client: TestC
     assert reversed_res.status_code == 200, reversed_res.text
     rev_body = reversed_res.json()
     assert rev_body["claim"]["status"] == "reversert"
-    assert len(rev_body["voucher_ids"]) == 2  # payout reversal + booking reversal
+    assert len(rev_body["voucher_ids"]) == 1
+
+    # 10. A tax-free claim (skatteetaten_trekkfri, taxable_amount=0) allows direct
+    # payout (Dr 2910 / Cr 1920) and atomic dual reversal of both payout and booking.
+    tf_created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/reise",
+        json={
+            "claim_type": "reiseregning",
+            "claimant_name": "Kari Nordmann",
+            "title": "Trekkfri dagstur",
+            "rate_scheme": "skatteetaten_trekkfri",
+            "items": [
+                {
+                    "item_kind": "kjoring",
+                    "occurred_on": "2026-03-14",
+                    "from_place": "Oslo",
+                    "to_place": "Drammen",
+                    "km": "50",
+                },
+                {
+                    "item_kind": "utlegg",
+                    "occurred_on": "2026-03-14",
+                    "description": "Parkering",
+                    "gross_amount": "125.00",
+                    "tax_code": "0",
+                    "account_number": "7140",
+                },
+            ],
+        },
+    )
+    assert tf_created.status_code == 201, tf_created.text
+    tf_id = tf_created.json()["id"]
+    assert Decimal(tf_created.json()["taxable_amount"]) == Decimal("0.00")
+    assert (
+        write(client, "POST", f"/api/v1/companies/{cid}/reise/{tf_id}/godkjenn").status_code == 200
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/reise/{tf_id}/bokfor",
+            json={"posting_date": "2026-03-14"},
+        ).status_code
+        == 200
+    )
+    paid = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/reise/{tf_id}/utbetal",
+        json={"paid_on": "2026-03-15", "payment_method": "bank"},
+    )
+    assert paid.status_code == 200, paid.text
+    paid_claim = paid.json()["claim"]
+    assert paid_claim["status"] == "utbetalt"
+    assert paid_claim["payout_voucher_no"] is not None
+
+    tf_rev = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/reise/{tf_id}/reverser",
+        json={"explanation": "Reverserer utbetalt trekkfri reise etter korrigering."},
+    )
+    assert tf_rev.status_code == 200, tf_rev.text
+    assert tf_rev.json()["claim"]["status"] == "reversert"
+    assert len(tf_rev.json()["voucher_ids"]) == 2  # payout reversal + booking reversal
 
     # Verify net balance on 2910, 1920, 7100, 7150, 7140, 2710 is 0.00 after reversal
     sb = client.get(

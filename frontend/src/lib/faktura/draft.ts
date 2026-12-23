@@ -20,6 +20,7 @@ import {
   todayIso,
 } from '../format';
 import { t } from '../i18n';
+import { parseNorwegianNumber } from '../number_parse';
 import { normalizePdfStyle } from '../pdfstyle';
 import {
   getBuyerField,
@@ -193,6 +194,7 @@ export function copyPrevious(ctx: FakturaContext): void {
       tax_code: line.tax_code,
       unit_code: line.unit_code,
       discount_percent: line.discount_percent,
+      income_account_number: line.income_account_number ?? null,
     });
   }
   // References belong to the customer's own systems and rarely change between
@@ -216,7 +218,7 @@ export function linesAreBlank(ctx: FakturaContext): boolean {
   return [...ctx.dom.linesBox.querySelectorAll<HTMLDivElement>('.line')].every(
     (row) =>
       value(row, 'description') === '' &&
-      Number(value(row, 'unit_price').replace(',', '.') || '0') === 0,
+      (parseNorwegianNumber(value(row, 'unit_price')) ?? 0) === 0,
   );
 }
 
@@ -247,6 +249,22 @@ export function loadIntoForm(ctx: FakturaContext, document_: Faktura): void {
   setField(ctx.dom, 'due_date', document_.due_date ?? '');
   setField(ctx.dom, 'buyer_reference', document_.buyer_reference ?? '');
   setField(ctx.dom, 'order_reference', document_.order_reference ?? '');
+  const projectSelect = document.getElementById('invoice-project') as HTMLSelectElement | null;
+  const projectWrap = document.getElementById('invoice-project-wrap');
+  if (projectSelect !== null) {
+    const pid = document_.project_id != null ? String(document_.project_id) : '';
+    if (pid && !Array.from(projectSelect.options).some((opt) => opt.value === pid)) {
+      const legacyOpt = document.createElement('option');
+      legacyOpt.value = pid;
+      legacyOpt.textContent =
+        document_.project_code && document_.project_name
+          ? `${document_.project_code} – ${document_.project_name}`
+          : (document_.project_reference ?? `#${pid}`);
+      projectSelect.append(legacyOpt);
+    }
+    projectSelect.value = pid;
+    if (projectWrap !== null && pid) show(projectWrap, true);
+  }
   // What a saved draft says is the draft's, not the customer's default.
   ctx.state.inheritedReference = null;
   ctx.state.inheritedOrderReference = null;

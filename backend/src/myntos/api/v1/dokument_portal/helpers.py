@@ -142,6 +142,7 @@ def _public_view_response(view: PublicDocumentView) -> PublicDocumentResponse:
         payment_reference=view.payment_reference,
         can_respond=view.can_respond,
         is_expired=view.is_expired,
+        content_fingerprint=view.content_fingerprint,
         accepted_by_name=view.accepted_by_name,
         accepted_at=view.accepted_at,
         declined_reason=view.declined_reason,
@@ -208,6 +209,7 @@ def _group_response(group: CustomerGroup) -> CustomerGroupResponse:
                 party_code=m.party.party_id,
                 name=m.party.name,
                 orgnr=m.party.orgnr,
+                is_business=m.party.is_business,
                 city=m.party.city,
                 added_at=as_utc(m.added_at),
             )

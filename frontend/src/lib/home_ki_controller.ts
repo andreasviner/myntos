@@ -2,16 +2,18 @@
  * Front-page «Hva kan jeg hjelpe med?» KI controller mounted inside `/`
  * once `#dashboard-view` has been cloned into the DOM.
  *
- * Keeps the user's prompt in the input box above while a request is in flight
- * instead of repeating the submitted text inside the `SVAR` card, and only
- * renders compact attachment chips in `#ki-home-answer-question` after the
- * input bar clears its uploaded files.
+ * Shows the active answer, clarification, or invoice draft above the composer
+ * (`#ki-home-form` sits beneath `#ki-home-answer`) so follow-up questions and
+ * invoice revisions flow naturally top-to-bottom like chat, and only renders
+ * compact attachment chips in `#ki-home-answer-question` after the input bar
+ * clears its uploaded files.
  */
 import {
   ApiError,
   createKiChatThread,
   streamRouteKiIntent,
   type Company,
+  type FakturaDraft,
   type KiChatAttachmentInput,
   type KiChatAttachmentSummary,
   type KiLevel,
@@ -20,7 +22,9 @@ import {
 } from './api';
 import type { ChatActionProposal } from './api_autopost';
 import { el, setStatus, show } from './dom';
+import { mountInlineInvoiceFromDraft } from './faktura/inline_invoice_card';
 import { renderHomeRouteSuggestion, tryForwardHomeRecurringPrefill } from './home_ki_route';
+import type { KiWork } from './home_mynt';
 import { t } from './i18n';
 import { renderChatActionCard, type ChatActionCardHost } from './ki_chat_action_card';
 import { defaultAttachmentQuestion, renderMessageAttachments } from './kiattachments';
@@ -39,7 +43,16 @@ export interface HomeKiController {
   setCompany(company: Company | null, kiAvailable: boolean): void;
 }
 
-export function mountHomeKiController(getCompany: () => Company | null): HomeKiController {
+export interface HomeKiControllerOptions {
+  onInvoiceIssued?: () => void;
+  /** Told when the AI starts on a question, starts on the answer, or stops without one. */
+  onWork?: (work: KiWork) => void;
+}
+
+export function mountHomeKiController(
+  getCompany: () => Company | null,
+  controllerOptions: HomeKiControllerOptions = {},
+): HomeKiController {
   const kiWelcome = el('#ki-welcome');
   const kiHomeForm = el<HTMLFormElement>('#ki-home-form');
   const kiHomeInput = el<HTMLTextAreaElement>('#ki-home-input');
@@ -56,6 +69,7 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
   const kiHomeAnswerNotices = el<HTMLUListElement>('#ki-home-answer-notices');
   const kiHomeAnswerActions = el<HTMLDivElement>('#ki-home-answer-actions');
   const defaultHomePlaceholder = kiHomeInput.placeholder;
+  const onWork = controllerOptions.onWork ?? (() => {});
 
   let kiInputs: KiInputs | null = null;
   let routing = false;
@@ -65,6 +79,7 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
   let movedThreadId: number | null = null;
   let pendingThreadPromise: Promise<number | null> | null = null;
   let lastInlineTurn: KiRouteFollowupContext | null = null;
+  let activeInvoiceDraftId: number | null = null;
   let activeTurnState: {
     promptText: string;
     answerText: string;
@@ -134,12 +149,36 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
 
   function makeActionCardHost(chosenLevel: KiLevel): ChatActionCardHost {
     return {
+      surface: 'frontpage',
       getCompany: () => getCompany() ?? undefined,
       getActiveThreadId: () => movedThreadId,
       ensureThread: ensureActiveThread,
       getLevel: () => chosenLevel,
       pendingVoucherFiles: emptyVoucherFiles,
       clearThreadVoucherFiles: () => {},
+      onInvoiceDraftReady: (draft) => {
+        activeInvoiceDraftId = draft.id;
+        kiHomeInput.placeholder = t(
+          'Skriv endringer på fakturaen (f.eks. ny pris eller forfall), eller spør om noe nytt …',
+          'Type invoice changes (e.g. new price or due date), or ask something new …',
+        );
+      },
+      onInvoiceIssued: () => {
+        activeInvoiceDraftId = null;
+        if (defaultHomePlaceholder !== '') {
+          kiHomeInput.placeholder = defaultHomePlaceholder;
+        }
+        controllerOptions.onInvoiceIssued?.();
+      },
+      onInvoiceDiscarded: () => {
+        activeInvoiceDraftId = null;
+        if (defaultHomePlaceholder !== '') {
+          kiHomeInput.placeholder = defaultHomePlaceholder;
+        }
+      },
+      onClarificationReply: (replyText) => {
+        void submitHomeKi(replyText);
+      },
     };
   }
 
@@ -151,6 +190,7 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
     if (activeRouteController !== null) {
       activeRouteController.abort();
       activeRouteController = null;
+      onWork('stopped');
     }
   }
 
@@ -160,7 +200,9 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
     pendingThreadPromise = null;
     movingToChat = false;
     lastInlineTurn = null;
+    activeInvoiceDraftId = null;
     activeTurnState = null;
+    delete kiHomeAnswer.dataset.mode;
     show(kiHomeAnswer, false);
     kiHomeAnswerTitle.textContent = t('Svar', 'Answer');
     kiHomeAnswerQuestion.replaceChildren();
@@ -344,6 +386,95 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
     show(kiHomeAnswer, true);
   }
 
+  function renderInlineInvoiceDecision(
+    decision: KiRouteDecision,
+    draft: FakturaDraft,
+    promptText: string,
+    options?: {
+      thinkingOpen?: boolean;
+      thinkingLabel?: string;
+      fallbackThinking?: string;
+      attachmentSummaries?: KiChatAttachmentSummary[];
+    },
+  ): void {
+    kiHomeAnswer.dataset.mode = 'invoice';
+    kiHomeAnswerTitle.textContent = t('Fakturautkast', 'Invoice draft');
+    const resolvedLevel = decision.ki_level ?? draft.ki_level ?? null;
+    if (resolvedLevel !== null) {
+      kiHomeAnswerLevel.textContent = KI_LEVEL_NAMES[resolvedLevel];
+      kiHomeAnswerLevel.dataset.level = resolvedLevel;
+      show(kiHomeAnswerLevel, true);
+    } else {
+      delete kiHomeAnswerLevel.dataset.level;
+      show(kiHomeAnswerLevel, false);
+    }
+
+    renderAttachmentHeader(options?.attachmentSummaries);
+
+    const thinkingText = (decision.thinking ?? options?.fallbackThinking ?? '').trim() || null;
+    kiHomeAnswerThinking.replaceChildren();
+    const savedThinking = createSavedThinkingBlock(thinkingText, {
+      open: options?.thinkingOpen,
+      label: options?.thinkingLabel,
+    });
+    if (savedThinking !== null) {
+      kiHomeAnswerThinking.append(savedThinking);
+      show(kiHomeAnswerThinking, true);
+    } else {
+      show(kiHomeAnswerThinking, false);
+    }
+
+    kiHomeAnswerBody.classList.remove('ki-home-streaming');
+    kiHomeAnswerBody.replaceChildren();
+    show(kiHomeAnswerBody, false);
+
+    const cardEl = mountInlineInvoiceFromDraft(draft, {
+      surface: 'frontpage',
+      getCompany,
+      promptText,
+      onDraftReady: (saved) => {
+        activeInvoiceDraftId = saved.id;
+        kiHomeInput.placeholder = t(
+          'Skriv endringer på fakturaen (f.eks. ny pris eller forfall), eller spør om noe nytt …',
+          'Type invoice changes (e.g. new price or due date), or ask something new …',
+        );
+      },
+      onDraftIssued: () => {
+        activeInvoiceDraftId = null;
+        if (defaultHomePlaceholder !== '') {
+          kiHomeInput.placeholder = defaultHomePlaceholder;
+        }
+        controllerOptions.onInvoiceIssued?.();
+      },
+      onDraftDiscarded: () => {
+        activeInvoiceDraftId = null;
+        if (defaultHomePlaceholder !== '') {
+          kiHomeInput.placeholder = defaultHomePlaceholder;
+        }
+      },
+      onClarificationReply: (replyText) => {
+        void submitHomeKi(replyText);
+      },
+    });
+    kiHomeAnswerProposals.replaceChildren(cardEl);
+    show(kiHomeAnswerProposals, true);
+
+    kiHomeAnswerNotices.replaceChildren();
+    if (decision.notices.length > 0) {
+      for (const notice of decision.notices) {
+        const li = document.createElement('li');
+        li.textContent = notice;
+        kiHomeAnswerNotices.append(li);
+      }
+      show(kiHomeAnswerNotices, true);
+    } else {
+      show(kiHomeAnswerNotices, false);
+    }
+
+    kiHomeAnswerActions.replaceChildren();
+    show(kiHomeAnswer, true);
+  }
+
   const homeRouteElements = {
     answerCard: kiHomeAnswer,
     titleEl: kiHomeAnswerTitle,
@@ -356,7 +487,7 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
     renderAttachmentHeader,
   };
 
-  async function submitHomeKi(): Promise<void> {
+  async function submitHomeKi(overrideText?: string): Promise<void> {
     const activeCompanyRecord = getCompany();
     if (routing || activeCompanyRecord === null) return;
     if (kiInputs?.isReadingFiles('forside-ki')) {
@@ -375,7 +506,7 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
     }
     const attachments = kiInputs?.attachments('forside-ki') ?? [];
     const summaries = kiInputs?.attachmentSummaries('forside-ki') ?? [];
-    const trimmed = kiHomeInput.value.trim();
+    const trimmed = (overrideText ?? kiHomeInput.value).trim();
     if (trimmed === '' && attachments.length === 0) {
       setStatus(
         kiHomeStatus,
@@ -391,6 +522,7 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
     kiInputs?.setAttachmentsDisabled('forside-ki', true);
     setStatus(kiHomeStatus, '');
     const priorTurn = lastInlineTurn;
+    const priorInvoiceDraftId = activeInvoiceDraftId;
     clearInlineAnswer();
 
     const chosenLevel = kiInputs?.level('forside-ki') ?? 'free';
@@ -409,6 +541,7 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
     show(kiHomeAnswerBody, false);
     kiHomeAnswerBody.classList.add('ki-home-streaming');
     show(kiHomeAnswer, true);
+    onWork('working');
 
     let streamedText = '';
     try {
@@ -430,6 +563,7 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
             if (streamedText === '') {
               liveThink.finish();
               show(kiHomeAnswerBody, true);
+              onWork('answering');
             }
             streamedText += piece;
             kiHomeAnswerBody.replaceChildren(renderMarkdown(streamedText));
@@ -438,6 +572,7 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
             if (controller.signal.aborted) return;
             if (streamedText === '') {
               liveThink.finish();
+              onWork('answering');
             }
             const host = makeActionCardHost(chosenLevel);
             kiHomeAnswerProposals.append(renderChatActionCard(proposal, host));
@@ -451,16 +586,19 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
             kiHomeAnswerProposals.replaceChildren();
             show(kiHomeAnswerProposals, false);
             liveThink.resume();
+            onWork('working');
           },
         },
         controller.signal,
         priorTurn,
         attachments,
+        priorInvoiceDraftId,
       );
       if (controller.signal.aborted) return;
       if (activeRouteController === controller) activeRouteController = null;
       if (activeLiveThink === liveThink) activeLiveThink = null;
       const thought = liveThink.finish();
+      onWork('answering');
       routing = false;
       kiHomeSend.disabled = false;
       kiHomeSend.textContent = t('Send', 'Send');
@@ -497,6 +635,31 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
       }
 
       lastInlineTurn = null;
+      if (
+        decision.kind === 'faktura_fyll' &&
+        decision.faktura !== undefined &&
+        decision.faktura !== null &&
+        canInCompany(activeCompanyRecord, 'ledger:write')
+      ) {
+        renderInlineInvoiceDecision(
+          decision,
+          decision.faktura,
+          decision.prompt ?? displayText,
+          {
+            thinkingOpen: thought.wasOpen,
+            thinkingLabel: thought.label,
+            fallbackThinking: thought.thinking,
+            attachmentSummaries: summaries,
+          },
+        );
+        kiHomeInput.value = '';
+        kiHomeInput.style.height = 'auto';
+        const usedLevel = decision.ki_level ?? decision.faktura.ki_level;
+        if (usedLevel !== null && usedLevel !== undefined) {
+          kiInputs?.answered(chosenLevel, usedLevel);
+        }
+        return;
+      }
       if (
         tryForwardHomeRecurringPrefill(
           decision,
@@ -543,6 +706,7 @@ export function mountHomeKiController(getCompany: () => Company | null): HomeKiC
         return;
       }
       liveThink.finish();
+      onWork('stopped');
       kiHomeAnswerBody.classList.remove('ki-home-streaming');
       if (streamedText === '') {
         clearInlineAnswer();

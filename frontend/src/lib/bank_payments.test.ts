@@ -385,7 +385,7 @@ describe('PSD2 ZTL V2 status badges, FX countdowns, and action gates', () => {
     expect(summary).toContain('Synkroniserte 1 konto: 3 nye bevegelser (5 fantes fra før).');
     expect(summary).toContain('1 faktura ble automatisk merket som betalt (KID og beløp).');
     expect(summary).toContain('1 KID-treff krever gjennomgang under Bankavstemming.');
-    expect(summary).not.toContain('—');
+    expect(summary).not.toContain('\u2014');
 
     const single = formatSingleAccountSyncSummary({
       from_date: '2026-12-01',

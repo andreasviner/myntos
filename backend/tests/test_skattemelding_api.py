@@ -1189,16 +1189,16 @@ def test_last_years_format_without_prior_schema_is_refused_and_recorded(
     client: TestClient,
     database_url: str,
     skatteetaten: Skatteetaten,
-    before_the_assessment: date,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # LAST_YEAR (2025) asking for fjoraaretsSkattemelding requires 2024 schemas,
-    # which Myntos does not vendor: refused with accurate non-skatteetaten.no copy
-    # AND logged at ERROR so /drift/ captures it.
-    skatteetaten.prepare_answer = "OK"
-    skatteetaten.prepare_format = "fjoraaretsSkattemelding"
-    company = wound_up(client, database_url)
+    # 2025 with fjoraaretsSkattemelding needs 2024 schemas (not vendored): refused and logged.
+    monkeypatch.setattr(skattemelding_api, "_today", lambda: date(2025, 10, 22))
+    skatteetaten.prepare_answer, skatteetaten.prepare_format = "OK", "fjoraaretsSkattemelding"
+    company = _wound_up_in_year(
+        client, database_url, year=2025, last_day=date(2025, 6, 30), deleted=False
+    )
     RECORDER.take()
-    refused = check_final(client, company["id"], likvidasjonsvederlag=29500)
+    refused = check_final(client, company["id"], aar=2025, likvidasjonsvederlag=29500)
     assert refused.status_code == 422
     assert refused.json()["code"] == "skattemelding_year_not_supported"
     detail = refused.json()["detail"]

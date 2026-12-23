@@ -23,6 +23,14 @@ export function show(node: HTMLElement, visible: boolean): void {
  * and one of them could one day contain something a user typed.
  */
 export function setStatus(node: HTMLElement, message: string, tone: 'error' | 'ok' = 'error'): void {
+  if (typeof node.hasAttribute === 'function' && typeof node.setAttribute === 'function') {
+    if (!node.hasAttribute('role')) {
+      node.setAttribute('role', 'status');
+    }
+    if (!node.hasAttribute('aria-live')) {
+      node.setAttribute('aria-live', 'polite');
+    }
+  }
   node.textContent = message;
   node.dataset.tone = tone;
   node.hidden = message === '';

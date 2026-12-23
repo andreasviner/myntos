@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from myntos.domain.bank.multi_match import MAX_ALLOCATIONS
 from myntos.domain.bank.service import MAX_MULTI_VOUCHER_MATCHES
@@ -61,14 +61,24 @@ class MultiMatchInvoicesRequest(BaseModel):
 class CompositeFromLineItemRequest(BaseModel):
     """One trade line in a composite entry booked straight from a bank line."""
 
-    type_code: str = Field(min_length=1, max_length=64)
+    type_code: str | None = Field(default=None, min_length=1, max_length=64)
     direction: CashFlowDirection | None = None
     gross_amount: Decimal = Field(gt=0)
     tax_code: str | None = Field(default=None, max_length=32)
     account_number: str | None = Field(default=None, max_length=32)
     party_id: int | None = None
+    project_id: int | None = None
     dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
     description: str | None = Field(default=None, max_length=255)
+
+    @model_validator(mode="after")
+    def _validate_target(self) -> CompositeFromLineItemRequest:
+        if not (
+            (self.type_code and self.type_code.strip())
+            or (self.account_number and self.account_number.strip())
+        ):
+            raise ValueError("oppgi enten kategori (type_code) eller kontonummer (account_number)")
+        return self
 
 
 class CreateCompositeFromLineRequest(BaseModel):

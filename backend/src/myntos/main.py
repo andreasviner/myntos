@@ -9,15 +9,18 @@ import asyncio
 import logging
 import os
 import re
+import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import TextIO
 
 from fastapi import APIRouter, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
+from sqlalchemy.pool import NullPool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from myntos import __version__, ext
@@ -57,10 +60,11 @@ from myntos.core.security import (
 )
 from myntos.db.session import dispose_engine, get_engine, is_pooled_database_url
 from myntos.db.verify_schema import verify_async_connection
+from myntos.domain.faktura import mass as mass_service
 from myntos.domain.faktura import recurring as recurring_service
 from myntos.domain.feedback import attachments as feedback_attachments
 from myntos.domain.feedback import service as feedback_service
-from myntos.domain.identity import closure, pruning
+from myntos.domain.identity import closure, pitr_ledger, pruning
 from myntos.domain.koblinger import sync as koblinger_sync
 from myntos.domain.mottak import parser as mottak_parser
 from myntos.domain.mottak import spam as mottak_spam
@@ -68,8 +72,10 @@ from myntos.domain.notifications import service as notifications_service
 from myntos.domain.server_errors import recorder
 from myntos.domain.server_errors import service as server_error_service
 from myntos.domain.status import service as status_service
+from myntos.domain.webhooks import service as webhook_service
 from myntos.integrations import peppol_sync, ztl_sync
 from myntos.saft import intake, jobs, reader
+from myntos.skattemelding import scheduled as skattemelding_scheduled
 from myntos.storage import close_cached_stores
 from myntos.storage.base import DocumentStorage
 from myntos.storage.working import WorkingStore
@@ -85,9 +91,52 @@ _FALSE_ENV_VALUES = frozenset({"0", "false", "no", "off", "never"})
 _TRUE_ENV_VALUES = frozenset({"1", "true", "yes", "on", "always"})
 
 
+class _BackgroundLeaderLock:
+    """Dedicated ``AUTOCOMMIT`` ``NullPool`` PostgreSQL connection holding the leader lock.
+
+    Using a standalone ``NullPool`` connection in ``AUTOCOMMIT`` mode prevents:
+    1. Leaving a connection ``idle in transaction`` (which PostgreSQL terminates
+       on ``idle_in_transaction_session_timeout``, silently dropping the lock).
+    2. Returning a pooled connection to ``get_engine()`` with the session-level
+       advisory lock still held.
+    3. Permanently consuming a slot in the HTTP request connection pool.
+    """
+
+    def __init__(self, *, engine: AsyncEngine, connection: AsyncConnection) -> None:
+        self._engine = engine
+        self.connection = connection
+        self._closed = False
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            await self.connection.execute(
+                text("SELECT pg_advisory_unlock(:lock_key)"),
+                {"lock_key": _BACKGROUND_LEADER_LOCK_KEY},
+            )
+        except Exception:
+            logger.warning("Could not unlock PostgreSQL background leader lock", exc_info=True)
+        finally:
+            try:
+                await self.connection.close()
+            except Exception:
+                logger.warning("Could not close leader lock connection", exc_info=True)
+            try:
+                await self._engine.dispose()
+            except Exception:
+                logger.warning("Could not dispose leader lock engine", exc_info=True)
+
+
 def _background_tasks_mode() -> str:
     """Resolve ``MYNTOS_BACKGROUND_TASKS`` into ``'auto'``, ``'always'``, or ``'never'``."""
-    raw = os.environ.get("MYNTOS_BACKGROUND_TASKS", "auto").strip().lower()
+    raw_env = os.environ.get("MYNTOS_BACKGROUND_TASKS")
+    raw = (
+        raw_env.strip().lower()
+        if raw_env is not None and raw_env.strip()
+        else get_settings().myntos_background_tasks.strip().lower()
+    )
     if raw in _FALSE_ENV_VALUES:
         return "never"
     if raw in _TRUE_ENV_VALUES:
@@ -95,24 +144,28 @@ def _background_tasks_mode() -> str:
     return "auto"
 
 
+def _is_reload_process() -> bool:
+    """Return True when running under a local dev reloader (``uvicorn --reload``)."""
+    if "--reload" in sys.argv or os.environ.get("RUN_MAIN") == "true":
+        return True
+    try:
+        parent_cmdline = Path(f"/proc/{os.getppid()}/cmdline").read_bytes()
+    except OSError:
+        return False
+    return b"--reload" in parent_cmdline.split(b"\x00")
+
+
 async def _acquire_background_leader_lock(
     *, use_real_engine: bool
-) -> tuple[bool, AsyncConnection | None]:
+) -> tuple[bool, _BackgroundLeaderLock | None]:
     """Decide whether this process owns singleton background sweeps.
 
     Per-process tasks (``recording`` and ``oidc_warming``) always run in every
-    worker. Cluster-wide sweeps (Peppol, ZTL, recurring invoices, notifications,
-    daily purge, status snapshots, and plugin billing/analysis loops) run only
-    when enabled:
-
-    - ``MYNTOS_BACKGROUND_TASKS=never`` (or ``false``/``0``): web-only worker,
-      intended for multi-worker deployments paired with one dedicated worker.
-    - ``MYNTOS_BACKGROUND_TASKS=always``: run sweeps unconditionally.
-    - ``MYNTOS_BACKGROUND_TASKS=auto`` (default): on direct PostgreSQL, take a
-      session-level ``pg_try_advisory_lock`` so extra uvicorn workers on the
-      same database stay web-only without duplicating sweeps. On SQLite or
-      transaction-pooled URLs (``-pooler``), run sweeps unless explicitly
-      disabled via ``MYNTOS_BACKGROUND_TASKS=false``.
+    worker. Cluster-wide sweeps (Peppol, ZTL, webhooks, recurring invoices,
+    notifications, daily purge, status snapshots, and plugin loops) run only
+    when enabled: ``never`` disables sweeps, ``always`` enables unconditionally,
+    and ``auto`` disables sweeps under ``uvicorn --reload`` and otherwise elects
+    one leader via ``pg_try_advisory_lock`` on direct PostgreSQL.
     """
     mode = _background_tasks_mode()
     if mode == "never":
@@ -120,13 +173,28 @@ async def _acquire_background_leader_lock(
         return False, None
     if mode == "always" or not use_real_engine:
         return True, None
+    if _is_reload_process():
+        logger.info(
+            "Background singleton sweeps disabled automatically under reload server "
+            "(set MYNTOS_BACKGROUND_TASKS=always to override)"
+        )
+        return False, None
 
     url = get_settings().database_url
-    if url.startswith("sqlite") or is_pooled_database_url(url):
+    if url.startswith("sqlite"):
+        return True, None
+    if is_pooled_database_url(url):
+        logger.warning(
+            "PostgreSQL advisory leader lock is unavailable on a pooled DATABASE_URL; "
+            "set MYNTOS_BACKGROUND_TASKS=never on non-primary or local dev instances"
+        )
         return True, None
 
+    lock_engine = create_async_engine(url, poolclass=NullPool)
+    conn: AsyncConnection | None = None
     try:
-        conn = await get_engine().connect()
+        conn = await lock_engine.connect()
+        conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
         acquired = bool(
             await conn.scalar(
                 text("SELECT pg_try_advisory_lock(:lock_key)"),
@@ -138,16 +206,26 @@ async def _acquire_background_leader_lock(
             "Could not acquire PostgreSQL background leader lock; starting sweeps anyway",
             exc_info=True,
         )
+        if conn is not None:
+            try:
+                await conn.close()
+            except Exception:
+                logger.warning("Could not close failed leader lock connection", exc_info=True)
+        try:
+            await lock_engine.dispose()
+        except Exception:
+            logger.warning("Could not dispose failed leader lock engine", exc_info=True)
         return True, None
 
     if not acquired:
         await conn.close()
+        await lock_engine.dispose()
         logger.info(
             "Background singleton sweep lock held by another worker; "
             "running web-only in this worker"
         )
         return False, None
-    return True, conn
+    return True, _BackgroundLeaderLock(engine=lock_engine, connection=conn)
 
 
 _MIB = 1024 * 1024
@@ -331,14 +409,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         purging = loop.create_task(_purge_daily(sessions, storage, working, plugin_ctx))
         # Ademico pushes deliveries and received EHF to the webhook as they
-        # happen; this sweep, every 15 minutes, finds whatever no push brought.
+        # happen; this sweep, every 30 minutes, finds whatever no push brought.
         peppol_sweeping = loop.create_task(peppol_sync.sweep_regularly(sessions()))
         # ZTL pushes lifecycle events to /api/v1/webhooks/ztl; this hourly sweep
         # reconciles missed updates, consent expiries, and unattended AIS syncs.
         ztl_sweeping = loop.create_task(ztl_sync.sweep_regularly(sessions(), storage))
         connector_sweeping = loop.create_task(koblinger_sync.sweep_regularly(sessions))
         recurring_sweeping = loop.create_task(recurring_service.sweep_regularly(sessions, storage))
+        auto_purring_sweeping = loop.create_task(mass_service.sweep_regularly(sessions, storage))
         notification_sweeping = loop.create_task(notifications_service.sweep_regularly(sessions))
+        webhook_sweeping = loop.create_task(webhook_service.sweep_regularly(sessions()))
         status_recording = loop.create_task(status_service.record_regularly(sessions()))
 
         supervised_list.extend(
@@ -349,7 +429,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 ("ztl_sweeping", ztl_sweeping, False),
                 ("connector_sweeping", connector_sweeping, False),
                 ("recurring_sweeping", recurring_sweeping, False),
+                ("auto_purring_sweeping", auto_purring_sweeping, False),
                 ("notification_sweeping", notification_sweeping, False),
+                ("webhook_sweeping", webhook_sweeping, False),
                 ("status_recording", status_recording, False),
             ]
         )
@@ -377,18 +459,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # otherwise startup tasks mid-query can outlive TestClient teardown.
         await asyncio.gather(*background_tasks, return_exceptions=True)
         if leader_lock_conn is not None:
-            try:
-                await leader_lock_conn.execute(
-                    text("SELECT pg_advisory_unlock(:lock_key)"),
-                    {"lock_key": _BACKGROUND_LEADER_LOCK_KEY},
-                )
-            except Exception:
-                logger.warning("Could not unlock PostgreSQL background leader lock", exc_info=True)
-            finally:
-                try:
-                    await leader_lock_conn.close()
-                except Exception:
-                    logger.warning("Could not close leader lock connection", exc_info=True)
+            await leader_lock_conn.close()
         try:
             await recorder.store_pending(sessions(), mailer)
         except Exception as error:
@@ -512,6 +583,14 @@ async def _purge_daily(
             warn_expiring_digdir_keys(get_settings())
         except Exception:  # never interrupt daily maintenance over key-age logging
             logger.exception("Could not check Digdir signing key expiry")
+        try:
+            await pitr_ledger.run_daily_prune(storage)
+        except Exception:  # never interrupt daily maintenance over ledger pruning
+            logger.exception("Could not prune expired PITR erasure ledger entries")
+        try:
+            await skattemelding_scheduled.run_daily_prefetch(sessions())
+        except Exception:  # never interrupt daily maintenance over scheduled tax prefetch
+            logger.exception("Scheduled AS skattemelding prefetch sweep failed")
         if plugin_ctx is not None:
             for plugin in ext.loaded_plugins():
                 try:

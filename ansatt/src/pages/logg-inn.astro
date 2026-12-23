@@ -74,6 +74,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 <script>
   import { MYNTOS_BASE_URL, api, type LoginTotpChallenge } from '../lib/api';
   import { LANG_EVENT, syncLanguageFromSession, t, withLangParam } from '../lib/i18n';
+  import { performPortalLogout } from '../lib/logout';
   import { clearPortalSessionState, safeNext as sanitizeNext } from '../lib/session';
 
   const CALLBACK_ERRORS: Record<string, [string, string]> = {
@@ -196,17 +197,21 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     const idleLabel = btn.textContent ?? '';
     btn.disabled = true;
     btn.textContent = t('Logger ut …', 'Signing out …');
+    $('login-err').hidden = true;
     try {
-      await api.logout();
-    } catch {
-      // Clear local hints regardless so the user can sign in cleanly.
-    } finally {
+      const res = await performPortalLogout();
+      if (!res.ok) {
+        $('login-err').textContent = res.message;
+        $('login-err').hidden = false;
+        return;
+      }
       clearPortalSessionState();
       $('already-signed-in').hidden = true;
       $('login-step').hidden = false;
+      $<HTMLInputElement>('email').focus();
+    } finally {
       btn.disabled = false;
       btn.textContent = idleLabel;
-      $<HTMLInputElement>('email').focus();
     }
   };
 

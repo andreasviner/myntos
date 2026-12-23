@@ -143,7 +143,15 @@ class RecordAmeldingElsewhereRequest(BaseModel):
     total_gross: Decimal | _BOUNDED_INPUT_STR | None = None
     total_forskuddstrekk: Decimal | _BOUNDED_INPUT_STR | None = None
     total_aga: Decimal | _BOUNDED_INPUT_STR | None = None
+    external_meldings_id: str | None = Field(default=None, max_length=128)
     note: str | None = Field(default=None, max_length=500)
+
+
+class WithdrawAmeldingElsewhereRequest(BaseModel):
+    """Optional confirmation or external ``meldingsId`` when withdrawing ``annet_program``."""
+
+    replacement_meldings_id: str | None = Field(default=None, max_length=128)
+    confirm_not_filed_at_skatteetaten: bool = False
 
 
 class FetchA07Request(BaseModel):

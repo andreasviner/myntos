@@ -91,6 +91,15 @@ class CreateCompanyRequest(BaseModel):
     orgnr: str | None = Field(default=None, max_length=11)
     is_private: bool = False
     is_test: bool = False
+    seed_sample_data: bool = Field(
+        default=False,
+        description=(
+            "Optional for test companies (is_test=true): pre-populates the practice "
+            "books with synthetic Norwegian customers, a supplier, products, sample "
+            "vouchers, and editable invoice drafts so the user can explore reports "
+            "and workflows immediately. Ignored/rejected when is_test=false."
+        ),
+    )
     name: str | None = Field(default=None, max_length=255)
     address_line: str | None = Field(default=None, max_length=255)
     postal_code: str | None = Field(default=None, max_length=16)
@@ -110,9 +119,11 @@ class CreateCompanyRequest(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _require_name_for_real_company(self) -> CreateCompanyRequest:
+    def _validate_company_mode(self) -> CreateCompanyRequest:
         if not self.is_test and not (self.name and self.name.strip()):
             raise ValueError("Selskapsnavn må fylles ut")
+        if self.seed_sample_data and not self.is_test:
+            raise ValueError("Eksempeldata kan bare legges inn for testforetak")
         return self
 
 

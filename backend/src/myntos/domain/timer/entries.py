@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Final
+from typing import Any, Final, cast
 
-from sqlalchemy import select
+from sqlalchemy import CursorResult, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -37,6 +37,7 @@ from myntos.domain.timer.errors import (
 )
 from myntos.domain.timer.models import (
     LOCKED_TIMESHEET_STATUSES,
+    ProjectRebillExpense,
     TimeEntry,
     TimeEntryKind,
     TimesheetPeriod,
@@ -399,6 +400,76 @@ async def update_time_entry(
 
     await db.flush()
     return await get_time_entry(db, company=company, entry_id=entry.id)
+
+
+async def release_entries_for_credited_invoice(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    document_id: int,
+) -> int:
+    """Unlock billed time entries and outlays when their invoice is fully credited.
+
+    Clears ``invoiced_document_id`` and ``invoiced_at`` strictly within
+    ``company_id`` so the hours can be corrected or re-billed on a new invoice.
+    Payroll transfer and approved-timesheet locks remain enforced independently.
+    """
+    result = await db.execute(
+        update(TimeEntry)
+        .where(
+            TimeEntry.company_id == company_id,
+            TimeEntry.invoiced_document_id == document_id,
+        )
+        .values(invoiced_document_id=None, invoiced_at=None)
+    )
+    await db.execute(
+        update(ProjectRebillExpense)
+        .where(
+            ProjectRebillExpense.company_id == company_id,
+            ProjectRebillExpense.invoiced_document_id == document_id,
+        )
+        .values(invoiced_document_id=None, invoiced_at=None)
+    )
+    await db.flush()
+    return int(cast(CursorResult[Any], result).rowcount or 0)
+
+
+async def reassign_entries_for_redated_invoice(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    from_document_id: int,
+    to_document_id: int,
+    invoiced_at: datetime | None = None,
+) -> int:
+    """Move billed time entries and outlays from a redated invoice to its replacement.
+
+    Changing an issued invoice's date credits the original document and issues a
+    replacement invoice atomically. Reassigning ``invoiced_document_id`` keeps
+    those hours and project outlays billed on the replacement invoice so they
+    cannot be edited, deleted, or billed a second time.
+    """
+    values: dict[str, Any] = {"invoiced_document_id": to_document_id}
+    if invoiced_at is not None:
+        values["invoiced_at"] = invoiced_at
+    result = await db.execute(
+        update(TimeEntry)
+        .where(
+            TimeEntry.company_id == company_id,
+            TimeEntry.invoiced_document_id == from_document_id,
+        )
+        .values(**values)
+    )
+    await db.execute(
+        update(ProjectRebillExpense)
+        .where(
+            ProjectRebillExpense.company_id == company_id,
+            ProjectRebillExpense.invoiced_document_id == from_document_id,
+        )
+        .values(**values)
+    )
+    await db.flush()
+    return int(cast(CursorResult[Any], result).rowcount or 0)
 
 
 async def delete_time_entry(db: AsyncSession, *, company: Company, entry_id: int) -> None:

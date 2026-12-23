@@ -633,7 +633,10 @@ import '../styles/skattemelding.css';
     type SkattemeldingYear,
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { createRequestSequence, createVisibilityPollController } from '../lib/async_guards';
   import { el, setStatus, show } from '../lib/dom';
+  import { t } from '../lib/i18n';
+  import { parseNorwegianAmount } from '../lib/number_parse';
   import {
     forgetErrand,
     needsGovernmentLogin,
@@ -1456,14 +1459,16 @@ import '../styles/skattemelding.css';
   }
 
   let activeAsyncJob: { year: number; jobId: string } | null = null;
-  let asyncPollTimer: number | null = null;
-
-  function clearAsyncPoll(): void {
-    if (asyncPollTimer !== null) {
-      window.clearTimeout(asyncPollTimer);
-      asyncPollTimer = null;
-    }
-  }
+  const asyncPoller = createVisibilityPollController({
+    baseIntervalMs: 3000,
+    maxIntervalMs: 30_000,
+    maxConsecutiveErrors: 5,
+    hasWork: () => activeAsyncJob !== null,
+    poll: () => pollActiveJob(),
+    onStopped: () => setStatus(actionStatus, t('Automatisk statussjekk stoppet etter gjentatte feil. Trykk «Sjekk status nå» for å prøve igjen.', 'Automatic status checks paused after repeated errors. Click "Check status now" to retry.')),
+  });
+  window.addEventListener('pagehide', () => asyncPoller.destroy());
+  const clearAsyncPoll = (): void => asyncPoller.stop();
 
   async function pollActiveJob(): Promise<void> {
     if (activeAsyncJob === null) return;
@@ -1491,15 +1496,9 @@ import '../styles/skattemelding.css';
       el('#async-job-text').textContent =
         `Skatteetaten kontrollerer den store skattemeldingen asynkront (jobb ${status.job_id}, status: ${status.status}). ` +
         'Siden oppdaterer seg automatisk når svaret er klart.';
-      clearAsyncPoll();
-      asyncPollTimer = window.setTimeout(() => {
-        void pollActiveJob();
-      }, 3000);
     } catch (error: unknown) {
-      setStatus(
-        actionStatus,
-        error instanceof ApiError ? error.message : 'Klarte ikke å sjekke status for kontrolljobben.',
-      );
+      setStatus(actionStatus, error instanceof ApiError ? error.message : 'Klarte ikke å sjekke status for kontrolljobben.');
+      throw error;
     } finally {
       pollBtn.disabled = false;
     }
@@ -1511,14 +1510,11 @@ import '../styles/skattemelding.css';
       `Skattemeldingen er større enn grenseverdien for synkron kontroll (${formatByteSize(job.payload_bytes)}) ` +
       `og kontrolleres asynkront hos Skatteetaten (jobb ${job.job_id}). Vi sjekker status automatisk.`;
     show(el('#async-job-box'), true);
-    clearAsyncPoll();
-    asyncPollTimer = window.setTimeout(() => {
-      void pollActiveJob();
-    }, 3000);
+    asyncPoller.schedule();
   }
 
   el('#async-job-poll').addEventListener('click', () => {
-    void pollActiveJob();
+    asyncPoller.triggerNow();
   });
 
   el<HTMLFormElement>('#vedlegg-form').addEventListener('submit', (event) => {
@@ -1734,10 +1730,8 @@ import '../styles/skattemelding.css';
   }
 
   function parseDecimalInput(raw: string): string | null | undefined {
-    const cleaned = raw.replace(/[\s\u00a0]/g, '').replace(',', '.').trim();
-    if (!cleaned) return null;
-    if (!/^-?\d+(?:\.\d{1,2})?$/.test(cleaned)) return undefined;
-    return cleaned;
+    if (!raw.trim()) return null;
+    return parseNorwegianAmount(raw, { decimals: 2 }) ?? undefined;
   }
 
   el('#toggle-skatt-import').addEventListener('click', () => {
@@ -1905,17 +1899,18 @@ import '../styles/skattemelding.css';
       });
   });
 
-  async function refresh(options?: {
-    skipAutoPoll?: boolean;
-    skipAutoPreValidate?: boolean;
-  }): Promise<void> {
+  const refreshSeq = createRequestSequence();
+  async function refresh(options?: { skipAutoPoll?: boolean; skipAutoPreValidate?: boolean }): Promise<void> {
+    const ticket = refreshSeq.next();
     const requestedYear = year ?? defaultDisplayYear();
     el('#year').textContent = String(requestedYear);
     setStatus(pageStatus, '');
     try {
       const data = await getSkattemeldingYear(company.id, year ?? undefined);
+      if (!refreshSeq.isCurrent(ticket)) return;
       render(data, options);
     } catch (error: unknown) {
+      if (!refreshSeq.isCurrent(ticket)) return;
       if (error instanceof ApiError && error.status === 404) {
         const match = /\b(20\d{2})\b/.exec(error.message);
         const missingYear = year ?? (match ? Number(match[1]) : requestedYear);

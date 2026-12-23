@@ -7,7 +7,7 @@ skill: myntos-reise
 
 # Keep a kjørebok for an ENK
 
-In an enkeltpersonforetak (ENK), you can deduct business driving with a private car at **3,50 kr/km** (2026 Skatteetaten rate, plus `+1,00 kr/km` each for passenger, trailer/equipment, or forest/construction road) as long as total business driving for that car stays **strictly below 6 000 km per calendar year**. If business driving reaches 6 000 km or more, the car becomes a *yrkesbil* and must be deducted using actual operating costs instead. Myntos tracks year-to-date mileage per registration number and books VAT-free Debit `7080 Bruk av privat bil i næring (ENK)` / Credit `2060 Privatkonto` in the `REISE` journal.
+In an enkeltpersonforetak (ENK), you can deduct business driving with a private car at **3,50 kr/km** (2026–2027 Skatteetaten rate, plus `+1,00 kr/km` each for passenger, trailer/equipment, or forest/construction road) as long as total business driving for that car stays **strictly below 6 000 km per calendar year**. If business driving reaches 6 000 km or more, the car becomes a *yrkesbil* and must be deducted using actual operating costs instead. Myntos tracks year-to-date mileage per registration number and books VAT-free Debit `7080 Bruk av privat bil i næring (ENK)` / Credit `2060 Privatkonto` in the `REISE` journal.
 
 ## They might ask
 
@@ -44,7 +44,7 @@ In an enkeltpersonforetak (ENK), you can deduct business driving with a private 
 
 ## Good to know
 
-- ENK kjørebok always uses Skatteetaten's `3,50 kr/km` rate (never Statens reiseregulativ `5,30 kr/km`) and is always VAT-free.
+- ENK kjørebok always uses Skatteetaten's `3,50 kr/km` rate (never Statens reiseregulativ `5,30 kr/km` in 2026 or `5,71 kr/km` from 1 January 2027) and is always VAT-free.
 - Account `7080` is mapped to Skatteetaten næringsspesifikasjon post `7080` (and created automatically in the chart of accounts if missing).
 - Sole proprietors cannot claim flat-rate diett; book actual hotel and meal receipts on business trips as «Utlegg» on account `7140` or `7160` in the «Reiseregning og utlegg» tab.
 

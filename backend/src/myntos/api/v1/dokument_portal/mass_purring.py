@@ -259,6 +259,8 @@ async def create_massefaktura_utkast(
         currency_code=payload.currency_code,
         exchange_rate=payload.exchange_rate,
         exchange_rate_date=payload.exchange_rate_date,
+        buyer_is_business=payload.buyer_is_business,
+        customer_buyer_is_business=payload.customer_buyer_is_business,
     )
     items: list[MassInvoiceDraftItem] = []
     total_gross = Decimal("0.00")
@@ -270,6 +272,7 @@ async def create_massefaktura_utkast(
                 document_id=doc.id,
                 party_id=doc.party_id,
                 buyer_name=doc.buyer_name,
+                buyer_is_business=doc.buyer_is_business,
                 status=doc.status.value,
                 due_date=doc.due_date,
                 net_total=computed.tax_exclusive,
@@ -390,6 +393,7 @@ async def preview_forfalte_purringer(
                 allowed=item.allowed,
                 blocking_reason=item.blocking_reason,
                 warnings=list(item.warnings),
+                recipient_email=item.recipient_email,
             )
             for item in result.items
         ],
@@ -452,6 +456,7 @@ async def run_forfalte_purringer(
             for item in result.created
         ],
         skipped_document_ids=list(result.skipped_document_ids),
+        skipped_missing_email_document_ids=list(result.skipped_missing_email_document_ids),
     )
 
 

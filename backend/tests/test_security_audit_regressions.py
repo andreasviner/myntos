@@ -65,9 +65,30 @@ from tests.test_cashflow_api import create_company
 from tests.test_passkeys_oauth_mcp import _make_es256_attestation
 
 
-def _setup_company(client: TestClient, *, orgnr: str = "910000012", name: str = "Audit AS") -> int:
+def _setup_company(
+    client: TestClient,
+    *,
+    orgnr: str = "910000012",
+    name: str = "Audit AS",
+    first_financial_year: int | None = None,
+) -> int:
     session = register(client, email="owner-audit@example.no", full_name="Audit Eier")
     org_id = int(session["memberships"][0]["organization_id"])
+    if first_financial_year is not None:
+        resp = write(
+            client,
+            "POST",
+            "/api/v1/companies",
+            json={
+                "organization_id": org_id,
+                "orgnr": orgnr,
+                "name": name,
+                "first_financial_year": first_financial_year,
+                "vat_registered": True,
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        return int(resp.json()["id"])
     company = create_company(client, org_id, orgnr=orgnr, name=name)
     return int(company["id"])
 
@@ -448,7 +469,7 @@ def test_mail_xml_ssrf_zip_and_csv_defenses() -> None:
 
 def test_voucher_numbering_crosses_10000_and_reversals_enforced(client: TestClient) -> None:
     """_next_voucher_number crosses 9999 -> 10000; reverse_cash_flow blocks double-reversal."""
-    cid = _setup_company(client)
+    cid = _setup_company(client, first_financial_year=2026)
     posted = write(
         client,
         "POST",
@@ -499,7 +520,7 @@ def test_voucher_numbering_crosses_10000_and_reversals_enforced(client: TestClie
 
 def test_mva_settlement_clears_2711_import_vat(client: TestClient) -> None:
     """MVA settlement includes and clears account 2711 (inngående mva innførsel)."""
-    cid = _setup_company(client)
+    cid = _setup_company(client, first_financial_year=2026)
     decl = write(
         client,
         "POST",

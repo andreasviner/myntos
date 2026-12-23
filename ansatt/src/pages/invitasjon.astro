@@ -67,6 +67,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   import { ApiError, api, type InvitationLookup } from '../lib/api';
   import { ROLE_LABELS, fmtDateNo } from '../lib/format';
   import { syncLanguageFromSession, t } from '../lib/i18n';
+  import { performPortalLogout } from '../lib/logout';
   import { clearPortalSessionState } from '../lib/session';
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -167,12 +168,15 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
         switchBtn.hidden = false;
         switchBtn.onclick = async () => {
           switchBtn.disabled = true;
-          try {
-            await api.logout();
-          } finally {
-            clearPortalSessionState({ keepPendingInvite: true });
-            window.location.reload();
+          $('inv-action-err').hidden = true;
+          const res = await performPortalLogout();
+          if (!res.ok) {
+            showActionErr(res.message);
+            switchBtn.disabled = false;
+            return;
           }
+          clearPortalSessionState({ keepPendingInvite: true });
+          window.location.reload();
         };
       }
       acceptBtn.onclick = async () => {

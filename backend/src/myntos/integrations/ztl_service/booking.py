@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import (
+    date,
+    timedelta,
+)
 from decimal import (
     ROUND_HALF_UP,
     Decimal,
@@ -11,11 +14,17 @@ from decimal import (
 )
 
 from sqlalchemy import (
+    exists,
     func,
+    not_,
+    or_,
     select,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import (
+    aliased,
+    selectinload,
+)
 
 from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.errors import (
@@ -42,13 +51,18 @@ from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
     BANK_ACCOUNT,
     SALARY_PAYABLE_ACCOUNT,
+    VAT_SETTLEMENT_ACCOUNT,
+    WITHHOLDING_TAX_ACCOUNT,
 )
 from myntos.domain.ledger.errors import PeriodLockedError
 from myntos.domain.ledger.models import (
+    Account,
     Company,
     CompanyBankAccount,
     FinancialYear,
+    Journal,
     Transaction,
+    TransactionLine,
 )
 from myntos.domain.ledger.posting import (
     ORE,
@@ -56,8 +70,11 @@ from myntos.domain.ledger.posting import (
 )
 from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.leverandor import service as leverandor_service
+from myntos.domain.lonn import service as lonn_service
 from myntos.domain.lonn.models import PayrollRun
-from myntos.domain.mva.models import MvaFiling
+from myntos.domain.mva import payments as mva_payments
+from myntos.domain.mva.models import FilingStatus, MvaFiling
+from myntos.domain.mva.periods import Termin, UnknownPeriodError, parse_period_type
 
 from ._common import (
     BookPsd2PaymentResult,
@@ -199,6 +216,165 @@ async def _try_auto_link_psd2_bank_line(
     return line.id
 
 
+async def _find_matched_e2e_voucher(
+    db: AsyncSession,
+    *,
+    company: Company,
+    norm_e2e: str | None,
+) -> Transaction | None:
+    """Return a standing voucher already matched to a bank line with ``norm_e2e``."""
+    if norm_e2e is None:
+        return None
+    lines = list(
+        await db.scalars(
+            select(BankStatementLine)
+            .where(
+                BankStatementLine.company_id == company.id,
+                func.upper(func.trim(BankStatementLine.end_to_end_id)) == norm_e2e,
+                BankStatementLine.direction == CashFlowDirection.UT,
+                bank_service.is_line_matched_clause(),
+            )
+            .options(selectinload(BankStatementLine.voucher_matches))
+            .order_by(BankStatementLine.id.desc())
+        )
+    )
+    candidate_ids: list[int] = []
+    for line in lines:
+        if line.transaction_pk is not None:
+            candidate_ids.append(line.transaction_pk)
+        for m in line.voucher_matches:
+            candidate_ids.append(m.transaction_pk)
+    if not candidate_ids:
+        return None
+
+    rev = aliased(Transaction)
+    found: Transaction | None = await db.scalar(
+        select(Transaction)
+        .join(Journal, Journal.id == Transaction.journal_id)
+        .where(
+            Journal.company_id == company.id,
+            Transaction.id.in_(candidate_ids),
+            Transaction.posted_at.is_not(None),
+            Transaction.reverses_transaction_pk.is_(None),
+            not_(
+                exists(
+                    select(rev.id)
+                    .join(Journal, Journal.id == rev.journal_id)
+                    .where(
+                        Journal.company_id == company.id,
+                        rev.reverses_transaction_pk == Transaction.id,
+                        rev.posted_at.is_not(None),
+                    )
+                )
+            ),
+        )
+        .order_by(Transaction.id.desc())
+        .limit(1)
+    )
+    return found
+
+
+async def _find_standing_obligation_payment(
+    db: AsyncSession,
+    *,
+    company: Company,
+    debit_account_number: str,
+    bank_gl: str,
+    around_date: date,
+    amount: Decimal | None = None,
+    window_days: int = 30,
+    exclude_instruction_id: int | None = None,
+    exclude_transaction_pks: set[int] | None = None,
+    min_date: date | None = None,
+) -> Transaction | None:
+    """Find an unlinked standing posted voucher debiting ``debit_account_number`` from a bank GL.
+
+    Always ignores vouchers already claimed by another ``BankPaymentInstruction``
+    (``settled_transaction_pk``) or listed in ``exclude_transaction_pks`` (e.g.
+    vouchers already attributed to an earlier VAT term) so consecutive monthly
+    salary, withholding tax, or VAT payments with identical amounts are never
+    blocked by a prior period's booking.
+    """
+    rev = aliased(Transaction)
+    rev_journal = aliased(Journal)
+    other_instr = aliased(BankPaymentInstruction)
+    debit_line = aliased(TransactionLine)
+    debit_acct = aliased(Account)
+    credit_line = aliased(TransactionLine)
+    credit_acct = aliased(Account)
+
+    lower_date = around_date - timedelta(days=window_days)
+    if min_date is not None and min_date > lower_date:
+        lower_date = min_date
+
+    debit_conds = [
+        debit_line.transaction_pk == Transaction.id,
+        debit_acct.id == debit_line.account_id,
+        debit_acct.company_id == company.id,
+        debit_acct.account_number == debit_account_number,
+        debit_line.debit > ZERO,
+    ]
+    if amount is not None:
+        debit_conds.append(debit_line.debit == amount.quantize(ORE))
+
+    other_instr_conds = [
+        other_instr.company_id == company.id,
+        other_instr.settled_transaction_pk == Transaction.id,
+    ]
+    if exclude_instruction_id is not None:
+        other_instr_conds.append(other_instr.id != exclude_instruction_id)
+
+    where_clauses = [
+        Journal.company_id == company.id,
+        Transaction.posted_at.is_not(None),
+        Transaction.reverses_transaction_pk.is_(None),
+        Transaction.transaction_date >= lower_date,
+        Transaction.transaction_date <= around_date + timedelta(days=window_days),
+        not_(
+            exists(
+                select(rev.id)
+                .join(rev_journal, rev_journal.id == rev.journal_id)
+                .where(
+                    rev_journal.company_id == company.id,
+                    rev.reverses_transaction_pk == Transaction.id,
+                    rev.posted_at.is_not(None),
+                )
+            )
+        ),
+        not_(exists(select(other_instr.id).where(*other_instr_conds))),
+        exists(
+            select(debit_line.id)
+            .join(debit_acct, debit_acct.id == debit_line.account_id)
+            .where(*debit_conds)
+        ),
+        exists(
+            select(credit_line.id)
+            .join(credit_acct, credit_acct.id == credit_line.account_id)
+            .where(
+                credit_line.transaction_pk == Transaction.id,
+                credit_acct.company_id == company.id,
+                credit_line.credit > ZERO,
+                or_(
+                    credit_acct.account_number == bank_gl,
+                    credit_acct.account_number == BANK_ACCOUNT,
+                    credit_acct.is_bank_account.is_(True),
+                ),
+            )
+        ),
+    ]
+    if exclude_transaction_pks:
+        where_clauses.append(Transaction.id.notin_(sorted(exclude_transaction_pks)))
+
+    existing_tx: Transaction | None = await db.scalar(
+        select(Transaction)
+        .join(Journal, Journal.id == Transaction.journal_id)
+        .where(*where_clauses)
+        .order_by(Transaction.transaction_date.desc(), Transaction.id.desc())
+        .limit(1)
+    )
+    return existing_tx
+
+
 async def book_completed_payment_instruction(
     db: AsyncSession,
     *,
@@ -227,7 +403,28 @@ async def book_completed_payment_instruction(
     if instruction is None:
         raise OpenBankingNotFoundError("Fant ikke PSD2-betalingen for dette selskapet.")
     if instruction.settled_transaction_pk is not None:
-        raise OpenBankingConflictError("PSD2-betalingen er allerede bokført i regnskapet.")
+        rev_tx = aliased(Transaction)
+        rev_journal = aliased(Journal)
+        was_reversed = (
+            await db.scalar(
+                select(rev_tx.id)
+                .join(rev_journal, rev_journal.id == rev_tx.journal_id)
+                .where(
+                    rev_journal.company_id == company.id,
+                    rev_tx.reverses_transaction_pk == instruction.settled_transaction_pk,
+                    rev_tx.posted_at.is_not(None),
+                )
+                .limit(1)
+            )
+            is not None
+        )
+        if not was_reversed:
+            raise OpenBankingConflictError("PSD2-betalingen er allerede bokført i regnskapet.")
+    if instruction.status == "PartiallyFailed":
+        raise OpenBankingConflictError(
+            "Lønnsutbetalingen er delvis avvist av banken og kan ikke bokføres samlet. "
+            "Bokfør de faktisk gjennomførte utbetalingene via Bankavstemming."
+        )
     if instruction.status != "Completed":
         raise OpenBankingConflictError(
             "Kun fullførte PSD2-betalinger kan bokføres. "
@@ -257,6 +454,12 @@ async def book_completed_payment_instruction(
     )
 
     norm_e2e = bank_service.normalize_end_to_end_id(instruction.end_to_end_id)
+    already_matched_tx = await _find_matched_e2e_voucher(db, company=company, norm_e2e=norm_e2e)
+    if already_matched_tx is not None:
+        raise OpenBankingConflictError(
+            "Betalingen er allerede bokført fra banklinjen "
+            f"(bilag {already_matched_tx.transaction_id})."
+        )
     matched_line_date: date | None = None
     if paid_on is None and norm_e2e is not None:
         matched_line_date = await db.scalar(
@@ -313,9 +516,23 @@ async def book_completed_payment_instruction(
         )
     elif mva_filing_id is not None or batch_item_kind == "mva":
         bank_nok_amount = _resolve_bank_nok_amount(instruction)
-        if custom_note is not None:
-            desc = custom_note
-        elif mva_filing_id is not None:
+        filing: MvaFiling | None = None
+        mva_min_date: date | None = None
+        other_mva_vouchers: set[int] = set()
+        trackable_mva_statuses = [s.value for s in FilingStatus if s.is_filed] + [
+            FilingStatus.ANNET_PROGRAM.value
+        ]
+        all_filed_mva = list(
+            await db.scalars(
+                select(MvaFiling)
+                .where(
+                    MvaFiling.company_id == company.id,
+                    MvaFiling.status.in_(trackable_mva_statuses),
+                )
+                .order_by(MvaFiling.id)
+            )
+        )
+        if mva_filing_id is not None:
             filing = await db.scalar(
                 select(MvaFiling).where(
                     MvaFiling.id == mva_filing_id,
@@ -323,9 +540,68 @@ async def book_completed_payment_instruction(
                 )
             )
             if filing is not None:
-                desc = f"Mva-oppgjør {filing.year} termin {filing.period_index}"
-            else:
-                desc = f"Mva-oppgjør (PSD2 {instruction.end_to_end_id})"
+                try:
+                    mva_min_date = Termin(
+                        parse_period_type(filing.period_type), filing.year, filing.period_index
+                    ).end + timedelta(days=1)
+                except UnknownPeriodError:
+                    mva_min_date = None
+                if all(f.id != filing.id for f in all_filed_mva):
+                    all_filed_mva.append(filing)
+        all_mva_settled: dict[int, mva_payments.Settlement] = {}
+        if all_filed_mva:
+            try:
+                all_mva_settled = await mva_payments.payments(db, company, all_filed_mva)
+            except UnknownPeriodError:
+                all_mva_settled = {}
+        for fid, settled in all_mva_settled.items():
+            if settled.paid_by is not None and fid != mva_filing_id:
+                other_mva_vouchers.add(settled.paid_by.voucher_pk)
+        if filing is not None:
+            mva_settled = all_mva_settled.get(filing.id)
+            if mva_settled is not None and mva_settled.paid_by is not None:
+                raise OpenBankingConflictError(
+                    f"Mva-betalingen på {bank_nok_amount:.2f} kr er allerede bokført "
+                    f"(bilag {mva_settled.paid_by.voucher_no}, "
+                    f"{mva_settled.paid_by.date.isoformat()}). "
+                    "Kontroller Bankavstemming eller bilaget før du bokfører på nytt."
+                )
+            already_booked_same_filing = await db.scalar(
+                select(BankPaymentInstruction).where(
+                    BankPaymentInstruction.company_id == company.id,
+                    BankPaymentInstruction.mva_filing_id == filing.id,
+                    BankPaymentInstruction.id != instruction.id,
+                    BankPaymentInstruction.settled_transaction_pk.is_not(None),
+                )
+            )
+            if already_booked_same_filing is not None:
+                raise OpenBankingConflictError(
+                    f"Mva-betalingen på {bank_nok_amount:.2f} kr for denne terminen er "
+                    "allerede bokført via en annen bankbetaling. "
+                    "Kontroller Bankavstemming eller bilaget før du bokfører på nytt."
+                )
+        existing_mva_tx = await _find_standing_obligation_payment(
+            db,
+            company=company,
+            debit_account_number=VAT_SETTLEMENT_ACCOUNT,
+            bank_gl=bank_gl,
+            around_date=booked_on,
+            amount=bank_nok_amount,
+            exclude_instruction_id=instruction.id,
+            exclude_transaction_pks=other_mva_vouchers or None,
+            min_date=mva_min_date,
+        )
+        if existing_mva_tx is not None:
+            raise OpenBankingConflictError(
+                f"Mva-betalingen på {bank_nok_amount:.2f} kr er allerede bokført "
+                f"(bilag {existing_mva_tx.transaction_id}, "
+                f"{existing_mva_tx.transaction_date.isoformat()}). "
+                "Kontroller Bankavstemming eller bilaget før du bokfører på nytt."
+            )
+        if custom_note is not None:
+            desc = custom_note
+        elif filing is not None:
+            desc = f"Mva-oppgjør {filing.year} termin {filing.period_index}"
         else:
             desc = f"Mva-oppgjør (PSD2 {instruction.end_to_end_id})"
         tx = await ledger_service.record_cash_flow(
@@ -350,14 +626,85 @@ async def book_completed_payment_instruction(
             batch_item_kind == "forskuddstrekk"
             or (instruction.purpose_code or "").strip().upper() == "TAXS"
         )
-        run_period: str | None = None
+        obligation_acct = WITHHOLDING_TAX_ACCOUNT if is_forskuddstrekk else SALARY_PAYABLE_ACCOUNT
+        obligation_label = "Forskuddstrekk" if is_forskuddstrekk else "Lønnsutbetaling"
+        run_row: PayrollRun | None = None
         if payroll_run_id is not None:
-            run_period = await db.scalar(
-                select(PayrollRun.period).where(
+            run_row = await db.scalar(
+                select(PayrollRun).where(
                     PayrollRun.id == payroll_run_id,
                     PayrollRun.company_id == company.id,
                 )
             )
+        run_period = run_row.period if run_row is not None else None
+        if payroll_run_id is not None:
+            run_min_date = (
+                min(date(run_row.year, run_row.month, 1), run_row.payday)
+                if run_row is not None
+                else None
+            )
+            run_status = (
+                await lonn_service.payment_status_by_run(db, company, [payroll_run_id])
+            ).get(payroll_run_id)
+            item_status = (
+                (run_status.forskuddstrekk if is_forskuddstrekk else run_status.net_salary)
+                if run_status is not None
+                else None
+            )
+            # Only block when THIS payroll run is already paid or has insufficient
+            # remaining unpaid balance after an earlier booking for this run; never
+            # because a previous month's payroll run had the same net amount.
+            if item_status is not None and item_status.status == "paid":
+                raise OpenBankingConflictError(
+                    f"{obligation_label} for denne lønnskjøringen er allerede bokført. "
+                    "Kontroller Bankavstemming eller lønnsoversikten før du bokfører på nytt."
+                )
+            if (
+                item_status is not None
+                and item_status.status == "partial"
+                and item_status.remaining_amount < bank_nok_amount
+            ):
+                raise OpenBankingConflictError(
+                    f"{obligation_label} på {bank_nok_amount:.2f} kr overstiger gjenstående "
+                    f"ubetalt beløp ({item_status.remaining_amount:.2f} kr) på denne "
+                    "lønnskjøringen. Kontroller Bankavstemming før du bokfører på nytt."
+                )
+            if item_status is None:
+                existing_payroll_tx = await _find_standing_obligation_payment(
+                    db,
+                    company=company,
+                    debit_account_number=obligation_acct,
+                    bank_gl=bank_gl,
+                    around_date=booked_on,
+                    amount=bank_nok_amount,
+                    exclude_instruction_id=instruction.id,
+                    min_date=run_min_date,
+                )
+                if existing_payroll_tx is not None:
+                    raise OpenBankingConflictError(
+                        f"{obligation_label} på {bank_nok_amount:.2f} kr er allerede bokført "
+                        f"(bilag {existing_payroll_tx.transaction_id}, "
+                        f"{existing_payroll_tx.transaction_date.isoformat()}). "
+                        "Kontroller Bankavstemming eller bilaget før du bokfører på nytt."
+                    )
+        else:
+            existing_payroll_tx = await _find_standing_obligation_payment(
+                db,
+                company=company,
+                debit_account_number=obligation_acct,
+                bank_gl=bank_gl,
+                around_date=booked_on,
+                amount=bank_nok_amount,
+                window_days=14,
+                exclude_instruction_id=instruction.id,
+            )
+            if existing_payroll_tx is not None:
+                raise OpenBankingConflictError(
+                    f"{obligation_label} på {bank_nok_amount:.2f} kr er allerede bokført "
+                    f"(bilag {existing_payroll_tx.transaction_id}, "
+                    f"{existing_payroll_tx.transaction_date.isoformat()}). "
+                    "Kontroller Bankavstemming eller bilaget før du bokfører på nytt."
+                )
         if is_forskuddstrekk:
             desc = (
                 custom_note

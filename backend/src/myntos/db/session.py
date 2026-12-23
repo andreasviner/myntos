@@ -39,15 +39,15 @@ POOL_TIMEOUT_SECONDS = 30
 _TRUE_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
 
 
-def _positive_int_env(name: str, default: int) -> int:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        parsed = int(raw)
-    except ValueError:
-        return default
-    return parsed if parsed > 0 else default
+def _positive_int_setting(name: str, setting_value: int, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is not None and raw.strip():
+        try:
+            parsed = int(raw.strip())
+        except ValueError:
+            return default
+        return parsed if parsed > 0 else default
+    return setting_value if setting_value > 0 else default
 
 
 def is_pooled_database_url(url: str) -> bool:
@@ -56,11 +56,16 @@ def is_pooled_database_url(url: str) -> bool:
     PgBouncer in transaction pooling mode breaks ``asyncpg``'s client-side
     prepared-statement cache across pooled backend connections unless
     ``statement_cache_size=0`` is passed in ``connect_args``. Detecting Neon's
-    ``-pooler`` hostname (or explicit ``DB_DISABLE_STATEMENT_CACHE=true``) lets
-    deployments switch to pooled endpoints without code changes or runtime
+    ``-pooler`` hostname (or explicit ``DB_DISABLE_STATEMENT_CACHE=true`` in
+    either the process environment or ``.env``) lets deployments switch to
+    pooled endpoints without code changes or runtime
     ``DuplicatePreparedStatementError`` failures.
     """
-    if os.environ.get("DB_DISABLE_STATEMENT_CACHE", "").strip().lower() in _TRUE_ENV_VALUES:
+    raw_env = os.environ.get("DB_DISABLE_STATEMENT_CACHE")
+    if raw_env is not None and raw_env.strip():
+        if raw_env.strip().lower() in _TRUE_ENV_VALUES:
+            return True
+    elif get_settings().db_disable_statement_cache:
         return True
     parsed = urlsplit(url.strip())
     host = (parsed.hostname or "").lower()
@@ -91,14 +96,27 @@ def direct_migration_url(url: str) -> str:
 
 def database_engine_kwargs(url: str) -> dict[str, object]:
     """Build ``create_async_engine`` keyword arguments for ``url``."""
+    settings = get_settings()
     kwargs: dict[str, object] = {
-        "pool_recycle": _positive_int_env("DB_POOL_RECYCLE_SECONDS", POOL_RECYCLE_SECONDS),
+        "pool_recycle": _positive_int_setting(
+            "DB_POOL_RECYCLE_SECONDS",
+            settings.db_pool_recycle_seconds,
+            POOL_RECYCLE_SECONDS,
+        ),
     }
     if not url.startswith("sqlite"):
         kwargs.update(
-            pool_size=_positive_int_env("DB_POOL_SIZE", POOL_SIZE),
-            max_overflow=_positive_int_env("DB_POOL_MAX_OVERFLOW", POOL_MAX_OVERFLOW),
-            pool_timeout=_positive_int_env("DB_POOL_TIMEOUT_SECONDS", POOL_TIMEOUT_SECONDS),
+            pool_size=_positive_int_setting("DB_POOL_SIZE", settings.db_pool_size, POOL_SIZE),
+            max_overflow=_positive_int_setting(
+                "DB_POOL_MAX_OVERFLOW",
+                settings.db_pool_max_overflow,
+                POOL_MAX_OVERFLOW,
+            ),
+            pool_timeout=_positive_int_setting(
+                "DB_POOL_TIMEOUT_SECONDS",
+                settings.db_pool_timeout_seconds,
+                POOL_TIMEOUT_SECONDS,
+            ),
         )
         if is_pooled_database_url(url):
             kwargs["connect_args"] = {"statement_cache_size": 0}
@@ -238,9 +256,16 @@ async def get_session() -> AsyncIterator[AsyncSession]:
     """FastAPI dependency yielding a database session.
 
     One transaction per request: committed when the handler returns, rolled back
-    when it raises. That is what lets a multi-step operation (create the user,
-    create their organization, make them its owner) be all-or-nothing without
-    any endpoint managing the transaction itself.
+    when it raises. Standard endpoints bind this dependency with
+    ``scope="function"`` (:data:`myntos.api.deps.DbSession`) so the commit runs
+    *before* FastAPI sends the HTTP response; a commit failure (deadlock,
+    deferred constraint, dropped connection) therefore fails the request with
+    HTTP 500 instead of returning 200/201 for data that never persisted.
+
+    SSE ``StreamingResponse`` endpoints whose async generator reads or writes
+    the database while yielding chunks use ``scope="request"``
+    (:data:`myntos.api.deps.StreamDbSession`) and manage explicit commits inside
+    the stream.
 
     A handler that must persist something *while still failing* (recording a
     failed login attempt, for instance) commits it deliberately before raising;
@@ -249,7 +274,8 @@ async def get_session() -> AsyncIterator[AsyncSession]:
     async with get_session_factory()() as session:
         try:
             yield session
-            await session.commit()
+            if session.in_transaction() or session.new or session.dirty or session.deleted:
+                await session.commit()
         except Exception:
             await session.rollback()
             raise

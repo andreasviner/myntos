@@ -27,6 +27,7 @@ Targets Brønnøysundregistrene's Altinn 3 app ``brg/aarsregnskap-vanlig-202406`
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -38,6 +39,8 @@ from myntos.integrations.altinn.instances import (
     Instance,
     InstanceRef,
 )
+
+logger = logging.getLogger(__name__)
 
 # Data type names verified verbatim against brg/aarsregnskap-vanlig-202406 applicationmetadata.
 DATA_TYPE_HOVEDSKJEMA = "Hovedskjema"
@@ -74,6 +77,8 @@ class AarsregnskapClientError(Exception):
         underskjema_data_id: str | None = None,
         portal_url: str | None = None,
         validation_issues: list[dict[str, Any]] | None = None,
+        status_code: int | None = None,
+        uncertain: bool = False,
     ) -> None:
         super().__init__(message)
         self.instance_id = instance_id
@@ -81,6 +86,8 @@ class AarsregnskapClientError(Exception):
         self.underskjema_data_id = underskjema_data_id
         self.portal_url = portal_url
         self.validation_issues = validation_issues or []
+        self.status_code = status_code
+        self.uncertain = uncertain
 
 
 @dataclass(frozen=True)
@@ -253,6 +260,8 @@ class AarsregnskapClient:
                 underskjema_data_id=under_id,
                 portal_url=url,
                 validation_issues=issues,
+                status_code=err.status_code,
+                uncertain=err.uncertain,
             ) from err
 
     async def sign_and_submit(
@@ -261,25 +270,49 @@ class AarsregnskapClient:
         *,
         id_porten_altinn_token: str,
     ) -> InstanceStatusResult:
-        """Sign and auto-submit an instance in ``Signering`` using an ID-porten Altinn token."""
+        """Sign and auto-submit an instance in ``Signering`` using an ID-porten Altinn token.
+
+        Once ``process_next(action="sign")`` succeeds, the annual accounts are
+        legally signed and submitted to Regnskapsregisteret. A subsequent
+        failure fetching the updated instance or receipt PDF therefore does NOT
+        raise: it preserves the signed result with empty ``artifacts`` so the
+        caller commits ``signert`` and the receipt can be retrieved safely later
+        via :meth:`fetch_status`.
+        """
         try:
             signed = await self._apps.process_next(
                 ref, token=id_porten_altinn_token, action=ACTION_SIGN
-            )
-            fetched = await self._apps.get_instance(ref, token=id_porten_altinn_token)
-            artifacts = await self._download_receipts(fetched, token=id_porten_altinn_token)
-            return InstanceStatusResult(
-                ref=ref,
-                current_task=fetched.current_task or signed.current_task,
-                process_ended=fetched.process_ended or signed.process_ended,
-                artifacts=artifacts,
             )
         except AltinnInstanceError as err:
             raise AarsregnskapClientError(
                 str(err),
                 instance_id=ref.path,
                 portal_url=portal_url_for(self._app_url, ref),
+                status_code=err.status_code,
+                uncertain=err.uncertain,
             ) from err
+
+        current_task = signed.current_task
+        process_ended = signed.process_ended
+        artifacts: tuple[DownloadedArtifact, ...] = ()
+        try:
+            fetched = await self._apps.get_instance(ref, token=id_porten_altinn_token)
+            current_task = fetched.current_task or signed.current_task
+            process_ended = fetched.process_ended or signed.process_ended
+            artifacts = await self._download_receipts(fetched, token=id_porten_altinn_token)
+        except AltinnInstanceError:
+            logger.warning(
+                "Årsregnskap receipt fetch failed after signing instance %s; "
+                "preserving signed state for later status retry",
+                ref.path,
+                exc_info=True,
+            )
+        return InstanceStatusResult(
+            ref=ref,
+            current_task=current_task,
+            process_ended=process_ended,
+            artifacts=artifacts,
+        )
 
     async def unlock(self, ref: InstanceRef, *, token: str) -> Instance:
         """Move a locked instance from ``Signering`` back to ``Utfylling``."""
@@ -296,21 +329,28 @@ class AarsregnskapClient:
         """Read current instance status and download receipt artifacts if ended."""
         try:
             fetched = await self._apps.get_instance(ref, token=token)
-            artifacts = (
-                await self._download_receipts(fetched, token=token) if fetched.process_ended else ()
-            )
-            return InstanceStatusResult(
-                ref=ref,
-                current_task=fetched.current_task,
-                process_ended=fetched.process_ended,
-                artifacts=artifacts,
-            )
         except AltinnInstanceError as err:
             raise AarsregnskapClientError(
                 str(err),
                 instance_id=ref.path,
                 portal_url=portal_url_for(self._app_url, ref),
             ) from err
+        artifacts: tuple[DownloadedArtifact, ...] = ()
+        if fetched.process_ended:
+            try:
+                artifacts = await self._download_receipts(fetched, token=token)
+            except AltinnInstanceError:
+                logger.warning(
+                    "Årsregnskap receipt download failed on status poll for ended instance %s",
+                    ref.path,
+                    exc_info=True,
+                )
+        return InstanceStatusResult(
+            ref=ref,
+            current_task=fetched.current_task,
+            process_ended=fetched.process_ended,
+            artifacts=artifacts,
+        )
 
     async def _download_receipts(
         self, instance: Instance, *, token: str

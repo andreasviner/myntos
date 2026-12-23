@@ -594,9 +594,11 @@ async def refresh(
             token.used_at = stored_used_at or now
         else:
             token.used_at = now
-    # Prevent forked refresh chains during the parallel-retry grace window:
-    # retire any other unspent refresh token for this key so only the latest
-    # rotation continues beyond REFRESH_REUSE_GRACE.
+    # Retire stale unspent sibling refresh tokens from earlier rotations once
+    # they are older than REFRESH_REUSE_GRACE, without invalidating tokens that
+    # were just minted by a concurrent refresh of the same token within the
+    # 30-second parallel-retry grace window.
+    grace_cutoff = now - REFRESH_REUSE_GRACE
     await db.execute(
         update(AgentToken)
         .where(
@@ -604,6 +606,7 @@ async def refresh(
             AgentToken.kind == AgentTokenKind.REFRESH,
             AgentToken.id != token.id,
             AgentToken.used_at.is_(None),
+            AgentToken.created_at < grace_cutoff,
         )
         .values(used_at=now)
         .execution_options(synchronize_session=False)
@@ -612,13 +615,16 @@ async def refresh(
     return await _issue_pair(db, key, company, person, now)
 
 
+REUSED_REFRESH_ERROR_DETAIL = (
+    "denne fornyelsesnøkkelen var allerede brukt. Det betyr at noen andre kan ha en kopi, "
+    "så nøkkelen er stoppet og personen har fått beskjed. Be personen lage en ny nøkkel i "
+    "Myntos under Innstillinger for selskapet → Tilgang, og ta vare på den nye "
+    "fornyelsesnøkkelen hver gang du får en."
+)
+
+
 def reused_error() -> RefreshTokenReusedError:
-    return RefreshTokenReusedError(
-        "denne fornyelsesnøkkelen var allerede brukt. Det betyr at noen andre kan ha en kopi, "
-        "så nøkkelen er stoppet og personen har fått beskjed. Be personen lage en ny nøkkel i "
-        "Myntos under Innstillinger for selskapet → Tilgang, og ta vare på den nye "
-        "fornyelsesnøkkelen hver gang du får en."
-    )
+    return RefreshTokenReusedError(REUSED_REFRESH_ERROR_DETAIL)
 
 
 # --- Every request ----------------------------------------------------------------

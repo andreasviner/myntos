@@ -838,6 +838,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     settlementDirectionLabel,
   } from '../lib/avstemming';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { createRequestSequence } from '../lib/async_guards';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin, safeNext } from '../lib/session';
@@ -1170,29 +1171,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     updateForskuddsskattLivePreview();
   }
 
+  const reportSeq = createRequestSequence();
   async function refreshReport(): Promise<void> {
+    const ticket = reportSeq.next();
     const year = Number(filterYearInput.value);
     const dato = filterAsOfInput.value.trim();
-    if (!Number.isInteger(year) || year < 2000 || year > 2100) {
-      setStatus(pageStatus, 'Oppgi et gyldig regnskapsår mellom 2000 og 2100.');
-      return;
-    }
-    filterSubmitBtn.disabled = true;
-    setStatus(pageStatus, '');
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) { setStatus(pageStatus, 'Oppgi et gyldig regnskapsår mellom 2000 og 2100.'); return; }
+    filterSubmitBtn.disabled = true; setStatus(pageStatus, '');
     try {
-      const report = await getReconciliation(company.id, {
-        aar: year,
-        dato: dato === '' ? undefined : dato,
-        fra_skatteetaten: filterSkattInput.checked,
-      });
+      const report = await getReconciliation(company.id, { aar: year, dato: dato === '' ? undefined : dato, fra_skatteetaten: filterSkattInput.checked });
+      if (!reportSeq.isCurrent(ticket)) return;
       renderReport(report);
     } catch (error: unknown) {
-      setStatus(
-        pageStatus,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet avstemmingen.',
-      );
+      if (!reportSeq.isCurrent(ticket)) return;
+      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet avstemmingen.');
     } finally {
-      filterSubmitBtn.disabled = false;
+      if (reportSeq.isCurrent(ticket)) filterSubmitBtn.disabled = false;
     }
   }
 

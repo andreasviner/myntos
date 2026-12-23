@@ -49,6 +49,12 @@ from ._common import (
 from ._common import (
     pkg_oslo_now as oslo_now,
 )
+from ._guards import (
+    find_active_supplier_invoice_payment as _find_active_supplier_invoice_payment,
+)
+from ._guards import (
+    raise_supplier_invoice_conflict as _raise_supplier_invoice_conflict,
+)
 from .gating import (
     require_payment_fee_agreement,
     require_plan_access,
@@ -107,6 +113,17 @@ async def initiate_supplier_invoice_payments(
             "Du kan betale maksimalt 500 leverandørfakturaer samtidig."
         )
 
+    # Lock target invoices in ascending PK order to serialize concurrent payment attempts.
+    await db.scalars(
+        select(SupplierInvoice.id)
+        .where(
+            SupplierInvoice.company_id == company.id,
+            SupplierInvoice.id.in_(sorted(unique_ids)),
+        )
+        .order_by(SupplierInvoice.id.asc())
+        .with_for_update()
+    )
+
     loaded_invoices: list[SupplierInvoice] = []
     for inv_id in unique_ids:
         inv = await leverandor_service.get_supplier_invoice(
@@ -131,10 +148,6 @@ async def initiate_supplier_invoice_payments(
             raise InvalidOpenBankingRequestError(
                 f"Leverandørkreditnota {inv.invoice_number} kan ikke betales som utbetaling."
             )
-        try:
-            await attestering_service.assert_supplier_invoice_approved_for_payment(db, company, inv)
-        except ApprovalRequiredBeforePaymentError as err:
-            raise OpenBankingConflictError(str(err)) from err
 
         st = settlement_map[inv.id]
         if st.reversed_by_voucher_id is not None:
@@ -157,6 +170,16 @@ async def initiate_supplier_invoice_payments(
                 f"0,01 og gjenstående beløp ({st.outstanding:.2f} {currency})."
             )
 
+        existing_payment = await _find_active_supplier_invoice_payment(
+            db,
+            company_id=company.id,
+            supplier_invoice_id=inv.id,
+            invoice_total=inv.gross_amount,
+            requested_amount=pay_amount,
+        )
+        if existing_payment is not None:
+            _raise_supplier_invoice_conflict(existing_payment, invoice_number=inv.invoice_number)
+
         raw_acct = (
             (account_overrides.get(inv.id) or "").strip()
             or (inv.supplier_bank_account or "").strip()
@@ -168,6 +191,12 @@ async def initiate_supplier_invoice_payments(
                 f"Leverandørfaktura {inv.invoice_number} ({inv.party.name}) mangler "
                 "leverandørens kontonummer."
             )
+        try:
+            await attestering_service.assert_supplier_invoice_approved_for_payment(
+                db, company, inv, payment_account=raw_acct
+            )
+        except ApprovalRequiredBeforePaymentError as err:
+            raise OpenBankingConflictError(str(err)) from err
 
         explicit_country = (country_overrides.get(inv.id) or "").strip().upper()
         party_country = (inv.party.country or "NO").strip().upper()

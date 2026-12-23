@@ -542,3 +542,75 @@ def test_alembic_migration_company_is_test_roundtrip(tmp_path: Path) -> None:
         engine.dispose()
 
     _run_alembic("upgrade", "head")
+
+
+def test_create_test_company_with_sample_data_as_vat_and_enk_non_vat(client: TestClient) -> None:
+    session = register(client, "testco-seeded@example.no", full_name="Marte Eksempel")
+    org_id: int = session["memberships"][0]["organization_id"]
+
+    # Reject seed_sample_data=True on non-test companies.
+    bad = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": org_id,
+            "orgnr": REAL_ORGNR,
+            "name": "Ekte AS",
+            "seed_sample_data": True,
+        },
+    )
+    assert bad.status_code == 422
+
+    # 1. VAT-registered AS with sample data.
+    seeded_as = _create_test_company(
+        client,
+        org_id,
+        organisation_form="AS",
+        vat_registered=True,
+        seed_sample_data=True,
+    )
+    assert seeded_as["is_test"] is True
+    assert seeded_as["agent_access_enabled"] is False
+    cid_as = seeded_as["id"]
+
+    parties = client.get(f"/api/v1/companies/{cid_as}/parties").json()
+    assert len(parties) == 3
+    vouchers = client.get(f"/api/v1/companies/{cid_as}/bilag?aar={THIS_YEAR}").json()["vouchers"]
+    assert len(vouchers) == 5
+    invoices = client.get(f"/api/v1/companies/{cid_as}/faktura").json()
+    assert len(invoices) == 2
+    assert all(inv["status"] == "utkast" for inv in invoices)
+    assert all(inv["vat_total"] != "0.00" for inv in invoices)
+    products = client.get(f"/api/v1/companies/{cid_as}/produkter").json()
+    assert len(products) == 2
+
+    # Seeded test company can still be deleted immediately with zero retention lock.
+    deleted = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid_as}/sletting",
+        json={"company_name": seeded_as["name"], "password": PASSWORD},
+    )
+    assert deleted.status_code == 200
+    assert deleted.json()["outcome"] == "deleted"
+
+    # 2. Non-VAT ENK in a previous financial year with sample data.
+    past_year = THIS_YEAR - 1
+    seeded_enk = _create_test_company(
+        client,
+        org_id,
+        organisation_form="ENK",
+        vat_registered=False,
+        first_financial_year=past_year,
+        seed_sample_data=True,
+    )
+    cid_enk = seeded_enk["id"]
+    enk_vouchers = client.get(f"/api/v1/companies/{cid_enk}/bilag?aar={past_year}").json()[
+        "vouchers"
+    ]
+    assert len(enk_vouchers) == 5
+    assert any("Privat innskudd" in v["description"] for v in enk_vouchers)
+    enk_invoices = client.get(f"/api/v1/companies/{cid_enk}/faktura").json()
+    assert len(enk_invoices) == 2
+    assert all(inv["vat_total"] == "0.00" for inv in enk_invoices)

@@ -70,7 +70,11 @@ export interface ProfitabilityDomTargets {
   title: HTMLElement;
   subtitle: HTMLElement;
   subWrap: HTMLElement;
+  yearWrap?: HTMLElement;
+  yearSelect?: HTMLSelectElement;
   metrics: HTMLElement;
+  accountsWrap?: HTMLElement;
+  accountsBody?: HTMLElement;
   milestonesBody: HTMLElement;
   milestonesWrap: HTMLElement;
 }
@@ -103,8 +107,42 @@ export function renderProfitabilityPanel(
   targets.subtitle.textContent = subParts.join(' · ');
   show(targets.subWrap, prof.sub_project_count > 0);
 
+  if (targets.yearWrap && targets.yearSelect) {
+    const years = prof.available_years ?? [];
+    const currentYearVal = prof.year != null ? String(prof.year) : '';
+    targets.yearSelect.replaceChildren();
+    const allOpt = document.createElement('option');
+    allOpt.value = '';
+    allOpt.textContent = t('Alle år', 'All years');
+    targets.yearSelect.append(allOpt);
+    for (const yr of years) {
+      const opt = document.createElement('option');
+      opt.value = String(yr);
+      opt.textContent = String(yr);
+      targets.yearSelect.append(opt);
+    }
+    targets.yearSelect.value = years.some((y) => String(y) === currentYearVal)
+      ? currentYearVal
+      : '';
+    show(targets.yearWrap, years.length > 0);
+  }
+
   targets.metrics.replaceChildren();
   const marginVal = Number(prof.gross_margin_nok);
+  const extraGlRev = prof.gl_dimension_revenue_nok && prof.gl_dimension_revenue_nok !== '0.00'
+    ? prof.gl_dimension_revenue_nok
+    : null;
+  const revSubParts: string[] = [];
+  if (prof.draft_billed_nok !== '0.00') {
+    revSubParts.push(
+      t(`Utkast: ${kroner(prof.draft_billed_nok)}`, `Drafts: ${kroner(prof.draft_billed_nok)}`),
+    );
+  }
+  if (extraGlRev !== null) {
+    revSubParts.push(
+      t(`Øvrig bokført: ${kroner(extraGlRev)}`, `Other GL income: ${kroner(extraGlRev)}`),
+    );
+  }
   const tiles: Array<{
     label: string;
     value: string;
@@ -115,10 +153,7 @@ export function renderProfitabilityPanel(
     {
       label: t('Fakturert inntekt (utstedt)', 'Billed revenue (issued)'),
       value: kroner(prof.billed_revenue_nok),
-      sub:
-        prof.draft_billed_nok !== '0.00'
-          ? t(`Utkast: ${kroner(prof.draft_billed_nok)}`, `Drafts: ${kroner(prof.draft_billed_nok)}`)
-          : undefined,
+      sub: revSubParts.length > 0 ? revSubParts.join(' · ') : undefined,
     },
     {
       label: t('Opptjent ikke fakturert (WIP)', 'Earned unbilled (WIP)'),
@@ -200,6 +235,77 @@ export function renderProfitabilityPanel(
       box.append(sub);
     }
     targets.metrics.append(box);
+  }
+
+  if (targets.accountsWrap && targets.accountsBody) {
+    const accounts = prof.accounts ?? [];
+    targets.accountsBody.replaceChildren();
+    if (accounts.length > 0) {
+      const revenueRows = accounts.filter((a) => a.account_type === 'inntekt');
+      const costRows = accounts.filter((a) => a.account_type === 'kostnad');
+
+      const appendGroupHeader = (label: string): void => {
+        const tr = document.createElement('tr');
+        tr.className = 'prof-acc-group';
+        const td = document.createElement('td');
+        td.colSpan = 4;
+        td.textContent = label;
+        tr.append(td);
+        targets.accountsBody!.append(tr);
+      };
+
+      const appendAccountRow = (row: NonNullable<ProjectProfitability['accounts']>[number]): void => {
+        const tr = document.createElement('tr');
+        const numTd = document.createElement('td');
+        numTd.className = 'num';
+        numTd.textContent = row.account_number;
+        const nameTd = document.createElement('td');
+        nameTd.textContent = translateText(row.account_description);
+        const countTd = document.createElement('td');
+        countTd.className = 'num';
+        countTd.textContent = String(row.voucher_count);
+        const amtTd = document.createElement('td');
+        amtTd.className = 'num';
+        amtTd.textContent = kroner(row.amount_nok);
+        tr.append(numTd, nameTd, countTd, amtTd);
+        targets.accountsBody!.append(tr);
+      };
+
+      const appendSummaryRow = (label: string, amount: string, strong = false): void => {
+        const tr = document.createElement('tr');
+        tr.className = strong ? 'prof-acc-result' : 'prof-acc-subtotal';
+        const lblTd = document.createElement('td');
+        lblTd.colSpan = 3;
+        lblTd.textContent = label;
+        const amtTd = document.createElement('td');
+        amtTd.className = 'num';
+        const numeric = Number(amount);
+        if (strong && numeric > 0) amtTd.classList.add('pos');
+        else if (strong && numeric < 0) amtTd.classList.add('neg');
+        amtTd.textContent = kroner(amount);
+        tr.append(lblTd, amtTd);
+        targets.accountsBody!.append(tr);
+      };
+
+      if (revenueRows.length > 0) {
+        appendGroupHeader(t('Inntekter', 'Revenue'));
+        for (const row of revenueRows) appendAccountRow(row);
+        if (prof.gl_revenue_total_nok !== undefined) {
+          appendSummaryRow(t('Sum bokførte inntekter', 'Total posted revenue'), prof.gl_revenue_total_nok);
+        }
+      }
+      if (costRows.length > 0) {
+        appendGroupHeader(t('Kostnader', 'Expenses'));
+        for (const row of costRows) appendAccountRow(row);
+        if (prof.gl_cost_total_nok !== undefined) {
+          appendSummaryRow(t('Sum bokførte kostnader', 'Total posted expenses'), prof.gl_cost_total_nok);
+        }
+      }
+      if (prof.gl_result_nok !== undefined) {
+        appendSummaryRow(t('Bokført resultat (hovedbok)', 'Posted result (general ledger)'), prof.gl_result_nok, true);
+      }
+    }
+    show(targets.accountsWrap, accounts.length > 0);
   }
 
   targets.milestonesBody.replaceChildren();

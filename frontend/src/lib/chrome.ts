@@ -241,6 +241,9 @@ function initMerFilter(): void {
   container.dataset.merBound = 'true';
   const empty = container.querySelector<HTMLElement>('[data-mer-empty]');
   const groups = [...container.querySelectorAll<HTMLElement>('[data-mer-group]')];
+  const specialtyDetails = container.querySelector<HTMLDetailsElement>('[data-mer-specialty]');
+  const specialtyGrid = container.querySelector<HTMLElement>('[data-mer-specialty-grid]');
+  const specialtyCount = container.querySelector<HTMLElement>('[data-mer-specialty-count]');
 
   function setGroupOpen(group: HTMLElement, open: boolean): void {
     group.dataset.merOpen = String(open);
@@ -270,19 +273,22 @@ function initMerFilter(): void {
     const tokens = q === '' ? [] : q.split(/\s+/).filter(Boolean);
     const filtering = tokens.length > 0;
     let shownCount = 0;
+
     for (const group of groups) {
-      const items = [...group.querySelectorAll<HTMLAnchorElement>('[data-mer-item]')];
+      const rows = [...group.querySelectorAll<HTMLElement>('[data-mer-row]')];
       let groupVisible = 0;
-      for (const link of items) {
-        const hay = (link.dataset.merSearch ?? link.textContent ?? '').toLowerCase();
+      for (const row of rows) {
+        const hay = (row.dataset.merSearch ?? row.textContent ?? '').toLowerCase();
         const match = tokens.every((token) => hay.includes(token));
-        link.hidden = !match;
+        row.hidden = !match;
         if (match) groupVisible += 1;
       }
       group.hidden = groupVisible === 0;
-      const countEl = group.querySelector<HTMLElement>('[data-mer-group-count]');
-      if (countEl !== null) {
-        countEl.textContent = String(filtering ? groupVisible : items.length);
+      const countText = String(filtering ? groupVisible : rows.length);
+      for (const countEl of group.querySelectorAll<HTMLElement>(
+        '[data-mer-group-count], [data-mer-desktop-count]',
+      )) {
+        countEl.textContent = countText;
       }
       if (filtering) {
         if (groupVisible > 0) setGroupOpen(group, true);
@@ -291,6 +297,28 @@ function initMerFilter(): void {
       }
       shownCount += groupVisible;
     }
+
+    if (specialtyDetails !== null && specialtyGrid !== null) {
+      const specRows = [...specialtyGrid.querySelectorAll<HTMLElement>('[data-mer-row]')];
+      let specVisible = 0;
+      for (const row of specRows) {
+        const hay = (row.dataset.merSearch ?? row.textContent ?? '').toLowerCase();
+        const match = tokens.every((token) => hay.includes(token));
+        row.hidden = !match;
+        if (match) specVisible += 1;
+      }
+      specialtyDetails.hidden = specVisible === 0;
+      if (specialtyCount !== null) {
+        specialtyCount.textContent = String(filtering ? specVisible : specRows.length);
+      }
+      if (filtering) {
+        if (specVisible > 0) specialtyDetails.open = true;
+      } else {
+        specialtyDetails.open = false;
+      }
+      shownCount += specVisible;
+    }
+
     if (empty !== null) empty.hidden = shownCount > 0;
   });
 }

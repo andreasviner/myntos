@@ -3,7 +3,7 @@
  * (backend/src/myntos/domain/kontohjelp/catalogue.py and frontend/src/data/ordbok.ts).
  *
  * Imported by both `company_admin_kontohjelp.ts` (/kontohjelp/) and
- * `public_geo.ts` (/ordbok/*) so the two bundles stay identical with zero duplication.
+ * `public_ordbok.ts` (/ordbok/*) so the two bundles stay identical with zero duplication.
  */
 
 export const GLOSSARY_TERM_TITLES_EN: Record<string, string> = {

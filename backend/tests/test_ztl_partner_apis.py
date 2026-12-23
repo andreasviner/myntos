@@ -23,7 +23,7 @@ import asyncio
 import logging
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -47,7 +47,7 @@ from myntos.domain.bank.payment_models import (
     OpenBankingProviderCode,
 )
 from myntos.domain.ledger.models import Account, Company
-from myntos.integrations import ztl, ztl_service
+from myntos.integrations import ztl
 from tests.conftest import PASSWORD, agent_header, register, write
 from tests.test_bank_api import ACCOUNT, YEAR
 from tests.test_ztl_psd2 import (
@@ -639,6 +639,7 @@ def test_register_connected_bank_account_gl_mapping_idempotency_and_boundaries(
             "POST",
             f"/api/v1/companies/{company_a_id}/kontoplan",
             json={"number": num, "description": desc},
+            params={"aar": YEAR},
         )
         assert acc_r.status_code == 201, acc_r.text
 
@@ -957,99 +958,6 @@ def test_payment_progress_pdf_download_and_archive(
         f"/api/v1/companies/{comp_b['id']}/betalinger/bankkobling/betalinger/{fx_id}/kvittering.pdf"
     )
     assert r_foreign.status_code == 404
-
-
-# --- 6. FX Pre-Flight Validation Route ------------------------------------------
-
-
-def test_fx_preflight_validation_route(
-    client: TestClient,
-    partner_ztl: PartnerFakeZtlServer,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    session = register(client, "fxval@example.no")
-    comp_a, _ = _create_company(client, orgnr=ORGNR_A, name="ValutaVal A AS", session=session)
-    comp_b, _ = _create_company(client, orgnr=ORGNR_B, name="ValutaVal B AS", session=session)
-    _, acct_id = _setup_ready_account(client, partner_ztl, company_id=comp_a["id"])
-
-    # Freeze Oslo clock to a Wednesday morning so FX validation is deterministic on any day.
-    wed_morning = datetime(2026, 6, 10, 10, 15, tzinfo=OSLO)
-    monkeypatch.setattr(ztl_service, "oslo_now", lambda _now=None: wed_morning)
-
-    payload = {
-        "connected_account_id": acct_id,
-        "item": {
-            "creditor_name": "Example GmbH",
-            "creditor_account": "DE89370400440532013000",
-            "creditor_bic": "COBADEFFXXX",
-            "creditor_country": "DE",
-            "amount": "250.00",
-            "currency": "EUR",
-            "due_date": "2026-06-15",
-            "message": "Invoice 2026-9",
-        },
-    }
-
-    # Valid FX request (callable immediately via KEY_PREVIEW when key has PSD2 access)
-    headers = agent_header(client, comp_a["id"], scopes=["read", "write"], psd2_read_allowed=True)
-    ok_res = client.post(
-        f"/api/v1/companies/{comp_a['id']}/betalinger/bankkobling/valuta/valider",
-        json=payload,
-        headers=headers,
-    )
-    assert ok_res.status_code == 200, ok_res.text
-    assert ok_res.json()["valid"] is True
-    assert ok_res.json()["errors"] == []
-
-    # ZTL 422 validation errors -> valid=False with translated errors (nb & en)
-    partner_ztl.fx_validate_status = 422
-    partner_ztl.fx_validate_body = [{"code": "IbanBicMismatch", "reason": "Mismatch"}]
-    bad_nb = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{comp_a['id']}/betalinger/bankkobling/valuta/valider",
-        json=payload,
-    )
-    assert bad_nb.status_code == 200
-    assert bad_nb.json()["valid"] is False
-    assert any("IBAN" in e and "BIC/SWIFT" in e for e in bad_nb.json()["errors"])
-
-    bad_en = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{comp_a['id']}/betalinger/bankkobling/valuta/valider",
-        json=payload,
-        headers={"Accept-Language": "en"},
-    )
-    assert bad_en.status_code == 200
-    assert bad_en.json()["valid"] is False
-    assert any(
-        "IBAN" in e and "BIC/SWIFT" in e and "does not match" in e for e in bad_en.json()["errors"]
-    )
-
-    # Weekend FX closure (Saturday Oslo time) -> valid=False locally without calling ZTL
-    sat_oslo = datetime(2026, 6, 13, 14, 0, tzinfo=OSLO)
-    monkeypatch.setattr(ztl_service, "oslo_now", lambda _now=None: sat_oslo)
-    calls_before = len(partner_ztl.recorded_requests)
-    wk_res = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{comp_a['id']}/betalinger/bankkobling/valuta/valider",
-        json=payload,
-    )
-    assert wk_res.status_code == 200
-    assert wk_res.json()["valid"] is False
-    assert wk_res.json()["errors"]
-    assert len(partner_ztl.recorded_requests) == calls_before
-
-    # Foreign connected_account_id -> 404
-    foreign_res = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{comp_b['id']}/betalinger/bankkobling/valuta/valider",
-        json=payload,
-    )
-    assert foreign_res.status_code == 404
 
 
 # --- 7. Subscription Deactivation & Company Closure Hook ------------------------

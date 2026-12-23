@@ -1,0 +1,113 @@
+/*
+ * Global styles for the JS-built composite lines editor inside /innkommende/
+ * (#mail-composite-box). Kept in a dedicated stylesheet so Astro scoped styles
+ * never drop rules targeting script-created DOM nodes.
+ */
+
+.mail-composite-box {
+  margin: 0.25rem 0 0.5rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.mail-composite-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.mail-composite-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 650;
+  color: var(--fg-strong);
+}
+
+.mail-composite-intro {
+  margin: 0;
+  font-size: 0.81rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.mail-composite-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.mail-composite-item {
+  padding: 0.7rem 0.78rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.mail-composite-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.mail-composite-item-num {
+  font-size: 0.76rem;
+  font-weight: 650;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.mail-composite-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.55rem;
+}
+
+@media (max-width: 34rem) {
+  .mail-composite-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.mail-composite-item .field {
+  margin: 0;
+}
+
+.mail-composite-item input.mail-comp-amount {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+
+.mail-composite-sum {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.mail-composite-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.mail-split-row {
+  margin: -0.25rem 0 0.25rem;
+}

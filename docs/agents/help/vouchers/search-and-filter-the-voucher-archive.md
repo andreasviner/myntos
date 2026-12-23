@@ -23,14 +23,14 @@ skill: myntos-bilag
 ## Steps
 
 1. Open «Mer» in the top bar → «Bilag» (`https://myntos.no/bilag/`).
-2. Choose the financial year and optionally narrow by journal (bilagsserie), date range, NS 4102 account number, or free-text search.
+2. Choose the financial year and optionally narrow by journal (bilagsserie), date range, NS 4102 account number, free-text search, «Bare bilag med dokument», or «Skjul reverserte» (to focus on active vouchers only).
 3. Click «Vis» to load the matching vouchers (or click «Inn og ut av banken (1920)» to jump straight to bank movements).
-4. Click a voucher row to expand its debit/credit lines, VAT codes, author, and attached PDFs or receipt thumbnails.
+4. Click a voucher row to expand its debit/credit lines, VAT codes, author, attached PDFs or receipt thumbnails, and a direct link to the journal page where the voucher can be edited or reversed (such as «Rediger betaling →», «Åpne under Manuelt bilag →», or «Åpne under Leverandørfakturaer →»).
 5. Click «Vis flere» at the bottom to load older matching vouchers, or click «Nullstill» to clear all filters.
 
 ## Good to know
 
-- Reversed vouchers stay visible (struck through) alongside their linked reversal voucher so the audit trail (bokføringsloven § 13) remains intact.
+- Reversed vouchers stay preserved in the audit trail (bokføringsloven § 13) alongside their linked reversal voucher; tick «Skjul reverserte» whenever you want a cleaner view of only active postings.
 - Clicking «Bilag» from a line in «Regnskapet år for år» (`/regnskap/`) opens the exact filtered account ledger automatically.
 
 ## Related

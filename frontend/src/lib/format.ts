@@ -23,6 +23,12 @@ const KRONER_EN = new Intl.NumberFormat('en-GB', {
 
 const DATE_NB = new Intl.DateTimeFormat('nb-NO', { day: '2-digit', month: 'short', year: 'numeric' });
 const DATE_EN = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+const OSLO_DAY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Oslo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
 
 const ISO_DATE_PREFIX = /^(\d{4})-(\d{2})-(\d{2})/;
 const PLAIN_DECIMAL = /^([+-]?)(\d+)(?:[.,](\d+))?$/;
@@ -144,6 +150,18 @@ export function todayIso(): string {
 }
 
 /**
+ * Today in Norway (`Europe/Oslo`) as `YYYY-MM-DD`.
+ *
+ * Avoids `Date#toISOString().slice(0, 10)` (UTC), which shows yesterday's date
+ * (and on 1 January, the previous year) during the first 1 to 2 hours after
+ * midnight in Norway.
+ */
+export function osloToday(now: Date = new Date()): string {
+  const parts = Object.fromEntries(OSLO_DAY.formatToParts(now).map((part) => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+/**
  * A Norwegian account number as it is read: `1506.20.33158`.
  *
  * Stored and sent as eleven bare digits, so the grouping is presentation only, and
@@ -207,5 +225,6 @@ export function companyFileSlug(company: { id: number; orgnr: string | null | un
 export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} kB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  const mb = (bytes / (1024 * 1024)).toFixed(1);
+  return `${isEnglish() ? mb : mb.replace('.', ',')} MB`;
 }

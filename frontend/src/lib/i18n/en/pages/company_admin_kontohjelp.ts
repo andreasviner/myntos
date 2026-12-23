@@ -1047,6 +1047,20 @@ const EXACT: Record<string, string> = {
     'When shareholders pay in share capital (minimum NOK 30,000 for an AS) into the company bank account, it is paid-in equity, not revenue. Post as debit 1920 Bank deposits and credit 2000 Share capital (via /inngaende-balanse/ or /manuelt-bilag/). Also register the shareholders in the shareholder register on /aksjonaer/.',
   'Aksjeloven § 3-1 og § 2-18': 'Limited Liability Companies Act (Aksjeloven) §§ 3-1 and 2-18',
 
+  'Inngående balanse (startverdier) ved oppstart med bankkontoer og egenkapital':
+    'Opening balance (starting figures) with bank accounts and equity',
+  'Startverdier (inngående balanse) ved oppstart i Myntos føres på /inngaende-balanse/, ikke som vanlig manuelt bilag. Før bankbeholdningen i debet på 1920 Bankinnskudd (brukskonto). Har foreningen eller bedriften også en sparekonto, opprett for eksempel 1921 Sparekonto på /kontoplan/, klikk «Merk som bankkonto», registrer begge kontonumrene på /organisasjon/#selskap og koble dem under /betalinger/ -> Kontoavstemming. Før motposten i kredit på egenkapital: 2050 Annen egenkapital for forening og stiftelse (2000 Aksjekapital / 2050 for AS, 2050 / 2060 for ENK), samt eventuell gjeld på riktige 2xxx-kontoer. Bruk aldri 1500 Kundefordringer eller 8xxx-kontoer som egenkapital.':
+    'Enter starting figures (opening balance) on /inngaende-balanse/, not as an ordinary manual voucher. Debit bank funds to 1920 Bank deposits (operating account). If the association or business also has a savings account, create e.g. 1921 Savings account on /kontoplan/, click «Mark as bank account», register both bank account numbers under /organisasjon/#selskap, and link them under /betalinger/ -> Account reconciliation. Credit equity on 2050 Other equity for associations and foundations (2000 Share capital / 2050 for AS, 2050 / 2060 for ENK), plus any liabilities on the relevant 2xxx accounts. Never use 1500 Accounts receivable or 8xxx accounts for equity.',
+  'Ingen mva-kode på inngående balanse (ubetalt mva fra tidligere år føres på 2740, ikke 2700 eller 2710).':
+    'No VAT code on opening balances (unsettled VAT from prior years goes on 2740, not 2700 or 2710).',
+  'Bokføringsloven § 4, regnskapsloven § 6-2':
+    'Bookkeeping Act § 4, Accounting Act § 6-2',
+  'Merk en konto som bankkonto': 'Mark an account as a bank account',
+  'Se bedriftens kontoer etter NS 4102, legg til nye kontoer (for eksempel 1921 Sparekonto), merk ekstra bankkontoer med «Merk som bankkonto», deaktiver ubrukte kontoer og velg riktig post i næringsspesifikasjonen for hvert år.':
+    "View the company's NS 4102 accounts, add new accounts (for example 1921 Savings account), mark additional bank accounts with «Mark as bank account», deactivate unused accounts, and choose the right tax-return mapping for each year.",
+  'Legg inn startverdier og startbalanse fra forrige regnskapsår eller forrige program (inkludert brukskonto, sparekonto og egenkapital), enten manuelt, fra saldobalanse eller fra en SAF-T-fil.':
+    'Enter starting values and opening balances from the prior financial year or previous program (including operating account, savings account, and equity), manually, from a trial balance, or from a SAF-T file.',
+
   'Salg eller utrangering av driftsmiddel (utstyr, bil, maskin)':
     'Sale or disposal of a fixed asset (equipment, vehicle, machinery)',
   'Selger du utstyr som tidligere er aktivert på balansen (for eksempel på 1250 eller 1280), er salgssummen ikke vanlig salgsinntekt på 3000. Registrer salget direkte på driftsmidlet under /anlegg/, så reduseres saldoen (og eventuell gevinst/tap håndteres på 3880/7880). Husk at salg av brukt driftsmiddel fra mva-pliktig virksomhet normalt har 25 % mva (unntatt personbil uten tidligere mva-fradrag).':
@@ -1308,6 +1322,7 @@ const EXACT: Record<string, string> = {
   'Manage products and services': 'Manage products and services',
   'Pay a supplier invoice': 'Pay a supplier invoice',
   'Receive and book an e-invoice (EHF)': 'Receive and book an e-invoice (EHF)',
+  'Record a supplier credit note': 'Record a supplier credit note',
   'Record and apply a supplier prepayment': 'Record and apply a supplier prepayment',
   'Refund a credit note': 'Refund a credit note',
   'Register a payment on an invoice': 'Register a payment on an invoice',

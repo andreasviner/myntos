@@ -168,6 +168,7 @@ async def list_vouchers(
     konto: Annotated[str | None, Query(max_length=32)] = None,
     sok: Annotated[str | None, Query(max_length=100)] = None,
     med_dokument: bool = False,
+    skjul_reverserte: bool = False,
     rekkefolge: Literal["eldste", "nyeste"] = "eldste",
     fra: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = vouchers.PAGE_SIZE,
@@ -187,7 +188,9 @@ async def list_vouchers(
     account number: only vouchers with a line on it), ``sok`` (text in the
     voucher's or a line's description, or its number) and ``med_dokument=true``
     (only the vouchers with a document in the bilag archive: after Tripletex's
-    printout is archived, the vouchers that got their pages).
+    printout is archived, the vouchers that got their pages), and
+    ``skjul_reverserte=true`` (hide reversed originals and their linked
+    reversal vouchers while keeping net balances unchanged).
     ``rekkefolge=nyeste`` lists the newest first, as the web page does; the
     default is oldest first. Page size defaults to 100 (``limit`` 1-500);
     ``fra`` is the offset in that order, and ``total_count`` how many match.
@@ -215,6 +218,7 @@ async def list_vouchers(
         account_number=konto,
         search=sok,
         with_documents=med_dokument,
+        hide_reversed=skjul_reverserte,
         newest_first=rekkefolge == "nyeste",
         offset=fra,
         limit=limit,

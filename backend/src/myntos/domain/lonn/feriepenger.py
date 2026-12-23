@@ -15,9 +15,14 @@ the company did not owe, with no way to turn it off. Whether the law covers some
 company's call, not Myntos's, so 0 % is an explicit choice and never a default,
 and it takes no 60+ supplement (there is nothing to supplement).
 
-Age 60+ supplement cap (ferieloven § 10 (3)):
-- The extra 2.3 percentage points for employees turning 60 or older during the
-  holiday year apply ONLY to feriepengegrunnlag up to **6G** per calendar year.
+Age 60+ supplement (ferieloven § 5 (2) & § 10 (3)):
+- Employees who turn 60 during the **holiday year (ferieåret)** are entitled to
+  an extra week of holiday and +2.3 percentage points of holiday pay.
+- Because holiday pay is earned in the **preceding calendar year
+  (opptjeningsåret)**, the +2.3 % supplement is accrued starting in the calendar
+  year the employee turns **59** (so it is paid out in the year they turn 60).
+- The extra 2.3 percentage points apply ONLY to feriepengegrunnlag up to **6G**
+  per earning year.
 - 2026 grunnbeløp: ``1G = 136 549 kr``, ``6G = 819 294 kr``.
 """
 
@@ -58,28 +63,55 @@ GRUNNBELOP_SCHEDULE: tuple[tuple[date, Decimal], ...] = (
     (date(2026, 5, 1), Decimal("136549.00")),
 )
 
-# Calendar-year 1G (as of 31 December each year), used for ferieloven § 10 (3).
+# Calendar-year 1G (as of 31 December each year), used for ferieloven § 10 (3)
+# and OTP 12G cap (innskuddspensjonsloven § 5-5).
 # 1G changes on 1 May each year (trygdeoppgjøret), so Jan-Apr 2027 legally uses
-# the 1 May 2026 rate (136 549 kr) until NAV publishes the 1 May 2027 rate.
+# the 1 May 2026 rate (136 549 kr), while 1 May-31 Dec 2027 provisionally reuses
+# 136 549 kr until NAV / Stortinget publishes the 1 May 2027 trygdeoppgjør rate.
 GRUNNBELOP_BY_YEAR: dict[int, Decimal] = {
     **{effective_from.year: amount for effective_from, amount in GRUNNBELOP_SCHEDULE},
     2027: Decimal("136549.00"),
 }
 
+#: Calendar years whose 1G value is provisional (reusing the prior confirmed
+#: 1 May rate until NAV / Stortinget enacts the upcoming 1 May trygdeoppgjør).
+PROVISIONAL_GRUNNBELOP_YEARS: frozenset[int] = frozenset({2027})
+
 SUPPORTED_GRUNNBELOP_YEARS: tuple[int, ...] = tuple(sorted(GRUNNBELOP_BY_YEAR))
-# Upper exclusive date bound for grunnbelop_on(): the 2026-05-01 G stays in force
-# through 2027-04-30; from 2027-05-01 a new NAV trygdeoppgjør entry is required.
-_GRUNNBELOP_SCHEDULE_END_EXCLUSIVE = date(2027, 5, 1)
+# First date from which grunnbelop_on() returns a provisional fallback rate.
+_PROVISIONAL_GRUNNBELOP_FROM = date(2027, 5, 1)
+# Upper exclusive date bound for grunnbelop_on(): covers all of 2027
+# (confirmed 2026-05-01 G through 2027-04-30, provisional 2027 G from
+# 2027-05-01 through 2027-12-31) without crashing NAV/payroll lookups in H2 2027.
+_GRUNNBELOP_SCHEDULE_END_EXCLUSIVE = date(2028, 1, 1)
+
+
+def is_grunnbelop_provisional(year: int) -> bool:
+    """Whether ``grunnbelop(year)`` uses a provisional fallback 1G rate."""
+    return year in PROVISIONAL_GRUNNBELOP_YEARS
+
+
+def is_grunnbelop_provisional_on(on: date) -> bool:
+    """Whether ``grunnbelop_on(on)`` uses a provisional fallback 1G rate.
+
+    Jan-Apr 2027 legally uses the enacted 1 May 2026 rate (not provisional);
+    dates from 1 May 2027 through 31 December 2027 are provisional until the
+    1 May 2027 trygdeoppgjør is enacted.
+    """
+    return _PROVISIONAL_GRUNNBELOP_FROM <= on < _GRUNNBELOP_SCHEDULE_END_EXCLUSIVE
 
 
 def grunnbelop(year: int = 2026) -> Decimal:
     """Return 1G (folketrygdens grunnbeløp) for ``year``.
 
     Appropriate for calendar-year rules such as the +2.3 % age-60+ feriepenger
-    supplement (ferieloven § 10 (3)). For absence/NAV benefits whose 6G cap is
-    locked to the G in force on a specific date, call :func:`grunnbelop_on`.
-    Raises :class:`InvalidPayrollDataError` for unsupported years instead of
-    silently reusing another year's 1G.
+    supplement (ferieloven § 10 (3)) and OTP 12G cap (innskuddspensjonsloven
+    § 5-5). For absence/NAV benefits whose 6G cap is locked to the G in force
+    on a specific date, call :func:`grunnbelop_on`. Check
+    :func:`is_grunnbelop_provisional` to tell whether the returned figure is a
+    provisional fallback pending NAV's 1 May regulation. Raises
+    :class:`InvalidPayrollDataError` for unsupported years instead of silently
+    reusing another year's 1G.
     """
     exact = GRUNNBELOP_BY_YEAR.get(year)
     if exact is None:
@@ -94,15 +126,17 @@ def grunnbelop_on(on: date) -> Decimal:
     """Return 1G (folketrygdens grunnbeløp) effective on ``on``.
 
     G is regulated on 1 May each year, so dates in January-April use the
-    previous year's 1 May rate rather than the upcoming 1 May rate. Raises
-    :class:`InvalidPayrollDataError` when ``on`` falls outside the known
-    1 May schedule instead of silently guessing a future or pre-schedule G.
+    previous year's 1 May rate rather than the upcoming 1 May rate. Dates from
+    1 May 2027 through 31 December 2027 return the provisional 2027 1G value
+    cleanly (see :func:`is_grunnbelop_provisional_on`) rather than raising.
+    Raises :class:`InvalidPayrollDataError` when ``on`` falls outside the
+    supported date window.
     """
     earliest = GRUNNBELOP_SCHEDULE[0][0]
     if on < earliest or on >= _GRUNNBELOP_SCHEDULE_END_EXCLUSIVE:
         raise InvalidPayrollDataError(
             f"grunnbeløp (1G) for dato {on.isoformat()} er ikke lagt inn "
-            f"(støttet periode: {earliest.isoformat()}-2027-04-30)."
+            f"(støttet periode: {earliest.isoformat()}-2027-12-31)."
         )
     chosen = GRUNNBELOP_SCHEDULE[0][1]
     for effective_from, amount in GRUNNBELOP_SCHEDULE:
@@ -116,6 +150,11 @@ def grunnbelop_on(on: date) -> Decimal:
 def six_g_cap(year: int = 2026) -> Decimal:
     """Return the 6G annual cap on the +2.3 % age-60+ feriepenger supplement."""
     return grunnbelop(year) * Decimal("6")
+
+
+def twelve_g_cap(year: int = 2026) -> Decimal:
+    """Return the 12G annual cap on pensionable salary for OTP (innskuddspensjonsloven § 5-5)."""
+    return grunnbelop(year) * Decimal("12")
 
 
 def six_g_cap_on(on: date) -> Decimal:
@@ -135,10 +174,25 @@ def validate_feriepenger_rate(rate: Decimal) -> Decimal:
 
 
 def turns_60_in_or_before(birth_date: date | None, year: int) -> bool:
-    """Whether an employee turns 60 during ``year`` or earlier (ferieloven § 10 (3))."""
+    """Whether an employee turns 60 during ``year`` or earlier (holiday year, ferieloven § 5 (2)).
+
+    Used for vacation-day entitlement in the holiday year (``ferieåret``). For
+    holiday-pay accrual in the earning year (``opptjeningsåret``), use
+    :func:`earns_age_60_supplement` (which starts in the year the employee turns 59).
+    """
     if birth_date is None:
         return False
     return (year - birth_date.year) >= 60
+
+
+def earns_age_60_supplement(birth_date: date | None, earning_year: int) -> bool:
+    """Whether an employee earns the +2.3 % age-60+ supplement in ``earning_year``.
+
+    Per ferieloven § 5 (2) and § 10 (3), employees who turn 60 during the holiday
+    year (``earning_year + 1``) earn the extra 2.3 percentage points during the
+    preceding earning year (the calendar year they turn 59).
+    """
+    return turns_60_in_or_before(birth_date, earning_year + 1)
 
 
 def effective_feriepenger_rate(
@@ -147,13 +201,15 @@ def effective_feriepenger_rate(
     birth_date: date | None,
     year: int,
 ) -> Decimal:
-    """Upgrade a 10.2 % / 12.0 % rate by +2.3 % automatically when the employee is 60+.
+    """Upgrade a 10.2 % / 12.0 % rate by +2.3 % when the employee earns the 60+ supplement.
 
-    0 % stays 0 %: the supplement tops up holiday pay the law requires, and a
-    rate of 0 says the law does not cover this person at all.
+    ``year`` is the earning year (opptjeningsåret), so the supplement activates
+    starting in the calendar year the employee turns 59 (for payout in the year
+    they turn 60). 0 % stays 0 %: the supplement tops up holiday pay the law
+    requires, and a rate of 0 says the law does not cover this person at all.
     """
     norm = validate_feriepenger_rate(base_rate)
-    if not turns_60_in_or_before(birth_date, year):
+    if not earns_age_60_supplement(birth_date, year):
         return norm
     if norm == RATE_STATUTORY:
         return RATE_STATUTORY_60_PLUS

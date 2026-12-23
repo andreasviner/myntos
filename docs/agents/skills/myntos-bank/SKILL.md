@@ -94,6 +94,7 @@ a key back to the person.
    | `suggestions` | For an unmatched line, up to three posted vouchers that could be its booking, best first (boosted to score `100` when the line's `end_to_end_id` matches a company PSD2 payment's `settled_transaction_pk`) |
    | `invoice` | The line's KID belongs to an invoice the company issued: a customer paying it. `document_id`, `document_number`, `buyer_name`, and `outstanding` and `payment_state` as the invoice stands now (`ubetalt`, `delvis_betalt`, `betalt`, `kreditert`) |
    | `supplier_invoice_suggestions` | For an unmatched outgoing line, up to three open supplier invoices that match by KID, outstanding amount, invoice number, supplier name, or an unbooked PSD2 payment's `end_to_end_id` (boosted to score `100`) (`supplier_invoice_id`, `invoice_number`, `supplier_name`, `due_date`, `outstanding`, `confidence`, `reasons`) |
+   | `subledger_suggestions` | For an unmatched line when the company has open unlinked/opening-balance (`IB`) customer receivables (`1500`, `inn`) or supplier payables (`2400`, `ut`), up to three ranked party settlement suggestions (`account_number`, `type_code`, `party_id`, `party_name`, `open_balance`, `confidence`, `reasons`) |
    | `incoming_ehf_suggestions` | For an unmatched line, up to three unhandled (`ny`) incoming EHF invoices (`ut`) or credit notes (`inn`) in Innboks that match by KID, exact NOK gross amount, invoice number, seller name, and date proximity (`incoming_id`, `document_type`, `invoice_number`, `seller_name`, `gross_amount`, `suggested_tax_code`, `suggested_party_id`, `confidence`, `reasons`) |
    | `incoming_mail_suggestions` | For an unmatched line, up to three unhandled (`ny`) e-mail or directly uploaded receipts in Innboks that match by extracted KID, gross amount, invoice number, vendor/subject/filename overlap, and date proximity (`mail_id`, `source_kind`, `filename`, `subject`, `sender_trust`, `security_warnings`, `hint_gross_amount`, `hint_date`, `hint_vendor`, `confidence`, `reasons`) |
    | `rule_suggestion` | First matching active bank rule (`rule_id`, `rule_name`, `type_code`, `type_label`, `tax_code`, `party_id`, `party_name`, `dimension_value_ids`, `description`) when no existing voucher, open KID invoice, open supplier invoice, internal transfer, incoming EHF, or strong Innboks receipt match already won |
@@ -281,29 +282,30 @@ match, then match or post the right one.
    opening-balance items in `GET .../regnskap/reskontro`. Check
    `GET .../regnskap/reskontro?type=kunde` (or `leverandor`) first so you can
    name the exact customer or supplier `party_id` and verify the open balance.
-3. Choose the category: `GET /api/v1/companies/{company_id}/cashflow/types`
-   lists the `types` this company may use, each with `code`, `label`,
-   `direction`, `note` and `default_tax_code`. The type's `direction` must be
-   the line's. Ask the person what the payment was when the bank's text does
-   not say clearly; never guess a category from a name alone.
+3. Choose either a category (`type_code`) or a direct NS 4102 account (`account_number`):
+   - `GET /api/v1/companies/{company_id}/cashflow/types` lists the `types` this company may use (`code`, `label`, `direction`, `note`, `default_tax_code`) plus `accounts` (active company chart accounts) and `standard_accounts` (standard NS 4102 accounts not yet seeded on the company, such as `8079` Andre finansinntekter).
+   - For standard bookings, pick a `type_code` whose `direction` matches the line's. Ask the person what the payment was when the bank's text does not say clearly; never guess a category from a name alone.
+   - For direct account booking, omit `type_code` and pass `account_number` directly (for example `"8079"`, `"1500"` on `inn`, or `"2400"` on `ut`). Standard NS 4102 accounts from `standard_accounts` are activated in the company's chart of accounts automatically on first use; `1500` (`inn`) and `2400` (`ut`) bridge cleanly to `kundefordring_oppgjor` / `leverandorgjeld_oppgjor` with VAT `0` and require `party_id`; financial/payroll/balance accounts (`5xxx`, `8xxx`, `GJELD`, `EGENKAPITAL`) default to VAT `0`; system-locked (`1920`, `2700`, `2710`, `2740`) and deactivated accounts are refused.
 4. Optional: `tax_code` (one of the same catalogue's `tax_codes`; leave it out
-   and the category's default for this company applies) and `party_id` (the
-   customer or supplier, from `GET /api/v1/companies/{company_id}/parties`).
+   and the category's or account's default for this company applies), `party_id`
+   (the customer or supplier, from `GET /api/v1/companies/{company_id}/parties`),
+   `project_id` (attaches the project's SAF-T `PROSJEKT` dimension automatically),
+   and `dimension_value_ids`.
 5. Show the person what will be posted: the date (the line's `booking_date`),
-   the amount and direction, the category's `label`, the description and the
+   the amount and direction, the category's `label` (or direct `account_number`), the description and the
    VAT code. Wait for a yes. **This is final.**
 6. Choose one of two routes depending on whether you are attaching receipt files
    in the same call:
    - **Without files (JSON):** `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/bilag`
-     with `{"type_code": "bankgebyr", "description": "Gebyr DNB mars"}` (plus
-     optional `tax_code`, `party_id`, `account_number`, and
+     with `{"type_code": "bankgebyr", "description": "Gebyr DNB mars"}` or direct `{"account_number": "8079", "tax_code": "0", "description": "Utbytte / finansinntekt"}` (plus
+     optional `tax_code`, `party_id`, `account_number`, `project_id`, and
      `dimension_value_ids`). There is no amount, date or direction in the body:
      they are the bank's and cannot be changed.
    - **With 1-10 receipt/PDF files in one atomic step (`multipart/form-data`):**
      `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/bilag-med-vedlegg`
-     with form fields `type_code`, `description`, `files` (1 to 10 validated
+     with form fields `type_code` (or `account_number`), `description`, `files` (1 to 10 validated
      PDF/PNG/JPEG/WebP/GIF/HEIC files, max 25 MB each), and optional `tax_code`,
-     `party_id`, `account_number`, and `dimension_value_ids` (JSON array such as
+     `party_id`, `account_number`, `project_id`, and `dimension_value_ids` (JSON array such as
      `"[1, 2]"` or comma-separated integers). Every file is validated by magic
      bytes before anything is posted, so an invalid file never leaves an
      undocumented voucher behind.
@@ -594,7 +596,7 @@ and is fit to show the person, and `code`, which is what to branch on.
 | 422 `bank_rule_not_matched` | No active rule matches this bank line, or the named `rule_id` does not match it | Check the line's text, direction and amount against the rule, or post directly |
 | 409 `bank_line_already_matched` | The line already has a voucher | Read the line again; remove the match first if it is the wrong one |
 | 409 `period_locked` | The bank line's `booking_date` falls in a locked monthly accounting period | Tell the person which month is locked (`myntos-perioder`); nothing posts until unlocked |
-| 409 `segment_disabled` | A `landbruk_*` category was used on books without the farming add-on | Choose a standard category or enable «Landbruk» on `/kontoplan/` (`myntos-landbruk`) |
+| 409 `segment_not_enabled` | A `landbruk_*` category was used on books without the farming add-on | Choose a standard category or enable «Landbruk» on `/kontoplan/` (`myntos-landbruk`) |
 | 404 `invoice_not_found` | No such invoice in these books | List the invoices and use an `id` from there |
 | 404 `supplier_invoice_not_found` | No such supplier invoice in these books | List `…/leverandorfakturaer?status=ubetalt` and use an `id` from this company |
 | 409 `not_payable` | The invoice is a draft, a kreditnota, or credited | Nothing is owed on it; ask the person which invoice the money is for |

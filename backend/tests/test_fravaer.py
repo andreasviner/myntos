@@ -685,8 +685,8 @@ def test_cross_company_404_isolation(fravaer_client: TestClient, payroll_pii_key
         json={
             "employee_id": emp_a,
             "kind": "sykemelding",
-            "start_date": f"{THIS_YEAR}-05-01",
-            "end_date": f"{THIS_YEAR}-05-25",
+            "start_date": f"{THIS_YEAR}-02-01",
+            "end_date": f"{THIS_YEAR}-02-25",
         },
     ).json()
     abs_a_id = int(abs_a["id"])
@@ -900,12 +900,20 @@ def test_6g_cap_uses_may_1_effective_date_and_first_absence_day_for_nav_refunds(
     del payroll_pii_key
     session = register(fravaer_client, "6g-boundary@example.no")
     org_id = session["memberships"][0]["organization_id"]
-    company = create_company(
+    company_resp = write(
         fravaer_client,
-        org_id,
-        orgnr="910000012",
-        name="Grense AS",
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": org_id,
+            "orgnr": "910000012",
+            "name": "Grense AS",
+            "first_financial_year": 2025,
+            "vat_registered": True,
+        },
     )
+    assert company_resp.status_code == 201, company_resp.text
+    company = company_resp.json()
     cid = int(company["id"])
 
     # High-earning employee above 6G (90 000 kr/mo) so every NAV refund hits the 6G cap.

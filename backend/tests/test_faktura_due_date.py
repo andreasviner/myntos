@@ -29,9 +29,14 @@ TODAY = utc_now().date()
 
 def test_change_due_date_on_overdue_and_partially_paid_invoice(client: TestClient) -> None:
     """Extending due_date clears overdue, preserves voucher/EHF, and works on partial payments."""
-    company_id = signed_in_company(client)["id"]
     issue_day = TODAY - timedelta(days=20)
     past_due = TODAY - timedelta(days=5)
+    session = register(client)
+    company_id = make_company(
+        client,
+        session["memberships"][0]["organization_id"],
+        first_financial_year=issue_day.year,
+    )["id"]
     draft = create_draft(
         client,
         company_id,

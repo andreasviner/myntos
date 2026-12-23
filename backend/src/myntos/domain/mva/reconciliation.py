@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -157,16 +157,13 @@ def _fmt_pct(ratio: Decimal, *, en: bool = False) -> str:
 
 
 def _parse_decimal(value: object) -> Decimal:
-    if isinstance(value, Decimal):
-        return value
-    if isinstance(value, str):
-        try:
-            return Decimal(value)
-        except InvalidOperation:
-            return ZERO
-    if isinstance(value, int) and not isinstance(value, bool):
-        return Decimal(value)
-    return ZERO
+    from myntos.core.amount_parse import parse_optional_decimal
+
+    try:
+        parsed = parse_optional_decimal(value)
+    except ValueError:
+        return ZERO
+    return ZERO if parsed is None else parsed
 
 
 def _snapshot_from_melding(melding: Melding) -> _TermSnapshot:
@@ -477,7 +474,9 @@ async def reconcile_term(
 ) -> ReconciliationResult:
     """Run all deterministic pre-filing MVA checks for one company and term."""
     setup = await naering_module.load(db, company)
-    chosen = setup.get(naering)
+    chosen = await mva_service.effective_naering_for_year(
+        db, company, setup.get(naering), setup, year
+    )
     termin = chosen.termin(year, termin_index)
     from myntos.domain.faktura.payments import today_in_norway
 

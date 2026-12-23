@@ -55,7 +55,7 @@ from datetime import date, datetime
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
 from myntos.domain.arsoppgjor import accounts as closing_accounts
 from myntos.domain.ledger.chart import (
     ACCOUNTS_BY_NUMBER,
@@ -514,7 +514,7 @@ async def create_account(
         account_number=cleaned,
         description=text,
         account_type=chosen_type,
-        created_date=today or utc_now().date(),
+        created_date=today or oslo_today(),
         is_active=True,
     )
     db.add(account)

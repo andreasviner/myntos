@@ -3,7 +3,7 @@
  *
  * Uses ZTL Payment V2 under the hood in two natural steps:
  * 1) Connect bank (`ais_only: true`, activated directly via `POST /onboarding/registration`
- *    + BankID consent at the user's bank — no external ZTL KYC site upfront).
+ *    + BankID consent at the user's bank, with no external ZTL KYC site upfront).
  * 2) Optional upgrade to direct payments (`ais_only: false`, one-time KYC and BankID
  *    signing at ZTL), shown as a quiet upgrade strip once Step 1 is active without
  *    disrupting connected accounts or consents.

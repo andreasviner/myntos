@@ -501,7 +501,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
-  import { normaliseAmount } from '../lib/amount';
+  import { readContractFormFromDom, readKpiFormFromDom, readLeaseFormFromDom } from '../lib/avtaler_forms';
   import {
     ApiError,
     listArchiveDocuments,
@@ -532,6 +532,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type ContractKind,
   } from '../lib/api_spesial';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { refreshAfterWrite, refreshSafely, refreshFailedNotice } from '../lib/async_guards';
   import { el, setStatus, show } from '../lib/dom';
   import { documentsButtonLabel, documentsFor, replaceFiled } from '../lib/dokumentarkiv';
   import { buildDocumentPanel } from '../lib/dokumentpanel';
@@ -555,10 +556,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function mayWrite(): boolean {
     return canInCompany(company, 'ledger:write');
-  }
-
-  function normAmt(raw: string): string {
-    return normaliseAmount(raw) ?? '0.00';
   }
 
   function renderWriteGates(): void {
@@ -741,9 +738,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           term.className = 'btn btn-ghost btn-small';
           term.textContent = 'Marker oppsagt';
           term.addEventListener('click', () => {
-            void updateContract(company.id, c.id, { status: 'oppsagt' }).then(() =>
-              refreshContracts(),
-            );
+            void updateContract(company.id, c.id, { status: 'oppsagt' })
+              .then(() => refreshAfterWrite(refreshContracts, el('#ct-status'), t('Avtalen er markert som oppsagt.', 'Contract marked as terminated.')))
+              .catch((err: unknown) => setStatus(el('#ct-status'), err instanceof ApiError ? err.message : t('Klarte ikke å oppdatere avtalen.', 'Could not update contract.')));
           });
           tdAct.append(term, ' ');
         }
@@ -752,9 +749,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         del.className = 'btn btn-ghost btn-small';
         del.textContent = 'Slett';
         del.addEventListener('click', () => {
-          if (!window.confirm(t(`Slette avtalen «${c.title}»?`, `Delete contract "${c.title}"?`)))
-            return;
-          void deleteContract(company.id, c.id).then(() => refreshContracts());
+          if (!window.confirm(t(`Slette avtalen «${c.title}»?`, `Delete contract "${c.title}"?`))) return;
+          void deleteContract(company.id, c.id)
+            .then(() => refreshAfterWrite(refreshContracts, el('#ct-status'), t('Avtalen er slettet.', 'Contract deleted.')))
+            .catch((err: unknown) => setStatus(el('#ct-status'), err instanceof ApiError ? err.message : t('Klarte ikke å slette avtalen.', 'Could not delete contract.')));
         });
         tdAct.appendChild(del);
       }
@@ -818,16 +816,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         del.className = 'btn btn-ghost btn-small';
         del.textContent = 'Slett';
         del.addEventListener('click', () => {
-          if (
-            !window.confirm(
-              t(
-                `Slette leieforholdet ${ls.property_name} – ${ls.unit_label}?`,
-                `Delete lease ${ls.property_name} – ${ls.unit_label}?`,
-              ),
-            )
-          )
-            return;
-          void deletePropertyLease(company.id, ls.id).then(() => refreshLeases());
+          if (!window.confirm(t(`Slette leieforholdet ${ls.property_name} – ${ls.unit_label}?`, `Delete lease ${ls.property_name} – ${ls.unit_label}?`))) return;
+          void deletePropertyLease(company.id, ls.id)
+            .then(() => refreshAfterWrite(refreshLeases, el('#ls-status'), t('Leieforholdet er slettet.', 'Lease deleted.')))
+            .catch((err: unknown) => setStatus(el('#ls-status'), err instanceof ApiError ? err.message : t('Klarte ikke å slette leieforholdet.', 'Could not delete lease.')));
         });
         tdAct.append(kpiBtn, ' ', del);
       }
@@ -867,13 +859,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         del.className = 'btn btn-ghost btn-small';
         del.textContent = 'Slett';
         del.addEventListener('click', () => {
-          if (
-            !window.confirm(
-              t(`Slette kontrollskjema «${c.title}»?`, `Delete control checklist "${c.title}"?`),
-            )
-          )
-            return;
-          void deleteControlChecklist(company.id, c.id).then(() => refreshChecklists());
+          if (!window.confirm(t(`Slette kontrollskjema «${c.title}»?`, `Delete control checklist "${c.title}"?`))) return;
+          void deleteControlChecklist(company.id, c.id)
+            .then(() => refreshAfterWrite(refreshChecklists, el('#chk-status'), t('Kontrollskjemaet er slettet.', 'Checklist deleted.')))
+            .catch((err: unknown) => setStatus(el('#chk-status'), err instanceof ApiError ? err.message : t('Klarte ikke å slette kontrollskjemaet.', 'Could not delete checklist.')));
         });
         head.appendChild(del);
       }
@@ -903,7 +892,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           void updateControlChecklistItem(company.id, c.id, item.id, {
             result: sel.value as ChecklistItemResult,
             comment: comment.value.trim() || null,
-          }).then(() => refreshChecklists());
+          })
+            .then(() => refreshSafely(refreshChecklists, () => setStatus(el('#chk-status'), refreshFailedNotice(), 'ok')))
+            .catch((err: unknown) => setStatus(el('#chk-status'), err instanceof ApiError ? err.message : t('Klarte ikke å lagre punktet.', 'Could not save checklist item.')));
         };
         sel.addEventListener('change', saveItem);
         comment.addEventListener('blur', saveItem);
@@ -932,10 +923,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             signed_by_name: name,
             status: summary.avvik > 0 ? 'avvik_lukket' : 'godkjent',
           })
-            .then(() => {
-              setStatus(el('#chk-status'), 'Kontrollskjemaet er signert.', 'ok');
-              return refreshChecklists();
-            })
+            .then(() => refreshAfterWrite(refreshChecklists, el('#chk-status'), 'Kontrollskjemaet er signert.'))
             .catch((err: unknown) =>
               setStatus(
                 el('#chk-status'),
@@ -959,30 +947,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el('#contract-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const btn = el<HTMLButtonElement>('#ct-save-btn');
-    btn.disabled = true;
     const st = el('#ct-form-status');
     setStatus(st, '');
-    const valRaw = el<HTMLInputElement>('#ct-value').value.trim();
-    void createContract(company.id, {
-      title: el<HTMLInputElement>('#ct-title').value.trim(),
-      counterparty_name: el<HTMLInputElement>('#ct-cp').value.trim(),
-      contract_kind: el<HTMLSelectElement>('#ct-kind').value as ContractKind,
-      start_date: el<HTMLInputElement>('#ct-start').value,
-      end_date: el<HTMLInputElement>('#ct-end').value || null,
-      notice_days: Number(el<HTMLInputElement>('#ct-notice').value) || 0,
-      auto_renews: el<HTMLInputElement>('#ct-autorenew').checked,
-      annual_value_nok: valRaw ? normAmt(valRaw) : null,
-      notes: el<HTMLInputElement>('#ct-notes').value.trim() || null,
-    })
+    const parsed = readContractFormFromDom();
+    if (!parsed.ok) {
+      setStatus(st, parsed.error);
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#ct-save-btn');
+    btn.disabled = true;
+    void createContract(company.id, parsed.value)
       .then(() => {
         el<HTMLFormElement>('#contract-form').reset();
         el<HTMLInputElement>('#ct-start').value = todayIso();
         el<HTMLInputElement>('#ct-notice').value = '90';
         el<HTMLInputElement>('#ct-autorenew').checked = true;
         show(el('#contract-form'), false);
-        setStatus(el('#ct-status'), 'Avtalen er lagret.', 'ok');
-        return refreshContracts();
+        return refreshAfterWrite(refreshContracts, el('#ct-status'), 'Avtalen er lagret.');
       })
       .catch((err: unknown) =>
         setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å lagre avtalen.'),
@@ -999,29 +980,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el('#lease-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const btn = el<HTMLButtonElement>('#ls-save-btn');
-    btn.disabled = true;
     const st = el('#ls-form-status');
     setStatus(st, '');
-    void createPropertyLease(company.id, {
-      property_name: el<HTMLInputElement>('#ls-prop').value.trim(),
-      unit_label: el<HTMLInputElement>('#ls-unit').value.trim(),
-      tenant_party_id: Number(el<HTMLSelectElement>('#ls-tenant').value),
-      start_date: el<HTMLInputElement>('#ls-start').value,
-      monthly_rent_nok: normAmt(el<HTMLInputElement>('#ls-rent').value),
-      monthly_shared_cost_nok: normAmt(el<HTMLInputElement>('#ls-shared').value),
-      vat_applicable: el<HTMLInputElement>('#ls-vat').checked,
-      deposit_amount_nok: normAmt(el<HTMLInputElement>('#ls-deposit').value),
-      deposit_account: el<HTMLInputElement>('#ls-dep-acc').value.trim() || null,
-      cpi_base_index: normAmt(el<HTMLInputElement>('#ls-cpi').value),
-    })
+    const parsed = readLeaseFormFromDom();
+    if (!parsed.ok) {
+      setStatus(st, parsed.error);
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#ls-save-btn');
+    btn.disabled = true;
+    void createPropertyLease(company.id, parsed.value)
       .then(() => {
         el<HTMLFormElement>('#lease-form').reset();
         el<HTMLInputElement>('#ls-start').value = todayIso();
         el<HTMLInputElement>('#ls-cpi').value = '130,00';
         show(el('#lease-form'), false);
-        setStatus(el('#ls-status'), 'Leieforholdet er opprettet.', 'ok');
-        return refreshLeases();
+        return refreshAfterWrite(refreshLeases, el('#ls-status'), 'Leieforholdet er opprettet.');
       })
       .catch((err: unknown) =>
         setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å lagre leieforholdet.'),
@@ -1035,11 +1009,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#kpi-preview-btn').addEventListener('click', () => {
     const leaseId = Number(el<HTMLInputElement>('#kpi-lease-id').value);
     const st = el('#kpi-status');
-    void kpiAdjustPropertyLease(company.id, leaseId, {
-      new_cpi_index: normAmt(el<HTMLInputElement>('#kpi-new-idx').value),
-      share_percent: normAmt(el<HTMLInputElement>('#kpi-share').value),
-      bruk: false,
-    })
+    const parsed = readKpiFormFromDom(false);
+    if (!parsed.ok) {
+      setStatus(st, parsed.error);
+      return;
+    }
+    void kpiAdjustPropertyLease(company.id, leaseId, parsed.value)
       .then((res) =>
         setStatus(
           st,
@@ -1055,22 +1030,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#kpi-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const leaseId = Number(el<HTMLInputElement>('#kpi-lease-id').value);
+    const st = el('#kpi-status');
+    const parsed = readKpiFormFromDom(true);
+    if (!parsed.ok) {
+      setStatus(st, parsed.error);
+      return;
+    }
     const btn = el<HTMLButtonElement>('#kpi-apply-btn');
     btn.disabled = true;
-    const st = el('#kpi-status');
-    void kpiAdjustPropertyLease(company.id, leaseId, {
-      new_cpi_index: normAmt(el<HTMLInputElement>('#kpi-new-idx').value),
-      share_percent: normAmt(el<HTMLInputElement>('#kpi-share').value),
-      bruk: true,
-    })
+    void kpiAdjustPropertyLease(company.id, leaseId, parsed.value)
       .then((res) => {
         show(el('#kpi-form'), false);
-        setStatus(
-          el('#ls-status'),
-          `Husleien er justert til ${kroner(res.new_monthly_rent_nok)} (${formatDecimalInput(res.change_percent)} %).`,
-          'ok',
-        );
-        return refreshLeases();
+        return refreshAfterWrite(refreshLeases, el('#ls-status'), `Husleien er justert til ${kroner(res.new_monthly_rent_nok)} (${formatDecimalInput(res.change_percent)} %).`);
       })
       .catch((err: unknown) =>
         setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å bruke KPI-justering.'),
@@ -1112,10 +1083,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     btn.disabled = true;
     const st = el('#chk-status');
     void createHmsStarterChecklist(company.id)
-      .then(() => {
-        setStatus(st, 'Standard HMS-vernerunde er opprettet.', 'ok');
-        return refreshChecklists();
-      })
+      .then(() => refreshAfterWrite(refreshChecklists, st, 'Standard HMS-vernerunde er opprettet.'))
       .catch((err: unknown) =>
         setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å opprette HMS-mal.'),
       )
@@ -1146,8 +1114,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then(() => {
         el<HTMLFormElement>('#chk-form').reset();
         show(el('#chk-form'), false);
-        setStatus(el('#chk-status'), 'Kontrollskjemaet er opprettet.', 'ok');
-        return refreshChecklists();
+        return refreshAfterWrite(refreshChecklists, el('#chk-status'), 'Kontrollskjemaet er opprettet.');
       })
       .catch((err: unknown) =>
         setStatus(

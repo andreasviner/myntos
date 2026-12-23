@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from myntos.api.v1.bank_schemas import (
     CompositeFromLineItemRequest as CompositeFromLineItemRequest,
@@ -40,6 +40,7 @@ from myntos.domain.bank.smart_suggestions import MAX_BATCH_SMART_LINES, RefundRo
 from myntos.domain.bank.transfers import MAX_BATCH_TRANSFERS
 from myntos.domain.faktura.payments import PaymentState
 from myntos.domain.ledger.cashflow import CashFlowDirection
+from myntos.domain.ledger.service import MAX_COMPOSITE_PARTS
 from myntos.domain.leverandor.service import SupplierPaymentState
 from myntos.domain.mottak.service import SenderTrust
 
@@ -170,6 +171,20 @@ class SupplierInvoiceSuggestionResponse(BaseModel):
     outstanding: Decimal
     payment_reference: str | None
     payment_state: SupplierPaymentState
+    score: int
+    confidence: Literal["sterk", "mulig"]
+    reasons: list[str]
+
+
+class SubledgerSuggestionResponse(BaseModel):
+    """Ranked open 1500/2400 subledger balance (IB / unlinked) candidate for a bank line."""
+
+    party_id: int
+    party_name: str
+    account_number: str
+    type_code: str
+    open_balance: Decimal
+    unlinked_open_balance: Decimal
     score: int
     confidence: Literal["sterk", "mulig"]
     reasons: list[str]
@@ -340,6 +355,7 @@ class LineResponse(BaseModel):
     suggestions: list[SuggestionResponse]
     invoice: InvoiceHintResponse | None
     supplier_invoice_suggestions: list[SupplierInvoiceSuggestionResponse] = []
+    subledger_suggestions: list[SubledgerSuggestionResponse] = []
     incoming_ehf_suggestions: list[IncomingEhfSuggestionResponse] = []
     incoming_mail_suggestions: list[IncomingMailSuggestionResponse] = []
     rule_suggestion: RuleSuggestionResponse | None = None
@@ -500,32 +516,86 @@ class CreateFromLineRequest(BaseModel):
     being reconciled against, from the very screen meant to stop that.
     """
 
-    type_code: str = Field(min_length=1, max_length=64)
+    type_code: str | None = Field(default=None, min_length=1, max_length=64)
     description: str = Field(min_length=1, max_length=255)
     tax_code: str | None = Field(default=None, max_length=32)
     party_id: int | None = None
     account_number: str | None = Field(default=None, max_length=32)
+    project_id: int | None = None
     dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+
+    @model_validator(mode="after")
+    def _validate_target(self) -> CreateFromLineRequest:
+        if not (
+            (self.type_code and self.type_code.strip())
+            or (self.account_number and self.account_number.strip())
+        ):
+            raise ValueError("oppgi enten kategori (type_code) eller kontonummer (account_number)")
+        return self
 
 
 class BookIncomingEhfFromLineRequest(BaseModel):
     """Book an unhandled EHF directly from a bank line and reconcile atomically."""
 
-    type_code: str = Field(min_length=1, max_length=64)
+    type_code: str | None = Field(default=None, min_length=1, max_length=64)
     description: str | None = Field(default=None, min_length=1, max_length=255)
     tax_code: str | None = Field(default=None, max_length=32)
     party_id: int | None = None
     create_supplier: bool = True
     account_number: str | None = Field(default=None, max_length=32)
+    project_id: int | None = None
     dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    lines: list[CompositeFromLineItemRequest] | None = Field(
+        default=None, min_length=2, max_length=MAX_COMPOSITE_PARTS
+    )
+    vat_amount: Decimal | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _validate_mode(self) -> BookIncomingEhfFromLineRequest:
+        if self.lines is not None:
+            if self.vat_amount is not None:
+                raise ValueError(
+                    "oppgi enten linjer (lines) eller eksplisitt mva-beløp (vat_amount), ikke begge"
+                )
+            return self
+        if not (
+            (self.type_code and self.type_code.strip())
+            or (self.account_number and self.account_number.strip())
+        ):
+            raise ValueError(
+                "oppgi kategori (type_code), kontonummer (account_number) eller linjer (lines)"
+            )
+        return self
 
 
 class BookIncomingMailFromLineRequest(BaseModel):
     """Book an unhandled Mottatt e-mail/uploaded document directly from a bank line."""
 
-    type_code: str = Field(min_length=1, max_length=64)
+    type_code: str | None = Field(default=None, min_length=1, max_length=64)
     description: str | None = Field(default=None, min_length=1, max_length=255)
     tax_code: str | None = Field(default=None, max_length=32)
     party_id: int | None = None
     account_number: str | None = Field(default=None, max_length=32)
+    project_id: int | None = None
     dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    lines: list[CompositeFromLineItemRequest] | None = Field(
+        default=None, min_length=2, max_length=MAX_COMPOSITE_PARTS
+    )
+    vat_amount: Decimal | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _validate_mode(self) -> BookIncomingMailFromLineRequest:
+        if self.lines is not None:
+            if self.vat_amount is not None:
+                raise ValueError(
+                    "oppgi enten linjer (lines) eller eksplisitt mva-beløp (vat_amount), ikke begge"
+                )
+            return self
+        if not (
+            (self.type_code and self.type_code.strip())
+            or (self.account_number and self.account_number.strip())
+        ):
+            raise ValueError(
+                "oppgi kategori (type_code), kontonummer (account_number) eller linjer (lines)"
+            )
+        return self

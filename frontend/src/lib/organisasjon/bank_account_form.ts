@@ -19,7 +19,7 @@ import {
   formatAccountReference,
 } from '../bank_account_kinds';
 import { setStatus, show } from '../dom';
-import { formatIban } from '../format';
+import { formatIban, osloToday } from '../format';
 import { t } from '../i18n';
 import {
   buildKidPreview,
@@ -300,7 +300,7 @@ export function buildBankAccountForm(
       });
     show(ocrPanel, showPanel);
     if (!showPanel) return;
-    const sampleDate = new Date().toISOString().slice(0, 10);
+    const sampleDate = osloToday();
     const sample5 = buildKidPreview('5', {
       issueDate: sampleDate,
       format: cfg.format,

@@ -181,10 +181,15 @@ async def check_date_postable_readonly(db: AsyncSession, company: Company, on: d
 async def _require_open_financial_year(
     db: AsyncSession, company: Company, year: int
 ) -> FinancialYear:
+    # Acquire FOR UPDATE (no-op on SQLite) so locking/unlocking a month waits
+    # for in-flight voucher postings (which hold FOR SHARE via
+    # ensure_financial_year) to finish, and new postings wait until the lock
+    # commits before checking require_period_open.
     financial_year = await db.scalar(
-        select(FinancialYear).where(
-            FinancialYear.company_id == company.id, FinancialYear.year == year
-        )
+        select(FinancialYear)
+        .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if financial_year is None:
         raise FinancialYearNotFoundError(f"selskapet har ikke noe regnskapsår {year} i Myntos")

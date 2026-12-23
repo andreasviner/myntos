@@ -289,6 +289,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Pay a supplier invoice](https://myntos.no/llms/help/invoices/pay-a-supplier-invoice.md)
 - [Receive and book an e-invoice](https://myntos.no/llms/help/invoices/receive-and-book-an-e-invoice.md)
 - [Receive invoices by e-mail](https://myntos.no/llms/help/invoices/receive-invoices-by-email.md)
+- [Record a supplier credit note](https://myntos.no/llms/help/invoices/record-a-supplier-credit-note.md)
 - [Record and apply a supplier prepayment](https://myntos.no/llms/help/invoices/record-a-supplier-prepayment.md)
 - [Refund a credit note](https://myntos.no/llms/help/invoices/refund-a-credit-note.md)
 - [Register a payment on an invoice](https://myntos.no/llms/help/invoices/register-a-payment-on-an-invoice.md)

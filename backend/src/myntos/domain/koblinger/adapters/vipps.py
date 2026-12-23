@@ -17,6 +17,7 @@ import httpx
 from myntos.domain.koblinger.adapters.base import (
     BaseConnectorAdapter,
     ConnectionTestResult,
+    ConnectorEventBatch,
     ConnectorFieldSpec,
     ConnectorManifest,
     FieldOption,
@@ -46,6 +47,9 @@ _VIPPS_BASE = {
     "production": "https://api.vipps.no",
     "test": "https://apitest.vipps.no",
 }
+_VIPPS_MAX_DAYS_PER_PULL = 31
+_VIPPS_MAX_LEDGER_PAGES = 20
+_VIPPS_MAX_DAY_PAGES = 50
 
 
 class VippsAdapter(BaseConnectorAdapter):
@@ -203,6 +207,68 @@ class VippsAdapter(BaseConnectorAdapter):
             raise ConnectorAuthError("Vipps returnerte ingen access_token")
         return token
 
+    async def _fetch_ledgers(
+        self,
+        *,
+        base: str,
+        headers: dict[str, str],
+        http_client: httpx.AsyncClient,
+        auth_error: str,
+        sync_error_prefix: str,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Discover accessible Vipps ledgers via ``GET /settlement/v1/ledgers``."""
+        ledgers: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        truncated = False
+
+        for page in range(1, _VIPPS_MAX_LEDGER_PAGES + 1):
+            params: dict[str, str] | None = {"cursor": cursor} if cursor else None
+            status_code, raw_body = await fetch_bounded_bytes(
+                http_client,
+                "GET",
+                f"{base}/settlement/v1/ledgers",
+                provider_name="Vipps",
+                headers=headers,
+                params=params,
+            )
+            if status_code in {401, 403}:
+                raise ConnectorAuthError(auth_error)
+            if status_code >= 400:
+                raise ConnectorSyncError(f"{sync_error_prefix} ga HTTP {status_code}")
+
+            parsed = parse_decimal_json(raw_body, provider_name="Vipps")
+            if isinstance(parsed, dict):
+                page_items = parsed.get("items") or []
+                next_cursor = str(parsed.get("cursor") or "").strip()
+            elif isinstance(parsed, list):
+                page_items = parsed
+                next_cursor = ""
+            else:
+                page_items = []
+                next_cursor = ""
+
+            if isinstance(page_items, list):
+                for entry in page_items:
+                    if not isinstance(entry, dict):
+                        continue
+                    lid = str(entry.get("ledgerId") or entry.get("id") or "").strip()
+                    if not lid or lid in seen_ids:
+                        continue
+                    seen_ids.add(lid)
+                    ledgers.append(entry)
+
+            if not next_cursor:
+                break
+            if next_cursor in seen_cursors or page >= _VIPPS_MAX_LEDGER_PAGES:
+                truncated = True
+                break
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+
+        return ledgers, truncated
+
     async def test_connection(
         self,
         *,
@@ -217,25 +283,17 @@ class VippsAdapter(BaseConnectorAdapter):
             credentials, "subscription_key", label="Ocp-Apim-Subscription-Key"
         )
         msn = require_non_empty(config, "msn", label="MSN")
-        status_code, raw_body = await fetch_bounded_bytes(
-            http_client,
-            "GET",
-            f"{self._base_url(config)}/report/v2/ledgers",
-            provider_name="Vipps",
+        ledgers, _ = await self._fetch_ledgers(
+            base=self._base_url(config),
             headers={
                 "Authorization": f"Bearer {token}",
                 "Ocp-Apim-Subscription-Key": sub_key,
                 "Merchant-Serial-Number": msn,
             },
+            http_client=http_client,
+            auth_error=("Vipps-nøkkelen mangler tilgang til Report API v2 for dette salgsstedet"),
+            sync_error_prefix="Vipps Report API",
         )
-        if status_code in {401, 403}:
-            raise ConnectorAuthError(
-                "Vipps-nøkkelen mangler tilgang til Report API v2 for dette salgsstedet"
-            )
-        if status_code >= 400:
-            raise ConnectorSyncError(f"Vipps Report API ga HTTP {status_code}")
-        parsed = parse_decimal_json(raw_body, provider_name="Vipps")
-        ledgers = parsed if isinstance(parsed, list) else []
         return ConnectionTestResult(
             ok=True,
             message_nb=(
@@ -269,52 +327,104 @@ class VippsAdapter(BaseConnectorAdapter):
             "Merchant-Serial-Number": msn,
         }
 
-        ledgers_status, ledgers_raw = await fetch_bounded_bytes(
-            http_client,
-            "GET",
-            f"{base}/report/v2/ledgers",
-            provider_name="Vipps",
+        ledgers, ledgers_truncated = await self._fetch_ledgers(
+            base=base,
             headers=headers,
+            http_client=http_client,
+            auth_error="Vipps avviste tilgang til oppgjørskontoer (ledgers)",
+            sync_error_prefix="Vipps ledgers",
         )
-        if ledgers_status in {401, 403}:
-            raise ConnectorAuthError("Vipps avviste tilgang til oppgjørskontoer (ledgers)")
-        if ledgers_status >= 400:
-            raise ConnectorSyncError(f"Vipps ledgers ga HTTP {ledgers_status}")
-        ledgers = parse_decimal_json(ledgers_raw, provider_name="Vipps")
-        if not isinstance(ledgers, list) or not ledgers:
-            return []
+        # Advance forward from ``since`` in bounded chunks (<= 31 day span per pull)
+        # and report ``cursor_until`` so remaining days in a wide manual window are
+        # never silently discarded or skipped.
+        effective_end = min(until, since + timedelta(days=_VIPPS_MAX_DAYS_PER_PULL))
+        if not ledgers:
+            return ConnectorEventBatch(
+                [],
+                truncated=ledgers_truncated,
+                cursor_until=None if ledgers_truncated else effective_end,
+                advance_cursor=not ledgers_truncated,
+            )
 
         events: list[CanonicalCommerceEvent] = []
-        # Cap range to 31 days per sync pull to stay well within Vipps API limits.
-        clamped_since = max(since, until - timedelta(days=31))
+        truncated = ledgers_truncated
+        earliest_open_day: date | None = None
 
         for ledger in ledgers:
             ledger_id = str(ledger.get("ledgerId") or ledger.get("id") or "").strip()
             if not ledger_id:
                 continue
-            currency = str(ledger.get("currency") or "NOK").upper()
-            cur_day = clamped_since
-            while cur_day <= until:
-                encoded_ledger = quote(ledger_id, safe="")
-                day_status, day_raw = await fetch_bounded_bytes(
-                    http_client,
-                    "GET",
-                    f"{base}/report/v2/ledgers/{encoded_ledger}/dates/{cur_day.isoformat()}",
-                    provider_name="Vipps",
-                    headers=headers,
-                )
-                if day_status == 404:
-                    cur_day += timedelta(days=1)
-                    continue
-                if day_status in {401, 403}:
-                    raise ConnectorAuthError("Vipps avviste tilgang til dagsoppgjør")
-                if day_status >= 400:
-                    raise ConnectorSyncError(
-                        f"Vipps dagsoppgjør {cur_day.isoformat()} ga HTTP {day_status}"
+            default_currency = str(ledger.get("currency") or "NOK").upper()
+            encoded_ledger = quote(ledger_id, safe="")
+            cur_day = since
+            while cur_day <= effective_end:
+                day_items: list[dict[str, Any]] = []
+                day_cursor: str | None = None
+                seen_day_cursors: set[str] = set()
+                day_try_later = False
+                day_truncated = False
+                reported_ledger_date: str | None = None
+
+                for page in range(1, _VIPPS_MAX_DAY_PAGES + 1):
+                    day_params: dict[str, str] | None = (
+                        {"cursor": day_cursor} if day_cursor else None
                     )
-                body = parse_decimal_json(day_raw, provider_name="Vipps")
-                items = (body.get("items") or []) if isinstance(body, dict) else []
-                if not items:
+                    day_status, day_raw = await fetch_bounded_bytes(
+                        http_client,
+                        "GET",
+                        f"{base}/report/v2/ledgers/{encoded_ledger}/funds/dates/{cur_day.isoformat()}",
+                        provider_name="Vipps",
+                        headers=headers,
+                        params=day_params,
+                    )
+                    if day_status in {401, 403}:
+                        raise ConnectorAuthError("Vipps avviste tilgang til dagsoppgjør")
+                    if day_status == 404:
+                        raise ConnectorSyncError(
+                            f"Vipps fant ikke oppgjørskontoen eller datoen {cur_day.isoformat()} "
+                            "(HTTP 404)"
+                        )
+                    if day_status >= 400:
+                        raise ConnectorSyncError(
+                            f"Vipps dagsoppgjør {cur_day.isoformat()} ga HTTP {day_status}"
+                        )
+                    body = parse_decimal_json(day_raw, provider_name="Vipps")
+                    if not isinstance(body, dict):
+                        raise ConnectorSyncError(
+                            f"Vipps returnerte ugyldig svar for {cur_day.isoformat()}"
+                        )
+                    if body.get("ledgerDate") and reported_ledger_date is None:
+                        reported_ledger_date = str(body["ledgerDate"])
+                    if body.get("tryLater"):
+                        day_try_later = True
+                    raw_items = body.get("items") or []
+                    if isinstance(raw_items, list):
+                        day_items.extend(it for it in raw_items if isinstance(it, dict))
+
+                    raw_has_more = body.get("hasMore")
+                    next_cursor = str(body.get("cursor") or "").strip()
+                    if raw_has_more is False:
+                        break
+                    if raw_has_more is True or (raw_has_more is None and next_cursor):
+                        if (
+                            not next_cursor
+                            or next_cursor in seen_day_cursors
+                            or page >= _VIPPS_MAX_DAY_PAGES
+                        ):
+                            day_truncated = True
+                            truncated = True
+                            break
+                        seen_day_cursors.add(next_cursor)
+                        day_cursor = next_cursor
+                        continue
+                    break
+
+                if day_try_later:
+                    earliest_open_day = (
+                        cur_day if earliest_open_day is None else min(earliest_open_day, cur_day)
+                    )
+
+                if not day_items:
                     cur_day += timedelta(days=1)
                     continue
 
@@ -322,7 +432,9 @@ class VippsAdapter(BaseConnectorAdapter):
                 refunds = ZERO
                 fees = ZERO
                 tx_count = 0
-                for item in items:
+                currencies: set[str] = set()
+                for item in day_items:
+                    currencies.add(str(item.get("currency") or default_currency).upper())
                     entry_type = str(item.get("entryType") or "").lower()
                     amt = minor_units_to_decimal(item.get("amount", 0))
                     if entry_type in {"capture", "sale", "payment"}:
@@ -336,10 +448,30 @@ class VippsAdapter(BaseConnectorAdapter):
                     elif entry_type == "payout":
                         continue
 
+                warnings: list[str] = []
+                if day_try_later:
+                    warnings.append(
+                        "Vipps-oppgjøret for denne dagen er ikke lukket ennå (tryLater); "
+                        "nye transaksjoner kan fortsatt komme inn."
+                    )
+                if day_truncated or ledgers_truncated:
+                    warnings.append(
+                        "Vipps nådde maks sidegrense i denne hentingen; "
+                        "kontroller at dagsoppgjøret er fullstendig før bokføring."
+                    )
+                if len(currencies) > 1:
+                    warnings.append(
+                        f"Oppgjøret inneholder flere valutaer ({', '.join(sorted(currencies))})."
+                    )
+                currency = next(iter(currencies)) if len(currencies) == 1 else "MIXED"
+
                 net_sales = gross_sales - refunds
                 net_payout = net_sales - fees
                 if net_sales != ZERO or fees != ZERO:
-                    ev_date = to_oslo_date(body.get("ledgerDate") or cur_day.isoformat())
+                    first_item_date = day_items[0].get("ledgerDate") if day_items else None
+                    ev_date = to_oslo_date(
+                        reported_ledger_date or first_item_date or cur_day.isoformat()
+                    )
                     ref = f"VIPPS-{msn}-{ev_date:%Y%m%d}"[:35]
                     events.append(
                         CanonicalCommerceEvent(
@@ -389,10 +521,26 @@ class VippsAdapter(BaseConnectorAdapter):
                                 if net_payout != ZERO
                                 else ()
                             ),
-                            warnings=(),
-                            needs_review=currency != "NOK",
+                            warnings=tuple(warnings),
+                            needs_review=bool(warnings) or currency != "NOK",
                             raw_metadata={"msn": msn, "ledger_id": ledger_id},
                         )
                     )
                 cur_day += timedelta(days=1)
-        return events
+
+        if truncated:
+            return ConnectorEventBatch(
+                events, truncated=True, cursor_until=None, advance_cursor=False
+            )
+        if earliest_open_day is not None:
+            finalized_day = earliest_open_day - timedelta(days=1)
+            if finalized_day < since:
+                return ConnectorEventBatch(
+                    events, truncated=False, cursor_until=None, advance_cursor=False
+                )
+            return ConnectorEventBatch(
+                events, truncated=False, cursor_until=finalized_day, advance_cursor=True
+            )
+        return ConnectorEventBatch(
+            events, truncated=False, cursor_until=effective_end, advance_cursor=True
+        )

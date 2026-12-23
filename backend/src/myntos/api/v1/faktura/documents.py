@@ -222,6 +222,8 @@ async def create_faktura(
         order_reference=payload.order_reference,
         sales_order_reference=payload.sales_order_reference,
         project_reference=payload.project_reference,
+        project_id=payload.project_id,
+        dimension_value_ids=payload.dimension_value_ids,
         payment_reference=payload.payment_reference,
         payment_reference_auto=payload.payment_reference_auto,
         bank_account_pk=payload.bank_account_id,
@@ -371,6 +373,7 @@ async def update_faktura(
     clear_exchange_rate_date = (
         "exchange_rate_date" in payload.model_fields_set and payload.exchange_rate_date is None
     )
+    clear_project = "project_id" in payload.model_fields_set and payload.project_id is None
     document = await faktura_service.update_draft(
         db,
         company=context.company,
@@ -395,6 +398,13 @@ async def update_faktura(
         order_reference=payload.order_reference,
         sales_order_reference=payload.sales_order_reference,
         project_reference=payload.project_reference,
+        project_id=payload.project_id,
+        clear_project=clear_project,
+        dimension_value_ids=(
+            payload.dimension_value_ids
+            if "dimension_value_ids" in payload.model_fields_set
+            else None
+        ),
         payment_reference=payload.payment_reference,
         payment_reference_auto=payload.payment_reference_auto,
         bank_account_pk=payload.bank_account_id,

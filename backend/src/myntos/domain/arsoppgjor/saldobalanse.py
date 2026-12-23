@@ -74,41 +74,22 @@ class SaldoRow:
 
 def parse_amount(raw: str) -> Decimal:
     """``"1 234,56"`` and friends to a Decimal, or :class:`ValueError`."""
-    text = _SPACES.sub("", raw.strip()).replace("\u2212", "-")
+    from myntos.core.amount_parse import parse_strict_decimal
+
+    text = raw.strip().replace("\u2212", "-")
     negative = False
     if text.startswith("(") and text.endswith(")"):
         # Accounting notation for a negative figure.
-        negative, text = True, text[1:-1]
+        negative, text = True, text[1:-1].strip()
     if text.endswith("-"):
         # Some exports put the sign last.
-        negative, text = True, text[:-1]
-    if text.startswith("-"):
-        negative, text = not negative, text[1:]
-    elif text.startswith("+"):
-        text = text[1:]
+        negative, text = True, text[:-1].strip()
     if not text:
         raise ValueError("tomt beløp")
-    if "," in text and "." in text:
-        # Whichever comes last is the decimal mark; the other groups thousands.
-        if text.rfind(",") > text.rfind("."):
-            text = text.replace(".", "").replace(",", ".")
-        else:
-            text = text.replace(",", "")
-    elif "," in text:
-        if text.count(",") > 1:
-            raise ValueError(f"kan ikke lese {raw!r}")
-        text = text.replace(",", ".")
-    elif text.count(".") > 1:
-        # 1.234.567 with no decimals: dots as thousands separators.
-        text = text.replace(".", "")
-    if not re.fullmatch(r"\d+(\.\d+)?", text):
-        raise ValueError(f"kan ikke lese {raw!r}")
     try:
-        value = Decimal(text)
-    except InvalidOperation as error:  # pragma: no cover - the regex rules it out
-        raise ValueError(f"kan ikke lese {raw!r}") from error
-    if not value.is_finite() or abs(value.adjusted()) > 15:
-        raise ValueError(f"beløpet er utenfor gyldig område: {raw!r}")
+        value = parse_strict_decimal(text)
+    except ValueError as exc:
+        raise ValueError(f"kan ikke lese beløpet {raw!r}") from exc
     return -value if negative else value
 
 

@@ -9,8 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import utc_now
+from myntos.core.formatting import format_decimal as _fmt_dec
+from myntos.core.formatting import format_kroner as _fmt_kr
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import Attachment
+from myntos.domain.ledger import dimensions as dimension_service
 from myntos.domain.ledger import kontoplan, posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
@@ -158,12 +161,15 @@ def _booking_explanation(claim: TravelClaim) -> str:
         parts.append(f"Formål: {claim.purpose}")
     if claim.claim_type == ClaimType.KJOREBOK.value:
         total_km = sum((item.km or ZERO for item in claim.items), start=ZERO)
-        parts.append(f"Samlet kjørelengde: {total_km:.2f} km etter 3,50 kr/km (konto 7080/2060).")
+        parts.append(
+            f"Samlet kjørelengde: {_fmt_dec(total_km, max_decimals=2)} km etter "
+            "3,50 kr/km (konto 7080/2060)."
+        )
     else:
         parts.append(
-            f"Sum: {claim.total_amount:.2f} kr "
-            f"(trekkfri del {claim.tax_free_amount:.2f} kr, "
-            f"trekkpliktig del {claim.taxable_amount:.2f} kr)."
+            f"Sum: {_fmt_kr(claim.total_amount)} kr "
+            f"(trekkfri del {_fmt_kr(claim.tax_free_amount)} kr, "
+            f"trekkpliktig del {_fmt_kr(claim.taxable_amount)} kr)."
         )
     return " ".join(parts)
 
@@ -215,6 +221,35 @@ async def book_claim(
 
     accounts = await _company_accounts(db, company)
     lines: list[TransactionLine] = []
+    # Map each item's project_id to its unified SAF-T PROSJEKT dimension value
+    # so drives and travel expenses linked to a project (web or myntos-mobile)
+    # flow directly into project profitability and SAF-T <Analysis>.
+    project_dim_cache: dict[int, list[int]] = {}
+
+    async def _allocate_item_project(
+        cost_line: TransactionLine, item_project_id: int | None
+    ) -> None:
+        if item_project_id is None:
+            return
+        if item_project_id not in project_dim_cache:
+            from myntos.domain.timer import project_dimension
+
+            _, dim_ids = await project_dimension.resolve_project_dimension_ids(
+                db,
+                company=company,
+                project_id=item_project_id,
+                require_active=False,
+            )
+            project_dim_cache[item_project_id] = dim_ids
+        dim_ids = project_dim_cache[item_project_id]
+        if dim_ids:
+            # Resolve via get_value so booking a travel claim logged before a
+            # project was finished/deactivated still preserves project attribution.
+            resolved_vals = [
+                await dimension_service.get_value(db, company=company, value_pk=dim_id)
+                for dim_id in dim_ids
+            ]
+            dimension_service.allocate(cost_line, resolved_vals)
 
     if ctype is ClaimType.KJOREBOK:
         car_account = await _ensure_account(db, company, accounts, ENK_PRIVATE_CAR_ACCOUNT)
@@ -226,18 +261,18 @@ async def book_claim(
                 else item.description
             )
             reg_suffix = f" ({item.vehicle_reg})" if item.vehicle_reg else ""
-            km_label = f"{item.km:.2f} km" if item.km is not None else ""
+            km_label = f"{_fmt_dec(item.km, max_decimals=2)} km" if item.km is not None else ""
             line_desc = f"{item.occurred_on.isoformat()} {route}{reg_suffix} {km_label}".strip()[
                 :255
             ]
-            lines.append(
-                TransactionLine(
-                    account=car_account,
-                    description=line_desc,
-                    debit=item.gross_amount,
-                    credit=ZERO,
-                )
+            car_line = TransactionLine(
+                account=car_account,
+                description=line_desc,
+                debit=item.gross_amount,
+                credit=ZERO,
             )
+            await _allocate_item_project(car_line, item.project_id)
+            lines.append(car_line)
         lines.append(
             TransactionLine(
                 account=equity_account,
@@ -273,6 +308,7 @@ async def book_claim(
                 posting.set_tax_information(
                     basis_line, tax_code=tax, rate=rate, basis=net, amount=vat
                 )
+                await _allocate_item_project(basis_line, item.project_id)
                 lines.append(basis_line)
                 if vat > ZERO:
                     input_vat = await _ensure_account(db, company, accounts, INPUT_VAT_ACCOUNT)
@@ -287,14 +323,14 @@ async def book_claim(
                         )
                     )
             else:
-                lines.append(
-                    TransactionLine(
-                        account=cost_account,
-                        description=item.description[:255],
-                        debit=item.gross_amount,
-                        credit=ZERO,
-                    )
+                cost_line = TransactionLine(
+                    account=cost_account,
+                    description=item.description[:255],
+                    debit=item.gross_amount,
+                    credit=ZERO,
                 )
+                await _allocate_item_project(cost_line, item.project_id)
+                lines.append(cost_line)
 
         lines.append(
             TransactionLine(
@@ -365,7 +401,28 @@ async def payout_claim(
             "ENK kjørebok gjøres opp mot privatkonto (2060) ved bokføring og skal ikke "
             "utbetales som ansattgjeld"
         )
-    if claim.status != ClaimStatus.BOKFORT.value or claim.payout_transaction_pk is not None:
+    if (
+        claim.status in (ClaimStatus.UTBETALT.value, ClaimStatus.REVERSERT.value)
+        or claim.payout_transaction_pk is not None
+    ):
+        raise ClaimNotPayableError(
+            "bare bokførte krav som ikke allerede er utbetalt kan registreres som utbetalt"
+        )
+    # Any taxable (trekkpliktig) travel allowance excess (for example Statens
+    # reiseregulativ above Skatteetaten's tax-free rates) is subject to
+    # forskuddstrekk, arbeidsgiveravgift (AGA), and A-melding reporting and MUST
+    # be settled through a payroll run (/lonn/), never via direct untaxed payout.
+    taxable = max(
+        claim.taxable_amount,
+        sum((item.taxable_amount for item in claim.items), start=ZERO),
+    )
+    if taxable > ZERO:
+        raise ClaimNotPayableError(
+            f"kravet har trekkpliktig del på {_fmt_kr(taxable)} kr og kan ikke utbetales "
+            "direkte her uten forskuddstrekk, arbeidsgiveravgift og A-melding. "
+            "Koble kravet til en lønnskjøring under Lønn for å utbetale det"
+        )
+    if claim.status != ClaimStatus.BOKFORT.value:
         raise ClaimNotPayableError(
             "bare bokførte krav som ikke allerede er utbetalt kan registreres som utbetalt"
         )

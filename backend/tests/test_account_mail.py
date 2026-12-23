@@ -571,13 +571,13 @@ def test_the_bankid_messages_carry_a_link_only_where_one_is_meant() -> None:
     assert "https://app.example/frigjor-epost/#token=rel123" in release_notice.text
     assert "30 minutter" in release_notice.text
     assert "ingen tilgang til den andre kontoen" in release_notice.text
-    assert "—" not in release_notice.text
+    assert "\u2014" not in release_notice.text
     assert "én" not in release_notice.text and "étt" not in release_notice.text
     assert release_notice.html is not None
     assert "https://app.example/frigjor-epost/#token=rel123" in release_notice.html
     assert "Frigjør e-postadressen" in release_notice.html
     assert 'src="http' not in release_notice.html
-    assert "—" not in release_notice.html
+    assert "\u2014" not in release_notice.html
     assert "én" not in release_notice.html and "étt" not in release_notice.html
 
 

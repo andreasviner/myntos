@@ -7,7 +7,7 @@ from datetime import date, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
 from myntos.domain.faktura import compliance
 from myntos.domain.faktura.errors import (
     InvalidInvoiceDateError,
@@ -96,7 +96,7 @@ async def preview_change_issue_date(
     assert original.issue_date is not None  # noqa: S101 - guaranteed by eligibility check
     assert original.document_number is not None  # noqa: S101
 
-    today_date = today or utc_now().date()
+    today_date = today or oslo_today()
     resolved_due_date = _shifted_due_date(
         original, new_issue_date=new_issue_date, explicit_due_date=new_due_date
     )
@@ -357,7 +357,7 @@ async def change_issue_date(
             f"ny fakturadato ({_fmt_date(new_issue_date)}) er den samme som dagens fakturadato"
         )
 
-    today_date = today or utc_now().date()
+    today_date = today or oslo_today()
     issued_at = now or utc_now()
     resolved_due_date = _shifted_due_date(
         original, new_issue_date=new_issue_date, explicit_due_date=new_due_date
@@ -500,6 +500,9 @@ async def change_issue_date(
         user_id=user_id,
         today=credit_note_date,
         now=issued_at,
+        # Keep billed time entries and project outlays attached so they transfer
+        # atomically onto the replacement invoice below and can never be billed twice.
+        release_time_entries=False,
     )
 
     # Step 2: Create and issue the replacement invoice on new_issue_date.
@@ -540,6 +543,9 @@ async def change_issue_date(
         order_reference=original.order_reference,
         sales_order_reference=original.sales_order_reference,
         project_reference=original.project_reference,
+        project_id=original.project_id,
+        dimension_value_ids=original.get_dimension_value_ids(),
+        require_active_project=False,
         payment_reference=None if original.payment_reference_auto else original.payment_reference,
         payment_reference_auto=original.payment_reference_auto,
         bank_account_pk=active_bank_account_pk,
@@ -588,6 +594,16 @@ async def change_issue_date(
         today=new_issue_date,
         now=issued_at,
         peppol_setup_required=peppol_setup_required,
+    )
+
+    from myntos.domain.timer.entries import reassign_entries_for_redated_invoice
+
+    await reassign_entries_for_redated_invoice(
+        db,
+        company_id=company.id,
+        from_document_id=original.id,
+        to_document_id=replacement.id,
+        invoiced_at=replacement.issued_at,
     )
 
     # Step 3: Transfer standing customer payments onto the replacement invoice.

@@ -1,0 +1,308 @@
+---
+{/* Skjemaer for ansatte, manuelt skattekort, arbeidsforhold (inkl. lønnstype og avslutning) og brukerkobling på /lonn/. */}
+---
+
+{/* Skjema: Ny / endre ansatt */}
+<form id="emp-form" class="subform" novalidate hidden>
+  <h3 id="emp-form-title">Ny ansatt</h3>
+  <input type="hidden" id="emp-edit-id" value="" />
+  <div class="form-grid">
+    <label class="field">
+      <span>Fullt navn</span>
+      <input type="text" id="emp-name" name="full_name" maxlength="255" required />
+    </label>
+    <label class="field" id="emp-fnr-field">
+      <span>Fødselsnummer / D-nummer (11 siffer)</span>
+      <input
+        type="text"
+        id="emp-fnr"
+        name="fnr"
+        inputmode="numeric"
+        maxlength="15"
+        autocomplete="off"
+      />
+    </label>
+    <label class="field">
+      <span>Ansattnummer (valgfritt)</span>
+      <input type="text" id="emp-number" name="employee_number" maxlength="32" />
+    </label>
+    <label class="field">
+      <span>E-post (valgfritt)</span>
+      <input type="email" id="emp-email" name="email" maxlength="255" />
+    </label>
+    <label class="field">
+      <span>Kontonummer for lønn (11 siffer, valgfritt)</span>
+      <input
+        type="text"
+        id="emp-bank"
+        name="bank_account"
+        inputmode="numeric"
+        maxlength="15"
+        autocomplete="off"
+      />
+    </label>
+    <label class="field">
+      <span>Feriepengesats (valgfritt overstyringsvalg)</span>
+      <select id="emp-fp-rate" name="feriepenger_rate"></select>
+      <span class="field-hint" id="emp-fp-rate-hint" hidden>
+        Velg 0 % bare når ferieloven ikke gjelder, for eksempel for en eier som er
+        eneste ansatt og ikke arbeider underordnet noen (ferieloven § 2). Alle andre
+        har krav på minst 10,2 %.
+      </span>
+    </label>
+    <label class="field">
+      <span>Adresse (valgfritt)</span>
+      <input type="text" id="emp-address" name="address_line" maxlength="255" />
+    </label>
+    <label class="field">
+      <span>Postnummer</span>
+      <input type="text" id="emp-postal" name="postal_code" maxlength="16" />
+    </label>
+    <label class="field">
+      <span>Poststed</span>
+      <input type="text" id="emp-city" name="city" maxlength="128" />
+    </label>
+  </div>
+  <details class="extra-tax-details" id="emp-extra-tax-details">
+    <summary>Frivillig ekstra skattetrekk</summary>
+    <div class="extra-tax-body">
+      <p class="field-hint">
+        Trekker mer skatt enn skattekortet, aldri mindre. For å trekke mindre skatt må
+        skattekortet endres hos Skatteetaten.
+      </p>
+      <div class="form-grid">
+        <label class="field">
+          <span>Ekstra beløp per måned (kr)</span>
+          <input
+            type="text"
+            id="emp-extra-tax-amount"
+            name="extra_tax_amount"
+            inputmode="decimal"
+            placeholder="0,00"
+            class="tabular-input"
+          />
+        </label>
+        <label class="field">
+          <span>Minimum skatteprosent (%)</span>
+          <input
+            type="text"
+            id="emp-extra-tax-min-percent"
+            name="extra_tax_min_percent"
+            inputmode="decimal"
+            placeholder="F.eks. 40"
+            class="tabular-input"
+          />
+        </label>
+      </div>
+    </div>
+  </details>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary btn-small" id="emp-save">
+      Lagre ansatt
+    </button>
+    <button type="button" class="btn btn-ghost btn-small" id="emp-cancel">Avbryt</button>
+  </div>
+  <p class="status" id="emp-status" role="status" aria-live="polite" hidden></p>
+</form>
+
+{/* Skjema: Manuelt skattekort */}
+<form id="taxcard-form" class="subform" novalidate hidden>
+  <h3 id="taxcard-title">Registrer skattekort manuelt</h3>
+  <input type="hidden" id="tc-emp-id" value="" />
+  <div class="form-grid">
+    <label class="field">
+      <span>Skattekorttype</span>
+      <select id="tc-type" name="skattekort_type">
+        <option value="tabellkort">Tabellkort (8000/9000-serien)</option>
+        <option value="prosentkort">Prosentkort</option>
+        <option value="frikort">Frikort</option>
+        <option value="kildeskatt">Kildeskatt (flat sats, ingen halv skatt)</option>
+        <option value="mangler">Mangler skattekort (50 % trekk)</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>Inntektsår</span>
+      <input type="number" id="tc-year" name="year" min="2020" max="2100" />
+      <span class="field-hint" id="tc-year-hint" hidden></span>
+    </label>
+    <label class="field" id="tc-tabell-wrap">
+      <span>Tabellnummer (f.eks. 8000, 8010, 9010, 6300)</span>
+      <input type="text" id="tc-tabell" name="tabellnummer" maxlength="8" value="8000" />
+    </label>
+    <label class="field" id="tc-prosent-wrap">
+      <span>Prosentsats (biinntekt / prosentkort / kildeskatt)</span>
+      <input
+        type="text"
+        id="tc-prosent"
+        name="prosent"
+        inputmode="decimal"
+        placeholder="34.00"
+      />
+    </label>
+    <label class="field" id="tc-frikort-wrap" hidden>
+      <span>Frikortbeløp (kr)</span>
+      <input
+        type="text"
+        id="tc-frikort"
+        name="frikort_belop"
+        inputmode="decimal"
+        placeholder="100000.00"
+      />
+    </label>
+    <label class="field" id="tc-frikort-brukt-wrap" hidden>
+      <span>Allerede brukt frikort hos annen arbeidsgiver (kr)</span>
+      <input
+        type="text"
+        id="tc-frikort-brukt"
+        name="frikort_brukt"
+        inputmode="decimal"
+        value="0.00"
+      />
+    </label>
+  </div>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary btn-small" id="tc-save">
+      Lagre skattekort
+    </button>
+    <button type="button" class="btn btn-ghost btn-small" id="tc-cancel">Avbryt</button>
+  </div>
+  <p class="status" id="tc-status" role="status" aria-live="polite" hidden></p>
+</form>
+
+{/* Skjema: Arbeidsforhold (inkl. lønnstype og avslutning av arbeidsforhold) */}
+<form id="employment-form" class="subform" novalidate hidden>
+  <h3 id="employment-title">Nytt arbeidsforhold</h3>
+  <input type="hidden" id="af-emp-id" value="" />
+  <input type="hidden" id="af-edit-id" value="" />
+  <div class="form-grid">
+    <label class="field">
+      <span>Startdato</span>
+      <input type="date" id="af-start" name="start_date" required />
+      <span class="field-hint">
+        Sett datoen arbeidsforholdet startet, for eksempel 1. januar hvis du skal registrere
+        tidligere måneder i år.
+      </span>
+    </label>
+    <label class="field">
+      <span>Lønnstype (A-melding)</span>
+      <select id="af-salary-type" name="salary_type">
+        <option value="fastloenn">Fastlønn</option>
+        <option value="timeloenn">Timelønn</option>
+        <option value="provisjon">Provisjon</option>
+      </select>
+      <span class="field-hint">
+        Rapporteres som avlønningstype i A-meldingen. Velg «Timelønn» for timeansatte.
+      </span>
+    </label>
+    <label class="field">
+      <span id="af-salary-label">Fast månedslønn (kr)</span>
+      <input
+        type="text"
+        id="af-salary"
+        name="monthly_salary"
+        inputmode="decimal"
+        placeholder="55000.00"
+        required
+      />
+      <span class="field-hint" id="af-salary-hint">
+        Skriv 0 hvis du endrer beløpet fra måned til måned eller bruker timelønn. Beløpet
+        kan alltid justeres i lønnskjøringen.
+      </span>
+    </label>
+    <label class="field">
+      <span>Stillingsprosent (%)</span>
+      <input type="text" id="af-fte" name="fte_percent" inputmode="decimal" value="100.00" />
+    </label>
+    <label class="field">
+      <span>Timer per uke (100 % stilling)</span>
+      <input
+        type="text"
+        id="af-hours"
+        name="hours_per_week"
+        inputmode="decimal"
+        value="37.50"
+      />
+    </label>
+    <label class="field">
+      <span>Yrkeskode (7 siffer STYRK-08)</span>
+      <input
+        type="text"
+        id="af-occ"
+        name="occupation_code"
+        inputmode="numeric"
+        maxlength="7"
+        value="1120105"
+      />
+      <span class="field-hint">Standard 1120105 er daglig leder / administrerende direktør.</span>
+    </label>
+    <label class="field" id="af-id-field">
+      <span>Arbeidsforhold-ID (valgfri, genereres automatisk)</span>
+      <input type="text" id="af-id" name="arbeidsforhold_id" maxlength="64" />
+    </label>
+    <label class="field">
+      <span>Sluttdato (valgfritt, ved avslutning)</span>
+      <input type="date" id="af-end" name="end_date" />
+      <span class="field-hint">
+        La stå tomt for et aktivt arbeidsforhold. Når sluttdato er satt, rapporteres avslutningen i
+        A-meldingen for sluttdatoens måned.
+      </span>
+    </label>
+    <label class="field">
+      <span>Årsak til sluttdato (A-melding, valgfritt)</span>
+      <select id="af-end-reason" name="end_reason">
+        <option value="">Ingen årsak angitt (valgfritt)</option>
+        <option value="arbeidstakerHarSagtOppSelv">Arbeidstaker har sagt opp selv</option>
+        <option value="arbeidsgiverHarSagtOpp">Arbeidsgiver har sagt opp</option>
+        <option value="kontraktEngasjementEllerVikariatErUtloept">
+          Kontrakt, engasjement eller vikariat er utløpt
+        </option>
+        <option value="endringIOrganisasjonsstrukturEllerByttetJobbInternt">
+          Endring i organisasjon eller internt jobbskifte
+        </option>
+        <option value="byttetLoennssystemEllerRegnskapsfoerer">
+          Byttet lønnssystem eller regnskapsfører
+        </option>
+        <option value="arbeidsforholdetSkulleAldriVaertRapportert">
+          Arbeidsforholdet skulle aldri vært rapportert
+        </option>
+      </select>
+    </label>
+  </div>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary btn-small" id="af-save">
+      Lagre arbeidsforhold
+    </button>
+    <button type="button" class="btn btn-ghost btn-small" id="af-clear-end" hidden>
+      Fjern sluttdato
+    </button>
+    <button type="button" class="btn btn-ghost btn-small" id="af-switch-new" hidden>
+      Legg til nytt arbeidsforhold
+    </button>
+    <button type="button" class="btn btn-ghost btn-small" id="af-cancel">Avbryt</button>
+  </div>
+  <p class="status" id="af-status" role="status" aria-live="polite" hidden></p>
+</form>
+
+{/* Skjema: Koble bruker til ansattportal */}
+<form id="userlink-form" class="subform" novalidate hidden>
+  <h3 id="userlink-title">Koble bruker til ansattportal</h3>
+  <input type="hidden" id="ul-emp-id" value="" />
+  <p class="field-hint">
+    Når en ansatt er koblet til sin Myntos-brukerkonto, får vedkommende innsyn i egne
+    lønnsslipper, skattekort og sammenstillingsoppgave under
+    <a href="https://ansatt.myntos.no/lonn/" target="_blank" rel="noopener noreferrer">Ansattportal (ansatt.myntos.no) ↗</a>.
+  </p>
+  <div class="form-grid">
+    <label class="field">
+      <span>Myntos-bruker i selskapet</span>
+      <select id="ul-user-id" name="user_id"></select>
+    </label>
+  </div>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary btn-small" id="ul-save">
+      Lagre brukerkobling
+    </button>
+    <button type="button" class="btn btn-ghost btn-small" id="ul-cancel">Avbryt</button>
+  </div>
+  <p class="status" id="ul-status" role="status" aria-live="polite" hidden></p>
+</form>

@@ -34,6 +34,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from myntos.core.clock import utc_now
 from myntos.core.field_crypto import EncryptedText
 from myntos.db.base import Base
+from myntos.domain.lonn.tax_card_models import EmployeeTaxCard
 
 AMOUNT = Numeric(38, 2)
 RATE = Numeric(6, 4)
@@ -246,6 +247,11 @@ class Employee(Base):
         cascade="all, delete-orphan",
         order_by="Employment.id",
     )
+    tax_cards: Mapped[list[EmployeeTaxCard]] = relationship(
+        back_populates="employee",
+        cascade="all, delete-orphan",
+        order_by="EmployeeTaxCard.year",
+    )
 
 
 class Employment(Base):
@@ -414,6 +420,14 @@ class PayrollRunLine(Base):
         CheckConstraint("other_taxable >= 0", name="other_taxable"),
         CheckConstraint("vacation_deduction >= 0", name="vacation_deduction"),
         CheckConstraint("holiday_pay_payout >= 0", name="holiday_pay_payout"),
+        CheckConstraint(
+            "holiday_pay_prior_year_part IS NULL OR holiday_pay_prior_year_part >= 0",
+            name="hp_prior_part",
+        ),
+        CheckConstraint(
+            "holiday_pay_same_year_part IS NULL OR holiday_pay_same_year_part >= 0",
+            name="hp_same_part",
+        ),
         CheckConstraint("forskuddstrekk >= 0", name="forskuddstrekk"),
         CheckConstraint("extra_forskuddstrekk >= 0", name="extra_forskuddstrekk"),
         CheckConstraint(
@@ -465,6 +479,15 @@ class PayrollRunLine(Base):
     )
     holiday_pay_payout: Mapped[Decimal] = mapped_column(
         AMOUNT, nullable=False, default=Decimal("0.00")
+    )
+    # Explicit persisted split of ``holiday_pay_payout`` between prior earning year
+    # (tax-free) and current earning year (taxable + reduces current-year accrual).
+    # NULL on legacy rows posted before explicit earning-year tracking existed.
+    holiday_pay_prior_year_part: Mapped[Decimal | None] = mapped_column(
+        AMOUNT, nullable=True, default=None
+    )
+    holiday_pay_same_year_part: Mapped[Decimal | None] = mapped_column(
+        AMOUNT, nullable=True, default=None
     )
     gross_salary: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False, default=Decimal("0.00"))
     forskuddstrekk: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False, default=Decimal("0.00"))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -25,11 +26,122 @@ from myntos.domain.lonn.errors import (
 )
 from myntos.domain.lonn.models import Employee
 from myntos.domain.lonn.skattetrekk import SkattekortType
+from myntos.domain.lonn.tax_card_models import EmployeeTaxCard
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten import skattekort as ske_skattekort
 
 from ._common import logger
 from .employees import get_employee
+
+
+def _ensure_legacy_card_persisted(
+    db: AsyncSession, *, emp: Employee, target_year: int, now: datetime
+) -> None:
+    """Snapshot legacy ``employee.skattekort_*`` into ``employee_tax_card`` before new year."""
+    if emp.skattekort_year is None or emp.skattekort_year == target_year:
+        return
+    if any(c.year == emp.skattekort_year for c in emp.tax_cards):
+        return
+    legacy = EmployeeTaxCard(
+        company_id=emp.company_id,
+        employee_id=emp.id,
+        year=emp.skattekort_year,
+        skattekort_type=emp.skattekort_type,
+        skattekort_tabell=emp.skattekort_tabell,
+        skattekort_prosent=emp.skattekort_prosent,
+        skattekort_frikort_belop=emp.skattekort_frikort_belop,
+        skattekort_frikort_brukt=emp.skattekort_frikort_brukt,
+        skattekort_source=emp.skattekort_source,
+        skattekort_fetched_at=emp.skattekort_fetched_at,
+        skattekort_identifikator=emp.skattekort_identifikator,
+        created_at=emp.created_at or now,
+        updated_at=emp.updated_at or now,
+    )
+    emp.tax_cards.append(legacy)
+    db.add(legacy)
+
+
+def _sync_employee_latest_tax_card(emp: Employee) -> None:
+    """Mirror the highest-year ``EmployeeTaxCard`` onto legacy ``employee.skattekort_*`` columns."""
+    if not emp.tax_cards:
+        return
+    latest = max(emp.tax_cards, key=lambda c: c.year)
+    emp.skattekort_type = latest.skattekort_type
+    emp.skattekort_year = latest.year
+    emp.skattekort_tabell = latest.skattekort_tabell
+    emp.skattekort_prosent = latest.skattekort_prosent
+    emp.skattekort_frikort_belop = latest.skattekort_frikort_belop
+    emp.skattekort_frikort_brukt = latest.skattekort_frikort_brukt
+    emp.skattekort_source = latest.skattekort_source
+    emp.skattekort_fetched_at = latest.skattekort_fetched_at
+    emp.skattekort_identifikator = latest.skattekort_identifikator
+
+
+def _upsert_employee_tax_card(
+    db: AsyncSession,
+    *,
+    emp: Employee,
+    year: int,
+    card_type: SkattekortType,
+    tabellnummer: str | None,
+    prosent: Decimal | None,
+    frikort_belop: Decimal | None,
+    frikort_brukt: Decimal | None,
+    source: str,
+    fetched_at: datetime,
+    identifikator: str | None = None,
+) -> EmployeeTaxCard:
+    """Upsert one ``(employee_id, year)`` tax-card row and keep ``emp.skattekort_*`` synced."""
+    _ensure_legacy_card_persisted(db, emp=emp, target_year=year, now=fetched_at)
+    existing = next((c for c in emp.tax_cards if c.year == year), None)
+
+    if frikort_brukt is not None:
+        resolved_frikort_brukt = quantize_money(frikort_brukt)
+    elif (
+        existing is not None
+        and existing.skattekort_type == SkattekortType.FRIKORT.value
+        and card_type is SkattekortType.FRIKORT
+    ):
+        # Preserving already-used frikort is only valid when updating the SAME year's frikort.
+        resolved_frikort_brukt = existing.skattekort_frikort_brukt
+    else:
+        # New year or switching card type: always start used frikort at 0.00 kr.
+        resolved_frikort_brukt = ZERO
+
+    if existing is None:
+        card = EmployeeTaxCard(
+            company_id=emp.company_id,
+            employee_id=emp.id,
+            year=year,
+            skattekort_type=card_type.value,
+            skattekort_tabell=tabellnummer,
+            skattekort_prosent=prosent,
+            skattekort_frikort_belop=frikort_belop,
+            skattekort_frikort_brukt=resolved_frikort_brukt,
+            skattekort_source=source,
+            skattekort_fetched_at=fetched_at,
+            skattekort_identifikator=identifikator,
+            created_at=fetched_at,
+            updated_at=fetched_at,
+        )
+        emp.tax_cards.append(card)
+        db.add(card)
+    else:
+        existing.skattekort_type = card_type.value
+        existing.skattekort_tabell = tabellnummer
+        existing.skattekort_prosent = prosent
+        existing.skattekort_frikort_belop = frikort_belop
+        existing.skattekort_frikort_brukt = resolved_frikort_brukt
+        existing.skattekort_source = source
+        existing.skattekort_fetched_at = fetched_at
+        existing.skattekort_identifikator = identifikator
+        existing.updated_at = fetched_at
+        card = existing
+
+    emp.tax_cards.sort(key=lambda c: c.year)
+    _sync_employee_latest_tax_card(emp)
+    emp.updated_at = fetched_at
+    return card
 
 
 def _pkg_is_skattekort_available(settings: Settings | None = None) -> bool:
@@ -102,18 +214,22 @@ async def set_manual_skattekort(
             raise InvalidPayrollDataError("frikortbeløp må være 0 eller større")
         clean_frikort = quantize_money(frikort_belop)
 
-    emp.skattekort_type = card_type.value
-    emp.skattekort_year = year
-    emp.skattekort_tabell = clean_tabell
-    emp.skattekort_prosent = clean_prosent
-    emp.skattekort_frikort_belop = clean_frikort
-    if frikort_brukt is not None:
-        if frikort_brukt < ZERO:
-            raise InvalidPayrollDataError("brukt frikortbeløp kan ikke være negativt")
-        emp.skattekort_frikort_brukt = quantize_money(frikort_brukt)
-    emp.skattekort_source = "manuell"
-    emp.skattekort_fetched_at = utc_now()
-    emp.updated_at = utc_now()
+    if frikort_brukt is not None and frikort_brukt < ZERO:
+        raise InvalidPayrollDataError("brukt frikortbeløp kan ikke være negativt")
+
+    now = utc_now()
+    _upsert_employee_tax_card(
+        db,
+        emp=emp,
+        year=year,
+        card_type=card_type,
+        tabellnummer=clean_tabell,
+        prosent=clean_prosent,
+        frikort_belop=clean_frikort,
+        frikort_brukt=frikort_brukt,
+        source="manuell",
+        fetched_at=now,
+    )
     await db.flush()
     return emp
 
@@ -162,7 +278,7 @@ async def fetch_skattekort_from_skatteetaten(
 
     query = (
         select(Employee)
-        .options(selectinload(Employee.employments))
+        .options(selectinload(Employee.employments), selectinload(Employee.tax_cards))
         .where(Employee.company_id == company.id, Employee.is_active.is_(True))
         .order_by(Employee.id)
     )
@@ -243,7 +359,6 @@ async def fetch_skattekort_from_skatteetaten(
         if matched_emp is None:
             continue
         target_year = card.year or year
-        previous_year = matched_emp.skattekort_year
         clean_prosent: Decimal | None = None
         if card.prosent is not None and ZERO <= card.prosent <= Decimal("100"):
             clean_prosent = card.prosent.quantize(Decimal("0.01"))
@@ -251,21 +366,21 @@ async def fetch_skattekort_from_skatteetaten(
         if card.frikort_belop is not None and card.frikort_belop >= ZERO:
             clean_frikort = quantize_money(card.frikort_belop)
 
-        matched_emp.skattekort_type = card.skattekort_type.value
-        matched_emp.skattekort_year = target_year
-        matched_emp.skattekort_tabell = card.tabellnummer[:16] if card.tabellnummer else None
-        matched_emp.skattekort_prosent = clean_prosent
-        matched_emp.skattekort_frikort_belop = clean_frikort
-        if previous_year is not None and previous_year != target_year:
-            matched_emp.skattekort_frikort_brukt = ZERO
-        matched_emp.skattekort_source = "skatteetaten"
-        matched_emp.skattekort_fetched_at = now
-        matched_emp.skattekort_identifikator = (
-            card.identifikator[:64] if card.identifikator else None
-        )
         # Deliberately preserve extra_tax_amount and extra_tax_min_percent
         # (skattebetalingsloven § 5-5 andre ledd) across Skatteetaten refreshes.
-        matched_emp.updated_at = now
+        _upsert_employee_tax_card(
+            db,
+            emp=matched_emp,
+            year=target_year,
+            card_type=card.skattekort_type,
+            tabellnummer=card.tabellnummer[:16] if card.tabellnummer else None,
+            prosent=clean_prosent,
+            frikort_belop=clean_frikort,
+            frikort_brukt=None,
+            source="skatteetaten",
+            fetched_at=now,
+            identifikator=card.identifikator[:64] if card.identifikator else None,
+        )
         updated_count += 1
 
     await db.flush()

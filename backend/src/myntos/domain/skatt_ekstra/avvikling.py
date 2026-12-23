@@ -38,7 +38,7 @@ from myntos.aksjonaer.models import (
     ShareClass,
     Shareholder,
 )
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
 from myntos.core.formatting import filename_orgnr
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, wrap
@@ -351,7 +351,7 @@ async def get_liquidation_status(
     db: AsyncSession, *, company: Company, today: date | None = None
 ) -> LiquidationStatusView:
     """Return the AS liquidation checklist enriched with live Myntos state."""
-    ref_today = today or utc_now().date()
+    ref_today = today or oslo_today()
     case = await db.scalar(select(LiquidationCase).where(LiquidationCase.company_id == company.id))
     if company.wound_up_on is not None:
         ref_year = company.wound_up_on.year

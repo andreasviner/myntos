@@ -452,6 +452,10 @@ class ApprovalChangedError(ApprovalError):
     """
 
 
+class ApprovalTargetChangedError(ApprovalChangedError):
+    """The underlying document or record changed after the approval request was held."""
+
+
 class NotYourAgentError(ApprovalError):
     """Only the person whose key asked may approve what it asked.
 

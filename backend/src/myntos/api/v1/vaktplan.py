@@ -17,7 +17,7 @@ from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
-from myntos.core.clock import as_utc, utc_now
+from myntos.core.clock import as_utc, oslo_today
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.vaktplan import service as vaktplan_service
 from myntos.domain.vaktplan.models import ResourceAllocation, ShiftSwapRequest, WorkShift
@@ -304,7 +304,7 @@ async def get_vaktplan_weekly_roster(
     roster = await vaktplan_service.get_weekly_roster(
         db,
         company=context.company,
-        week_date=uke or utc_now().date(),
+        week_date=uke or oslo_today(),
         employee_id=employee_id,
         dimension_value_id=dimension_value_id,
     )
@@ -582,7 +582,7 @@ async def get_vaktplan_capacity_matrix(
     matrix = await vaktplan_service.get_capacity_matrix(
         db,
         company=context.company,
-        start_week_date=fra_uke or utc_now().date(),
+        start_week_date=fra_uke or oslo_today(),
         weeks=uker,
     )
     return CapacityMatrixResponse(

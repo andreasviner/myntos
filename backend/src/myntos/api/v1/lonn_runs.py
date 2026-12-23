@@ -43,6 +43,7 @@ from .lonn_schemas import (
     PayrollRunResponse,
     PayrollVariableLineResponse,
     PlannedVoucherLineResponse,
+    PostPayrollRunRequest,
     ReadyTravelClaimResponse,
     ReversePayrollRunRequest,
     UpdatePayrollRunDraftRequest,
@@ -202,6 +203,9 @@ async def preview_payroll_run(
                 other_taxable=ln.other_taxable,
                 vacation_deduction=ln.vacation_deduction,
                 holiday_pay_payout=ln.holiday_pay_payout,
+                holiday_pay_prior_year_part=ln.holiday_pay_prior_year_part,
+                holiday_pay_same_year_part=ln.holiday_pay_same_year_part,
+                requires_holiday_pay_year_choice=ln.requires_holiday_pay_year_choice,
                 travel_tax_free=ln.travel_tax_free,
                 travel_taxable=ln.travel_taxable,
                 net_deduction=ln.net_deduction,
@@ -277,6 +281,7 @@ async def preview_payroll_run(
         ],
         travel_claims=[_linked_claim_response(c) for c in prev.travel_claims],
         warnings=localize_list(prev.warnings),
+        holiday_pay_year_required=prev.holiday_pay_year_required,
     )
 
 
@@ -295,8 +300,11 @@ async def create_payroll_run(
 
     Persists optional hourly/variable wage lines (``variable_lines``) and links
     any selected approved AS travel claims (``travel_claim_ids``) so they cannot
-    be paid twice. Review the draft figures and then call ``POST …/bokfor`` to
-    post the immutable ``LONN`` voucher and archive employee payslip PDFs. Needs
+    be paid twice. Refuses with 409 ``payroll_run_conflict`` if a draft or
+    posted run already exists for ``(year, month)`` unless
+    ``allow_duplicate=true`` is set explicitly for an extra or correction run.
+    Review the draft figures and then call ``POST …/bokfor`` to post the
+    immutable ``LONN`` voucher and archive employee payslip PDFs. Needs
     ``ledger:write``; keys need ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
@@ -319,6 +327,7 @@ async def create_payroll_run(
         overrides=_to_overrides(payload.overrides),
         variable_lines=_to_variable_lines(payload.variable_lines),
         travel_claim_ids=payload.travel_claim_ids,
+        allow_duplicate=payload.allow_duplicate,
     )
     claims_map = await service.travel_claims_by_run(db, context.company, [run.id])
     payout_map = await service.payment_status_by_run(db, context.company, [run.id])
@@ -433,6 +442,7 @@ async def post_payroll_run(
     user: CurrentUser,
     db: DbSession,
     storage: Storage,
+    payload: PostPayrollRunRequest | None = None,
 ) -> PayrollRunResponse:
     """Post a draft payroll run to journal ``LONN`` and archive employee payslip PDFs.
 
@@ -441,9 +451,12 @@ async def post_payroll_run(
     ``2780``, ``2930``, ``2940``, ``2950``, plus ``2910`` or travel expense
     accounts (``7100/7140/7150/7160`` + ``2710``) when travel claims are
     included (never ``1950``). Checks financial-year openness and monthly period
-    locks on ``payday``. Marks linked travel claims as ``utbetalt``. Once posted,
-    the run is immutable and can only be undone via ``POST …/reverser``. Needs
-    ``ledger:write``; keys need ``post``.
+    locks on ``payday``. Refuses with 409 ``payroll_run_conflict`` if holiday pay
+    for an employee was already paid out (never bypassed), or if ordinary base
+    salary for the same employee and month was already posted unless
+    ``{"allow_duplicate": true}`` is passed explicitly. Marks linked travel
+    claims as ``utbetalt``. Once posted, the run is immutable and can only be
+    undone via ``POST …/reverser``. Needs ``ledger:write``; keys need ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     run = await service.post_payroll_run(
@@ -452,6 +465,7 @@ async def post_payroll_run(
         company=context.company,
         payroll_run_id=payroll_run_id,
         user_id=user.id,
+        allow_duplicate=bool(payload.allow_duplicate) if payload is not None else False,
     )
     claims_map = await service.travel_claims_by_run(db, context.company, [run.id])
     payout_map = await service.payment_status_by_run(db, context.company, [run.id])

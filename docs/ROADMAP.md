@@ -98,9 +98,13 @@ registration and access, which cannot be done from a repository.
         reason
       - This also outlives the 2026-12-01 change, since it does not rest on
         Altinn roles
-- [ ] Use it: put the fetch/validate/upload steps on a schedule now that they no
-      longer need somebody logged in. Submission still requires a person, by
-      Skatteetaten policy, so the human checkpoint stays exactly where it was
+- [x] Use it: scheduled AS pre-fetch and validation via Altinn 3 systembruker
+      (**built 2026-12-23**, `skattemelding/scheduled.py`, hooked into
+      `main._purge_daily()` during Feb–May Oslo tax season so Neon
+      scale-to-zero stays intact). Stores validated `SkattemeldingFiling` rows
+      (`created_by_user_id=None`) for closed AS companies with approved
+      `app_skd_formueinntekt-skattemelding-v2` systembruker; submission still
+      requires a person via ID-porten by Skatteetaten policy
 - [ ] **2026-12-01: Altinn roles stop counting in access checks** (tilgangspakker
       replace them). The proven fetch works because daglig leder is a role, so
       re-verify the whole org path before that date
@@ -159,7 +163,7 @@ registration and access, which cannot be done from a repository.
             pilot restricts lookups to Lindeman Technologies AS
       - [x] **Payroll and a-melding**, FEATURES.md 14 (**built 2026-11-29**,
             `domain/lonn/`, `amelding/`, `integrations/skatteetaten/skattekort.py`
-            & `amelding.py`, `/lonn/`, `/amelding/`, migration `e9b4c7a12f80`):
+            & `integrations/skatteetaten/amelding/`, `/lonn/`, `/amelding/`, migration `e9b4c7a12f80`):
             complete fixed-salary AS MVP implementing the 2026 forskuddstrekk
             reform (no `1950` skattetrekkskonto; direct payment to Skatteetaten
             `7694 05 24802` next Norwegian business day after payday), 2026 AGA
@@ -313,19 +317,25 @@ registration and access, which cannot be done from a repository.
       keep every right they had; only their address is left out of the
       invitations they send (`domain/identity/account_mail.py`, migration
       `c5e8a17d3f42`)
-- [ ] Pre-hijack defence: a verified Google/Microsoft login landing on an
-      unconfirmed password account with the same address should clear the
-      password and end its sessions. Deferred because it also hits today's
-      legitimate unconfirmed users
+- [x] Pre-hijack defence (built & tested in `domain/identity/service/providers.py`,
+      `api/v1/auth/oidc_callback.py`, `api/v1/auth/mobile.py`,
+      `tests/test_auth_oidc.py`): a provider-verified Google, Microsoft or Apple
+      login landing on an unconfirmed password account clears the password and
+      non-federated credentials, ends all sessions/devices/agent keys, and marks
+      the address verified
 - [x] Member-management UI (`/organisasjon/`): invite with a role, change roles,
       remove or leave. The invite link is shown once, to copy and pass on
 - [x] Self-service session list ("sign out this device") and account deletion
       (GDPR erasure) at `/konto/`. The person is erased; what the books must keep
       names them through a tombstone row (id and name only). See docs/gdpr.md
       (migration `c3e8a5d1f720`)
-- [ ] Keep a restore from Neon point-in-time backups from bringing an erased
-      account back (automatic tombstone expiry once nothing retained names the
-      person is built in `domain/identity/pruning.py`, `beta 1.4.2`)
+- [x] Keep a restore from Neon point-in-time backups from bringing an erased
+      account back (**built 2026-12-23**, `domain/identity/pitr_ledger.py` &
+      `pitr_scrub.py`, `docs/gdpr.md`): zero-PII external erasure/purge ledger
+      written outside PostgreSQL (EU R2 `_erasure_ledger/` prefix or
+      `ERASURE_LEDGER_DIR`, daily 35-day expiry) plus idempotent restore-scrub
+      CLI (`python -m myntos.domain.identity.pitr_scrub --dry-run|--apply`)
+      alongside automatic tombstone expiry in `domain/identity/pruning.py`
 
 ## Phase 1c: Kontantstrøm (the first thing a user can do)
 
@@ -370,7 +380,7 @@ registration and access, which cannot be done from a repository.
 - [x] A customer's payment of an invoice, registered on `/faktura/` by hand
       (in full or in part) or from the bank line its KID names, crediting
       1500 with the invoice named on the line; never on the due date. See
-      `domain/faktura/payments.py` (migration `6ad191291425`)
+      `domain/faktura/payments/` (migration `6ad191291425`)
 - [x] Bank rules (`bank_rule`, `domain/bank/rules.py`, starter templates,
       explicit one-click and atomic batch confirmation) and 1-to-many invoice
       settlement (`POST …/bank/linjer/{line_id}/flere-fakturaer`, settling
@@ -470,9 +480,14 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       from Enhetsregisteret during company setup instead of defaulting them to
       "not registered": `registrertIForetaksregisteret` is in the register's
       answer, so none of it is a guess
-- [ ] Watch the exemption rules from the 2026 law (turnover threshold, transition
-      relief). They were signalled in the hearing but are **not settled**, so
-      nothing is implemented against them
+- [x] Exemption rules from Lov 19. juni 2026 nr. 39 verified against the
+      adopted 29 September 2026 amendment to `bokføringsforskriften § 1-2`
+      (documented in [integrations/efaktura.md](integrations/efaktura.md)): the
+      `< 50 000 kr` exemption for non-VAT, non-accounting-obligated entities
+      applies only when their invoicing system lacks built-in e-invoicing, so
+      Myntos users still send EHF on domestic B2B sales (while B2C, foreign
+      buyers, private sellers and non-ELMA buyers during 2027–2029 remain
+      outside the mandate)
 
 ## Phase 2: Bilagsføring
 
@@ -496,9 +511,7 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       e-postfaktura), sender identity & SPF/DKIM/DMARC authentication badges,
       optional strict allowlist mode, Cloudflare Email Worker
       (`infra/cloudflare/email-worker/`), and direct booking into the ledger +
-      bilag archive. Production activation requires setting
-      `INBOUND_EMAIL_WEBHOOK_SECRET` and deploying the Email Worker + catch-all
-      rule
+      bilag archive (live in production)
 - [x] Unique filenames per melding and Altinn 3 attachment validation rules
       (`integrations/altinn/attachments.py`, wired into MVA, skattemelding and
       årsregnskap uploads, 2026-11-29)
@@ -640,7 +653,7 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       AS has none. See skatteetaten.md (Filing from Myntos). Production needs
       the three settings named there in `.env` before the page offers filing
 - [x] **Enkeltpersonforetak (ENK) skattemelding and næringsspesifikasjon, built
-      2026-11-28** (`skattemelding/personlig.py`, `naeringsspesifikasjon.py`,
+      2026-11-28** (`skattemelding/personlig.py`, `skattemelding/naeringsspesifikasjon/`,
       `api/v1/skattemelding/`, `/skattemelding/`, `/frister/`): vendored
       `skattemelding_v13`/`v14` XSDs and ENK code lists (`naeringstype`,
       `skjermingsgrunnlagstype`, `satserIFormuesOgInntektsskatt`),
@@ -661,9 +674,11 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       validation job API (`POST …/kontroll` HTTP 202 + `GET …/validering-jobb/{job_id}`,
       2026-11-29)
 - [ ] The revisor path once in TT02, with a synthetic AS that has one
-- [ ] Regnskapsfører/multi-client: `consumer_org` delegation now; Altinn 3
-      systembruker is built (phase 0b above). Altinn 2 shut down 2026-06-19,
-      and tilgangspakker replace roles in access checks from 2026-12-01
+- [x] Regnskapsfører/multi-client: Altinn 3 systembruker (phase 0b), read-only
+      `revisor` role, `/klienter/` portfolio overview, `/byraa/` bureau
+      workspace, and Altinn 3 client delegations (`GET /api/v1/skatt/altinn/klienter`)
+      replace retired Altinn 2 delegation (live tilgangspakker re-verification
+      tracked in phase 0b above)
 
 ## Phase 6: Årsregnskap til Regnskapsregisteret
 
@@ -723,10 +738,10 @@ to every feature from now on, not only to this phase.
       `domain/webhooks/`, `api/v1/webhooks.py`, `/webhooks/`): SSRF-safe public
       HTTPS endpoints, Fernet-encrypted `whsec_...` signing secrets shown once
       on create/rotate, HMAC-SHA256 signed non-PII event payloads, live
-      post-commit event dispatch across 9 accounting events (`faktura.utstedt`,
-      `faktura.betalt`, `faktura.kreditert`, `faktura.sendt`, `bilag.bokfort`,
-      `leverandorfaktura.bokfort`, `leverandorfaktura.betalt`,
-      `innkommende.mottatt`, `periodelas.endret`), test-ping, delivery history
+      post-commit event dispatch across 12 accounting and Open Banking events
+      (`faktura.utstedt`, `faktura.betalt`, `faktura.kreditert`, `faktura.sendt`,
+      `bilag.bokfort`, `leverandorfaktura.bokfort`, `leverandorfaktura.betalt`,
+      `innkommende.mottatt`, `periodelas.endret`, plus PSD2 bank events), test-ping, delivery history
       with manual retry (`send-pa-nytt`), public event catalog
       (`GET /api/v1/webhooks/events`), admin/owner-only (closed to API keys)
 - [x] Developer portal & API DX upgrade (built 2026-11-29; migration
@@ -785,13 +800,13 @@ the work packages and what each left out live in the private `myntos-ki` plugin 
       `lib/charts.ts`, 90-day dashboard tile on `/`, and skill
       `myntos-likviditet`
 
-## Phase L: Landbruk, an add-on for farms (pilot: Reime Gard)
+## Phase L: Landbruk, an add-on for farms
 
 Started 2026-10-12, after a farmer told the owner that Tripletex handles farms
 badly. Myntos stays a program for everyone: a farm gets an add-on on top, and
 nothing in it changes what other companies see. The rules are in
 [landbruk.md](landbruk.md); the rest of the gap is the Landbruk section of
-[FEATURES.md](FEATURES.md). Reime Gard (ENK) has offered to run Myntos beside
+[FEATURES.md](FEATURES.md). A pilot farm (ENK) has offered to run Myntos beside
 its current system, with its accountant checking the books and the year-end.
 
 - [x] Composite entries for everyone (`POST …/cashflow/sammensatt`, the
@@ -833,8 +848,8 @@ its current system, with its accountant checking the books and the year-end.
       «Den andre meldingen» on `/mva/`, a line in the melding of its account,
       each settled on its own; terms the previous program filed marked «Sendt
       fra et annet program», proposed from its settlement vouchers. Migration
-      `6c1f9e3a7d52`. Open: the split of input VAT on shared costs
-      (integrations/mva.md, known limit)
+      `6c1f9e3a7d52`. Proportional input VAT split (`forholdsmessig fradrag`)
+      shipped in Wave 8 (`/toll-og-mva/`)
 - [x] Manual journal entries for the year-end adjustments (FEATURES 23a,
       `/manuelt-bilag/`, 2026-10-15)
 - [x] Dimensions for everyone (FEATURES 37, 2026-10-15): avdelinger,
@@ -842,14 +857,15 @@ its current system, with its accountant checking the books and the year-end.
       month (`…/dimensjoner`, page `/avdelinger/`, skill `myntos-avdelinger`);
       for a farm NIBIO's driftsgrener and avdelinger to pick from, and the
       avdeling in Tripletex's account ids brought along. Migration
-      `a8d3f61c2b97`. Not yet: quantities per driftsgren
+      `a8d3f61c2b97`. Physical quantities per driftsgren shipped in Wave 9
+      (`#58`, `/toll-og-mva/`)
 - [x] The year-end count of livestock, own feed and bought stock at the
       takseringsregler (`…/landbruk/telling`, page `/buskap/`), and private
       uttak at the norms with the VAT per melding (`…/landbruk/uttak`, page
       `/private-uttak/`), each a stored list behind one voucher; skill
       `myntos-landbruk-arsoppgjor`. Migration `d2f6a8c41e57` (2026-10-15).
-      2025's rates only: 2026's are added as data when Skattedirektoratet
-      publishes them in December. Not yet: kår (a-melding)
+      2025 and 2026 rates (`FOR-2026-12-09-2755` / `FOR-2026-12-16-2869`) are
+      in `takseringsregler.py`, and `kår` (a-melding) shipped in Wave 6 (`#72`)
 - [x] Fixed assets with the farm rules (FEATURES 7, 2026-10-15): the
       anleggsregister and the year's saldoavskrivning (`…/anlegg`, page
       `/anlegg/`, skill `myntos-anlegg`, [anlegg.md](anlegg.md)), husdyrbygg
@@ -969,7 +985,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       and structured inkasso export bundles built 2026-11-30 (`/massefakturering/`);
       live API hand-off to Kravia/Kredinor/Intrum/Svea awaits partner contracts
 - [x] **Mass invoicing, customer groups, extra attachments & delivery notes**
-      (`FEATURES.md #25`, `#26`, built 2026-11-30, `domain/faktura/mass.py`,
+      (`FEATURES.md #25`, `#26`, built 2026-11-30, `domain/faktura/mass/`,
       `pakkseddel.py`, `/massefakturering/`): customer groups (`kundegrupper`),
       batch draft mass-invoicing, custom extra invoice PDF attachments, and
       printable A4 `pakkseddel` PDFs
@@ -978,11 +994,12 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       `/timer/`): fixed-price (`fastpris`) and a-konto milestone invoicing, NOK
       budgets, employee internal cost rates (`kostpris`), real-time gross margin
       (`dekningsbidrag`), WIP valuation and sub-project hierarchy rollups
-- [~] **Foreign travel per diem, FX outlays, GPS kjørebok & AutoPASS**
-      (`FEATURES.md #79`): state foreign travel per diem (`utenlandsdietter`),
-      foreign-currency outlays at Norges Bank midkurs, and AutoPASS CSV import
-      built 2026-11-30 (`domain/reise/`, `/reise/`); mobile GPS kjørebok tracked
-      in `#75` (`myntos-mobile`)
+- [x] **Foreign travel per diem, FX outlays, GPS kjørebok & AutoPASS**
+      (`FEATURES.md #79`, backend built 2026-11-30, mobile GPS kjørebok &
+      private outlays built in `myntos-mobile`): state foreign travel per diem
+      (`utenlandsdietter`), foreign-currency outlays at Norges Bank midkurs,
+      AutoPASS CSV import (`domain/reise/`, `/reise/`), and native GPS kjørebok
+      in `myntos-mobile`
 - [x] **Corporate credit card feeds (`firmakort`)** (`FEATURES.md #77`, built
       2026-11-30, `domain/firmakort/`, `/firmakort/`): Eurocard / DNB / Nordea /
       Pleo / Mynt CSV import, receipt matching, missing-receipt tracker, booking
@@ -1036,17 +1053,22 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       protocol PDF built 2026-11-30 (`/toll-og-mva/`, `/avvikling/`). Guided
       company formation (`stiftelse`, `#52`) is parked alongside BankID signing
       and Brreg API onboarding
-- [ ] **Full `myntos-mobile` module parity** (`FEATURES.md #75`): mobile
-      `timelister` & stopwatch, travel claims & GPS kjørebok, push-notification
-      approvals (`attestering`), mobile invoicing/quotes, and employee
-      self-service (lives in the separate private `myntos-mobile` Expo repo)
+- [x] **Full `myntos-mobile` module parity** (`FEATURES.md #75`, completed
+      2026-12-23 in the separate private `myntos-mobile` Expo repo): weekly
+      `timelister` & stopwatch (`/timer`), native GPS kjørebok (`/kjoring`),
+      private outlays & full travel claims (`/utlegg`), native push-linked
+      `attestering` & AI `godkjenning` approval workflows (`/attestering`,
+      `/godkjenning`), mobile invoicing (`/faktura`) & quotes/order
+      confirmations (`/tilbud`), and employee self-service (`/min-lonn`,
+      `/fravaer`, `/vakter` + employee-scoped home dashboard)
 - [~] **Developer & partner ecosystem** (`FEATURES.md #54`, `#32`): OAuth 2.1 +
       PKCE authorization (`/oauth-godkjenn/`), Streamable HTTP Remote MCP server
       (`/api/v1/mcp`), seeded developer sandbox companies (`/utvikler/`), and
       Zettle / SumUp / Shopify Payments CSV parsers (`/oppgjor/`) built
-      2026-11-30. Live cloud-drive sync (`#84`), paid credit bureau APIs (`#39`),
-      live payment-provider OAuth sync (`#32`), and OTP pension provider APIs
-      (`#63`) await third-party OAuth apps & commercial contracts
+      2026-11-30 (plus 8 live webshop/payment adapters built 2026-12-18 under
+      Wave 9 `#57`). Live cloud-drive sync (`#84`), paid credit bureau APIs
+      (`#39`), and OTP pension provider APIs (`#63`) await third-party OAuth
+      apps & commercial contracts
 
 ### Wave 9: ERP, vertical & industry modules
 

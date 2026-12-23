@@ -7,26 +7,38 @@ Nothing here commits; the API request owns the transaction boundary.
 from __future__ import annotations
 
 import logging
-import re
 import uuid
-from collections.abc import Sequence
 from datetime import date
-from decimal import Decimal
-from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.amelding import builder, reconcile, xmlwriter
+from myntos.amelding import builder, jsonwriter, reconcile, xmlwriter
 from myntos.amelding.builder import AmeldingPayload
+from myntos.amelding.elsewhere import (
+    _employee_count_for_month as _employee_count_for_month,
+)
+from myntos.amelding.elsewhere import (
+    extract_confirmed_months as extract_confirmed_months,
+)
+from myntos.amelding.elsewhere import (
+    parse_period_ym as parse_period_ym,
+)
+from myntos.amelding.elsewhere import (
+    record_filed_elsewhere as record_filed_elsewhere,
+)
+from myntos.amelding.elsewhere import (
+    sync_elsewhere_from_a07_months as sync_elsewhere_from_a07_months,
+)
+from myntos.amelding.elsewhere import (
+    withdraw_filed_elsewhere as withdraw_filed_elsewhere,
+)
 from myntos.amelding.errors import (
     AmeldingAlreadyClosedError,
     AmeldingNotAvailableError,
-    AmeldingNotFiledElsewhereError,
     AmeldingNotFoundError,
     AmeldingNotReadyError,
     AmeldingRemoteError,
-    InvalidAmeldingDataError,
 )
 from myntos.amelding.models import AmeldingReconciliation, AmeldingStatus, AmeldingSubmission
 from myntos.amelding.reconcile import ReconciliationResult
@@ -40,28 +52,19 @@ from myntos.amelding.sammenstilling import (
     render_sammenstilling_for_employee as render_sammenstilling_for_employee,
 )
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
-from myntos.core.clock import oslo_today, utc_now
+from myntos.core.clock import oslo_today as oslo_today
+from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.core.formatting import filename_orgnr
 from myntos.domain.altinn import service as systemuser_service
-from myntos.domain.frister import rules as frister_rules
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.posting import ZERO
-from myntos.domain.lonn.models import (
-    Employment,
-    PayrollRun,
-    PayrollRunLine,
-    PayrollRunStatus,
-    PayrollSettings,
-)
-from myntos.integrations.altinn import systemregister
+from myntos.integrations.altinn import dialogporten, systemregister
 from myntos.integrations.skatteetaten import amelding as ske_amelding
-from myntos.integrations.skatteetaten.amelding import A07MonthlyRow
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError
 
 logger = logging.getLogger(__name__)
-_PERIOD_YM_RE = re.compile(r"^(\d{4})-(\d{2})$")
 
 
 def is_amelding_available(settings: Settings | None = None) -> bool:
@@ -119,6 +122,91 @@ async def preview(db: AsyncSession, *, company: Company, year: int, month: int) 
     )
 
 
+def _standing_elsewhere_error(year: int, month: int, *, has_external_id: bool) -> str:
+    period = f"{year:04d}-{month:02d}"
+    if has_external_id:
+        return (
+            f"A-melding for {period} er merket som sendt fra et annet program. Angre merkingen "
+            "først hvis du vil sende en erstatningsmelding fra Myntos (erstatterMeldingsId er "
+            "lagret og vil bli brukt automatisk)."
+        )
+    return (
+        f"A-melding for {period} er merket som sendt fra et annet program uten meldingsId. "
+        "Skal du sende en erstatningsmelding fra Myntos, må du først angre merkingen og oppgi "
+        "det andre programmets meldingsId (fra A07/Altinn) slik at Skatteetaten ikke teller "
+        "begge a-meldingene dobbelt."
+    )
+
+
+async def _latest_active_meldings_id(
+    db: AsyncSession, company: Company, *, year: int, month: int
+) -> str | None:
+    """Return the latest ``meldingsId`` accepted, submitted, external, or uncertainly in-flight.
+
+    Skatteetaten adds A-meldinger together within the same calendar month unless
+    subsequent submissions carry ``erstatterMeldingsId``. Priority order:
+
+    1. **Confirmed / submitted / known at Skatteetaten:** the newest ``godkjent``
+       or ``sendt`` row, or a withdrawn ``opphevet`` row carrying an external
+       ``meldingsId`` in ``forsendelses_id``. Preferring this tier guarantees
+       that when a *replacement* attempt failed or never arrived at Skatteetaten,
+       the next replacement targets the latest accepted/submitted a-melding
+       instead of the failed replacement.
+    2. **Uncertain in-flight original (only when no Tier 1 row exists):** the
+       newest ``utkast`` / ``feilet`` row with non-null ``submitted_at`` (an
+       initial send whose reply was lost), so retrying an uncertain first
+       submission still links ``erstatterMeldingsId`` instead of sending a
+       duplicate original. Pre-send Maskinporten failures and definitive 4xx
+       rejections leave ``submitted_at = None`` so they do not pollute the chain.
+    """
+    confirmed = (
+        await db.execute(
+            select(
+                AmeldingSubmission.status,
+                AmeldingSubmission.idempotency_key,
+                AmeldingSubmission.forsendelses_id,
+            )
+            .where(
+                AmeldingSubmission.company_id == company.id,
+                AmeldingSubmission.year == year,
+                AmeldingSubmission.month == month,
+                or_(
+                    AmeldingSubmission.status.in_(
+                        (AmeldingStatus.GODKJENT.value, AmeldingStatus.SENDT.value)
+                    ),
+                    (
+                        (AmeldingSubmission.status == AmeldingStatus.OPPHEVET.value)
+                        & AmeldingSubmission.forsendelses_id.is_not(None)
+                    ),
+                ),
+            )
+            .order_by(AmeldingSubmission.id.desc())
+            .limit(1)
+        )
+    ).first()
+    if confirmed is not None:
+        confirmed_status, confirmed_idem, confirmed_ext_id = confirmed
+        if confirmed_status == AmeldingStatus.OPPHEVET.value:
+            return str(confirmed_ext_id) if confirmed_ext_id else None
+        return str(confirmed_idem)
+
+    uncertain_original = await db.scalar(
+        select(AmeldingSubmission.idempotency_key)
+        .where(
+            AmeldingSubmission.company_id == company.id,
+            AmeldingSubmission.year == year,
+            AmeldingSubmission.month == month,
+            AmeldingSubmission.status.in_(
+                (AmeldingStatus.UTKAST.value, AmeldingStatus.FEILET.value)
+            ),
+            AmeldingSubmission.submitted_at.is_not(None),
+        )
+        .order_by(AmeldingSubmission.id.desc())
+        .limit(1)
+    )
+    return str(uncertain_original) if uncertain_original else None
+
+
 async def build_preview_xml(
     db: AsyncSession,
     *,
@@ -129,20 +217,22 @@ async def build_preview_xml(
 ) -> tuple[str, str]:
     """Generate canonical A02 XML for human download (never open to agent keys)."""
     orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
-    standing_elsewhere = await db.scalar(
-        select(AmeldingSubmission.id)
-        .where(
-            AmeldingSubmission.company_id == company.id,
-            AmeldingSubmission.year == year,
-            AmeldingSubmission.month == month,
-            AmeldingSubmission.status == AmeldingStatus.ANNET_PROGRAM.value,
+    standing_elsewhere = (
+        await db.execute(
+            select(AmeldingSubmission.id, AmeldingSubmission.forsendelses_id)
+            .where(
+                AmeldingSubmission.company_id == company.id,
+                AmeldingSubmission.year == year,
+                AmeldingSubmission.month == month,
+                AmeldingSubmission.status == AmeldingStatus.ANNET_PROGRAM.value,
+            )
+            .order_by(AmeldingSubmission.id.desc())
+            .limit(1)
         )
-        .limit(1)
-    )
+    ).first()
     if standing_elsewhere is not None:
         raise AmeldingAlreadyClosedError(
-            f"A-melding for {year:04d}-{month:02d} er merket som sendt fra et annet program. "
-            "Angre merkingen først hvis du vil sende en erstatningsmelding fra Myntos."
+            _standing_elsewhere_error(year, month, has_external_id=bool(standing_elsewhere[1]))
         )
 
     payload = await builder.build_amelding(
@@ -151,8 +241,9 @@ async def build_preview_xml(
     if not payload.submittable:
         first_msg = next(f.message for f in payload.findings if f.blocking)
         raise AmeldingNotReadyError(first_msg)
+    prior_meldings_id = await _latest_active_meldings_id(db, company, year=year, month=month)
     ref = f"myntos-{orgnr}-{payload.period}-utkast"
-    xml = xmlwriter.build_a02_xml(payload, meldings_id=ref)
+    xml = xmlwriter.build_a02_xml(payload, meldings_id=ref, erstatter_meldings_id=prior_meldings_id)
     filename = f"amelding-{orgnr}-{payload.period}.xml"
     return xml, filename
 
@@ -185,20 +276,29 @@ async def submit(
             "Altinn-tilkobling."
         )
 
-    standing_elsewhere = await db.scalar(
-        select(AmeldingSubmission.id)
-        .where(
-            AmeldingSubmission.company_id == company.id,
-            AmeldingSubmission.year == year,
-            AmeldingSubmission.month == month,
-            AmeldingSubmission.status == AmeldingStatus.ANNET_PROGRAM.value,
+    # Serialize concurrent A-melding submissions per company BEFORE checking
+    # standing_elsewhere / _latest_active_meldings_id and inserting the in-flight
+    # UTKAST row, so two simultaneous clicks cannot both send unlinked originals.
+    # The row lock is released by db.commit() strictly BEFORE the HTTP call to
+    # Skatteetaten.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+
+    standing_elsewhere = (
+        await db.execute(
+            select(AmeldingSubmission.id, AmeldingSubmission.forsendelses_id)
+            .where(
+                AmeldingSubmission.company_id == company.id,
+                AmeldingSubmission.year == year,
+                AmeldingSubmission.month == month,
+                AmeldingSubmission.status == AmeldingStatus.ANNET_PROGRAM.value,
+            )
+            .order_by(AmeldingSubmission.id.desc())
+            .limit(1)
         )
-        .limit(1)
-    )
+    ).first()
     if standing_elsewhere is not None:
         raise AmeldingAlreadyClosedError(
-            f"A-melding for {year:04d}-{month:02d} er merket som sendt fra et annet program. "
-            "Angre merkingen først hvis du vil sende en erstatningsmelding fra Myntos."
+            _standing_elsewhere_error(year, month, has_external_id=bool(standing_elsewhere[1]))
         )
 
     payload = await builder.build_amelding(
@@ -209,23 +309,21 @@ async def submit(
         raise AmeldingNotReadyError(first_msg)
     assert payload.virksomhet_orgnr is not None  # noqa: S101
 
-    prior_meldings_id = await db.scalar(
-        select(AmeldingSubmission.idempotency_key)
-        .where(
-            AmeldingSubmission.company_id == company.id,
-            AmeldingSubmission.year == year,
-            AmeldingSubmission.month == month,
-            AmeldingSubmission.status == AmeldingStatus.GODKJENT.value,
-        )
-        .order_by(AmeldingSubmission.id.desc())
-        .limit(1)
-    )
+    prior_meldings_id = await _latest_active_meldings_id(db, company, year=year, month=month)
     is_replacement = prior_meldings_id is not None
     idempotency_key = str(uuid.uuid4())
+    now = utc_now()
     xml_str = xmlwriter.build_a02_xml(
         payload,
         meldings_id=idempotency_key,
         erstatter_meldings_id=prior_meldings_id,
+        leveringstidspunkt=now,
+    )
+    json_payload = jsonwriter.build_a02_json(
+        payload,
+        meldings_id=idempotency_key,
+        erstatter_meldings_id=prior_meldings_id,
+        leveringstidspunkt=now,
     )
 
     xml_key = await storage.save(
@@ -234,12 +332,15 @@ async def submit(
         content_type="application/xml",
     )
 
-    now = utc_now()
+    company_id = company.id
+    external_ref = sysuser.external_ref
+    period = payload.period
+
     row = AmeldingSubmission(
-        company_id=company.id,
+        company_id=company_id,
         year=year,
         month=month,
-        period=payload.period,
+        period=period,
         status=AmeldingStatus.UTKAST.value,
         idempotency_key=idempotency_key,
         is_replacement=is_replacement,
@@ -259,55 +360,92 @@ async def submit(
     )
     db.add(row)
     await db.flush()
+    row_id = row.id
 
     try:
         token = await get_token_provider().get_access_token(
             [ske_amelding.SCOPE],
             systemuser_org=orgnr,
-            external_ref=sysuser.external_ref,
-        )
-        receipt = await ske_amelding.submit_amelding(
-            token,
-            periode=payload.period,
-            opplysningspliktig=orgnr,
-            xml_payload=xml_str,
-            idempotency_key=idempotency_key,
-            settings=cfg,
+            external_ref=external_ref,
         )
     except MaskinportenError as err:
         row.status = AmeldingStatus.FEILET.value
         row.error_message = "Klarte ikke å hente tilgangstoken fra Maskinporten for a-melding."
+        row.submitted_at = None
         # Persist the FEILET audit row before raising so the request rollback does not
         # discard the record and orphan the archived A02 XML blob in document storage.
         await db.commit()
         logger.warning(
             "Maskinporten token failed for A-melding submit (company=%s period=%s)",
-            company.id,
-            payload.period,
+            company_id,
+            period,
         )
         raise AmeldingRemoteError(row.error_message) from err
+
+    # Commit the in-flight submission row (with meldingsId and submitted_at set)
+    # BEFORE calling Skatteetaten so a lost response, timeout, or worker crash
+    # leaves a durable trace and every retry links erstatterMeldingsId instead of
+    # sending a duplicate original (which Skatteetaten would add together).
+    row.submitted_at = utc_now()
+    row.submitted_by_user_id = user_id
+    await db.commit()
+
+    try:
+        receipt = await ske_amelding.submit_amelding(
+            token,
+            periode=period,
+            opplysningspliktig=orgnr,
+            json_payload=json_payload,
+            idempotency_key=idempotency_key,
+            settings=cfg,
+        )
     except ske_amelding.SkatteetatenAmeldingError as err:
-        row.status = AmeldingStatus.FEILET.value
-        row.error_message = err.message[:1000]
-        await db.commit()
+        persisted = await db.scalar(
+            select(AmeldingSubmission).where(
+                AmeldingSubmission.id == row_id,
+                AmeldingSubmission.company_id == company_id,
+            )
+        )
+        if persisted is not None:
+            persisted.status = AmeldingStatus.FEILET.value
+            persisted.error_message = err.message[:1000]
+            # Only clear submitted_at when Skatteetaten definitively rejected
+            # the request with a non-timeout/non-conflict 4xx; on transport
+            # errors, timeouts, 408/409, or 5xx keep submitted_at non-null so
+            # the next attempt replaces this meldingsId.
+            definitive_unaccepted = (
+                err.status_code is not None
+                and 400 <= err.status_code < 500
+                and err.status_code not in (408, 409)
+            )
+            if definitive_unaccepted:
+                persisted.submitted_at = None
+            await db.commit()
         logger.warning(
             "Skatteetaten A-melding submit failed (company=%s period=%s status=%s code=%s)",
-            company.id,
-            payload.period,
+            company_id,
+            period,
             err.status_code,
             err.code or "-",
         )
         raise AmeldingRemoteError(err.message) from err
 
-    row.forsendelses_id = receipt.forsendelses_id[:128]
-    row.dialog_id = receipt.dialog_id[:128] if receipt.dialog_id else None
-    row.status = receipt.status
-    row.submitted_at = utc_now()
-    row.submitted_by_user_id = user_id
+    persisted_ok = await db.scalar(
+        select(AmeldingSubmission).where(
+            AmeldingSubmission.id == row_id,
+            AmeldingSubmission.company_id == company_id,
+        )
+    )
+    assert persisted_ok is not None  # noqa: S101
+    persisted_ok.forsendelses_id = receipt.forsendelses_id[:128]
+    persisted_ok.dialog_id = receipt.dialog_id[:128] if receipt.dialog_id else None
+    persisted_ok.status = receipt.status
+    persisted_ok.submitted_at = utc_now()
+    persisted_ok.submitted_by_user_id = user_id
     if receipt.status == AmeldingStatus.GODKJENT.value:
-        row.confirmed_at = row.submitted_at
+        persisted_ok.confirmed_at = persisted_ok.submitted_at
     await db.flush()
-    return row
+    return persisted_ok
 
 
 async def poll_a03_feedback(
@@ -322,6 +460,10 @@ async def poll_a03_feedback(
     orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
     cfg = settings or get_settings()
     row = await get_submission(db, company, amelding_id)
+    if row.status in (AmeldingStatus.ANNET_PROGRAM.value, AmeldingStatus.OPPHEVET.value):
+        raise AmeldingNotReadyError(
+            "a-meldingen ble ikke sendt fra Myntos og kan ikke oppdateres med A03 fra Skatteetaten"
+        )
     if not row.forsendelses_id:
         raise AmeldingNotReadyError(
             "a-meldingen mangler forsendelsesId og kan ikke oppdateres fra Skatteetaten"
@@ -338,6 +480,37 @@ async def poll_a03_feedback(
             "Selskapet mangler godkjent Altinn-systembruker for «A-melding»"
         )
 
+    # Resolve the A03 feedback transmission ID via Dialogporten when dialog_id is
+    # a canonical UUID. Skatteetaten posts A03 feedback as a separate transmission
+    # on the dialog with an API attachment URL pointing at ameldingtilbakemelding.
+    target_forsendelse_id = row.forsendelses_id
+    if row.dialog_id and dialogporten.parse_dialog_uuid(row.dialog_id) is not None:
+        try:
+            dp_token = await get_token_provider().get_access_token(
+                [dialogporten.SCOPE],
+                systemuser_org=orgnr,
+                external_ref=sysuser.external_ref,
+            )
+            dialog = await dialogporten.get_dialog(dp_token, dialog_id=row.dialog_id, settings=cfg)
+        except (MaskinportenError, dialogporten.DialogportenError) as err:
+            logger.warning(
+                "Dialogporten A03 lookup unavailable for company=%s (%s); trying direct poll",
+                company.id,
+                type(err).__name__,
+            )
+            dialog = None
+        if dialog is not None and dialogporten.party_matches_orgnr(dialog.party, orgnr):
+            fb_id, has_feedback = ske_amelding.extract_dialog_a03_forsendelse_id(
+                dialog,
+                submission_forsendelse_id=row.forsendelses_id,
+                trusted_base_url=ske_amelding.tilbakemelding_base_url(cfg),
+            )
+            if not has_feedback:
+                # Skatteetaten has not posted the A03 feedback transmission yet.
+                return row
+            if fb_id:
+                target_forsendelse_id = fb_id
+
     try:
         token = await get_token_provider().get_access_token(
             [ske_amelding.SCOPE],
@@ -345,7 +518,10 @@ async def poll_a03_feedback(
             external_ref=sysuser.external_ref,
         )
         feedback = await ske_amelding.fetch_a03_feedback(
-            token, forsendelses_id=row.forsendelses_id, settings=cfg
+            token,
+            forsendelses_id=target_forsendelse_id,
+            meldings_id=row.idempotency_key,
+            settings=cfg,
         )
     except MaskinportenError as err:
         logger.warning("Maskinporten token failed for A03 poll (company=%s)", company.id)
@@ -604,318 +780,3 @@ async def fetch_and_reconcile_a07(
         today=today,
     )
     return result, rec, synced
-
-
-# --- Filed elsewhere («Sendt fra et annet program») & A07 month sync --------------------
-
-
-def parse_period_ym(value: object) -> tuple[int, int] | None:
-    """Parse ``"YYYY-MM"`` into ``(year, month)``, or ``None`` if invalid."""
-    if not isinstance(value, str):
-        return None
-    match = _PERIOD_YM_RE.match(value.strip())
-    if match is None:
-        return None
-    yr = int(match.group(1))
-    mo = int(match.group(2))
-    if not (2020 <= yr <= 2100 and 1 <= mo <= 12):
-        return None
-    return yr, mo
-
-
-def extract_confirmed_months(details: dict[str, Any] | None) -> list[str]:
-    """Return sorted unique ``"YYYY-MM"`` periods confirmed in an A07 ``details`` JSON blob."""
-    if not isinstance(details, dict):
-        return []
-    raw_months = details.get("maaneder")
-    if not isinstance(raw_months, list):
-        return []
-    found: set[str] = set()
-    for item in raw_months:
-        if isinstance(item, dict):
-            ym = parse_period_ym(item.get("periode"))
-        elif isinstance(item, str):
-            ym = parse_period_ym(item)
-        else:
-            continue
-        if ym is not None:
-            found.add(f"{ym[0]:04d}-{ym[1]:02d}")
-    return sorted(found)
-
-
-async def _employee_count_for_month(
-    db: AsyncSession, company: Company, year: int, month: int
-) -> int:
-    """Distinct employees paid in posted LONN runs for ``(year, month)``, or active employments."""
-    paid_count = int(
-        await db.scalar(
-            select(func.count(func.distinct(PayrollRunLine.employee_id)))
-            .join(PayrollRun, PayrollRun.id == PayrollRunLine.payroll_run_id)
-            .where(
-                PayrollRun.company_id == company.id,
-                PayrollRun.year == year,
-                PayrollRun.month == month,
-                PayrollRun.status == PayrollRunStatus.BOKFORT.value,
-            )
-        )
-        or 0
-    )
-    if paid_count > 0:
-        return paid_count
-    month_start = date(year, month, 1)
-    next_month_start = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
-    return int(
-        await db.scalar(
-            select(func.count(func.distinct(Employment.employee_id))).where(
-                Employment.company_id == company.id,
-                Employment.start_date < next_month_start,
-                (Employment.end_date.is_(None) | (Employment.end_date >= month_start)),
-            )
-        )
-        or 0
-    )
-
-
-async def record_filed_elsewhere(
-    db: AsyncSession,
-    *,
-    company: Company,
-    year: int,
-    month: int,
-    filed_on: date,
-    total_gross: Decimal | None = None,
-    total_forskuddstrekk: Decimal | None = None,
-    total_aga: Decimal | None = None,
-    source: str = "manuell",
-    note: str | None = None,
-    user_id: int | None,
-    today: date | None = None,
-) -> AmeldingSubmission:
-    """Record that a monthly A-melding was submitted from another program or Altinn.
-
-    Mirrors MVA's ``annet_program`` statement: prevents accidental re-submission
-    from Myntos, clears the month's overdue deadline on ``/frister/``, and can
-    be withdrawn cleanly via :func:`withdraw_filed_elsewhere`.
-    """
-    orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
-    if not 2020 <= year <= 2100:
-        raise InvalidAmeldingDataError(f"ugyldig år for a-melding: {year}")
-    if not 1 <= month <= 12:
-        raise InvalidAmeldingDataError(f"ugyldig måned for a-melding: {month}")
-    if source not in {"manuell", "a07"}:
-        raise InvalidAmeldingDataError(f"ugyldig kilde for ekstern a-melding: {source}")
-
-    eff_today = today or oslo_today()
-    if (year, month) > (eff_today.year, eff_today.month):
-        raise InvalidAmeldingDataError(
-            "kan ikke merke en fremtidig måned som sendt fra et annet program"
-        )
-    if filed_on > eff_today:
-        raise InvalidAmeldingDataError("innsendingsdato kan ikke være i fremtiden")
-
-    for amount in (total_gross, total_forskuddstrekk, total_aga):
-        if amount is not None and amount < ZERO:
-            raise InvalidAmeldingDataError("beløp på a-melding kan ikke være negative")
-
-    period = f"{year:04d}-{month:02d}"
-    existing_statuses = set(
-        await db.scalars(
-            select(AmeldingSubmission.status).where(
-                AmeldingSubmission.company_id == company.id,
-                AmeldingSubmission.year == year,
-                AmeldingSubmission.month == month,
-                AmeldingSubmission.status.in_(
-                    (AmeldingStatus.GODKJENT.value, AmeldingStatus.ANNET_PROGRAM.value)
-                ),
-            )
-        )
-    )
-    if AmeldingStatus.GODKJENT.value in existing_statuses:
-        raise AmeldingAlreadyClosedError(
-            f"A-melding for {period} er allerede sendt og godkjent fra Myntos, og kan ikke "
-            "merkes som sendt fra et annet program."
-        )
-    if AmeldingStatus.ANNET_PROGRAM.value in existing_statuses:
-        raise AmeldingAlreadyClosedError(
-            f"A-melding for {period} er allerede merket som sendt fra et annet program."
-        )
-
-    if total_gross is None or total_forskuddstrekk is None or total_aga is None:
-        ledger = await reconcile.ledger_payroll_totals(
-            db, company=company, year=year, month_from=month, month_to=month
-        )
-        eff_gross = (
-            total_gross.quantize(Decimal("0.01"))
-            if total_gross is not None
-            else ledger.account_5000_gross
-        )
-        eff_tax = (
-            total_forskuddstrekk.quantize(Decimal("0.01"))
-            if total_forskuddstrekk is not None
-            else ledger.account_2600_forskuddstrekk
-        )
-        eff_aga = (
-            total_aga.quantize(Decimal("0.01"))
-            if total_aga is not None
-            else ledger.account_2770_aga
-        )
-    else:
-        eff_gross = total_gross.quantize(Decimal("0.01"))
-        eff_tax = total_forskuddstrekk.quantize(Decimal("0.01"))
-        eff_aga = total_aga.quantize(Decimal("0.01"))
-
-    payroll_settings = await db.scalar(
-        select(PayrollSettings).where(PayrollSettings.company_id == company.id)
-    )
-    virksomhet_orgnr = (
-        payroll_settings.underenhet_orgnr
-        if payroll_settings is not None and payroll_settings.underenhet_orgnr
-        else orgnr
-    )
-    emp_count = await _employee_count_for_month(db, company, year, month)
-    clean_note = note.strip()[:500] if note and note.strip() else None
-
-    row = AmeldingSubmission(
-        company_id=company.id,
-        year=year,
-        month=month,
-        period=period,
-        status=AmeldingStatus.ANNET_PROGRAM.value,
-        idempotency_key=str(uuid.uuid4()),
-        is_replacement=False,
-        opplysningspliktig_orgnr=orgnr,
-        virksomhet_orgnr=virksomhet_orgnr,
-        total_gross=eff_gross,
-        total_forskuddstrekk=eff_tax,
-        total_aga=eff_aga,
-        total_aga_basis=ZERO,
-        employee_count=emp_count,
-        filed_elsewhere_on=filed_on,
-        filed_elsewhere_source=source,
-        filed_elsewhere_note=clean_note,
-        created_at=utc_now(),
-        created_by_user_id=user_id,
-    )
-    db.add(row)
-    await db.flush()
-    return row
-
-
-async def withdraw_filed_elsewhere(
-    db: AsyncSession,
-    *,
-    company: Company,
-    amelding_id: int,
-    user_id: int | None,
-) -> AmeldingSubmission:
-    """Take back an ``annet_program`` statement (status -> ``opphevet``)."""
-    row = await get_submission(db, company, amelding_id)
-    if row.status != AmeldingStatus.ANNET_PROGRAM.value:
-        raise AmeldingNotFiledElsewhereError(
-            "bare en a-melding som er merket som sendt fra et annet program, kan angres"
-        )
-    row.status = AmeldingStatus.OPPHEVET.value
-    row.withdrawn_at = utc_now()
-    row.withdrawn_by_user_id = user_id
-    await db.flush()
-    return row
-
-
-async def sync_elsewhere_from_a07_months(
-    db: AsyncSession,
-    *,
-    company: Company,
-    months: Sequence[A07MonthlyRow],
-    a07_reference: str | None,
-    user_id: int | None,
-    today: date | None = None,
-) -> list[AmeldingSubmission]:
-    """Idempotently record A07-confirmed calendar months as ``annet_program`` (source ``a07``).
-
-    Skips months already accepted in Myntos, already marked ``annet_program``,
-    explicitly withdrawn (``opphevet``), or in the future.
-    """
-    if not months:
-        return []
-    eff_today = today or oslo_today()
-    orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
-
-    candidates: list[tuple[int, int, A07MonthlyRow]] = []
-    seen_ym: set[tuple[int, int]] = set()
-    for item in months:
-        ym = parse_period_ym(item.period)
-        if ym is None or ym in seen_ym or ym > (eff_today.year, eff_today.month):
-            continue
-        seen_ym.add(ym)
-        candidates.append((ym[0], ym[1], item))
-    if not candidates:
-        return []
-
-    existing_rows = (
-        await db.execute(
-            select(AmeldingSubmission.year, AmeldingSubmission.month).where(
-                AmeldingSubmission.company_id == company.id,
-                AmeldingSubmission.status.in_(
-                    (
-                        AmeldingStatus.GODKJENT.value,
-                        AmeldingStatus.ANNET_PROGRAM.value,
-                        AmeldingStatus.OPPHEVET.value,
-                    )
-                ),
-            )
-        )
-    ).all()
-    skip_ym = {(int(yr), int(mo)) for yr, mo in existing_rows}
-
-    payroll_settings = await db.scalar(
-        select(PayrollSettings).where(PayrollSettings.company_id == company.id)
-    )
-    virksomhet_orgnr = (
-        payroll_settings.underenhet_orgnr
-        if payroll_settings is not None and payroll_settings.underenhet_orgnr
-        else orgnr
-    )
-    note = (
-        f"Bekreftet via A07 fra Skatteetaten (ref. {a07_reference})"
-        if a07_reference
-        else "Bekreftet via A07 fra Skatteetaten"
-    )[:500]
-
-    created: list[AmeldingSubmission] = []
-    now = utc_now()
-    for yr, mo, item in candidates:
-        if (yr, mo) in skip_ym:
-            continue
-        ledger = await reconcile.ledger_payroll_totals(
-            db, company=company, year=yr, month_from=mo, month_to=mo
-        )
-        statutory_due, _, _ = frister_rules.a_melding_deadline_with_shift(yr, mo)
-        filed_on = min(statutory_due, eff_today)
-        emp_count = await _employee_count_for_month(db, company, yr, mo)
-        row = AmeldingSubmission(
-            company_id=company.id,
-            year=yr,
-            month=mo,
-            period=f"{yr:04d}-{mo:02d}",
-            status=AmeldingStatus.ANNET_PROGRAM.value,
-            idempotency_key=str(uuid.uuid4()),
-            is_replacement=False,
-            opplysningspliktig_orgnr=orgnr,
-            virksomhet_orgnr=virksomhet_orgnr,
-            total_gross=item.gross if item.gross > ZERO else ledger.account_5000_gross,
-            total_forskuddstrekk=item.forskuddstrekk,
-            total_aga=item.aga,
-            total_aga_basis=item.aga_basis,
-            employee_count=emp_count,
-            filed_elsewhere_on=filed_on,
-            filed_elsewhere_source="a07",
-            filed_elsewhere_note=note,
-            created_at=now,
-            created_by_user_id=user_id,
-        )
-        db.add(row)
-        created.append(row)
-
-    if created:
-        await db.flush()
-    return created

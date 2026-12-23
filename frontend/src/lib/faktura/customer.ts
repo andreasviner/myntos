@@ -204,15 +204,23 @@ export function updateAdvancedSummary(ctx: FakturaContext): void {
     orderReference: value(ctx.dom.form, 'order_reference'),
     pdfStyle: ctx.actions.selectedFormPdfStyle(),
   });
+  const activeChips = [...summary.activeChips];
+  const projectSelect = document.getElementById('invoice-project') as HTMLSelectElement | null;
+  if (projectSelect !== null && projectSelect.value !== '') {
+    const selectedLabel = projectSelect.selectedOptions[0]?.textContent?.trim() ?? '';
+    if (selectedLabel) {
+      activeChips.push(t(`Prosjekt: ${selectedLabel}`, `Project: ${selectedLabel}`));
+    }
+  }
   ctx.dom.advancedActiveChips.replaceChildren(
-    ...summary.activeChips.map((label) => {
+    ...activeChips.map((label) => {
       const chip = document.createElement('span');
       chip.className = 'adv-chip';
       chip.textContent = label;
       return chip;
     }),
   );
-  show(ctx.dom.advancedActiveChips, summary.activeChips.length > 0);
+  show(ctx.dom.advancedActiveChips, activeChips.length > 0);
   ctx.dom.advancedDefaultsSummary.textContent = summary.defaultsText;
   show(ctx.dom.advancedDefaultsSummary, summary.defaultsText !== '');
 }

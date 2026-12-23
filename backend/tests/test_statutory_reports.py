@@ -446,8 +446,12 @@ def test_kundespesifikasjon_aging_buckets_payments_credit_notes_and_reconciliati
     today = today_in_norway()
     cutoff = today + timedelta(days=120)
 
-    customer_a = _create_party(client, company["id"], party_type="kunde", name="Alfa Kunde AS")
-    customer_b = _create_party(client, company["id"], party_type="kunde", name="=Beta Formel AS")
+    customer_a = _create_party(
+        client, company["id"], party_type="kunde", name="Alfa Kunde AS", orgnr="910000020"
+    )
+    customer_b = _create_party(
+        client, company["id"], party_type="kunde", name="=Beta Formel AS", orgnr="915933149"
+    )
 
     # Issue an invoice with a specific due_date and net unit price (25% VAT -> gross 1.25x).
     def _issue_for(party_id: int, name: str, due: date, net: str) -> dict[str, Any]:
@@ -891,7 +895,9 @@ def test_statutory_reports_isolate_sibling_companies_and_allow_read_agent_key(
     company_b = make_company(client, org_id, orgnr="910000012", name="Hemmelig Beta AS")
 
     # Post exclusively into Company B (sibling in same organization!).
-    party_b = _create_party(client, company_b["id"], party_type="kunde", name="Hemmelig Kunde B")
+    party_b = _create_party(
+        client, company_b["id"], party_type="kunde", name="Hemmelig Kunde B", orgnr="915933149"
+    )
     draft_b = create_draft(
         client,
         company_b["id"],

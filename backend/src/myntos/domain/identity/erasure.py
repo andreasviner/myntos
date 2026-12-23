@@ -626,49 +626,18 @@ def _refusal(plan: ErasurePlan) -> str:
     return " ".join(sentences)
 
 
-async def erase_account(
-    db: AsyncSession,
-    user: User,
-    *,
-    storage: DocumentStorage | None = None,
-) -> ErasurePlan:
-    """Delete ``user``'s personal data, keeping only what the books must.
+async def strip_personal_data(db: AsyncSession, user: User) -> list[int]:
+    """Delete ``user``'s personal credentials, sessions, identities, and memberships.
 
-    Re-plans rather than trusting a plan the caller holds: membership can
-    change between the confirmation page and the button, and the refusal has to
-    be about the state the deletion would actually act on.
+    Shared by :func:`erase_account` and :mod:`myntos.domain.identity.pitr_scrub`
+    so a PITR restore scrub clears the exact same set of personal tables and
+    operational actor FKs as live GDPR erasure. Returns the organization IDs
+    whose memberships were removed so the caller can settle empty or
+    placeholder-named organizations.
     """
     from myntos.auth import idempotency
 
-    plan = await plan_erasure(db, user)
-    if plan.blocked:
-        raise ErasureBlockedError(_refusal(plan))
-
-    # Anything the request already changed (the session's sliding window, at
-    # least) is written now, while the rows still exist. Otherwise the commit
-    # at the end would try to update a session deleted below and fail on it.
-    await db.flush()
     user_id = user.id
-
-    # Books nobody else is on that delete immediately: empty real companies
-    # and practice test companies (exempt from bokføringsloven § 13). Purge
-    # through closure.purge_company_now so RESTRICT FKs on populated test books
-    # and plugin-owned storage blobs are cleaned up without error or orphans.
-    empty = [o.company_id for o in plan.companies if o.fate is CompanyFate.DELETED]
-    orphan_storage_keys: list[str] = []
-    if empty:
-        from myntos.domain.identity import closure
-
-        collected: list[str] = []
-        for cid in empty:
-            collected.extend(await closure.purge_company_now(db, cid))
-        orphan_storage_keys = list(dict.fromkeys(collected))
-        # Re-evaluate tombstone need now that deleted test companies (and any
-        # practice vouchers authored in them) are gone, so users who only tried
-        # a test company get full erasure without a false statutory tombstone.
-        keeps_name = await _is_named_by_records(db, user_id)
-        plan = ErasurePlan(companies=plan.companies, keeps_name=keeps_name)
-
     # Purge cached idempotency responses created by this user across all companies (SEC-30).
     await idempotency.purge_for_user(db, user_id=user_id)
 
@@ -740,65 +709,21 @@ async def erase_account(
     # Let installed plugins erase personal records and detach operational actor FKs.
     await ext.on_user_erasure(db, user_id=user_id)
 
-    # Recurring invoice templates, commercial quotes, bank rules, time tracking
-    # records, and webhook endpoints are operational configuration rather than
-    # statutory history: detach user attribution on erasure (including for
-    # tombstones where ON DELETE SET NULL would not run).
-    await db.execute(
-        update(RecurringInvoice)
-        .where(RecurringInvoice.created_by_user_id == user_id)
-        .values(created_by_user_id=None)
-    )
-    await db.execute(
-        update(Quote).where(Quote.created_by_user_id == user_id).values(created_by_user_id=None)
-    )
-    await db.execute(
-        update(BankRule)
-        .where(BankRule.created_by_user_id == user_id)
-        .values(created_by_user_id=None)
-    )
-    await db.execute(
-        update(Project).where(Project.created_by_user_id == user_id).values(created_by_user_id=None)
-    )
-    await db.execute(update(TimeEntry).where(TimeEntry.user_id == user_id).values(user_id=None))
-    await db.execute(
-        update(ProjectRebillExpense)
-        .where(ProjectRebillExpense.created_by_user_id == user_id)
-        .values(created_by_user_id=None)
-    )
-    await db.execute(
-        update(WebhookEndpoint)
-        .where(WebhookEndpoint.created_by_user_id == user_id)
-        .values(created_by_user_id=None)
-    )
-    # Payroll settings and A07 reconciliation snapshots carry operational actor
-    # attribution rather than statutory voucher authorship; detach on erasure.
-    await db.execute(
-        update(PayrollSettings)
-        .where(PayrollSettings.updated_by_user_id == user_id)
-        .values(updated_by_user_id=None)
-    )
-    await db.execute(
-        update(AmeldingReconciliation)
-        .where(AmeldingReconciliation.created_by_user_id == user_id)
-        .values(created_by_user_id=None)
-    )
-    # Approval rules are mutable operational configuration: detach rule creator
-    # and designated approver on erasure without triggering a tombstone (approval
-    # requests and steps retain their actors above).
-    await db.execute(
-        update(AttesteringRule)
-        .where(AttesteringRule.created_by_user_id == user_id)
-        .values(created_by_user_id=None)
-    )
-    await db.execute(
-        update(AttesteringRule)
-        .where(AttesteringRule.approver_user_id == user_id)
-        .values(approver_user_id=None)
-    )
-    # Wave 5 & 6 operational/HR/absence/payment/portal actor FKs: detach cleanly
-    # on erasure (including tombstones where ON DELETE SET NULL would not fire).
+    # Operational configuration, quotes, rules, time tracking, approvals, HR,
+    # payment, portal, and transient actor FKs: detach cleanly on erasure
+    # (including tombstones where ON DELETE SET NULL would not fire).
     for model_cls, fk_col in (
+        (RecurringInvoice, RecurringInvoice.created_by_user_id),
+        (Quote, Quote.created_by_user_id),
+        (BankRule, BankRule.created_by_user_id),
+        (Project, Project.created_by_user_id),
+        (TimeEntry, TimeEntry.user_id),
+        (ProjectRebillExpense, ProjectRebillExpense.created_by_user_id),
+        (WebhookEndpoint, WebhookEndpoint.created_by_user_id),
+        (PayrollSettings, PayrollSettings.updated_by_user_id),
+        (AmeldingReconciliation, AmeldingReconciliation.created_by_user_id),
+        (AttesteringRule, AttesteringRule.created_by_user_id),
+        (AttesteringRule, AttesteringRule.approver_user_id),
         (PaymentBatch, PaymentBatch.created_by_user_id),
         (PaymentBatch, PaymentBatch.approved_by_user_id),
         (PaymentBatch, PaymentBatch.second_approved_by_user_id),
@@ -929,6 +854,54 @@ async def erase_account(
     await db.execute(
         delete(OrganizationMembership).where(OrganizationMembership.user_id == user_id)
     )
+    return organization_ids
+
+
+async def erase_account(
+    db: AsyncSession,
+    user: User,
+    *,
+    storage: DocumentStorage | None = None,
+    record_ledger: bool = True,
+) -> ErasurePlan:
+    """Delete ``user``'s personal data, keeping only what the books must.
+
+    Re-plans rather than trusting a plan the caller holds: membership can
+    change between the confirmation page and the button, and the refusal has to
+    be about the state the deletion would actually act on.
+    """
+    from myntos.domain.identity import pitr_ledger
+
+    plan = await plan_erasure(db, user)
+    if plan.blocked:
+        raise ErasureBlockedError(_refusal(plan))
+
+    # Anything the request already changed (the session's sliding window, at
+    # least) is written now, while the rows still exist. Otherwise the commit
+    # at the end would try to update a session deleted below and fail on it.
+    await db.flush()
+    user_id = user.id
+
+    # Books nobody else is on that delete immediately: empty real companies
+    # and practice test companies (exempt from bokføringsloven § 13). Purge
+    # through closure.purge_company_now so RESTRICT FKs on populated test books
+    # and plugin-owned storage blobs are cleaned up without error or orphans.
+    empty = [o.company_id for o in plan.companies if o.fate is CompanyFate.DELETED]
+    orphan_storage_keys: list[str] = []
+    if empty:
+        from myntos.domain.identity import closure
+
+        collected: list[str] = []
+        for cid in empty:
+            collected.extend(await closure.purge_company_now(db, cid))
+        orphan_storage_keys = list(dict.fromkeys(collected))
+        # Re-evaluate tombstone need now that deleted test companies (and any
+        # practice vouchers authored in them) are gone, so users who only tried
+        # a test company get full erasure without a false statutory tombstone.
+        keeps_name = await _is_named_by_records(db, user_id)
+        plan = ErasurePlan(companies=plan.companies, keeps_name=keeps_name)
+
+    organization_ids = await strip_personal_data(db, user)
     await _settle_organizations(db, organization_ids)
 
     if plan.keeps_name:
@@ -940,6 +913,10 @@ async def erase_account(
     if storage is not None:
         for key in orphan_storage_keys:
             await storage.delete(key)
+    if record_ledger:
+        pitr_ledger.schedule_user_erasure(
+            db, user_id=user_id, keeps_name=plan.keeps_name, storage=storage
+        )
     return plan
 
 
@@ -990,4 +967,5 @@ def _leave_tombstone(user: User) -> None:
     user.hide_agent_invite_warning = False
     user.hide_psd2_payment_fee_confirm = False
     user.mottak_direct_account = False
+    user.favorite_nav_paths = None
     user.deleted_at = utc_now()

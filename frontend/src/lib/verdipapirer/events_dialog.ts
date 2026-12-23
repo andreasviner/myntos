@@ -16,6 +16,7 @@ import {
   type SecurityCostMethod,
   type SecurityTransaction,
 } from '../api';
+import { refreshAfterWrite, refreshSafely, refreshFailedNotice } from '../async_guards';
 import { el, setStatus, show } from '../dom';
 import { isoDate, kroner, todayIso } from '../format';
 import { t } from '../i18n';
@@ -304,19 +305,20 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
             setStatus(statusEl, '');
             void reverseSecurityEvent(ctx.company.id, tx.id, explanation)
               .then(async (res) => {
-                setStatus(
-                  statusEl,
-                  t(
-                    `Hendelsen er reversert med bilag ${res.voucher_no}.`,
-                    `Transaction reversed with voucher ${res.voucher_no}.`,
-                  ),
-                  'ok',
+                const msg = t(
+                  `Hendelsen er reversert med bilag ${res.voucher_no}.`,
+                  `Transaction reversed with voucher ${res.voucher_no}.`,
                 );
-                await ctx.refresh();
-                const refreshed = ctx.securities.find((s) => s.id === sec.id);
-                if (refreshed) {
-                  activeSecurity = refreshed;
-                  renderHistoryList(refreshed);
+                setStatus(statusEl, msg, 'ok');
+                const ok = await refreshSafely(ctx.refresh, () => {
+                  setStatus(statusEl, refreshFailedNotice(msg), 'ok');
+                });
+                if (ok) {
+                  const refreshed = ctx.securities.find((s) => s.id === sec.id);
+                  if (refreshed) {
+                    activeSecurity = refreshed;
+                    renderHistoryList(refreshed);
+                  }
                 }
               })
               .catch((error: unknown) => {
@@ -401,15 +403,14 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       note: el<HTMLInputElement>('#kjop-note').value.trim() || null,
     })
       .then(async (res) => {
-        await ctx.refresh();
         dialog.close();
-        setStatus(
+        await refreshAfterWrite(
+          ctx.refresh,
           el<HTMLParagraphElement>('#sec-status'),
           t(
             `Kjøp bokført som bilag ${res.voucher_no}.`,
             `Purchase posted as voucher ${res.voucher_no}.`,
           ),
-          'ok',
         );
       })
       .catch((error: unknown) => {
@@ -456,15 +457,14 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       note: el<HTMLInputElement>('#salg-note').value.trim() || null,
     })
       .then(async (res) => {
-        await ctx.refresh();
         dialog.close();
-        setStatus(
+        await refreshAfterWrite(
+          ctx.refresh,
           el<HTMLParagraphElement>('#sec-status'),
           t(
             `Salg bokført som bilag ${res.voucher_no} (gevinst/tap: ${kroner(res.event.realized_gain_loss)}).`,
             `Sale posted as voucher ${res.voucher_no} (gain/loss: ${kroner(res.event.realized_gain_loss)}).`,
           ),
-          'ok',
         );
       })
       .catch((error: unknown) => {
@@ -511,15 +511,14 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       note: el<HTMLInputElement>('#utb-note').value.trim() || null,
     })
       .then(async (res) => {
-        await ctx.refresh();
         dialog.close();
-        setStatus(
+        await refreshAfterWrite(
+          ctx.refresh,
           el<HTMLParagraphElement>('#sec-status'),
           t(
             `Utbytte bokført som bilag ${res.voucher_no}.`,
             `Dividend posted as voucher ${res.voucher_no}.`,
           ),
-          'ok',
         );
       })
       .catch((error: unknown) => {
@@ -557,15 +556,14 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
       note: el<HTMLInputElement>('#verdi-note').value.trim() || null,
     })
       .then(async (res) => {
-        await ctx.refresh();
         dialog.close();
-        setStatus(
+        await refreshAfterWrite(
+          ctx.refresh,
           el<HTMLParagraphElement>('#sec-status'),
           t(
             `Verdiendring bokført som bilag ${res.voucher_no}.`,
             `Valuation adjustment posted as voucher ${res.voucher_no}.`,
           ),
-          'ok',
         );
       })
       .catch((error: unknown) => {
@@ -598,15 +596,14 @@ export function bindSecurityDialogs(ctx: VerdipapirContext): SecurityDialogContr
     btn.disabled = true;
     void reverseAccountTransfer(ctx.company.id, activeTransfer.voucher_id, explanation)
       .then(async (res) => {
-        await ctx.refresh();
         dialog.close();
-        setStatus(
+        await refreshAfterWrite(
+          ctx.refresh,
           el<HTMLParagraphElement>('#transfer-status'),
           t(
             `Overføringen er reversert med bilag ${res.voucher_no}.`,
             `Transfer reversed with voucher ${res.voucher_no}.`,
           ),
-          'ok',
         );
       })
       .catch((error: unknown) => {

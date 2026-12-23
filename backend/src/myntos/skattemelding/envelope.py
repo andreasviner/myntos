@@ -31,7 +31,7 @@ import binascii
 import enum
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from xml.parsers import expat
 
 from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_clark
@@ -300,11 +300,11 @@ class Validering:
 
 
 def _amount(value: str | None) -> Decimal | None:
-    if value is None:
-        return None
+    from myntos.core.amount_parse import parse_optional_decimal
+
     try:
-        return Decimal(value)
-    except InvalidOperation:
+        return parse_optional_decimal(value)
+    except ValueError:
         return None
 
 

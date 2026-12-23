@@ -17,8 +17,10 @@ Covers:
   10-45): splits taxable result and net wealth across partners by ownership
   percentage with exact øre remainder allocation, plus withdrawal taxation
   above tax + shielding with 1.72 upward adjustment factor (2026).
-- **RF-1321 XML** (skatteforvaltningsloven § 7-10): payments to self-employed
-  contractors ready for Altinn submission.
+- **RF-1321 XML** (skatteforvaltningsloven § 7-10): draft XML summary of
+  payments to self-employed contractors. Official Skatteetaten/Altinn XSD
+  validation is not bundled in this repository yet, so validate the exported
+  XML before filing.
 """
 
 from __future__ import annotations
@@ -50,7 +52,41 @@ INTEREST_EQUITY_ESCAPE_TOLERANCE_PP = Decimal("2.00")
 INTEREST_CARRYFORWARD_YEARS = 10
 
 PARTNERSHIP_UPWARD_FACTOR = Decimal("1.72")
-DEFAULT_SHIELDING_RATE_PERCENT = Decimal("3.90")
+
+#: Official Norwegian shielding interest rate (skjermingsrente, percent) for
+#: personal shareholders and partners in DA/ANS partnerships (skatteloven
+#: §§ 10-12 and 10-42), set annually by Skattedirektoratet in January of the
+#: following year.
+PARTNER_SHIELDING_RATES_PERCENT: dict[int, Decimal] = {
+    2022: Decimal("1.70"),
+    2023: Decimal("3.20"),
+    2024: Decimal("3.90"),
+    2025: Decimal("3.60"),
+}
+LATEST_KNOWN_SHIELDING_YEAR: int = max(PARTNER_SHIELDING_RATES_PERCENT)
+DEFAULT_SHIELDING_RATE_PERCENT: Decimal = PARTNER_SHIELDING_RATES_PERCENT[
+    LATEST_KNOWN_SHIELDING_YEAR
+]
+
+
+def partner_shielding_rate_for_year(year: int | None) -> tuple[Decimal, bool, int]:
+    """Return ``(rate_percent, is_provisional, source_year)`` for DA/ANS shielding interest.
+
+    Known income years return Skattedirektoratet's official rate with
+    ``is_provisional=False``. Future years (not yet officially set) and omitted
+    years fall back to the latest known year with ``is_provisional=True`` so
+    calculations never silently treat a carry-forward estimate as final. Years
+    before the table fall back to the earliest known year with
+    ``is_provisional=True``.
+    """
+    if year is None:
+        return DEFAULT_SHIELDING_RATE_PERCENT, True, LATEST_KNOWN_SHIELDING_YEAR
+    if year in PARTNER_SHIELDING_RATES_PERCENT:
+        return PARTNER_SHIELDING_RATES_PERCENT[year], False, year
+    if year > LATEST_KNOWN_SHIELDING_YEAR:
+        return DEFAULT_SHIELDING_RATE_PERCENT, True, LATEST_KNOWN_SHIELDING_YEAR
+    earliest = min(PARTNER_SHIELDING_RATES_PERCENT)
+    return PARTNER_SHIELDING_RATES_PERCENT[earliest], True, earliest
 
 
 def _dec(raw: Any, *, field: str, default: Decimal | None = None) -> Decimal:
@@ -492,7 +528,24 @@ def _allocate_exact(total: Decimal, weights: Sequence[Decimal]) -> list[Decimal]
     return raw_shares
 
 
-def calculate_deltakerfastsetting(payload: Mapping[str, Any]) -> dict[str, Any]:
+def _optional_year(payload: Mapping[str, Any], explicit: int | None) -> int | None:
+    if explicit is not None:
+        return explicit
+    raw = payload.get("financial_year", payload.get("inntektsaar"))
+    if raw is None or raw == "":
+        return None
+    try:
+        year = int(str(raw).strip())
+    except ValueError as exc:
+        raise InvalidKonsernDataError("Inntektsår må være et heltall") from exc
+    if not 2000 <= year <= 2100:
+        raise InvalidKonsernDataError("Inntektsår må være mellom 2000 og 2100")
+    return year
+
+
+def calculate_deltakerfastsetting(
+    payload: Mapping[str, Any], *, financial_year: int | None = None
+) -> dict[str, Any]:
     """Split DA/ANS taxable result, wealth and withdrawals across partners (RF-1215 helper)."""
     taxable_result = _q2(
         _dec(payload.get("company_taxable_result_nok"), field="Selskapets skattepliktige resultat")
@@ -504,13 +557,30 @@ def calculate_deltakerfastsetting(payload: Mapping[str, Any]) -> dict[str, Any]:
             default=ZERO,
         )
     )
-    shielding_rate = _q2(
-        _non_neg(
-            payload.get("shielding_rate_percent"),
-            field="Skjermingsrente (%)",
-            default=DEFAULT_SHIELDING_RATE_PERCENT,
-        )
-    )
+    resolved_year = _optional_year(payload, financial_year)
+    raw_shielding = payload.get("shielding_rate_percent")
+    notes: list[str] = []
+    if raw_shielding is not None and raw_shielding != "":
+        shielding_rate = _q2(_non_neg(raw_shielding, field="Skjermingsrente (%)"))
+        shielding_rate_provisional = False
+        shielding_rate_source_year = resolved_year
+    else:
+        (
+            shielding_rate,
+            shielding_rate_provisional,
+            shielding_rate_source_year,
+        ) = partner_shielding_rate_for_year(resolved_year)
+        if shielding_rate_provisional:
+            if resolved_year is not None:
+                notes.append(
+                    f"Skjermingsrenten for {resolved_year} er ikke fastsatt i tabellen ennå. "
+                    f"Foreløpig sats {shielding_rate} % fra {shielding_rate_source_year} er brukt."
+                )
+            else:
+                notes.append(
+                    f"Inntektsår og skjermingsrente ble ikke oppgitt. Foreløpig sats "
+                    f"{shielding_rate} % fra {shielding_rate_source_year} er brukt."
+                )
 
     raw_partners = payload.get("partners")
     if not isinstance(raw_partners, list) or len(raw_partners) == 0:
@@ -627,17 +697,26 @@ def calculate_deltakerfastsetting(payload: Mapping[str, Any]) -> dict[str, Any]:
         "result": {
             "ownership_total_percent": str(total_pct),
             "upward_adjustment_factor": str(PARTNERSHIP_UPWARD_FACTOR),
+            "shielding_rate_percent": str(shielding_rate),
+            "shielding_rate_provisional": shielding_rate_provisional,
+            "shielding_rate_source_year": shielding_rate_source_year,
             "company_taxable_result_nok": str(taxable_result),
             "company_net_wealth_nok": str(net_wealth),
             "total_work_remuneration_nok": str(_q2(total_work_rem)),
             "total_withdrawals_nok": str(_q2(total_withdrawals)),
             "total_estimated_tax_nok": str(_q2(total_tax)),
+            "notes": notes,
             "partners": partner_results,
         },
     }
 
 
-def compute_schedule(schedule_kind: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+def compute_schedule(
+    schedule_kind: str,
+    payload: Mapping[str, Any],
+    *,
+    financial_year: int | None = None,
+) -> dict[str, Any]:
     """Dispatch calculation for any of the four advanced tax schedules."""
     if schedule_kind == "skattefunn":
         return calculate_skattefunn(payload)
@@ -646,7 +725,7 @@ def compute_schedule(schedule_kind: str, payload: Mapping[str, Any]) -> dict[str
     if schedule_kind == "rentebegrensning":
         return calculate_rentebegrensning(payload)
     if schedule_kind == "deltakerfastsetting":
-        return calculate_deltakerfastsetting(payload)
+        return calculate_deltakerfastsetting(payload, financial_year=financial_year)
     raise InvalidKonsernDataError(f"Ukjent skatteberegningstype: {schedule_kind!r}")
 
 
@@ -671,7 +750,11 @@ def render_rf1321_xml(
     financial_year: int,
     rows: Sequence[Rf1321ContractorRow],
 ) -> bytes:
-    """Build RF-1321 Altinn XML for payments to self-employed contractors."""
+    """Build a draft RF-1321 XML export for payments to self-employed contractors.
+
+    Note: official Skatteetaten/Altinn XSD schema validation is not bundled in
+    this repository yet, so validate the exported XML before filing.
+    """
     root = ET.Element(
         "melding",
         attrib={

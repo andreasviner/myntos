@@ -110,25 +110,12 @@ def _money(val: Decimal) -> Decimal:
 
 
 def _parse_decimal(raw: str | None) -> Decimal | None:
-    if raw is None:
-        return None
-    cleaned = raw.strip().replace("\u00a0", "").replace(" ", "").replace("\u2212", "-")
-    if not cleaned:
-        return None
-    if "," in cleaned and "." in cleaned:
-        if cleaned.rfind(",") > cleaned.rfind("."):
-            cleaned = cleaned.replace(".", "").replace(",", ".")
-        else:
-            cleaned = cleaned.replace(",", "")
-    elif "," in cleaned:
-        cleaned = cleaned.replace(",", ".")
+    from myntos.core.amount_parse import parse_optional_decimal
+
     try:
-        val = Decimal(cleaned)
-    except InvalidOperation:
+        return parse_optional_decimal(raw)
+    except ValueError:
         return None
-    if not val.is_finite() or abs(val.adjusted()) > 15:
-        return None
-    return val
 
 
 def _parse_xml_safe(data: bytes, *, filename: str | None = None) -> ET.Element:

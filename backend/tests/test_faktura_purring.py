@@ -30,12 +30,21 @@ from tests.test_faktura_api import (
     create_draft,
     issue,
     make_company,
-    signed_in_company,
 )
 from tests.test_faktura_domain import make_document
 from tests.test_faktura_pdf import XREF_ENTRY, content_streams
 
 TODAY = today_in_norway()
+_PURRING_FIRST_YEAR = (TODAY - timedelta(days=90)).year
+
+
+def _purring_company(client: TestClient) -> dict[str, Any]:
+    session = register(client)
+    return make_company(
+        client,
+        session["memberships"][0]["organization_id"],
+        first_financial_year=_PURRING_FIRST_YEAR,
+    )
 
 
 def _issued_overdue_invoice(
@@ -104,10 +113,11 @@ def test_statutory_default_interest_rates_and_fallback() -> None:
     assert reminders.statutory_interest_rate_on(date(2025, 9, 1)) == (Decimal("0.122500"), False)
     assert reminders.statutory_interest_rate_on(date(2026, 4, 10)) == (Decimal("0.120000"), False)
     assert reminders.statutory_interest_rate_on(date(2026, 10, 1)) == (Decimal("0.122500"), False)
+    assert reminders.statutory_interest_rate_on(date(2027, 3, 1)) == (Decimal("0.125000"), False)
 
     # Beyond the latest published half-year falls back to latest known rate and flags warning.
     rate, fallback = reminders.statutory_interest_rate_on(date(2028, 2, 1))
-    assert rate == Decimal("0.122500")
+    assert rate == Decimal("0.125000")
     assert fallback is True
 
 
@@ -225,7 +235,7 @@ def test_reminder_pdf_structure_winansi_and_statutory_inkassovarsel_text() -> No
 def test_refuses_draft_credit_note_not_overdue_paid_credited_and_viewer(
     client: TestClient,
 ) -> None:
-    company = signed_in_company(client)
+    company = _purring_company(client)
     cid = company["id"]
 
     # 1. Draft refused (409).
@@ -344,7 +354,7 @@ def test_refuses_draft_credit_note_not_overdue_paid_credited_and_viewer(
 
 
 def test_betalingspaminnelse_zero_fee_archives_pdf_without_voucher(client: TestClient) -> None:
-    company = signed_in_company(client)
+    company = _purring_company(client)
     cid = company["id"]
     invoice, _ = _issued_overdue_invoice(client, cid, days_overdue=5)
 
@@ -386,7 +396,7 @@ def test_betalingspaminnelse_zero_fee_archives_pdf_without_voucher(client: TestC
 def test_purring_enforces_14_day_rule_fee_cap_posts_voucher_and_settles_with_payment(
     client: TestClient,
 ) -> None:
-    company = signed_in_company(client)
+    company = _purring_company(client)
     cid = company["id"]
     party_id = _create_customer(client, cid)
 
@@ -497,7 +507,7 @@ def test_purring_enforces_14_day_rule_fee_cap_posts_voucher_and_settles_with_pay
 
 
 def test_inkassovarsel_two_fee_cap_non_compounding_and_reversal(client: TestClient) -> None:
-    company = signed_in_company(client)
+    company = _purring_company(client)
     cid = company["id"]
     party_id = _create_customer(client, cid)
 
@@ -632,7 +642,7 @@ def test_inkassovarsel_two_fee_cap_non_compounding_and_reversal(client: TestClie
 def test_write_off_single_rate_posts_7830_2710_reports_tap_pa_krav_and_reverses(
     client: TestClient,
 ) -> None:
-    company = signed_in_company(client)
+    company = _purring_company(client)
     cid = company["id"]
     party_id = _create_customer(client, cid)
 
@@ -740,7 +750,7 @@ def test_write_off_single_rate_posts_7830_2710_reports_tap_pa_krav_and_reverses(
 def test_write_off_multi_rate_partial_payment_and_reminder_fee(client: TestClient) -> None:
     """Proportional VAT split across 25 %, 15 %, and 0 % lines, while VAT-exempt
     reminder charges go entirely to 7830 with zero VAT reclaim."""
-    company = signed_in_company(client)
+    company = _purring_company(client)
     cid = company["id"]
     party_id = _create_customer(client, cid)
 
@@ -810,7 +820,13 @@ def test_write_off_without_vat_reclaim_or_unregistered_company(client: TestClien
     org_id = session["memberships"][0]["organization_id"]
 
     # Non-VAT-registered company: full amount lands on 7830, zero on 2710.
-    unreg = make_company(client, org_id, orgnr="910000012", vat_registered=False)
+    unreg = make_company(
+        client,
+        org_id,
+        orgnr="910000012",
+        vat_registered=False,
+        first_financial_year=_PURRING_FIRST_YEAR,
+    )
     inv_unreg, _ = _issued_overdue_invoice(
         client,
         unreg["id"],
@@ -830,7 +846,13 @@ def test_write_off_without_vat_reclaim_or_unregistered_company(client: TestClien
     assert Decimal(wo_unreg.json()["net_loss"]) == Decimal("500.00")
 
     # VAT-registered company opting out (reclaim_vat=False): full gross to 7830, zero 2710.
-    reg = make_company(client, org_id, orgnr="910000004", vat_registered=True)
+    reg = make_company(
+        client,
+        org_id,
+        orgnr="910000004",
+        vat_registered=True,
+        first_financial_year=_PURRING_FIRST_YEAR,
+    )
     inv_reg, _ = _issued_overdue_invoice(client, reg["id"], days_overdue=20)
     wo_opt_out = write(
         client,
@@ -850,7 +872,9 @@ def test_repatriation_closure_purge_and_erasure_include_reminders(client: TestCl
     session = register(client)
     user_id = int(session["user"]["id"])
     org_id = session["memberships"][0]["organization_id"]
-    company = make_company(client, org_id, vat_registered=True)
+    company = make_company(
+        client, org_id, vat_registered=True, first_financial_year=_PURRING_FIRST_YEAR
+    )
     cid = company["id"]
 
     invoice, _ = _issued_overdue_invoice(client, cid, days_overdue=20)

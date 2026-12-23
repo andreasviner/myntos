@@ -9,6 +9,7 @@
  * The server remains the authoritative source of truth on save and booking.
  */
 
+import { isEnglish, t } from './i18n';
 import type {
   TravelClaim,
   TravelClaimStatus,
@@ -89,6 +90,85 @@ export const DEFAULT_RATES_2026: Omit<TravelRatesResponse, 'company_id' | 'is_en
   ],
 };
 
+/** Fallback 2027 Norwegian statutory rates (PM-2026-11, from 1 January 2027). */
+export const DEFAULT_RATES_2027: Omit<TravelRatesResponse, 'company_id' | 'is_enk'> = {
+  ...DEFAULT_RATES_2026,
+  year: 2027,
+  provisional: false,
+  km_statens: '5.71',
+  km_excess: '2.21',
+  diett: [
+    {
+      code: 'dag_6_12',
+      label: 'Dagsreise 6 til 12 timer',
+      tax_free: '200.00',
+      statens: '422.00',
+      excess: '222.00',
+    },
+    {
+      code: 'dag_over_12',
+      label: 'Dagsreise over 12 timer',
+      tax_free: '400.00',
+      statens: '782.00',
+      excess: '382.00',
+    },
+    {
+      code: 'over_hotell',
+      label: 'Overnatting på hotell (uten måltider)',
+      tax_free: '712.00',
+      statens: '1080.00',
+      excess: '368.00',
+    },
+    {
+      code: 'over_hybel_uten_kok',
+      label: 'Overnatting på hybel uten kokemulighet / pensjonat / brakke',
+      tax_free: '400.00',
+      statens: '400.00',
+      excess: '0.00',
+    },
+    {
+      code: 'over_hybel_med_kok',
+      label: 'Overnatting på hybel med kokemulighet eller privat',
+      tax_free: '110.00',
+      statens: '110.00',
+      excess: '0.00',
+    },
+    {
+      code: 'langtransport',
+      label: 'Langtransportsjåfør (døgn)',
+      tax_free: '400.00',
+      statens: '400.00',
+      excess: '0.00',
+    },
+  ],
+};
+
+/** Select the appropriate fallback statutory rate table for `year` before API data arrives. */
+export function defaultRatesForYear(
+  year: number,
+): Omit<TravelRatesResponse, 'company_id' | 'is_enk'> {
+  if (year <= 2026) return DEFAULT_RATES_2026;
+  if (year === 2027) return DEFAULT_RATES_2027;
+  return { ...DEFAULT_RATES_2027, year, provisional: true };
+}
+
+/** Label for the Statens reiseregulativ option reflecting the selected year's km rate. */
+export function statensSchemeOptionLabel(kmStatens: string): string {
+  const formatted = isEnglish() ? kmStatens.replace(',', '.') : kmStatens.replace('.', ',');
+  return t(
+    `Statens reiseregulativ (${formatted} kr/km)`,
+    `Government travel rates (NOK ${formatted}/km)`,
+  );
+}
+
+/** Banner copy when foreign per-diem rates for `year` fall back to an earlier confirmed table. */
+export function foreignRatesProvisionalMessage(year: number): string {
+  return t(
+    `Merk: Statens utenlandsdietter for ${year} er foreløpige og bruker 2026-tabellen inntil nye satser for utlandet (PM-2026-10) er lagt inn. Innenlandske satser for ${year} er oppdatert.`,
+    `Note: Government foreign per-diem rates for ${year} are provisional and currently fall back to the 2026 foreign table until updated rates (PM-2026-10) are loaded. Domestic ${year} rates are up to date.`,
+  );
+}
+
 export const ENK_KM_CAP = 6000;
 export const ENK_APPROACHING_KM = 5000;
 
@@ -106,6 +186,17 @@ export const OUTLAY_TAX_CODES = [
   { code: '11', label: '11 - Inngående mva 15 % (næringsmidler)' },
   { code: '12', label: '12 - Inngående mva 11,11 % (råfisk)' },
 ] as const;
+
+/** Allowed outlay VAT codes for the given VAT registration state and currency. */
+export function allowedOutlayTaxCodes(
+  vatActive: boolean,
+  isForeignCurrency: boolean,
+): readonly (typeof OUTLAY_TAX_CODES)[number][] {
+  if (!vatActive || isForeignCurrency) {
+    return OUTLAY_TAX_CODES.filter((tc) => tc.code === '0');
+  }
+  return OUTLAY_TAX_CODES;
+}
 
 /** Parse a canonical decimal string (e.g. "3.50" or "1234.56") into integer øre. */
 export function decimalToOre(value: string): number {

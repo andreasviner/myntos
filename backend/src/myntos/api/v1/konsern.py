@@ -13,12 +13,10 @@ Covers:
 
 from __future__ import annotations
 
-from datetime import date, datetime
-from decimal import Decimal
-from typing import Annotated, Any
+from datetime import date
+from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, Response, status
-from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
     KEY_PREVIEW,
@@ -29,6 +27,25 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
+from myntos.api.v1.konsern_schemas import (
+    AccountFigureResponse,
+    AddGroupMemberRequest,
+    ConsolidatedLineResponse,
+    ConsolidatedMemberSummaryResponse,
+    ConsolidatedReportResponse,
+    CreateEliminationRequest,
+    CreateGroupRequest,
+    EliminationResponse,
+    GroupMemberResponse,
+    GroupResponse,
+    MellombalanseResponse,
+    PreviewScheduleRequest,
+    Rf1321Response,
+    Rf1321RowResponse,
+    SaveScheduleRequest,
+    ScheduleResponse,
+    SimpleLineResponse,
+)
 from myntos.core.formatting import filename_orgnr
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.identity.access import Permission, require_permission
@@ -51,175 +68,6 @@ ScheduleKindPath = Annotated[
         )
     ),
 ]
-
-
-# --- Schemas ----------------------------------------------------------------------------
-
-
-class GroupMemberResponse(BaseModel):
-    id: int
-    group_id: int
-    member_company_id: int
-    member_company_name: str
-    member_orgnr: str | None
-    ownership_percent: Decimal
-    role: str
-
-
-class GroupResponse(BaseModel):
-    id: int
-    company_id: int
-    name: str
-    description: str | None
-    created_at: datetime
-    members: list[GroupMemberResponse]
-
-
-class CreateGroupRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=160)
-    description: str | None = Field(default=None, max_length=500)
-
-
-class AddGroupMemberRequest(BaseModel):
-    member_company_id: int
-    ownership_percent: Decimal = Field(
-        default=Decimal("100.00"), gt=Decimal("0"), le=Decimal("100")
-    )
-    role: str = Field(default="datter", max_length=16)
-
-
-class EliminationResponse(BaseModel):
-    id: int
-    company_id: int
-    group_id: int
-    financial_year: int
-    account_number: str
-    description: str
-    debit: Decimal
-    credit: Decimal
-    created_at: datetime
-
-
-class CreateEliminationRequest(BaseModel):
-    financial_year: int = Field(ge=2000, le=2100)
-    account_number: str = Field(min_length=1, max_length=32)
-    description: str = Field(min_length=1, max_length=255)
-    debit: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
-    credit: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
-
-
-class AccountFigureResponse(BaseModel):
-    account_number: str
-    description: str
-    amount: Decimal
-
-
-class ConsolidatedLineResponse(BaseModel):
-    key: str
-    label: str
-    kind: str
-    sum_companies: Decimal
-    eliminations: Decimal
-    consolidated: Decimal
-    accounts: list[AccountFigureResponse]
-
-
-class ConsolidatedMemberSummaryResponse(BaseModel):
-    company_id: int
-    company_name: str
-    orgnr: str | None
-    role: str
-    ownership_percent: Decimal
-    driftsinntekter: Decimal
-    driftsresultat: Decimal
-    arsresultat: Decimal
-    sum_eiendeler: Decimal
-    sum_egenkapital: Decimal
-    sum_gjeld: Decimal
-    minority_share_result: Decimal
-    minority_share_equity: Decimal
-
-
-class ConsolidatedReportResponse(BaseModel):
-    company_id: int
-    group_id: int
-    group_name: str
-    financial_year: int
-    members: list[ConsolidatedMemberSummaryResponse]
-    eliminations: list[EliminationResponse]
-    elimination_debit_total: Decimal
-    elimination_credit_total: Decimal
-    eliminations_balanced: bool
-    result_lines: list[ConsolidatedLineResponse]
-    balance_lines: list[ConsolidatedLineResponse]
-    consolidated_result: Decimal
-    majority_share_result: Decimal
-    minority_share_result: Decimal
-    consolidated_equity: Decimal
-    majority_share_equity: Decimal
-    minority_share_equity: Decimal
-
-
-class SimpleLineResponse(BaseModel):
-    key: str
-    label: str
-    kind: str
-    amount: Decimal
-    accounts: list[AccountFigureResponse]
-
-
-class MellombalanseResponse(BaseModel):
-    company_id: int
-    company_name: str
-    orgnr: str | None
-    start_date: date
-    as_of_date: date
-    voucher_count: int
-    last_entry: date | None
-    sum_eiendeler: Decimal
-    sum_egenkapital: Decimal
-    bundet_egenkapital: Decimal
-    fri_egenkapital_estimat: Decimal
-    sum_gjeld: Decimal
-    resultat_ytd: Decimal
-    result_lines: list[SimpleLineResponse]
-    balance_lines: list[SimpleLineResponse]
-
-
-class Rf1321RowResponse(BaseModel):
-    party_id: int
-    party_number: str
-    name: str
-    orgnr: str | None
-    address: str | None
-    total_excl_vat: Decimal
-    voucher_count: int
-
-
-class Rf1321Response(BaseModel):
-    company_id: int
-    financial_year: int
-    contractor_count: int
-    total_excl_vat: Decimal
-    rows: list[Rf1321RowResponse]
-
-
-class SaveScheduleRequest(BaseModel):
-    financial_year: int = Field(ge=2000, le=2100)
-    payload: dict[str, Any] = Field(default_factory=dict)
-
-
-class PreviewScheduleRequest(BaseModel):
-    payload: dict[str, Any] = Field(default_factory=dict)
-
-
-class ScheduleResponse(BaseModel):
-    company_id: int
-    financial_year: int
-    schedule_kind: str
-    saved: bool
-    updated_at: datetime | None
-    data: dict[str, Any] | None
 
 
 # --- Serializers ------------------------------------------------------------------------
@@ -389,6 +237,7 @@ async def add_konsern_group_member(
         member_company_id=payload.member_company_id,
         ownership_percent=payload.ownership_percent,
         role=payload.role,
+        session=context.session,
     )
     await db.commit()
     return GroupMemberResponse(
@@ -539,6 +388,7 @@ async def get_konsern_consolidation(
         agent_key=context.agent_key,
         group_id=group_id,
         financial_year=year,
+        session=context.session,
     )
     return ConsolidatedReportResponse(
         company_id=context.company.id,
@@ -602,6 +452,7 @@ async def download_konsern_consolidation_pdf(
         agent_key=context.agent_key,
         group_id=group_id,
         financial_year=year,
+        session=context.session,
     )
     pdf_bytes = konsern_export.render_consolidated_pdf(context.company, rep)
     slug = filename_orgnr(context.company.orgnr, company_id=context.company.id)
@@ -636,6 +487,7 @@ async def download_konsern_consolidation_csv(
         agent_key=context.agent_key,
         group_id=group_id,
         financial_year=year,
+        session=context.session,
     )
     csv_bytes = konsern_export.render_consolidated_csv(context.company, rep)
     slug = filename_orgnr(context.company.orgnr, company_id=context.company.id)
@@ -911,10 +763,11 @@ async def preview_advanced_tax_schedule(
     """Run a stateless calculation preview for an advanced tax schedule without saving."""
     require_permission(context.membership.role, Permission.LEDGER_READ)
     kind = schedule_kind.strip().lower()
-    computed = avanser_skatt.compute_schedule(kind, body.payload)
+    resolved_year = aar or today_in_norway().year
+    computed = avanser_skatt.compute_schedule(kind, body.payload, financial_year=resolved_year)
     return ScheduleResponse(
         company_id=context.company.id,
-        financial_year=aar or today_in_norway().year,
+        financial_year=resolved_year,
         schedule_kind=kind,
         saved=False,
         updated_at=None,

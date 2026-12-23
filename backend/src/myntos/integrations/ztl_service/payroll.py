@@ -23,12 +23,20 @@ from myntos.domain.bank.errors import (
     OpenBankingConflictError,
     OpenBankingNotFoundError,
 )
+from myntos.domain.bank.pain001_guards import (
+    ActivePayrollRecipient,
+    OutgoingPaymentConflict,
+    active_payroll_recipients_for_run,
+    payroll_recipient_matches,
+)
 from myntos.domain.bank.payment_models import (
     BankPaymentInstruction,
     BankPaymentKind,
     OpenBankingProviderCode,
 )
 from myntos.domain.faktura import kid as kid_module
+from myntos.domain.ledger.bankkonto import validate_bank_account
+from myntos.domain.ledger.errors import InvalidBankAccountError
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import (
     ORE,
@@ -60,6 +68,15 @@ from ._common import (
 from ._common import (
     pkg_utc_now as utc_now,
 )
+from ._guards import (
+    find_active_payroll_payment as _find_active_payroll_payment,
+)
+from ._guards import (
+    normalize_creditor_account_key as _normalize_creditor_account_key,
+)
+from ._guards import (
+    raise_payroll_conflict as _raise_payroll_conflict,
+)
 from .gating import (
     require_payment_fee_agreement,
     require_plan_access,
@@ -68,9 +85,27 @@ from .payments import (
     _normalise_payment_account,
     _require_pis_onboarding,
     _resolve_active_consent_and_account,
+    _validate_line_basic,
     initiate_payments,
 )
-from .timing import evaluate_salary_timing
+from .sync import _bank_constraints_for_consent
+from .timing import evaluate_cross_border_timing, evaluate_salary_timing
+
+
+def _infer_bank_country(raw_account: str, *, fallback_country: str | None = None) -> str:
+    """Infer the recipient bank's country from the account number, never home address.
+
+    An employee living abroad (e.g. Sweden) with an 11-digit Norwegian BBAN or
+    ``NO`` IBAN receives domestic Norwegian NOK payroll; only a non-Norwegian
+    IBAN routes through cross-border payments.
+    """
+    compact = re.sub(r"[\s.-]+", "", (raw_account or "").strip().upper())
+    iban_match = _IBAN_PREFIX_RE.fullmatch(compact)
+    if iban_match is not None:
+        return iban_match.group(1)
+    if re.fullmatch(r"\d{11}", compact):
+        return "NO"
+    return (fallback_country or "NO").strip().upper() or "NO"
 
 
 async def initiate_payroll(
@@ -112,9 +147,9 @@ async def initiate_payroll(
 
     if payroll_run_id is not None:
         run = await db.scalar(
-            select(PayrollRun).where(
-                PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id
-            )
+            select(PayrollRun)
+            .where(PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id)
+            .with_for_update()
         )
         if run is None:
             raise OpenBankingNotFoundError("Fant ikke lønnskjøringen for dette selskapet.")
@@ -128,6 +163,33 @@ async def initiate_payroll(
             domestic.append(r)
         else:
             international.append(r)
+
+    if payroll_run_id is not None:
+        if domestic:
+            existing_dom = await _find_active_payroll_payment(
+                db,
+                company_id=company.id,
+                payroll_run_id=payroll_run_id,
+                purpose_code="SALA",
+                recipient_accounts=[r.account for r in domestic],
+                recipient_employee_ids=[
+                    r.employee_id for r in domestic if r.employee_id is not None
+                ],
+                is_domestic_payroll_batch=True,
+            )
+            if existing_dom is not None:
+                _raise_payroll_conflict(existing_dom, is_tax=False)
+        for rec in international:
+            existing_intl = await _find_active_payroll_payment(
+                db,
+                company_id=company.id,
+                payroll_run_id=payroll_run_id,
+                purpose_code="SALA",
+                creditor_account=_normalize_creditor_account_key(rec.account) or None,
+                recipient_employee_ids=([rec.employee_id] if rec.employee_id is not None else ()),
+            )
+            if existing_intl is not None:
+                _raise_payroll_conflict(existing_intl, is_tax=False)
 
     # Check available balance against total salary (Test #28).
     warnings: list[str] = []
@@ -147,24 +209,40 @@ async def initiate_payroll(
         logger.debug("Pre-payroll balance check skipped for connected account %s", source_acct.id)
 
     total_nok_domestic = sum((r.amount.quantize(ORE) for r in domestic), ZERO)
-    payroll_row: BankPaymentInstruction | None = None
-    now_ts = utc_now()
+    today = oslo_now(now).date()
 
+    # Pre-validate ALL domestic AND international lines before contacting ZTL
+    # so a single invalid recipient never leaves half a payroll created at the bank.
+    src_bban = re.sub(r"[\s.-]+", "", source_acct.bban or "")
+    tx_payloads: list[dict[str, Any]] = []
+    tx_meta: list[dict[str, object]] = []
     if domestic:
-        src_bban = re.sub(r"[\s.-]+", "", source_acct.bban or "")
         if not src_bban:
             raise InvalidOpenBankingRequestError(
                 "Norsk lønnsutbetaling krever at avsenderkontoen har et norsk 11-sifret BBAN."
             )
-        tx_payloads: list[dict[str, Any]] = []
-        tx_meta: list[dict[str, object]] = []
         for idx, rec in enumerate(domestic, start=1):
             to_type, to_val = _normalise_payment_account(
                 rec.account, country_code="NO", bic_context=consent.bic
             )
+            if (
+                to_type == "iban"
+                and to_val.startswith("NO")
+                and len(to_val) == 15
+                and to_val[4:].isdigit()
+            ):
+                try:
+                    to_val = validate_bank_account(to_val[4:])
+                    to_type = "bban"
+                except InvalidBankAccountError:
+                    pass
             if to_type != "bban":
                 raise InvalidOpenBankingRequestError(
                     f"Norsk lønn for {rec.name} krever norsk 11-sifret kontonummer (BBAN)."
+                )
+            if rec.kid and rec.kid.strip() and not kid_module.is_valid(rec.kid.strip()):
+                raise InvalidOpenBankingRequestError(
+                    f"KID-nummeret ({rec.kid.strip()}) for {rec.name} feilet MOD10/MOD11-kontroll."
                 )
             e2e = (rec.end_to_end_id or f"SAL-{uuid.uuid4().hex[:14].upper()}-{idx}")[:35]
             remit: dict[str, str] = (
@@ -181,17 +259,62 @@ async def initiate_payroll(
                     "remittanceInformation": remit,
                 }
             )
-            tx_meta.append(
-                {
-                    "endToEndId": e2e,
-                    "name": rec.name.strip()[:70],
-                    "account": to_val,
-                    "amount": f"{rec.amount.quantize(ORE):.2f}",
-                    "status": "Unsigned",
-                    "statusReason": None,
-                }
-            )
+            meta_entry: dict[str, object] = {
+                "endToEndId": e2e,
+                "name": rec.name.strip()[:70],
+                "account": to_val,
+                "amount": f"{rec.amount.quantize(ORE):.2f}",
+                "status": "Unsigned",
+                "statusReason": None,
+            }
+            if rec.employee_id is not None:
+                meta_entry["employeeId"] = rec.employee_id
+            tx_meta.append(meta_entry)
 
+    intl_inputs: list[PaymentLineInput] = []
+    if international:
+        bank_info, constraints = await _bank_constraints_for_consent(consent, client=client)
+        if len(international) > 1 and constraints is not None:
+            max_basket = constraints.max_basket_size
+            if max_basket <= 0 or len(international) > max_basket:
+                bank_label = bank_info.name if bank_info else (consent.bic or "banken")
+                raise InvalidOpenBankingRequestError(
+                    f"Kurven inneholder {len(international)} betalinger, men {bank_label} støtter "
+                    f"maksimalt {max_basket} betalinger per kurv. Del betalingene i mindre puljer."
+                )
+        for rec in international:
+            intl_line = PaymentLineInput(
+                creditor_name=rec.name,
+                creditor_account=rec.account,
+                amount=rec.amount,
+                due_date=due_date,
+                currency=rec.currency,
+                creditor_country=rec.country,
+                creditor_bic=rec.bic,
+                message=rec.message or "Salary",
+                purpose_code="SALA",
+                creditor_street=rec.street,
+                creditor_building_number=rec.building_number,
+                creditor_city=rec.city,
+                creditor_post_code=rec.post_code,
+                end_to_end_id=rec.end_to_end_id,
+                payroll_run_id=payroll_run_id,
+            )
+            _validate_line_basic(
+                intl_line,
+                company=company,
+                consent=consent,
+                source_acct=source_acct,
+                constraints=constraints,
+                today=today,
+            )
+            evaluate_cross_border_timing(intl_line.due_date, now=now)
+            intl_inputs.append(intl_line)
+
+    payroll_row: BankPaymentInstruction | None = None
+    now_ts = utc_now()
+
+    if domestic:
         from_block: dict[str, Any] = {
             "account": {"bban": src_bban},
             "name": (company.name or "Selskap")[:70],
@@ -248,29 +371,12 @@ async def initiate_payroll(
             updated_at=now_ts,
         )
         db.add(payroll_row)
+        # Commit immediately once ZTL created the domestic payroll so any failure
+        # in subsequent cross-border or tax transfers cannot lose the bank record.
+        await db.commit()
 
     intl_rows: list[BankPaymentInstruction] = []
-    if international:
-        intl_inputs = [
-            PaymentLineInput(
-                creditor_name=rec.name,
-                creditor_account=rec.account,
-                amount=rec.amount,
-                due_date=due_date,
-                currency=rec.currency,
-                creditor_country=rec.country,
-                creditor_bic=rec.bic,
-                message=rec.message or "Salary",
-                purpose_code="SALA",
-                creditor_street=rec.street,
-                creditor_building_number=rec.building_number,
-                creditor_city=rec.city,
-                creditor_post_code=rec.post_code,
-                end_to_end_id=rec.end_to_end_id,
-                payroll_run_id=payroll_run_id,
-            )
-            for rec in international
-        ]
+    if intl_inputs:
         intl_res = await initiate_payments(
             db,
             company=company,
@@ -351,6 +457,7 @@ async def initiate_payroll_from_run(
         select(PayrollRun)
         .where(PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id)
         .options(selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employee))
+        .with_for_update()
     )
     if run is None:
         raise OpenBankingNotFoundError("Fant ikke lønnskjøringen for dette selskapet.")
@@ -368,32 +475,86 @@ async def initiate_payroll_from_run(
     today = oslo_now(now).date()
     effective_due_date = due_date if due_date is not None else max(run.payday, today)
 
+    # Identify employees already covered by an active/completed PSD2 payout or
+    # exported pain.001 batch so a retry after a ``PartiallyFailed`` payout
+    # sends ONLY the failed/remaining recipients without paying anyone twice.
+    active_recipients = await active_payroll_recipients_for_run(
+        db,
+        company_id=company.id,
+        payroll_run_id=run.id,
+        include_open_batches=False,
+    )
     recipients: list[PayrollRecipientInput] = []
+    skipped_paid = 0
+    first_active_conflict: ActivePayrollRecipient | None = None
     for line in payable_lines:
         emp = line.employee
         raw_acct = ((emp.bank_account if emp is not None else None) or "").strip()
+        matched_active = next(
+            (
+                active
+                for active in active_recipients
+                if payroll_recipient_matches(
+                    active,
+                    account=raw_acct or None,
+                    employee_id=line.employee_id,
+                    name=line.employee_name,
+                    amount=line.net_pay,
+                )
+            ),
+            None,
+        )
+        if matched_active is not None:
+            skipped_paid += 1
+            if first_active_conflict is None:
+                first_active_conflict = matched_active
+            continue
         if not raw_acct:
             raise InvalidOpenBankingRequestError(
                 f"Ansatt {line.employee_name} mangler registrert bankkontonummer "
                 "for lønnsutbetaling."
             )
-        emp_country = ((emp.country_code if emp is not None else None) or "NO").strip().upper()
-        compact_acct = re.sub(r"[\s.-]+", "", raw_acct.upper())
-        iban_match = _IBAN_PREFIX_RE.fullmatch(compact_acct)
-        if emp_country == "NO" and iban_match is not None and iban_match.group(1) != "NO":
-            emp_country = iban_match.group(1)
+        bank_country = _infer_bank_country(
+            raw_acct,
+            fallback_country=emp.country_code if emp is not None else None,
+        )
         recipients.append(
             PayrollRecipientInput(
                 name=line.employee_name[:140],
                 account=raw_acct,
                 amount=line.net_pay.quantize(ORE),
                 currency="NOK",
-                country=emp_country,
+                country=bank_country,
                 message=f"Lønn {run.year}-{run.month:02d}",
                 street=emp.address_line if emp is not None else None,
                 city=emp.city if emp is not None else None,
                 post_code=emp.postal_code if emp is not None else None,
+                employee_id=line.employee_id,
             )
+        )
+
+    if not recipients:
+        if first_active_conflict is not None:
+            _raise_payroll_conflict(
+                OutgoingPaymentConflict(
+                    channel=first_active_conflict.channel,
+                    status=first_active_conflict.status,
+                    reference=first_active_conflict.reference,
+                    instruction_id=first_active_conflict.instruction_id,
+                    batch_id=first_active_conflict.batch_id,
+                ),
+                is_tax=False,
+            )
+        raise OpenBankingConflictError(
+            "Lønnskjøringen har allerede en aktiv eller fullført bankbetaling."
+        )
+
+    pre_warnings: list[str] = []
+    if skipped_paid > 0:
+        pre_warnings.append(
+            f"Hoppet over {skipped_paid} ansatt(e) som allerede har en aktiv eller fullført "
+            "lønnsutbetaling. Oppretter ny utbetaling kun for gjenstående eller feilede "
+            "mottakere."
         )
 
     cleaned_tax_kid = (forskuddstrekk_kid or "").strip() or None
@@ -414,6 +575,21 @@ async def initiate_payroll_from_run(
                 "Forfallsdato for forskuddstrekk kan ikke ligge tilbake i tid. "
                 "Velg dagens dato eller senere."
             )
+        existing_tax = await _find_active_payroll_payment(
+            db,
+            company_id=company.id,
+            payroll_run_id=run.id,
+            purpose_code="TAXS",
+        )
+        if existing_tax is not None:
+            if skipped_paid > 0:
+                should_pay_tax = False
+                pre_warnings.append(
+                    "Forskuddstrekk for denne lønnskjøringen er allerede opprettet eller "
+                    "betalt og ble hoppet over ved nytt forsøk på feilede lønnsmottakere."
+                )
+            else:
+                _raise_payroll_conflict(existing_tax, is_tax=True)
 
     salary_res = await initiate_payroll(
         db,
@@ -429,7 +605,7 @@ async def initiate_payroll_from_run(
         client=client,
     )
 
-    warnings = list(salary_res.warnings)
+    warnings = [*pre_warnings, *(w for w in salary_res.warnings if w not in pre_warnings)]
     forskuddstrekk_row: BankPaymentInstruction | None = None
     if should_pay_tax and tax_due is not None:
         resolved_acct_id = (

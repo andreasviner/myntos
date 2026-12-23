@@ -334,6 +334,13 @@ All paths are on `https://api.myntos.no`.
      from a quote or from hours; set them yourself only for the same purpose.
      A credit note carries `project_reference` on its PDF only, since UBL's
      CreditNote has no project element.
+   - `project_id` («Prosjekt (valgfritt)») and `dimension_value_ids` (optional
+     accounting dimensions, also supported on recurring invoice templates):
+     linking a `project_id` automatically populates `project_reference` (if
+     blank) and attaches the project's SAF-T `PROSJEKT` dimension to the
+     invoice's `3xxx` revenue GL lines at issue (and preserves them on credit
+     notes and redates), so invoiced revenue flows directly into per-account
+     project P&L on `/timer/`.
    - Leave **both** `buyer_reference` and `order_reference` out and the
      customer's standing `default_buyer_reference` and `default_order_reference`
      ([myntos-parter](https://myntos.no/llms/skills/myntos-parter.md))
@@ -533,20 +540,36 @@ All paths are on `https://api.myntos.no`.
     ([myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)).
     Its `result` is the send:
 
+    - `id`: the transmission's `transmission_id` (needed if an uncertain send
+      must be settled later).
     - `status`: `pending` (handed to the network, no receipt from the
       customer's side yet), `delivered` (the customer's access point took it)
       or `failed`.
     - `recipient`: the Peppol address it went to, `0192:` and the orgnr.
-    - `failure_category` and `failure_message` when it failed: what the
-      access point said, to pass on.
+    - `failure_category` and `failure_message` when it failed or when the send
+      outcome is uncertain (`send_uncertain`, `send_timeout`, or
+      `send_in_progress`).
 
     Say «sendt, venter på kvittering» for `pending`, not «levert».
     `GET /api/v1/companies/{company_id}/faktura/{document_id}/forsendelse`
-    asks again while it is `pending` and answers the same fields, with
-    `status_checked_at` saying when the access point last answered. A
-    `failed` send may be sent again with the same `POST`; a `pending` or
-    `delivered` one is refused, because an invoice that arrives twice can be
-    paid twice.
+    asks again while it is `pending` (skipping uncertain sends so their warning
+    is never overwritten) and answers the same fields, with `status_checked_at`
+    saying when the access point last answered. A `failed` send may be sent
+    again with the same `POST`; a `pending` or `delivered` one is refused,
+    because an invoice that arrives twice can be paid twice.
+
+    **Settle an uncertain EHF send after checking with the customer.** If a
+    send receives `502 send_uncertain` (timeout, dropped connection, or
+    502/503/504 after upload started), Myntos keeps the transmission `pending`
+    with `failure_category: "send_uncertain"` (or `"send_timeout"`) and blocks
+    blind retries. Ask the person to confirm with the customer whether the
+    invoice arrived, then call
+    `POST /api/v1/companies/{company_id}/peppol/sendinger/{transmission_id}/avklar`
+    (needs `post`; may answer 202 `approval_pending`, myntos-godkjenning) with
+    `{"outcome": "delivered"}` if it arrived, or
+    `{"outcome": "failed", "note": "Bekreftet ikke mottatt av kunde"}` if it
+    did not (which marks the send failed and unlocks `POST …/send` for a safe
+    retry).
 
     A key without `post` cannot ask. Tell the person to press «Send som EHF»
     beside the invoice under «Faktura» in Myntos, or, for one not issued yet,
@@ -608,8 +631,9 @@ sale is refunded or reduced.
   `document_discount_percent` or `document_discount_amount`) in the body of
   `POST /api/v1/companies/{company_id}/faktura/{document_id}/kreditnota`.
   Multiple partial credit notes may be issued against the same invoice as long
-  as cumulative credited gross total never exceeds the original invoice's gross
-  total (refused with 422 `credit_exceeds_invoice`). Each issued invoice
+  as cumulative credited gross total and cumulative credited net and VAT per
+  VAT code never exceed the original invoice (refused with 422
+  `credit_exceeds_invoice`). Each issued invoice
   reports `credited_by_document_ids`, `credited_amount` and
   `remaining_creditable`, and partial credit notes automatically reduce
   `outstanding` (moving `payment_state` to `kreditert` once credited in full).
@@ -899,9 +923,10 @@ with recomputed `payment_state`, `outstanding`, `overdue`, and `payments`:
   (409 `cannot_reverse_here`): the corrected voucher would no longer name the
   invoice.
 - Payments reallocated during an invoice date change (`payment_account: "1500"`)
-  cannot be reversed directly on the replacement invoice (409
-  `cannot_reverse_here`); reverse the original bank/cash payment voucher under
-  «Bokfør» instead.
+  can also be reversed directly on the replacement invoice through either
+  endpoint above: Myntos unwinds both the 1500 reallocation voucher and the
+  underlying original bank/cash payment voucher(s) atomically so 1500 and
+  1920/1900 stay balanced and the replacement invoice returns to `ubetalt`.
 
 ## Refusals, and what to do about each
 
@@ -918,7 +943,7 @@ with recomputed `payment_state`, `outstanding`, `overdue`, and `payments`:
 | 409 `locked_ehf_attachment` | Attachment is embedded in the frozen EHF XML of an issued invoice | Cannot be deleted; issue a credit note and new invoice if wrong |
 | 422 `invalid_invoice_attachment` | Empty file, unsupported format, over 10 MB per file, or over 15 MB total for EHF | Use PDF, PNG, JPEG, CSV, XLSX, or ODS within the size limits |
 | 409 `already_credited` | It has been credited in full already | Nothing more to credit; `credited_by_document_ids` names the credit notes |
-| 422 `credit_exceeds_invoice` | Partial credit note total exceeds `remaining_creditable` on the invoice | Reduce line quantities or prices to stay within `remaining_creditable` |
+| 422 `credit_exceeds_invoice` | Partial credit note total, net, or VAT under a VAT code exceeds what remains creditable on the invoice | Reduce line quantities/prices or match the original invoice's VAT codes |
 | 422 `invalid_discount` | Both percentage and fixed document discount set, percentage outside 0..100, or discount exceeds line total | Send only one document discount mode within valid bounds |
 | 422 `invalid_language` | Language is not `"nb"` or `"en"` | Use `"nb"` or `"en"` |
 | 404 `logo_not_found` | Company has no logo uploaded | Upload one with `PUT .../faktura/logo` |
@@ -934,7 +959,6 @@ with recomputed `payment_state`, `outstanding`, `overdue`, and `payments`:
 | 409 `not_payable` | Registering a payment on a draft, a kreditnota or a credited invoice, or marking an invoice unpaid when no standing payments exist | Nothing is owed or nothing to reverse. A payment for a credited invoice belongs to the corrected invoice issued after it |
 | 404 `payment_not_found` | `voucher_id` is not a payment voucher belonging to this invoice and company | Read `payments` on `GET …/faktura/{document_id}` and use the right `voucher_id` |
 | 409 `already_reversed` | That payment voucher has already been reversed | Nothing to undo again; inspect `GET …/faktura/{document_id}` |
-| 409 `cannot_reverse_here` | Payment was reallocated via an invoice date change (`payment_account: "1500"`) | Reverse the original bank/cash payment voucher in «Bokfør» instead |
 | 409 `closed_financial_year` | The payment's date is in a closed year | Tell the person; the year has to be reopened (myntos-arsavslutning) |
 | 422 `payment_exceeds_outstanding` | More than is left on the invoice and `allow_overpayment` is false (or invoice is already paid); `detail` says how much is left | Register what is owed, or ask the person whether to pass `allow_overpayment: true` so the excess goes to `2900 Forskudd fra kunder` |
 | 409 `not_refundable` | Refund requested on a draft or sales invoice rather than an issued credit note | Issue a credit note first, then refund against the credit note's `id` |
@@ -959,8 +983,9 @@ written for the person; pass it on.
 | 409 `not_sendable` | A draft, or a buyer without an orgnr | Issue it first; for a buyer without an orgnr the person sends the PDF |
 | 409 `already_sent` | It went once and did not fail | Do not send it again. `GET …/forsendelse` says how it stands |
 | 409 `recipient_not_on_peppol` | The customer cannot receive EHF. Nothing was sent | The person sends the PDF to the customer |
-| 404 `transmission_not_found` | `…/forsendelse` for a document never sent | Nothing to follow; send it first |
-| 502 `send_uncertain` | The access point did not answer in time, so it is not known whether it went | **Do not send it again.** Tell the person to ask the customer whether it arrived first |
+| 404 `transmission_not_found` | `…/forsendelse` for a document never sent, or `…/sendinger/{transmission_id}/avklar` for an unknown id | Nothing to follow; send it first or use `ehf_sending.id` from this company |
+| 409 `transmission_not_uncertain` | `…/sendinger/{transmission_id}/avklar` called on a send that is already settled or not uncertain | Only uncertain `pending` sends (`send_uncertain`, `send_timeout`, `send_in_progress`) can be manually settled |
+| 502 `send_uncertain` | The access point timed out, dropped the connection after upload, or answered 502/503/504, so it is not known whether it went | **Do not send it again.** Tell the person to ask the customer whether it arrived, then settle via `POST …/peppol/sendinger/{transmission_id}/avklar` |
 | 502 `access_point_refused` | The access point refused the document; `detail` names what it found | Tell the person. It is not something a PATCH can fix: an issued invoice is frozen |
 | 502 `access_point_unavailable` | The access point could not be reached | Nothing was sent. Try again later |
 | 503 `peppol_not_available` | This Myntos has no access point | The person sends the PDF |

@@ -6,9 +6,10 @@ import {
   descriptionPlaceholder,
   directionMismatchMessage,
 } from '../cashflow-form';
-import { el } from '../dom';
+import { hasSuggestedCompositeLines, toCompositeLineValues } from '../composite_lines';
+import { t } from '../i18n';
 import { safeInternalPath } from '../links';
-import { SOURCE_LABEL, currentDirection, type KontantstromContext } from './state';
+import { SOURCE_LABEL, currentDirection, selectedType, type KontantstromContext } from './state';
 
 export interface SuggestionsController {
   markField(name: string, label: string | null, source?: string): void;
@@ -54,9 +55,11 @@ export function createSuggestions(ctx: KontantstromContext): SuggestionsControll
     for (const field of ctx.form.querySelectorAll<HTMLElement>('.field[data-field]')) {
       markField(field.dataset.field ?? '', null);
     }
-    const partyNote = el<HTMLSpanElement>('#party-note');
-    partyNote.textContent = '';
-    partyNote.hidden = true;
+    const partyNote = ctx.form.querySelector<HTMLSpanElement>('#party-note');
+    if (partyNote !== null) {
+      partyNote.textContent = '';
+      partyNote.hidden = true;
+    }
     ctx.warningList.replaceChildren();
     ctx.warningList.hidden = true;
     delete ctx.warningList.dataset.severity;
@@ -120,61 +123,130 @@ export function createSuggestions(ctx: KontantstromContext): SuggestionsControll
     // an answer that overrules them.
     const proposes = (name: string): boolean => !ctx.touched.has(name);
 
-    if (proposes('direction')) {
-      const direction = ctx.form.querySelector<HTMLInputElement>(
-        `input[name="direction"][value="${suggestion.direction}"]`,
-      );
-      if (direction !== null) direction.checked = true;
-    }
-    // The lists depend on the direction, so they are rebuilt before anything is
-    // selected in them. Rebuilding the type list forgets its selection, so a
-    // category the user picked is put back rather than lost to the rebuild.
-    const keptType = ctx.typeSelect.value;
-    const keptTax = ctx.taxSelect.value;
-    ctx.actions.fillTypes();
-    ctx.actions.fillParties();
-    ctx.actions.syncFormLabels();
-    if (!proposes('type_code')) {
-      ctx.typeSelect.value = keptType;
-      ctx.actions.applyType();
+    // Clear stale manual VAT override unless the user explicitly edited it on
+    // this draft, so a prior reading's override never leaks onto another code.
+    if (proposes('vat_amount')) {
+      ctx.vatAmountInput.value = '';
+      ctx.partialVatDetails.open = false;
     }
 
-    if (proposes('type_code') && suggestion.type_code !== null) {
-      ctx.typeSelect.value = suggestion.type_code;
-      ctx.actions.applyType();
-      mark('type_code');
-    }
-    // After the category, not before it: applyType sets the category's own VAT
-    // code, and put back first, the user's code was overwritten by the
-    // category the same read proposed. Pressing «Alt på 15 %» and watching it
-    // turn back into 25 % when the answer came back is how that was found.
-    if (!proposes('tax_code')) ctx.taxSelect.value = keptTax;
-    // Felt et svar fylte ut, sier fortsatt at det var svaret ditt.
-    for (const name of ctx.byAnswer) {
-      if (ctx.touched.has(name)) markField(name, 'Ditt svar');
-    }
-    // After applyType, which sets the type's own default. And not under a
-    // category the user chose: the proposed code belongs to the proposed
-    // category, and the user's choice already set its own default.
-    if (proposes('type_code') && proposes('tax_code') && suggestion.tax_code !== null) {
-      ctx.taxSelect.value = suggestion.tax_code;
-      mark('tax_code');
-    }
-    ctx.actions.syncPartialVatVisibility();
-    if (proposes('occurred_on') && suggestion.occurred_on !== null) {
-      const dateField = el<HTMLInputElement>('#date-input');
-      dateField.value = suggestion.occurred_on;
-      dateField.dispatchEvent(new Event('change'));
-      mark('occurred_on');
-    }
-    // Null when the bilag is in a foreign currency: the ledger is in kroner, and
-    // the total on the document is not that number. It is in the warnings below
-    // instead, where it belongs, next to the sentence saying why the field is
-    // the one thing the user has to look up.
-    if (proposes('gross_amount') && suggestion.gross_amount !== null) {
-      const amount = ctx.form.querySelector<HTMLInputElement>('input[name="gross_amount"]');
-      if (amount !== null) amount.value = suggestion.gross_amount;
-      mark('gross_amount');
+    const wantsComposite = hasSuggestedCompositeLines(suggestion);
+    const userOverrodeSingle =
+      !proposes('type_code') || !proposes('gross_amount') || !proposes('tax_code');
+
+    if (wantsComposite && !userOverrodeSingle) {
+      if (proposes('occurred_on') && suggestion.occurred_on !== null) {
+        const dateField = ctx.form.querySelector<HTMLInputElement>('#date-input');
+        if (dateField !== null) {
+          dateField.value = suggestion.occurred_on;
+          dateField.dispatchEvent(new Event('change'));
+          mark('occurred_on');
+        }
+      }
+      ctx.splitBySuggestion = true;
+      ctx.actions.openSplit(toCompositeLineValues(suggestion.suggested_lines!, ctx.catalogue));
+      ctx.actions.fillParties();
+      ctx.actions.syncFormLabels();
+    } else {
+      if (
+        !wantsComposite &&
+        ctx.splitting &&
+        (ctx.splitBySuggestion || (!ctx.splitByAnswer && ctx.answers.length > 0))
+      ) {
+        ctx.actions.closeSplit();
+      }
+      if (proposes('direction')) {
+        const direction = ctx.form.querySelector<HTMLInputElement>(
+          `input[name="direction"][value="${suggestion.direction}"]`,
+        );
+        if (direction !== null) direction.checked = true;
+      }
+      // The lists depend on the direction, so they are rebuilt before anything is
+      // selected in them. Rebuilding the type list forgets its selection, so a
+      // category the user picked is put back rather than lost to the rebuild.
+      const keptType = ctx.typeSelect.value;
+      const keptTax = ctx.taxSelect.value;
+      const keptAccount = ctx.accountSelect.value;
+      ctx.actions.fillTypes();
+      ctx.actions.fillParties();
+      ctx.actions.syncFormLabels();
+      if (!proposes('type_code')) {
+        ctx.typeSelect.value = keptType;
+        ctx.actions.applyType();
+      }
+
+      if (proposes('type_code') && suggestion.type_code !== null) {
+        ctx.typeSelect.value = suggestion.type_code;
+        ctx.actions.applyType();
+        mark('type_code');
+      }
+      // After the category, not before it: applyType sets the category's own VAT
+      // code, and put back first, the user's code was overwritten by the
+      // category the same read proposed. Pressing «Alt på 15 %» and watching it
+      // turn back into 25 % when the answer came back is how that was found.
+      if (!proposes('tax_code')) ctx.taxSelect.value = keptTax;
+
+      // Same ordering for NS 4102 account overrides: applyType() resets the
+      // dropdown to the category's default account, so an answer-chosen,
+      // user-chosen, or server-settled account must be selected afterwards.
+      const hasAccountOption = (acc: string | null | undefined): acc is string =>
+        Boolean(acc) && [...ctx.accountSelect.options].some((opt) => opt.value === acc);
+      const accountMatchesType =
+        proposes('type_code') ||
+        ctx.byAnswer.has('type_code') ||
+        suggestion.type_code === ctx.typeSelect.value;
+      if (!proposes('account_number')) {
+        if (
+          ctx.byAnswer.has('account_number') &&
+          accountMatchesType &&
+          hasAccountOption(suggestion.account_number)
+        ) {
+          ctx.accountSelect.value = suggestion.account_number;
+        } else if (hasAccountOption(keptAccount)) {
+          ctx.accountSelect.value = keptAccount;
+        }
+      } else if (accountMatchesType && hasAccountOption(suggestion.account_number)) {
+        ctx.accountSelect.value = suggestion.account_number;
+        mark('account_number');
+      }
+
+      // Felt et svar fylte ut, sier fortsatt at det var svaret ditt.
+      for (const name of ctx.byAnswer) {
+        if (ctx.touched.has(name)) markField(name, t('Ditt svar', 'Your answer'));
+      }
+      // After applyType, which sets the type's own default. When the suggestion
+      // leaves `tax_code` null (for example `mva_innforsel` expecting code 14),
+      // keep the category's default visibly selected instead of leaving the
+      // select empty while the backend silently defaults.
+      if ((proposes('type_code') || ctx.byAnswer.has('type_code')) && proposes('tax_code')) {
+        if (suggestion.tax_code !== null && suggestion.tax_code !== '') {
+          ctx.taxSelect.value = suggestion.tax_code;
+          mark('tax_code');
+        } else if (suggestion.type_code !== null) {
+          const entry = selectedType(ctx);
+          if (entry !== undefined && entry.default_tax_code !== '') {
+            ctx.taxSelect.value = entry.default_tax_code;
+          }
+        }
+      }
+      ctx.actions.syncPartialVatVisibility();
+      if (proposes('occurred_on') && suggestion.occurred_on !== null) {
+        const dateField = ctx.form.querySelector<HTMLInputElement>('#date-input');
+        if (dateField !== null) {
+          dateField.value = suggestion.occurred_on;
+          dateField.dispatchEvent(new Event('change'));
+          mark('occurred_on');
+        }
+      }
+      // Null when the bilag is in a foreign currency: the ledger is in kroner, and
+      // the total on the document is not that number. It is in the warnings below
+      // instead, where it belongs, next to the sentence saying why the field is
+      // the one thing the user has to look up.
+      if (proposes('gross_amount') && suggestion.gross_amount !== null) {
+        const amount = ctx.form.querySelector<HTMLInputElement>('input[name="gross_amount"]');
+        if (amount !== null) amount.value = suggestion.gross_amount;
+        mark('gross_amount');
+      }
     }
     // The finished value replaces whatever was streamed, because it is the
     // authoritative one: the reference goes in front of the sentence, and a

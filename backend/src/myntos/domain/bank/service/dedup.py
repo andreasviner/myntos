@@ -1,6 +1,6 @@
 """Cross-source and unstable-reference deduplication for imported bank lines.
 
-Bank movements arrive in Myntos through three paths — live Open Banking / PSD2
+Bank movements arrive in Myntos through three paths; live Open Banking / PSD2
 sync (``ztl-v2``), ISO 20022 ``camt.053`` XML uploads (``001.xx``), and bank
 CSV exports (``csv-v1``). Exact ``(bank_account_id, dedup_key)`` matching handles
 repeated exports from the same source when references are stable, but duplicates

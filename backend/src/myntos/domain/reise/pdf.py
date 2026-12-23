@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from myntos.core.clock import OSLO as _OSLO
+from myntos.core.formatting import format_decimal as _fmt_dec
 from myntos.domain.faktura.pdf import (
     BOLD as BOLD,
 )
@@ -39,7 +40,7 @@ from myntos.domain.faktura.pdf import (
 )
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
-from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind
+from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind, TrackingSource
 from myntos.domain.reise.rates import (
     FOREIGN_DIETT_BY_CODE,
     LATEST_CONFIRMED_YEAR,
@@ -95,15 +96,32 @@ _COLS = {
 }
 
 
+def _format_time_hm(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    local = value.astimezone(_OSLO) if value.tzinfo is not None else value
+    return local.strftime("%H:%M")
+
+
 def _item_detail(item: ClaimItemView) -> str:
     if item.item_kind is ItemKind.KJORING:
         bits: list[str] = []
+        t_start = _format_time_hm(item.started_at)
+        t_end = _format_time_hm(item.ended_at)
+        if t_start and t_end:
+            bits.append(f"{t_start}-{t_end}")
+        elif t_start:
+            bits.append(t_start)
         if item.from_place or item.to_place:
             bits.append(f"{item.from_place or ''} -> {item.to_place or ''}".strip())
         if item.km is not None:
             bits.append(f"{item.km:.1f} km".replace(".", ","))
+        if item.odometer_start is not None and item.odometer_end is not None:
+            bits.append(f"km-stand {item.odometer_start:.0f}-{item.odometer_end:.0f}")
         if item.vehicle_reg:
             bits.append(item.vehicle_reg)
+        if item.tracking_source is TrackingSource.GPS:
+            bits.append("GPS")
         supps: list[str] = []
         if item.passengers:
             supps.append(f"{item.passengers} pass.")
@@ -268,7 +286,8 @@ def _draw_footer(page: _Page, claim: ClaimView, y: float) -> None:
         page.text(
             MARGIN,
             y,
-            f"ENK kjørebok: totalt {total_km:.2f} km etter {km_rate_str} kr/km "
+            f"ENK kjørebok: totalt {_fmt_dec(total_km, max_decimals=2)} km etter "
+            f"{km_rate_str} kr/km "
             f"(grense < {cap_km_str} km/år per bil, bokføres konto 7080 mot 2060 Privatkonto).",
             size=7.5,
         )

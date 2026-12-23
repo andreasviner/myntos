@@ -14,6 +14,7 @@ import type {
   ShareholderHolding,
   SystemUserStatus,
 } from './api';
+import { parseNorwegianAmount } from './number_parse';
 
 export type SubmissionStep =
   | 'read_only'
@@ -231,7 +232,9 @@ export function formatShares(shares: number): string {
 
 /** Format a decimal par value string with Norwegian spacing and exact decimals (2–6). */
 export function formatParValue(value: string): string {
-  const cleaned = value.trim().replace(',', '.');
+  const cleaned =
+    parseNorwegianAmount(value, { decimals: 6, allowThousandsDot: false }) ??
+    value.trim().replace(',', '.');
   const num = Number(cleaned);
   if (!cleaned || Number.isNaN(num)) return `${value} kr`;
   const fracPart = cleaned.includes('.') ? cleaned.split('.')[1].replace(/0+$/, '') : '';
@@ -527,7 +530,8 @@ export function nextAutoFetchStep(params: {
 
 function parseMoneyOre(value: string | null | undefined): bigint | null {
   if (!value) return null;
-  const cleaned = value.trim().replace(/\s+/g, '').replace(',', '.');
+  const cleaned = parseNorwegianAmount(value, { decimals: 6 });
+  if (cleaned === null) return null;
   const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(cleaned);
   if (!match) return null;
   const sign = match[1] === '-' ? -1n : 1n;
@@ -586,7 +590,8 @@ export function allocateSharesEvenly(totalShares: number, count: number): number
  */
 export function computeExactLineAmount(shares: number, parValue: string): string {
   if (!Number.isFinite(shares) || shares <= 0) return '';
-  const cleaned = parValue.trim().replace(/\s+/g, '').replace(',', '.');
+  const cleaned = parseNorwegianAmount(parValue, { decimals: 6, allowThousandsDot: false });
+  if (cleaned === null) return '';
   const match = /^(\d+)(?:\.(\d+))?$/.exec(cleaned);
   if (!match) return '';
   const frac = match[2] ?? '';

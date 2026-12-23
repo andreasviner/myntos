@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from myntos.aarsregnskap.compute.schema import ONE_KR, ZERO
+from myntos.core.amount_parse import parse_optional_decimal, parse_optional_int
 from myntos.domain.arsoppgjor.findings import Finding, Severity
 from myntos.domain.ledger.models import AccountType
 
@@ -216,29 +217,14 @@ def round_kr(value: Decimal) -> int:
 
 
 def _parse_decimal(raw: Any, default: Decimal = ZERO) -> Decimal:
-    if raw is None or raw == "":
-        return default
-    if isinstance(raw, Decimal):
-        return raw
-    try:
-        return Decimal(str(raw).replace(" ", "").replace(",", "."))
-    except (InvalidOperation, ValueError):
-        return default
+    parsed = parse_optional_decimal(raw)
+    return default if parsed is None else parsed
 
 
 def _parse_int(raw: Any, default: int = 0) -> int:
-    if raw is None or raw == "":
-        return default
-    try:
-        return int(round_kr(_parse_decimal(raw, Decimal(default))))
-    except (ValueError, InvalidOperation):
-        return default
+    parsed = parse_optional_int(raw)
+    return default if parsed is None else parsed
 
 
 def _parse_optional_decimal(raw: Any) -> Decimal | None:
-    if raw is None or raw == "":
-        return None
-    try:
-        return Decimal(str(raw).replace(" ", "").replace(",", "."))
-    except (InvalidOperation, ValueError):
-        return None
+    return parse_optional_decimal(raw)

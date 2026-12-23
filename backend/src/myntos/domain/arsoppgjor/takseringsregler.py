@@ -33,6 +33,11 @@ Sources:
   <https://lovdata.no/dokument/SF/forskrift/2025-12-01-2404>.
   § 3-1-4 was amended by FOR-2025-12-11-2506; the figures here are the
   consolidated text as Lovdata showed it on 2026-10-15.
+- 2026: FOR-2026-12-09-2755, Skattedirektoratet, kunngjort 11.12.2026,
+  ikrafttredelse «Inntektsåret 2026»,
+  <https://lovdata.no/dokument/SF/forskrift/2026-12-09-2755>.
+  Amended by FOR-2026-12-16-2869; every figure below is verified directly
+  against the consolidated Lovdata text.
 - The næringsspesifikasjon's own names for the totals (``buskap``,
   ``selvprodusertVareBenyttetIEgenProduksjon``,
   ``raavareOgInnkjoeptHalvfabrikata``) are from Skatteetaten's
@@ -43,7 +48,7 @@ Sources:
 from __future__ import annotations
 
 import enum
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_UP, Decimal
 
 
@@ -410,6 +415,76 @@ _PRODUCTS_2025: tuple[UttakProduct, ...] = (
     ),
 )
 
+_VALUES_2026: dict[str, Decimal] = {
+    # § 3-1-4 a: Buskap (FOR-2026-12-09-2755)
+    "storfe_kyr_tilfort": _N("9600"),
+    "storfe_kviger_over_12": _N("6700"),
+    "storfe_kviger_under_12": _N("2900"),
+    "storfe_okser_over_12": _N("6700"),
+    "storfe_okser_under_12": _N("2900"),
+    "gris_avl_tilfort": _N("3200"),
+    "gris_slakteferdig": _N("2300"),
+    "gris_slakt_4": _N("1800"),
+    "gris_slakt_3": _N("1400"),
+    "gris_smagris_2": _N("900"),
+    "gris_smagris_under_2": _N("460"),
+    "sau_tilfort": _N("850"),
+    "sau_under_12": _N("510"),
+    "geit_tilfort": _N("500"),
+    "geit_under_9": _N("150"),
+    "fjorfe_verpehoner": _N("4"),
+    "fjorfe_kyllinger": _N("4"),
+    "hest_fjording_1": _N("2200"),
+    "hest_fjording_2": _N("5200"),
+    "hest_fjording_3": _N("8200"),
+    "hest_fjording_eldre": _N("10300"),
+    "hest_dolahest_1": _N("2900"),
+    "hest_dolahest_2": _N("7300"),
+    "hest_dolahest_3": _N("11400"),
+    "hest_dolahest_eldre": _N("14400"),
+    "bifolk": _N("480"),
+    # § 3-1-4 b-d: Korn, poteter og avlingslager til oppfôring på egen buskap
+    "korn": _N("1.75"),
+    "oljefro": _N("4.30"),
+    "matpoteter": _N("2.15"),
+    "fabrikkpoteter": _N("1.65"),
+    "halm_ammoniakk": _N("1.30"),
+    "grassurfor": _N("0.50"),
+    "hoy": _N("1.55"),
+    "andre_formidler": _N("1.65"),
+}
+
+_CATEGORIES_2026: tuple[CountCategory, ...] = tuple(
+    replace(category, value=_VALUES_2026[category.code])
+    if category.code in _VALUES_2026
+    else category
+    for category in _CATEGORIES_2025
+)
+
+_PRODUCT_UPDATES_2026: dict[str, tuple[Decimal, str | None]] = {
+    # § 3-2-3, § 3-2-6, § 3-2-7 (FOR-2026-12-09-2755)
+    "melk": (_N("420"), None),
+    "poteter": (_N("120"), None),
+    "ved": (_N("750"), "750 kr per løs m³, som er 2 400 kr per favn."),
+    "flis": (_N("270"), None),
+    "hest_trav": (_N("22600"), None),
+    "hest_hobby": (_N("15500"), None),
+    "hest_ponni": (_N("10100"), None),
+}
+
+
+def _product_2026(product: UttakProduct) -> UttakProduct:
+    update = _PRODUCT_UPDATES_2026.get(product.code)
+    if update is None:
+        return product
+    value, note = update
+    return replace(product, value=value, note=note if note is not None else product.note)
+
+
+_PRODUCTS_2026: tuple[UttakProduct, ...] = tuple(
+    _product_2026(product) for product in _PRODUCTS_2025
+)
+
 RATES: dict[int, YearRates] = {
     2025: YearRates(
         year=2025,
@@ -417,6 +492,13 @@ RATES: dict[int, YearRates] = {
         url="https://lovdata.no/dokument/SF/forskrift/2025-12-01-2404",
         categories=_CATEGORIES_2025,
         products=_PRODUCTS_2025,
+    ),
+    2026: YearRates(
+        year=2026,
+        source="FOR-2026-12-09-2755 (takseringsreglene for inntektsåret 2026)",
+        url="https://lovdata.no/dokument/SF/forskrift/2026-12-09-2755",
+        categories=_CATEGORIES_2026,
+        products=_PRODUCTS_2026,
     ),
 }
 

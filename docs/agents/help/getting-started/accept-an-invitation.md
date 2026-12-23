@@ -23,7 +23,7 @@ company's books, nothing else of the sender's.
 ## Steps
 
 1. Press the link in the invitation e-mail. The page
-   (`https://myntos.no/invitasjon/?token=…`) shows «Henter invitasjonen …» and
+   (`https://myntos.no/invitasjon/#token=…`) shows «Henter invitasjonen …» and
    then a heading such as «Kari Nordmann har invitert deg til å føre
    regnskapet for Eksempel AS», with:
    - «Selskap»: the company whose books it is.
@@ -61,7 +61,9 @@ link, step 4 happens at once.
 ## Good to know
 
 - **The roles**, as the page writes them:
-  - «Leser: du ser regnskapet, men kan ikke endre noe»
+  - «Ansatt: du kan føre egne timer på timelister.myntos.no og bruke ansatt.myntos.no, uten innsyn i selskapets regnskap eller kollegers lønn»
+  - «Revisor: du kan gjennomgå regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og lese hendelsesloggen, men ikke endre noe»
+  - «Leser: du ser regnskapet, inkludert lønn og sykefravær, men kan ikke endre noe»
   - «Medlem: du kan føre bilag og lage fakturaer»
   - «Administrator: du kan også styre selskaper og medlemmer»
   - «Eier: du kan alt, også abonnementet»

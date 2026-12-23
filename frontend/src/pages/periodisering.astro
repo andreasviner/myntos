@@ -502,6 +502,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { normaliseAmount } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { refreshAfterWrite } from '../lib/async_guards';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
   import {
@@ -775,12 +776,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         ...payload,
         bokfor_forfalte: postDueCheck.checked,
       });
-      setStatus(
-        formStatus,
+      const createdMsg =
         `Periodiseringsplanen «${created.description}» er opprettet` +
-          (created.posted_count > 0 ? ` og ${created.posted_count} forfalte terminer ble bokført.` : '.'),
-        'ok',
-      );
+        (created.posted_count > 0 ? ` og ${created.posted_count} forfalte terminer ble bokført.` : '.');
       descInput.value = '';
       amountInput.value = '';
       reclassDateInput.value = '';
@@ -788,7 +786,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       noteInput.value = '';
       postDueCheck.checked = false;
       show(el('#preview-box'), false);
-      await refreshData();
+      await refreshAfterWrite(refreshData, formStatus, createdMsg);
     } catch (error) {
       setStatus(formStatus, message(error, 'Kunne ikke opprette periodiseringsplanen.'));
     } finally {
@@ -941,12 +939,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               await cancelPeriodisering(company.id, sched.id, {
                 reason: input.value.trim() || null,
               });
-              setStatus(
-                listStatus,
-                `Gjenværende terminer for «${sched.description}» ble avbrutt. Bokførte bilag er urørt.`,
-                'ok',
-              );
-              await refreshSchedulesOnly();
+              await refreshAfterWrite(refreshSchedulesOnly, listStatus, `Gjenværende terminer for «${sched.description}» ble avbrutt. Bokførte bilag er urørt.`);
             } catch (error) {
               setStatus(listStatus, message(error, 'Kunne ikke avbryte planen.'));
               confirmBtn.disabled = false;
@@ -997,12 +990,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 explanation,
                 installment_ids: installmentIds ?? null,
               });
-              setStatus(
-                listStatus,
-                `Tilbakeførte ${res.reversal_voucher_nos.length} bilag (${res.reversal_voucher_nos.join(', ')}).`,
-                'ok',
-              );
-              await refreshSchedulesOnly();
+              await refreshAfterWrite(refreshSchedulesOnly, listStatus, `Tilbakeførte ${res.reversal_voucher_nos.length} bilag (${res.reversal_voucher_nos.join(', ')}).`);
             } catch (error) {
               setStatus(listStatus, message(error, 'Kunne ikke tilbakeføre bilagene.'));
               confirmBtn.disabled = false;
@@ -1035,12 +1023,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               clearStatus(listStatus);
               try {
                 const res = await postPeriodiseringInstallments(company.id, sched.id, {});
-                setStatus(
-                  listStatus,
-                  `Bokførte ${res.posted_voucher_nos.length} bilag (${res.posted_voucher_nos.join(', ')}).`,
-                  'ok',
-                );
-                await refreshSchedulesOnly();
+                await refreshAfterWrite(refreshSchedulesOnly, listStatus, `Bokførte ${res.posted_voucher_nos.length} bilag (${res.posted_voucher_nos.join(', ')}).`);
               } catch (error) {
                 setStatus(listStatus, message(error, 'Kunne ikke bokføre forfalte terminer.'));
                 postDueBtn.disabled = false;
@@ -1132,12 +1115,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                   const res = await postPeriodiseringInstallments(company.id, sched.id, {
                     installment_ids: [inst.id],
                   });
-                  setStatus(
-                    listStatus,
-                    `Termin ${inst.installment_no} ble bokført som bilag ${res.posted_voucher_nos[0] ?? ''}.`,
-                    'ok',
-                  );
-                  await refreshSchedulesOnly();
+                  await refreshAfterWrite(refreshSchedulesOnly, listStatus, `Termin ${inst.installment_no} ble bokført som bilag ${res.posted_voucher_nos[0] ?? ''}.`);
                 } catch (error) {
                   setStatus(listStatus, message(error, 'Kunne ikke bokføre terminen.'));
                   postOneBtn.disabled = false;

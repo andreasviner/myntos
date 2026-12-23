@@ -200,6 +200,9 @@ class LineOverrideInput:
     other_taxable: Decimal = ZERO
     vacation_deduction: Decimal = ZERO
     holiday_pay_payout: Decimal | None = None
+    holiday_pay_earning_year: str | int | None = None
+    holiday_pay_prior_year_part: Decimal | None = None
+    holiday_pay_same_year_part: Decimal | None = None
     extra_tax_amount: Decimal | None = None
     extra_tax_min_percent: Decimal | None = None
     target_forskuddstrekk: Decimal | None = None
@@ -215,6 +218,9 @@ class DraftLineOverridePatch:
     other_taxable: Decimal | None = None
     vacation_deduction: Decimal | None = None
     holiday_pay_payout: Decimal | None = None
+    holiday_pay_earning_year: str | int | None = None
+    holiday_pay_prior_year_part: Decimal | None = None
+    holiday_pay_same_year_part: Decimal | None = None
     extra_tax_amount: Decimal | None = None
     extra_tax_min_percent: Decimal | None = None
     clear_extra_tax_amount_override: bool = False
@@ -353,6 +359,10 @@ class ComputedRunLine:
     otp_basis: Decimal
     otp_amount: Decimal
     prior_year_accrued_aga_released: Decimal
+    taxable_holiday_pay: Decimal = ZERO
+    holiday_pay_prior_year_part: Decimal | None = None
+    holiday_pay_same_year_part: Decimal | None = None
+    requires_holiday_pay_year_choice: bool = False
     extra_forskuddstrekk: Decimal = ZERO
     extra_tax_override_amount: Decimal | None = None
     extra_tax_override_min_percent: Decimal | None = None
@@ -399,6 +409,7 @@ class PayrollPreview:
     warnings: list[str]
     total_taxable_benefits: Decimal = ZERO
     total_garnishment_deduction: Decimal = ZERO
+    holiday_pay_year_required: bool = False
 
 
 def _default_payday(year: int, month: int, preferred_day: int) -> date:
@@ -406,18 +417,30 @@ def _default_payday(year: int, month: int, preferred_day: int) -> date:
     return date(year, month, min(preferred_day, last_day))
 
 
-def _active_employment_for_period(
+def _active_employments_for_period(
     employments: Sequence[Employment], period_start: date, period_end: date
-) -> Employment | None:
+) -> list[Employment]:
+    """Return ALL employments active during ``[period_start, period_end]``.
+
+    Ordered with primary employments first, then by ``(start_date, id)`` so
+    ``active[0]`` provides a deterministic representative primary employment
+    while payroll base-salary calculation sums every active employment (for
+    example a mid-month salary change or two concurrent positions).
+    """
     active = [
         e
         for e in employments
         if e.start_date <= period_end and (e.end_date is None or e.end_date >= period_start)
     ]
-    if not active:
-        return None
-    primary = [e for e in active if e.is_primary]
-    return primary[0] if primary else active[0]
+    active.sort(key=lambda e: (not e.is_primary, e.start_date, e.id or 0))
+    return active
+
+
+def _active_employment_for_period(
+    employments: Sequence[Employment], period_start: date, period_end: date
+) -> Employment | None:
+    active = _active_employments_for_period(employments, period_start, period_end)
+    return active[0] if active else None
 
 
 async def ensure_payroll_journal(db: AsyncSession, company: Company) -> Journal:

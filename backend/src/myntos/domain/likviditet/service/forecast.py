@@ -29,8 +29,10 @@ from myntos.domain.likviditet.service.types import (
     MIN_HORIZON_DAYS,
     CashForecast,
     CashForecastEvent,
+    ForecastCategory,
     today_in_norway,
 )
+from myntos.domain.lonn import aga, feriepenger, skattetrekk
 
 
 def _today_in_norway() -> date:
@@ -113,8 +115,15 @@ async def build_cash_forecast(
         upcoming.extend(mva_up)
         overdue.extend(mva_over)
 
+    provisional_payroll_years: set[int] = set()
     if include_payroll:
-        pay_up, pay_over = await _payroll_events(db, company, as_of=as_of, horizon_end=horizon_end)
+        pay_up, pay_over = await _payroll_events(
+            db,
+            company,
+            as_of=as_of,
+            horizon_end=horizon_end,
+            provisional_years=provisional_payroll_years,
+        )
         upcoming.extend(pay_up)
         overdue.extend(pay_over)
 
@@ -145,8 +154,18 @@ async def build_cash_forecast(
     lowest_balance, lowest_balance_date = _lowest_daily_balance(opening_balance, as_of, upcoming)
     goes_negative = lowest_balance < ZERO
 
+    # Only overdue customer invoices count as overdue customer receivables;
+    # positive overdue supplier credit notes (LEVERANDORGJELD) and MVA refunds
+    # (MVA) stay in overdue_items without inflating "Forfalte kundefakturaer".
     overdue_receivables_total = quantize_money(
-        sum((ev.amount for ev in overdue if ev.amount > ZERO), ZERO)
+        sum(
+            (
+                ev.amount
+                for ev in overdue
+                if ev.category is ForecastCategory.KUNDEFORDRING and ev.amount > ZERO
+            ),
+            ZERO,
+        )
     )
     overdue_payables_total = quantize_money(
         sum((-ev.amount for ev in overdue if ev.amount < ZERO), ZERO)
@@ -154,6 +173,12 @@ async def build_cash_forecast(
 
     weekly_points = _build_weekly_points(opening_balance, as_of, horizon_end, upcoming)
     monthly_points = _build_monthly_points(opening_balance, as_of, horizon_end, upcoming)
+    provisional_years = tuple(sorted(provisional_payroll_years))
+    latest_rates_year = min(
+        skattetrekk.SUPPORTED_TAX_YEARS[-1],
+        aga.SUPPORTED_AGA_YEARS[-1],
+        feriepenger.SUPPORTED_GRUNNBELOP_YEARS[-1],
+    )
     warnings = _build_warnings(
         opening_balance=opening_balance,
         gl_opening_balance=gl_opening_balance,
@@ -167,6 +192,8 @@ async def build_cash_forecast(
         pending_psd2_payments_count=pending_psd2_count,
         pending_psd2_payments_total=pending_psd2_total,
         missing_live_balance_warning=missing_live_balance_warning,
+        provisional_years=provisional_years,
+        latest_rates_year=latest_rates_year,
     )
 
     return CashForecast(
@@ -201,4 +228,6 @@ async def build_cash_forecast(
         gl_vs_live_bank_diff=gl_vs_live_bank_diff,
         pending_psd2_payments_count=pending_psd2_count,
         pending_psd2_payments_total=pending_psd2_total,
+        provisional=bool(provisional_years),
+        provisional_years=provisional_years,
     )

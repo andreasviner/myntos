@@ -235,9 +235,24 @@ def test_removed_attachment_reflected_on_manual_voucher_and_supplier_invoice(
 
 
 def test_removed_attachment_cannot_be_linked_to_skattemelding(client: TestClient) -> None:
-    company = signed_in_company(client)
+    from myntos.skattemelding import service as skattemelding_service
+    from tests.test_faktura_api import make_company
+
+    supported_year = max(skattemelding_service.supported_years())
+    session = register(client)
+    company = make_company(
+        client,
+        session["memberships"][0]["organization_id"],
+        first_financial_year=supported_year,
+    )
     cid = company["id"]
-    entry = record(client, cid, type_code="varekjop", gross_amount="100.00").json()
+    entry = record(
+        client,
+        cid,
+        type_code="varekjop",
+        gross_amount="100.00",
+        occurred_on=f"{supported_year}-03-14",
+    ).json()
     att = upload(client, cid, entry["id"], PDF_BYTES, "feil.pdf").json()
     assert (
         write(client, "POST", f"/api/v1/companies/{cid}/dokument/{att['id']}/fjern").status_code
@@ -247,7 +262,7 @@ def test_removed_attachment_cannot_be_linked_to_skattemelding(client: TestClient
     res = write(
         client,
         "POST",
-        f"/api/v1/companies/{cid}/skattemelding/{THIS_YEAR}/vedlegg",
+        f"/api/v1/companies/{cid}/skattemelding/{supported_year}/vedlegg",
         data={"bilag_attachment_id": str(att["id"])},
     )
     assert res.status_code == 404

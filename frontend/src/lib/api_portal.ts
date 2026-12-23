@@ -132,6 +132,7 @@ export interface PublicDocument {
   payment_reference: string | null;
   can_respond: boolean;
   is_expired: boolean;
+  content_fingerprint?: string | null;
   accepted_by_name: string | null;
   accepted_at: string | null;
   declined_reason: string | null;
@@ -205,6 +206,7 @@ export interface CustomerGroupMember {
   name: string;
   orgnr: string | null;
   city: string | null;
+  is_business?: boolean | null;
   added_at: string;
 }
 
@@ -238,6 +240,8 @@ export interface MassInvoicePayload {
   note?: string | null;
   language?: string | null;
   currency_code?: string;
+  buyer_is_business?: boolean | null;
+  customer_buyer_is_business?: Record<number, boolean> | null;
   lines: MassInvoiceLineInput[];
 }
 
@@ -245,6 +249,7 @@ export interface MassInvoiceDraftItem {
   document_id: number;
   party_id: number | null;
   buyer_name: string;
+  buyer_is_business?: boolean;
   status: string;
   due_date: string | null;
   net_total: string;
@@ -680,7 +685,12 @@ export function getPublicDocument(token: string): Promise<PublicDocument> {
 
 export function respondToPublicQuote(
   token: string,
-  payload: { action: 'aksepter' | 'avsla'; signer_name: string; comment?: string | null },
+  payload: {
+    action: 'aksepter' | 'avsla';
+    signer_name: string;
+    comment?: string | null;
+    expected_fingerprint?: string | null;
+  },
 ): Promise<PublicDocument> {
   return publicFetch<PublicDocument>(`/api/v1/vis-dokument/${encodeURIComponent(token)}/svar`, {
     method: 'POST',

@@ -141,6 +141,8 @@ class CashForecastEvent:
     source_route: str
     source_id: int | None = None
     currency_note: str | None = None
+    # True when projected figures fell back to the latest enacted tax/AGA year.
+    is_provisional: bool = False
 
 
 @dataclass(frozen=True)
@@ -194,6 +196,10 @@ class CashForecast:
     gl_vs_live_bank_diff: Decimal | None = None
     pending_psd2_payments_count: int = 0
     pending_psd2_payments_total: Decimal = ZERO
+    # True when projected payroll/tax/AGA events extend into a year without enacted
+    # Skatteetaten tables yet and reuse the latest supported year as provisional rates.
+    provisional: bool = False
+    provisional_years: tuple[int, ...] = ()
 
 
 def today_in_norway() -> date:

@@ -47,7 +47,13 @@ async def ztl_webhook(request: Request, background: BackgroundTasks, db: DbSessi
     )
     if bearer:
         scheme, _, token = (auth_header or "").partition(" ")
-        if scheme.lower() != "bearer" or not hmac.compare_digest(token.strip(), bearer):
+        try:
+            bearer_ok = scheme.lower() == "bearer" and hmac.compare_digest(
+                token.strip().encode("utf-8"), bearer.encode("utf-8")
+            )
+        except UnicodeEncodeError:
+            bearer_ok = False
+        if not bearer_ok:
             logger.warning("Rejected ZTL webhook call (invalid_bearer)")
             return Response(status_code=status.HTTP_401_UNAUTHORIZED)
     if not ts_header or not sig_header:

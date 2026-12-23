@@ -435,3 +435,47 @@ def test_newly_added_warnings_translate_cleanly_to_english(norwegian_sample: str
     translated = em.localize_text(norwegian_sample, language="en")
     assert translated != norwegian_sample
     assert not looks_like_untranslated_norwegian(translated), translated
+
+
+def test_error_wrapper_parsers_handle_all_affixes_in_linear_time() -> None:
+    """Wrapper extraction handles all job/filename prefixes and resists whitespace ReDoS."""
+    import time
+
+    assert (
+        em.localize_text("«fil.csv»: fant ingen gyldige bilagslinjer i filen.", language="en")
+        == "'fil.csv': No valid voucher lines were found in the file."
+    )
+    assert em.localize_text(
+        "Ingenting ble lagt i bilagsarkivet: "
+        "Filene ble slettet etter 14 dager. Last dem opp på nytt.",
+        language="en",
+    ).startswith("Nothing was added to the voucher archive: ")
+    assert em.localize_text(
+        "Ikke alle dokumentene i eksporten ble tatt vare på. "
+        "Lageret for dokumenter svarte ikke. Prøv igjen om litt. "
+        "Det som er tatt vare på, blir ikke lagt inn to ganger",
+        language="en",
+    ).startswith("Not all documents in the export were saved. ")
+
+    # Malformed filename wrappers must not match across nested guillemets or without space.
+    assert em._split_filename_wrapper("«a»b»: hello") is None
+    assert em._split_filename_wrapper("«»: hello") is None
+    assert em._split_filename_wrapper("«a»:hello") is None
+
+    # Pathological repeated spaces followed by a newline must complete in linear time.
+    spaces = "  " * 20_000
+    t0 = time.monotonic()
+    assert em._split_filename_wrapper(f"«fil.csv»: {spaces}\nx") is None
+    assert em._unwrap_affix(f"Ingenting ble ført: {spaces}\nx", em._NOTHING_POSTED_PREFIX) is None
+    assert (
+        em._unwrap_affix(
+            f"{em._DOCS_STOPPED_POSTED_PREFIX} {spaces}\nx",
+            em._DOCS_STOPPED_POSTED_PREFIX,
+            em._DOCS_STOPPED_SUFFIX,
+        )
+        is None
+    )
+    assert em.localize_text(f"Ugyldig organisasjonsnummer: {spaces}\nx", language="en").startswith(
+        "Ugyldig organisasjonsnummer:"
+    )
+    assert time.monotonic() - t0 < 0.5

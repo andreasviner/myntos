@@ -8,6 +8,7 @@ import {
   getPeppol,
   listParties,
   listProducts,
+  listTimeProjects,
 } from '../api';
 import { getOpenBankingOverview, syncAllOpenBankingAccounts } from '../api_bank_payments';
 import { parseActionHashId } from '../autopost';
@@ -87,6 +88,8 @@ import {
   syncPrevMonthShortcut,
   updateCopyPrevious,
 } from './draft';
+import { getDraftClarifications } from './clarifications';
+import { completeProposalFill, showPendingBuyerSuggestion } from './draft_ai';
 import {
   bindReviewEvents,
   efakturaNote,
@@ -385,17 +388,39 @@ export function initFakturaPage(): void {
       ctx.state.mayRegister = canInCompany(ctx.state.company, 'organization:manage');
       show(el('#readonly'), !ctx.state.mayWrite);
 
-      const [catalogue, allParties, peppol, activeProducts] = await Promise.all([
+      const [catalogue, allParties, peppol, activeProducts, activeProjects] = await Promise.all([
         getFakturaCatalogue(),
         listParties(ctx.state.company.id),
         getPeppol(ctx.state.company.id).catch(() => null),
         listProducts(ctx.state.company.id, { activeOnly: true }).catch(() => []),
+        listTimeProjects(ctx.state.company.id, { activeOnly: true }).catch(() => []),
       ]);
       ctx.state.catalogue = catalogue;
       ctx.state.parties = allParties.filter((p) => p.party_type === 'kunde');
       for (const party of ctx.state.parties) ctx.actions.addPartyOption(party);
       ctx.state.peppol = peppol;
       ctx.state.activeProducts = activeProducts;
+      ctx.state.activeProjects = activeProjects;
+      const projectWrap = document.getElementById('invoice-project-wrap');
+      const projectSelect = document.getElementById('invoice-project') as HTMLSelectElement | null;
+      if (projectWrap !== null && projectSelect !== null) {
+        projectSelect.replaceChildren();
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        emptyOpt.textContent = t('Ingen prosjekt', 'No project');
+        projectSelect.append(emptyOpt);
+        const sortedProjects = activeProjects
+          .slice()
+          .sort((a, b) => a.code.localeCompare(b.code, 'nb') || a.name.localeCompare(b.name, 'nb'));
+        for (const proj of sortedProjects) {
+          const opt = document.createElement('option');
+          opt.value = String(proj.id);
+          opt.textContent = `${proj.code} – ${proj.name}`;
+          projectSelect.append(opt);
+        }
+        show(projectWrap, sortedProjects.length > 0);
+        projectSelect.addEventListener('change', () => ctx.actions.updateAdvancedSummary());
+      }
       el<HTMLTextAreaElement>('#fill-text').maxLength = ctx.state.catalogue.ai_max_chars;
       const recurringFillText = document.querySelector<HTMLTextAreaElement>('#recurring-fill-text');
       if (recurringFillText) recurringFillText.maxLength = ctx.state.catalogue.ai_max_chars;
@@ -564,9 +589,14 @@ export function initFakturaPage(): void {
         show(ctx.dom.bankSyncWrap, false);
       }
       const handoff = consumeKiHandoff('faktura_fyll', ctx.state.company.id);
+      const draftPrefillHandoff =
+        handoff === null ? consumeKiHandoff('faktura_draft_prefill', ctx.state.company.id) : null;
       const recurringHandoff =
-        handoff === null ? consumeKiHandoff('fast_faktura_fyll', ctx.state.company.id) : null;
+        handoff === null && draftPrefillHandoff === null
+          ? consumeKiHandoff('fast_faktura_fyll', ctx.state.company.id)
+          : null;
       const wantsHandoff = handoff !== null && ctx.state.mayWrite;
+      const wantsDraftPrefillHandoff = draftPrefillHandoff !== null && ctx.state.mayWrite;
       const wantsRecurringHandoff = recurringHandoff !== null && ctx.state.mayWrite;
       show(el('#tab-ny'), ctx.state.mayWrite);
       show(el('#list-empty-actions'), ctx.state.mayWrite);
@@ -582,7 +612,7 @@ export function initFakturaPage(): void {
       // før innholdet vises for å unngå blink på dype lenker (#faste, #innstillinger-faste).
       const initialHash = window.location.hash;
       const initialTab =
-        wantsHandoff
+        wantsHandoff || wantsDraftPrefillHandoff
           ? 'ny'
           : wantsRecurringHandoff || initialHash === '#faste'
             ? 'faste'
@@ -704,6 +734,20 @@ export function initFakturaPage(): void {
         fillText.value = handoff.text.slice(0, limit);
         el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
         if (ctx.state.kiOffered) void ctx.actions.requestProposal(handoff.level);
+      } else if (wantsDraftPrefillHandoff && draftPrefillHandoff !== null) {
+        ctx.actions.activateTab('ny');
+        ctx.dom.fillCard.open = true;
+        if (draftPrefillHandoff.prompt) {
+          const fillText = el<HTMLTextAreaElement>('#fill-text');
+          const limit = fillText.maxLength > 0 ? fillText.maxLength : 2000;
+          fillText.value = draftPrefillHandoff.prompt.slice(0, limit);
+        }
+        el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (getDraftClarifications(draftPrefillHandoff.draft).length > 0) {
+          showPendingBuyerSuggestion(ctx, draftPrefillHandoff.draft);
+        } else {
+          completeProposalFill(ctx, draftPrefillHandoff.draft);
+        }
       } else if (wantsRecurringHandoff && recurringHandoff !== null) {
         ctx.actions.activateTab('faste');
         if (!isRecurringSetupReady(ctx.state.company)) {

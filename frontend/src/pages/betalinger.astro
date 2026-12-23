@@ -30,7 +30,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     Nets OCR Giro og camt.054 og avstem hver bankkonto mot hovedboken.
   </p>
 
-  <p class="status" id="betalinger-page-status" hidden></p>
+  <p class="status" id="betalinger-page-status" role="status" aria-live="polite" hidden></p>
   <div class="loading-box" id="betalinger-loading">
     <Loader variant="screen" label="Henter betalinger og bankstatus …" />
   </div>
@@ -78,7 +78,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           MVA-betalinger i en godkjent ISO 20022 pain.001.001.03-fil som kan lastes opp i nettbanken.
         </p>
 
-        <p class="status" data-tone="error" id="no-bank-account-notice" hidden>
+        <p class="status" data-tone="error" id="no-bank-account-notice" role="status" aria-live="polite" hidden>
           Selskapet har ingen registrert bankkonto ennå.{' '}
           <a href="/organisasjon/#selskap">Legg til kontonummer under Selskapet</a> før du oppretter
           en betalingsbunt.
@@ -231,13 +231,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               Opprett betalingsbunt
             </button>
           </div>
-          <p class="status" id="batch-create-status" hidden></p>
+          <p class="status" id="batch-create-status" role="status" aria-live="polite" hidden></p>
         </form>
       </section>
 
       <section class="card" id="batches-card">
         <h2 class="card-title">Betalingsbunter</h2>
-        <p class="status" id="batches-status" hidden></p>
+        <p class="status" id="batches-status" role="status" aria-live="polite" hidden></p>
         <div id="batches-list" class="stack-list"></div>
         <div class="list-pager" id="batches-pager" hidden>
           <span class="muted small-note" id="batches-pager-info"></span>
@@ -292,13 +292,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </span>
           </label>
           <button type="submit" class="btn btn-primary" id="ocr-upload-submit">Importer fil</button>
-          <p class="status" id="ocr-upload-status" hidden></p>
+          <p class="status" id="ocr-upload-status" role="status" aria-live="polite" hidden></p>
         </form>
       </section>
 
       <section class="card" id="ocr-list-card">
         <h2 class="card-title">Importerte KID-filer</h2>
-        <p class="status" id="ocr-list-status" hidden></p>
+        <p class="status" id="ocr-list-status" role="status" aria-live="polite" hidden></p>
         <div id="ocr-list" class="stack-list"></div>
         <div class="list-pager" id="ocr-pager" hidden>
           <span class="muted small-note" id="ocr-pager-info"></span>
@@ -336,7 +336,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </label>
         </div>
 
-        <p class="status" id="gl-compare-status" hidden></p>
+        <p class="status" id="gl-compare-status" role="status" aria-live="polite" hidden></p>
         <div class="table-scroll">
           <table class="data" id="gl-compare-table">
             <thead>
@@ -382,7 +382,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <button type="submit" class="btn btn-primary btn-small" id="split-voucher-submit">
               Avstem valgte linjer
             </button>
-            <p class="status" id="split-voucher-status" hidden></p>
+            <p class="status" id="split-voucher-status" role="status" aria-live="polite" hidden></p>
           </form>
         </details>
       </section>
@@ -393,6 +393,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <script>
   import { normaliseAmount } from '../lib/amount';
+  import { formatLiveTimestamp } from '../lib/betalinger_dates';
   import {
     ApiError,
     getKontoplan,
@@ -1651,15 +1652,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // --- Kontoavstemming & bilagssplitt ------------------------------------------
 
   const CURRENCIES = ['NOK', 'EUR', 'USD', 'GBP', 'SEK', 'DKK', 'CHF'];
-
-  function formatLiveTimestamp(raw: string): string {
-    const parsed = new Date(raw);
-    if (Number.isNaN(parsed.getTime())) return isoDate(raw.slice(0, 10));
-    const datePart = isoDate(parsed.toISOString().slice(0, 10));
-    const hh = String(parsed.getHours()).padStart(2, '0');
-    const mm = String(parsed.getMinutes()).padStart(2, '0');
-    return `${datePart} ${hh}:${mm}`;
-  }
 
   function renderGlComparison(rows: BankAccountBalanceComparison[]): void {
     const tbody = el<HTMLTableSectionElement>('#gl-compare-body');

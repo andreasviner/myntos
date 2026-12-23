@@ -41,8 +41,10 @@ from myntos.integrations.skatteetaten import aksjonaer as ske_aksjonaer
 
 from .helpers import (
     _call_get_token_provider,
+    _call_today,
     _failed_submission,
     _filing_response,
+    _uncertain_submission,
     is_submission_available,
     logger,
 )
@@ -99,6 +101,13 @@ async def send_aksjonaer(
     if not body.bekreftet:
         raise AksjonaerConfirmationRequiredError(
             "Bekreft at opplysningene i aksjonærregisteroppgaven er kontrollert før innsending."
+        )
+
+    if not service.is_year_over(company, body.aar, _call_today()):
+        raise AksjonaerNotReadyError(
+            f"Inntektsåret {body.aar} er ikke avsluttet ennå. "
+            f"Aksjonærregisteroppgaven kan sendes fra 1. januar {body.aar + 1} "
+            "(eller tidligere dersom selskapet er avviklet i inntektsåret)."
         )
 
     settings = get_settings()
@@ -167,6 +176,35 @@ async def send_aksjonaer(
     )
     built = xmlwriter.build_filing_xml(target_computed, company, contact)
 
+    await service.lock_share_class(db, company, target_sc.id)
+    inflight = await service.latest_inflight_filing(
+        db,
+        company,
+        share_class_id=target_sc.id,
+        share_class_code=target_sc.code,
+        year=body.aar,
+        allow_recover=body.prov_paa_nytt,
+    )
+    if inflight is not None:
+        raise AksjonaerNotReadyError(
+            "Det pågår allerede en innsending av aksjonærregisteroppgaven for denne "
+            "aksjeklassen og året, eller en tidligere innsending stoppet underveis. "
+            "Kontroller status i Altinn før du sender på nytt."
+        )
+    previous = await service.latest_confirmed_filing(
+        db,
+        company,
+        share_class_id=target_sc.id,
+        share_class_code=target_sc.code,
+        year=body.aar,
+    )
+    if previous is not None and previous.content_hash == built.content_hash:
+        raise AksjonaerNotReadyError(
+            f"Aksjonærregisteroppgaven for aksjeklasse {target_sc.code} og inntektsåret "
+            f"{body.aar} er allerede sendt inn med de samme opplysningene. Gjør først "
+            "endringer i aksjeeierboken hvis du skal sende en endringsmelding."
+        )
+
     try:
         token = await _call_get_token_provider().get_access_token(
             [ske_aksjonaer.SCOPE],
@@ -201,6 +239,9 @@ async def send_aksjonaer(
         findings=all_findings,
         submitted_by_user_id=user.id,
     )
+    # Persist the in-flight SENDT row + idempotency key before contacting Skatteetaten.
+    filing_id = filing.id
+    await db.commit()
 
     try:
         hoved_id = await ske_aksjonaer.submit_hovedskjema(
@@ -211,7 +252,8 @@ async def send_aksjonaer(
             settings=settings,
         )
         filing.hovedskjema_id = hoved_id
-        await db.flush()
+        # Commit hovedskjema_id immediately so a crash during 1086U or bekreft never loses it.
+        await db.commit()
 
         for _, _, under_xml in built.underskjemaer:
             await ske_aksjonaer.submit_underskjema(
@@ -234,46 +276,83 @@ async def send_aksjonaer(
         logger.exception(
             "RF-1086 submission failed for company %s filing %s (code=%s)",
             company.id,
-            filing.id,
+            filing_id,
             err.code or err.status_code,
         )
-        await db.flush()
-        return _failed_submission(filing, err.user_message())
+        # Match a-melding: only definitive non-timeout, non-conflict 4xx
+        # responses prove Skatteetaten did not accept the request. Network
+        # timeouts (status_code=None), 408/409, and 5xx keep SENDT so a retry
+        # never blindly re-submits without verifying status in Altinn.
+        is_definitive_4xx = (
+            err.status_code is not None
+            and 400 <= err.status_code < 500
+            and err.status_code not in (408, 409)
+        )
+        if not is_definitive_4xx:
+            uncertain_detail = (
+                "Svaret fra Skatteetaten gikk tapt eller ble avbrutt etter at "
+                "aksjonærregisteroppgaven ble sendt "
+                f"({err.user_message()}). Oppgaven kan likevel være mottatt. "
+                "Kontroller status i Altinn før du eventuelt sender på nytt."
+            )
+            response = _uncertain_submission(filing, uncertain_detail)
+        else:
+            response = _failed_submission(filing, err.user_message())
+        await db.commit()
+        return response
+    except BaseException as err:
+        # Once the SENDT row is committed and we have started contacting
+        # Skatteetaten, an unexpected disconnect or cancellation leaves remote
+        # state uncertain: keep SENDT and warn the user to check Altinn.
+        # Rows without hovedskjema_id still auto-recover after the stale
+        # timeout or immediately with prov_paa_nytt=True.
+        filing.status = AksjonaerFilingStatus.SENDT.value
+        filing.error = (
+            "Tilkoblingen mot Skatteetaten ble avbrutt etter innsending. "
+            "Oppgaven kan likevel være mottatt. Kontroller status i Altinn før du "
+            f"sender på nytt ({str(err) or type(err).__name__})."
+        )[:1000]
+        await db.commit()
+        raise
 
+    # Commit confirmed receipt immediately before archiving XMLs so a storage
+    # failure or crash can never roll back the confirmed filing.
     filing.status = AksjonaerFilingStatus.BEKREFTET.value
     filing.leveranse_referanse = receipt.leveranse_referanse
     filing.dialog_id = receipt.dialog_id
     filing.forsendelse_id = receipt.forsendelse_id
-    await db.flush()
+    await db.commit()
 
     # Archive the exact XMLs sent; never undo a confirmed filing if storage fails.
     try:
-        async with db.begin_nested():
+        await service.store_filing_document(
+            db,
+            company=company,
+            filing=filing,
+            storage=storage,
+            document_type="hovedskjema",
+            filename=f"RF-1086-hovedskjema-{orgnr}-{body.aar}-{target_sc.code}.xml",
+            content_type="application/xml",
+            content=built.hovedskjema_xml.encode("utf-8"),
+        )
+        for idx, (holder_id, _, under_xml) in enumerate(built.underskjemaer, start=1):
             await service.store_filing_document(
                 db,
                 company=company,
                 filing=filing,
                 storage=storage,
-                document_type="hovedskjema",
-                filename=f"RF-1086-hovedskjema-{orgnr}-{body.aar}-{target_sc.code}.xml",
+                document_type=f"underskjema_{holder_id}",
+                filename=(f"RF-1086-U-{orgnr}-{body.aar}-{target_sc.code}-{idx}.xml"),
                 content_type="application/xml",
-                content=built.hovedskjema_xml.encode("utf-8"),
+                content=under_xml.encode("utf-8"),
             )
-            for idx, (holder_id, _, under_xml) in enumerate(built.underskjemaer, start=1):
-                await service.store_filing_document(
-                    db,
-                    company=company,
-                    filing=filing,
-                    storage=storage,
-                    document_type=f"underskjema_{holder_id}",
-                    filename=(f"RF-1086-U-{orgnr}-{body.aar}-{target_sc.code}-{idx}.xml"),
-                    content_type="application/xml",
-                    content=under_xml.encode("utf-8"),
-                )
+        await db.commit()
     except Exception:
-        logger.exception("RF-1086 archive failed for confirmed filing %s", filing.id)
+        await db.rollback()
+        await db.refresh(company)
+        logger.exception("RF-1086 archive failed for confirmed filing %s", filing_id)
 
-    reloaded = await service.get_filing(db, company, filing.id)
+    reloaded = await service.get_filing(db, company, filing_id)
     return _filing_response(reloaded)
 
 

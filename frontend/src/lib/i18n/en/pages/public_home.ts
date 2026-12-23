@@ -3,7 +3,7 @@ import type { TranslationBundle } from '../../types';
 /**
  * English translations for the redesigned public homepage (`/`).
  *
- * Kept in its own focused sub-module and merged into `pages/public.ts`.
+ * Kept in its own focused sub-module and merged into `pages/public_home_bundle.ts`.
  * Uses plain, natural English with zero em dashes and "public source code"
  * (never "open source", per Elastic License 2.0 positioning).
  */
@@ -13,8 +13,18 @@ const exact: Record<string, string> = {
   Introduksjon: 'Introduction',
   'Fungerer med Claude, ChatGPT og Gemini': 'Works with Claude, ChatGPT, and Gemini',
   'Norsk regnskap.': 'Norwegian accounting.',
-  'Myntos er et gratis regnskapsprogram for AS, ENK og konsern. Før bilag, send faktura med EHF, kjør lønn og lever årsoppgjør rett til Altinn, med innebygd KI i Norge og EØS.':
-    'Myntos is free accounting software for AS, ENK, and groups. Record vouchers, send invoices with EHF, run payroll, and file year-end returns straight to Altinn, with built-in AI in Norway and the EEA.',
+  // The lead is split into spans so each job can light up on its own.
+  'Myntos er et gratis regnskapsprogram for AS, ENK og konsern.':
+    'Myntos is free accounting software for AS, ENK, and groups.',
+  'Før bilag': 'Record vouchers',
+  'send faktura med EHF': 'send invoices with EHF',
+  // The comma is part of the phrase: « og » between the spans is the shared «and».
+  'kjør lønn': 'run payroll,',
+  'lever årsoppgjør': 'file year-end returns',
+  'rett til Altinn, med innebygd KI i Norge og EØS.':
+    'straight to Altinn, with built-in AI in Norway and the EEA.',
+  'Vil du bare se deg rundt først?': 'Just want to look around first?',
+  'Prøv med et testforetak →': 'Try with a test company →',
 
   'Alle funksjoner': 'All features',
   'Last opp kvitteringen eller fakturaen, så foreslår Myntos konto og mva. Du bekrefter før det bokføres.':
@@ -156,6 +166,12 @@ const exact: Record<string, string> = {
     'Yes. Download the SAF-T file for each financial year from your old software and upload them to Myntos. Accounts, customers, suppliers, opening balances, and vouchers come across, including prior years. Source attachments behind vouchers are not part of the SAF-T standard, so keep copies before cancelling.',
   'Ja, for både AS og ENK. Myntos bygger skattemeldingen og næringsspesifikasjonen fra et avsluttet regnskapsår, Skatteetaten kontrollerer dem, og du sender dem gjennom Altinn etter å ha logget inn med ID-porten. For AS sendes også RF-1086 og årsregnskapet (RR-0002) direkte fra Myntos, helt uten gebyr.':
     'Yes, for both AS and ENK. Myntos builds the tax return and business specification from a closed financial year, Skatteetaten validates them, and you submit through Altinn after signing in with ID-porten. For AS, RF-1086 and annual accounts (RR-0002) are also filed straight from Myntos with zero fees.',
+  'Kan jeg prøve Myntos uten å legge inn mitt eget selskap?':
+    'Can I try Myntos without adding my own company?',
+  'Ja. Etter at du har opprettet konto kan du starte med et eget testforetak med ferdige eksempeltall i stedet for å legge inn ditt eget selskap. Der kan du føre testbilag, lage testfakturaer og klikke deg gjennom rapporter helt fritt.':
+    'Yes. After creating an account, you can start with a dedicated test company pre-filled with sample data instead of adding your own company. You can record test vouchers, create test invoices, and browse reports freely.',
+  'Ingenting sendes til Altinn, EHF, bank eller e-post, og du sletter testforetaket selv med ett klikk når du er ferdig, uten fem års oppbevaringsplikt.':
+    'Nothing is sent to Altinn, EHF, banks, or email, and you can delete the test company yourself in one click when you are done, with no five-year retention lock.',
   'Vis 7 spørsmål til': 'Show 7 more questions',
   'Vis færre spørsmål': 'Show fewer questions',
   'Hva koster penger i Myntos?': 'What costs money in Myntos?',
@@ -184,8 +200,8 @@ const exact: Record<string, string> = {
   'Begge er 100 % gratis norske regnskapsprogrammer fra de samme utviklerne. Myntos har innebygd KI og åpent API for egne integrasjoner og agenter. Kronel er søsterprogrammet for deg som vil føre manuelt, helt uten KI. Du kan flytte regnskapet fritt mellom dem med en regnskapsdump (ZIP) inkludert alle PDF-er og bilder.':
     'Both are 100% free Norwegian accounting programs from the same developers. Myntos has built-in AI and an open API for custom integrations and agents. Kronel is our sister program for anyone who prefers manual bookkeeping, completely without AI. You can move freely between them with an accounting dump (ZIP) including every PDF and receipt image.',
   'Sammenlign Myntos og Kronel': 'Compare Myntos and Kronel',
-  'Det tar et minutt å komme i gang, og du kan ta med deg hele regnskapet ut igjen når som helst.':
-    'It takes a minute to get started, and you can export your entire set of books again at any time.',
+  'Det tar et minutt å komme i gang. Du kan starte med et testforetak eller ditt eget selskap, og ta med deg hele regnskapet ut igjen når som helst.':
+    'It takes a minute to get started. You can start with a test company or your own business, and export your entire set of books again at any time.',
 };
 
 const bundle: TranslationBundle = { exact };

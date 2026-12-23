@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from decimal import Decimal
 
+from myntos.core.formatting import format_decimal
 from myntos.domain.faktura.models import PdfStyle, SalesDocument, SalesDocumentLine
 from myntos.domain.faktura.totals import DocumentTotals, nok_restatement
 from myntos.domain.faktura.vat import VatCategory, percent
@@ -424,9 +425,10 @@ def _note_lines(document: SalesDocument, *, serif: bool = False) -> list[str]:
 
 
 def _subtotal_label(category: VatCategory, rate_percent: Decimal, *, lang: str = "nb") -> str:
+    rate_str = format_decimal(rate_percent, decimal_sep="." if lang == "en" else ",")
     if lang == "en":
         if category is VatCategory.STANDARD:
-            return f"Standard VAT, {rate_percent} %"
+            return f"Standard VAT, {rate_str} %"
         return {
             VatCategory.ZERO_RATED: "Zero-rated (0 %)",
             VatCategory.EXEMPT: "VAT exempt",
@@ -436,7 +438,7 @@ def _subtotal_label(category: VatCategory, rate_percent: Decimal, *, lang: str =
             VatCategory.EEA_SUPPLY: "Intra-EEA supply",
         }[category]
     if category is VatCategory.STANDARD:
-        return f"Avgiftspliktig omsetning, {rate_percent} %"
+        return f"Avgiftspliktig omsetning, {rate_str} %"
     return {
         VatCategory.ZERO_RATED: "Avgiftsfri omsetning (0 %)",
         VatCategory.EXEMPT: "Omsetning unntatt merverdiavgift",

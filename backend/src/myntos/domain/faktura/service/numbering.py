@@ -9,7 +9,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.domain.faktura.errors import InvalidNumberSeriesError, NumberSeriesConflictError
 from myntos.domain.faktura.models import (
     DEFAULT_DOCUMENT_NUMBER_FORMAT,
@@ -249,7 +249,7 @@ async def peek_next_document_number(
     A company that has never configured or issued anything yet has no series row;
     new companies default to ``YEAR_SEQUENCE`` (``YYYY-0001``).
     """
-    effective_date = on or utc_now().date()
+    effective_date = on or oslo_today()
     series = await db.scalar(select(DocumentSeries).where(DocumentSeries.company_id == company.id))
     fmt = series.number_format if series is not None else DEFAULT_DOCUMENT_NUMBER_FORMAT
     year_digits = series.year_digits if series is not None else DEFAULT_YEAR_DIGITS
@@ -292,7 +292,7 @@ async def get_number_series(
     today: date | None = None,
 ) -> NumberSeriesStatus:
     """Read the company's invoice numbering configuration and § 5-1-3 bounds."""
-    effective_date = today or utc_now().date()
+    effective_date = today or oslo_today()
     year = effective_date.year
     series = await db.scalar(select(DocumentSeries).where(DocumentSeries.company_id == company.id))
     year_series_by_year = await _year_series_map(db, company)
@@ -386,7 +386,7 @@ async def update_number_series(
       for ``year_sequence``), never backwards or onto an already-issued
       document number.
     """
-    effective_date = today or utc_now().date()
+    effective_date = today or oslo_today()
     if next_number is not None:
         if next_number < 1:
             raise InvalidNumberSeriesError("neste fakturanummer må være minst 1")

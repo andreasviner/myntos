@@ -407,6 +407,7 @@ export async function handlePsd2PaymentReturn(
     const hasNonFinal = loadedInstructions.some(
       (i) =>
         i.status !== 'Completed' &&
+        i.status !== 'PartiallyFailed' &&
         i.status !== 'Cancelled' &&
         i.status !== 'Rejected' &&
         i.status !== 'Failed',

@@ -39,8 +39,10 @@ class UserResponse(BaseModel):
     # transaction fee confirmation popup (never bypasses the fee agreement gate).
     hide_psd2_payment_fee_confirm: bool = False
     # Whether the user prefers selecting a ledger account number directly when
-    # booking incoming documents under Mottatt (/innkommende/).
+    # booking incoming documents under Mottatt (/innkommende/) or Bank (/bank/).
     mottak_direct_account: bool = False
+    # Allowlisted in-app paths pinned in the user's cross-device Favorites bar.
+    favorite_nav_paths: list[str] = Field(default_factory=list)
 
 
 class MembershipResponse(BaseModel):

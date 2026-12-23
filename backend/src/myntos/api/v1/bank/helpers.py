@@ -22,6 +22,7 @@ from myntos.api.v1.bank.schemas import (
     RuleSuggestionResponse,
     SmartSuggestionResponse,
     StatementResponse,
+    SubledgerSuggestionResponse,
     SuggestionResponse,
     SupplierInvoiceSuggestionResponse,
 )
@@ -32,6 +33,7 @@ from myntos.domain.bank.models import BankRule, BankStatement, BankStatementLine
 from myntos.domain.bank.payment_models import BankConnectedAccount, BankPaymentInstruction
 from myntos.domain.bank.rules import RuleDirection, RuleSuggestion
 from myntos.domain.bank.smart_suggestions import RefundPairHint, SmartSuggestion
+from myntos.domain.bank.subledger_suggestions import SubledgerSuggestion
 from myntos.domain.bank.transfers import InternalTransferSuggestion, ReconciledTransferInfo
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES
 from myntos.domain.ledger.dimensions import InvalidDimensionError
@@ -92,6 +94,22 @@ def _supplier_suggestion_response(
         outstanding=c.outstanding,
         payment_reference=c.payment_reference,
         payment_state=SupplierPaymentState(c.payment_state),
+        score=suggestion.score,
+        confidence="sterk" if suggestion.strong else "mulig",
+        reasons=list(suggestion.reasons),
+    )
+
+
+def _subledger_suggestion_response(
+    suggestion: SubledgerSuggestion,
+) -> SubledgerSuggestionResponse:
+    return SubledgerSuggestionResponse(
+        party_id=suggestion.party_id,
+        party_name=suggestion.party_name,
+        account_number=suggestion.account_number,
+        type_code=suggestion.type_code,
+        open_balance=suggestion.open_balance,
+        unlinked_open_balance=suggestion.unlinked_open_balance,
         score=suggestion.score,
         confidence="sterk" if suggestion.strong else "mulig",
         reasons=list(suggestion.reasons),
@@ -284,6 +302,7 @@ def _line_response(
     reversed_vouchers: set[int] | None = None,
     invoices: dict[str, bank_service.InvoiceHint] | None = None,
     supplier_suggestions: list[matching.SupplierInvoiceSuggestion] | None = None,
+    subledger_suggestions: list[SubledgerSuggestion] | None = None,
     ehf_suggestions: list[matching.IncomingEhfSuggestion] | None = None,
     mail_suggestions: list[matching.IncomingMailSuggestion] | None = None,
     rule_suggestion: RuleSuggestion | None = None,
@@ -410,6 +429,9 @@ def _line_response(
         ),
         supplier_invoice_suggestions=[
             _supplier_suggestion_response(s) for s in supplier_suggestions or []
+        ],
+        subledger_suggestions=[
+            _subledger_suggestion_response(s) for s in subledger_suggestions or []
         ],
         incoming_ehf_suggestions=[_ehf_suggestion_response(s) for s in ehf_suggestions or []],
         incoming_mail_suggestions=[_mail_suggestion_response(s) for s in mail_suggestions or []],

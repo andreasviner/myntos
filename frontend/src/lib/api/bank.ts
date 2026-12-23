@@ -189,6 +189,8 @@ export interface BankLine {
   } | null;
   /** Ranked open supplier invoices matching an outgoing bank line (KID, amount, name). */
   supplier_invoice_suggestions: BankSupplierInvoiceSuggestion[];
+  /** Ranked open 1500/2400 subledger (IB / unlinked) balance candidates for this bank line. */
+  subledger_suggestions?: SubledgerSuggestion[];
   /** Ranked unhandled incoming EHF invoices/credit notes (status=ny) matching this bank line. */
   incoming_ehf_suggestions: IncomingEhfSuggestion[];
   /** Ranked unhandled Mottatt receipts/e-mails (status=ny) matching this bank line. */
@@ -292,14 +294,27 @@ export interface MultiMatchInvoicesPayload {
 }
 
 export interface CompositeFromBankLineItemPayload {
-  type_code: string;
+  type_code?: string | null;
   direction?: Direction | null;
   gross_amount: string;
   tax_code?: string | null;
   account_number?: string | null;
   party_id?: number | null;
+  project_id?: number | null;
   dimension_value_ids?: number[];
   description?: string | null;
+}
+
+export interface SubledgerSuggestion {
+  party_id: number;
+  party_name: string;
+  account_number: string;
+  type_code: string;
+  open_balance: string;
+  unlinked_open_balance: string;
+  score: number;
+  confidence: 'sterk' | 'mulig';
+  reasons: string[];
 }
 
 export interface CompositeFromBankLinePayload {
@@ -497,11 +512,12 @@ export const createFromBankLine = (
   companyId: number,
   lineId: number,
   payload: {
-    type_code: string;
+    type_code?: string | null;
     description: string;
     tax_code?: string | null;
     party_id?: number | null;
     account_number?: string | null;
+    project_id?: number | null;
     dimension_value_ids?: number[];
   },
 ): Promise<BankLine> =>
@@ -512,21 +528,23 @@ export const createFromBankLineWithAttachments = (
   companyId: number,
   lineId: number,
   payload: {
-    type_code: string;
+    type_code?: string | null;
     description: string;
     tax_code?: string | null;
     party_id?: number | null;
     account_number?: string | null;
+    project_id?: number | null;
     dimension_value_ids?: number[];
   },
   files: readonly File[],
 ): Promise<BankLine> => {
   const form = new FormData();
-  form.append('type_code', payload.type_code);
+  if (payload.type_code) form.append('type_code', payload.type_code);
   form.append('description', payload.description);
   if (payload.tax_code) form.append('tax_code', payload.tax_code);
   if (payload.party_id != null) form.append('party_id', String(payload.party_id));
   if (payload.account_number) form.append('account_number', payload.account_number);
+  if (payload.project_id != null) form.append('project_id', String(payload.project_id));
   if (payload.dimension_value_ids && payload.dimension_value_ids.length > 0) {
     form.append('dimension_value_ids', JSON.stringify(payload.dimension_value_ids));
   }
@@ -545,12 +563,13 @@ export const bookIncomingEhfFromBankLine = (
   lineId: number,
   incomingId: number,
   payload: {
-    type_code: string;
+    type_code?: string | null;
     description?: string | null;
     tax_code?: string | null;
     party_id?: number | null;
     create_supplier?: boolean;
     account_number?: string | null;
+    project_id?: number | null;
     dimension_value_ids?: number[];
   },
 ): Promise<BankLine> =>
@@ -566,11 +585,12 @@ export const bookIncomingMailFromBankLine = (
   lineId: number,
   mailId: number,
   payload: {
-    type_code: string;
+    type_code?: string | null;
     description?: string | null;
     tax_code?: string | null;
     party_id?: number | null;
     account_number?: string | null;
+    project_id?: number | null;
     dimension_value_ids?: number[];
   },
 ): Promise<BankLine> =>

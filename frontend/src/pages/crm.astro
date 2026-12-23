@@ -92,7 +92,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
         </div>
 
-        <p class="status" id="deal-status" hidden></p>
+        <p class="status" id="deal-status" role="status" aria-live="polite" hidden></p>
 
         <form class="subform subform-top" id="deal-form" hidden>
           <h3>Ny salgsmulighet</h3>
@@ -179,7 +179,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
         </div>
 
-        <p class="status" id="contact-status" hidden></p>
+        <p class="status" id="contact-status" role="status" aria-live="polite" hidden></p>
 
         <form class="subform subform-top" id="contact-form" hidden>
           <h3>Ny kontaktperson</h3>
@@ -260,7 +260,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
         </div>
 
-        <p class="status" id="activity-status" hidden></p>
+        <p class="status" id="activity-status" role="status" aria-live="polite" hidden></p>
 
         <form class="subform subform-top" id="activity-form" hidden>
           <h3>Ny aktivitet eller oppgave</h3>
@@ -664,7 +664,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type PartyContact,
     type PipelineSummary,
   } from '../lib/api_erp';
-  import { normaliseAmount } from '../lib/amount';
+  import { parseCrmDealForm } from '../lib/forening_crm_forms';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import {
@@ -1128,24 +1128,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   dealForm.addEventListener('submit', (event) => {
     event.preventDefault();
     setStatus(dealStatus, '');
-    const data = new FormData(dealForm);
-    const parsedValue = normaliseAmount(String(data.get('value_nok') ?? '0')) ?? '0.00';
-    const rawParty = String(data.get('party_id') ?? '');
-    const rawContact = String(data.get('contact_id') ?? '');
-    const rawQuote = String(data.get('quote_id') ?? '');
-    const rawProb = String(data.get('probability_percent') ?? '').trim();
+    const parsed = parseCrmDealForm(new FormData(dealForm));
+    if (!parsed.ok) {
+      setStatus(dealStatus, parsed.error);
+      return;
+    }
 
-    void createCrmDeal(company.id, {
-      title: String(data.get('title') ?? '').trim(),
-      stage: String(data.get('stage') ?? 'ny') as DealStage,
-      value_nok: parsedValue,
-      probability_percent: rawProb ? Number(rawProb) : null,
-      expected_close_date: String(data.get('expected_close_date') ?? '').trim() || null,
-      party_id: rawParty ? Number(rawParty) : null,
-      contact_id: rawContact ? Number(rawContact) : null,
-      quote_id: rawQuote ? Number(rawQuote) : null,
-      notes: String(data.get('notes') ?? '').trim() || null,
-    })
+    void createCrmDeal(company.id, parsed.value)
       .then(async (saved) => {
         dealForm.reset();
         setPanelOpen(dealForm, toggleDealFormBtn, '+ Ny mulighet', false);

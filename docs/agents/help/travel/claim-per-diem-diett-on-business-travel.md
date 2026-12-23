@@ -7,12 +7,12 @@ skill: myntos-reise
 
 # Claim per diem (diett) and meal deductions on business travel
 
-Employees (including working owners of an AS) on business trips away from home can claim **diett** (per diem meal allowance) and **nattillegg** (when staying privately without a hotel receipt) using verified 2026 Norwegian rates. Myntos calculates both Skatteetaten's tax-free rates and Statens reiseregulativ automatically, including statutory meal deductions (**måltidstrekk**).
+Employees (including working owners of an AS) on business trips away from home can claim **diett** (per diem meal allowance) and **nattillegg** (when staying privately without a hotel receipt) using verified 2026 and 2027 Norwegian rates. Myntos calculates both Skatteetaten's tax-free rates and Statens reiseregulativ automatically, including statutory meal deductions (**måltidstrekk**).
 
 ## They might ask
 
 - «Hvordan beregner jeg diett og måltidstrekk i Myntos?»
-- «Hva er satsene for diett med og uten overnatting i 2026?»
+- «Hva er satsene for diett med og uten overnatting i 2026 og 2027?»
 - «Kan en ENK-eier kreve diett på reiseregning?»
 - "How do I claim per diem (diett) with breakfast or dinner included in Myntos?"
 
@@ -25,7 +25,7 @@ Employees (including working owners of an AS) on business trips away from home c
 
 1. Open «Mer» → «Reise og kjørebok» (`https://myntos.no/reise/`) on the «Reiseregning og utlegg» tab.
 2. Optional: expand «Prøv satskalkulator» at the top to compare Skatteetaten's tax-free rate against Statens reiseregulativ before filling in the claim.
-3. Under «Ny reiseregning eller utleggsrapport», select «Reiseregning (kjøring, diett og utlegg)» and pick «Satsordning» («Skatteetatens trekkfrie sats (3,50 kr/km)» or «Statens reiseregulativ (5,30 kr/km)»).
+3. Under «Ny reiseregning eller utleggsrapport», select «Reiseregning (kjøring, diett, utlegg)» and pick «Satsordning» («Trekkfrie satser (Skatteetaten)» or «Statens reiseregulativ»: `5,30 kr/km` in 2026, `5,71 kr/km` from 1 January 2027; Statens domestic diett from 1 January 2027 per PM-2026-11 is `422 kr` for 6–12 h, `782 kr` for >12 h, and `1 080 kr` for overnight hotel with `712 kr` tax-free, up from `397` / `736` / `1 012` kr and `693 kr` tax-free in 2026).
 4. Fill in claimant name, «Koblet til ansatt i lønn (valgfritt)», title, destination, purpose, and departure/return timestamps.
 5. Under «Linjer», choose line type **Diett**, select «Diettype» (day trip 6–12 h, >12 h, overnight with hotel, or overnight without cooking facilities), enter «Antall døgn/dager», and tick any provided meals («Frokost dekket (-20 %)», «Lunsj dekket (-30 %)», «Middag dekket (-50 %)»).
 6. If staying privately overnight without a hotel bill, click «+ Legg til linje», pick **Nattillegg**, and enter the number of nights.

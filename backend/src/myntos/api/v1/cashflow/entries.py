@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Query, Request, status
 
@@ -16,11 +16,13 @@ from myntos.api.deps import (
     key_post,
 )
 from myntos.domain.bilag import service as bilag_service
+from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.mva import naering as mva_naering
 from myntos.domain.notifications import mva_threshold as mva_threshold_notifications
+from myntos.domain.timer import project_dimension
 from myntos.domain.webhooks import service as webhook_service
 
 from .helpers import _cash_flow_response, _composite_parts, _label_for, _oslo_today, _via
@@ -189,6 +191,12 @@ async def record_entry(
     same dimension (422 ``invalid_dimension``). Needs the role Medlem or above.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    _, dimension_value_ids = await project_dimension.resolve_project_dimension_ids(
+        db,
+        company=context.company,
+        project_id=payload.project_id,
+        dimension_value_ids=payload.dimension_value_ids,
+    )
     transaction = await ledger_service.record_cash_flow(
         db,
         company=context.company,
@@ -202,7 +210,7 @@ async def record_entry(
         payment_account_number=payload.payment_account_number,
         party_pk=payload.party_id,
         account_number=payload.account_number,
-        dimension_value_ids=payload.dimension_value_ids,
+        dimension_value_ids=dimension_value_ids,
         # Who is entering it. Taken from the session and never from the payload:
         # a client-supplied author is a client-supplied answer to "who booked
         # this", which is the one question the field exists to answer.
@@ -285,6 +293,12 @@ async def edit_entry(
     none of it does.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    _, dimension_value_ids = await project_dimension.resolve_project_dimension_ids(
+        db,
+        company=context.company,
+        project_id=payload.project_id,
+        dimension_value_ids=payload.dimension_value_ids,
+    )
     # Both new vouchers are this person's work, the reversal included: they are
     # the one correcting the entry, whoever made it.
     await ledger_service.reverse_cash_flow(
@@ -312,7 +326,7 @@ async def edit_entry(
         corrects_pk=voucher_id,
         created_by_user_id=user.id,
         account_number=payload.account_number,
-        dimension_value_ids=payload.dimension_value_ids,
+        dimension_value_ids=dimension_value_ids,
     )
     view = ledger_service.describe(
         transaction, created_by_name=user.full_name, created_via=_via(context)
@@ -374,12 +388,13 @@ async def record_composite(
     above.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    parts = await _composite_parts(db, company=context.company, payload=payload)
     transaction = await ledger_service.record_composite(
         db,
         company=context.company,
         occurred_on=payload.occurred_on,
         description=payload.description,
-        parts=_composite_parts(payload),
+        parts=parts,
         payment_method=payload.payment_method,
         payment_account_number=payload.payment_account_number,
         party_pk=payload.party_id,
@@ -433,6 +448,7 @@ async def edit_composite(
     lines. Either all of it happens or none of it does.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    parts = await _composite_parts(db, company=context.company, payload=payload)
     await ledger_service.reverse_cash_flow(
         db,
         company=context.company,
@@ -445,7 +461,7 @@ async def edit_composite(
         company=context.company,
         occurred_on=payload.occurred_on,
         description=payload.description,
-        parts=_composite_parts(payload),
+        parts=parts,
         payment_method=payload.payment_method,
         payment_account_number=payload.payment_account_number,
         party_pk=payload.party_id,
@@ -557,7 +573,11 @@ async def summary(
     openapi_extra=key_post("reversere en betaling"),
 )
 async def reverse(
-    voucher_id: int, context: CurrentCompany, db: DbSession, user: CurrentUser
+    voucher_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+    mode: Annotated[Literal["nytt_aar", "rett"], Query()] = "nytt_aar",
 ) -> CashFlowResponse:
     """Undo an entry by posting its mirror image (reversere, motpostere).
 
@@ -571,6 +591,11 @@ async def reverse(
     instead. The reversal lands in the original's period and gets its own
     bilagsnummer; it is what this returns. No body.
 
+    For year-end FX revaluation vouchers (``voucher_type="valutavurdering"``),
+    pass ``mode=nytt_aar`` (default, posts on 1 January of the following year)
+    or ``mode=rett`` (posts on the original date, e.g. 31 December, so a wrong
+    revaluation can be corrected in the same year).
+
     Also how a customer's payment of an invoice (``type_code``
     ``innbetaling_faktura``) is undone, from the register or from the invoice:
     the reversal names the same invoice, so the invoice reads as unpaid by that
@@ -583,8 +608,12 @@ async def reverse(
     ``voucher_not_found``). Needs the role Medlem or above.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    reversal = await ledger_service.reverse_cash_flow(
-        db, company=context.company, voucher_pk=voucher_id, created_by_user_id=user.id
+    reversal = await faktura_payments.reverse_cashflow_voucher(
+        db,
+        company=context.company,
+        voucher_pk=voucher_id,
+        created_by_user_id=user.id,
+        fx_reversal_mode=mode,
     )
     view = ledger_service.describe(
         reversal, created_by_name=user.full_name, created_via=_via(context)

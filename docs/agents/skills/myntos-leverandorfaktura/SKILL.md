@@ -10,7 +10,11 @@ An unpaid supplier invoice (leverandørfaktura) is booked onto account `2400`
 and input VAT (`2710`) land in the invoice's accounting period immediately,
 while the bank account (`1920`/`1900`) stays untouched until money actually
 leaves the account. A supplier credit note (`is_credit_note: true`) flips the
-entry cleanly: debit `2400`, credit cost account(s) and `2710`.
+entry cleanly: debit `2400`, credit cost account(s) and `2710`. Only post a
+supplier credit note on `2400` when the original supplier invoice is also on
+`2400` (otherwise edit/reverse the `KONTANT` entry or book a bank refund
+against `1920` so `2400` never goes negative, and never duplicate the credit
+note in `MANUELT`).
 
 **Foreign currencies (ISO 4217).** Supplier invoices may be registered in `NOK`
 or a foreign currency (`EUR`, `USD`, `GBP`, `SEK`, `DKK`, `CHF`, `CAD`, `AUD`,
@@ -227,8 +231,14 @@ All paths are on `https://api.myntos.no`.
      uses Norges Bank's published closing midkurs on or before `as_of_date`.
    - Adjusts `1500` and `2400` in NOK without modifying invoice payment status,
      respects monthly period locks and closed years, and can be reversed via
-     `POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal` (e.g.
-     on 1 January or if posted in error).
+     `POST /api/v1/companies/{company_id}/leverandorfaktura/valutavurdering/{transaction_pk}/reverser`
+     with `mode="nytt_aar"` (default, posts on `YYYY+1-01-01` to unwind a valid
+     year-end revaluation in the new year) or `mode="rett"` (posts on the
+     original date, e.g. 31 December, so an erroneous revaluation is cancelled
+     in the same year and a corrected one can be booked; optional
+     `reversal_date=YYYY-MM-DD`), or via
+     `POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal`
+     (which also supports `?mode=nytt_aar` or `?mode=rett`).
    - Needs `post`; may answer 202 `approval_pending`.
 
 ### Reverse an unpaid supplier invoice

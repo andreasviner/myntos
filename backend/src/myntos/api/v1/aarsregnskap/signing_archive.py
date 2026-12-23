@@ -30,11 +30,13 @@ from myntos.integrations.altinn.instances import AltinnInstanceError, InstanceRe
 from myntos.integrations.altinn.tokens import AltinnError
 
 from .helpers import (
+    _UNCERTAIN_SIGN_DETAIL,
     _call_client_for,
     _call_exchange_id_porten_token,
     _call_government_login_for,
     _call_today_norway,
     _filing_resp,
+    _is_uncertain_signing_error,
     _require_app_url,
     logger,
 )
@@ -80,7 +82,9 @@ async def sign_aarsregnskap_filing(
     require_non_test_company(
         context.company, feature="Signering og status for årsregnskap i Altinn"
     )
-    filing = await aarsregnskap_service.get_filing(db, context.company, aarsregnskap_filing_id)
+    filing = await aarsregnskap_service.get_filing(
+        db, context.company, aarsregnskap_filing_id, lock=True
+    )
     if not payload.bekreftet:
         raise AarsregnskapConfirmationRequiredError(
             "Du må bekrefte signeringen før årsregnskapet sendes til Regnskapsregisteret."
@@ -121,13 +125,24 @@ async def sign_aarsregnskap_filing(
         if filing.status == AarsregnskapFilingStatus.KLARGJORT.value:
             # Lock first if instance was left in Utfylling.
             await client._apps.process_next(ref, token=altinn_token, action="confirm")
+            filing.status = AarsregnskapFilingStatus.LAAST.value
             filing.locked_at = utc_now()
+            await db.commit()
         result = await client.sign_and_submit(ref, id_porten_altinn_token=altinn_token)
     except (AarsregnskapClientError, AltinnInstanceError, AltinnError) as err:
         logger.exception("Årsregnskap signing failed for filing %s", filing.id)
-        filing.status = AarsregnskapFilingStatus.FEILET.value
-        filing.error = str(err)[:1000]
-        await db.flush()
+        uncertain = _is_uncertain_signing_error(err)
+        if uncertain:
+            filing.status = AarsregnskapFilingStatus.LAAST.value
+            filing.error = f"{_UNCERTAIN_SIGN_DETAIL} ({err})"[:1000]
+            detail_nb = _UNCERTAIN_SIGN_DETAIL
+        else:
+            filing.status = AarsregnskapFilingStatus.FEILET.value
+            filing.error = str(err)[:1000]
+            detail_nb = (
+                "Signeringen i Altinn feilet. Kontroller rettigheter i Altinn og prøv igjen."
+            )
+        await db.commit()
         from myntos.core.error_messages_en import translate_error_detail
         from myntos.core.i18n import current_language
 
@@ -136,7 +151,7 @@ async def sign_aarsregnskap_filing(
             content={
                 "detail": translate_error_detail(
                     "aarsregnskap_remote",
-                    "Signeringen i Altinn feilet. Kontroller rettigheter i Altinn og prøv igjen.",
+                    detail_nb,
                     language=current_language(),
                 ),
                 "code": "aarsregnskap_remote",
@@ -144,35 +159,49 @@ async def sign_aarsregnskap_filing(
                 "altinn_instance_id": filing.altinn_instance_id,
             },
         )
+    except BaseException as err:
+        filing.status = AarsregnskapFilingStatus.LAAST.value
+        filing.error = (f"{_UNCERTAIN_SIGN_DETAIL} ({str(err) or type(err).__name__})")[:1000]
+        await db.commit()
+        raise
 
+    # Commit SIGNERT immediately after Altinn accepts the signature, before
+    # archiving receipt artifacts, so a storage crash can never roll back signing.
+    company = context.company
+    filing_id = filing.id
     now = utc_now()
-    has_receipt = any(a.document_type == "kvittering_pdf" for a in result.artifacts)
-    filing.status = (
-        AarsregnskapFilingStatus.MOTTATT.value
-        if has_receipt
-        else AarsregnskapFilingStatus.SIGNERT.value
-    )
+    filing.status = AarsregnskapFilingStatus.SIGNERT.value
     filing.signed_by_user_id = user.id
     filing.signed_by_name = user.full_name
     filing.signed_at = now
-    if has_receipt:
-        filing.receipt_received_at = now
     filing.error = None
-    await db.flush()
+    await db.commit()
 
-    for artifact in result.artifacts:
-        await aarsregnskap_service.archive_document(
-            db,
-            storage,
-            company=context.company,
-            filing=filing,
-            document_type=artifact.document_type,
-            filename=artifact.filename,
-            content_type=artifact.content_type,
-            content=artifact.content,
-            external_document_id=artifact.external_document_id,
-        )
-    filing = await aarsregnskap_service.get_filing(db, context.company, filing.id)
+    try:
+        has_receipt = False
+        for artifact in result.artifacts:
+            await aarsregnskap_service.archive_document(
+                db,
+                storage,
+                company=company,
+                filing=filing,
+                document_type=artifact.document_type,
+                filename=artifact.filename,
+                content_type=artifact.content_type,
+                content=artifact.content,
+                external_document_id=artifact.external_document_id,
+            )
+            if artifact.document_type == "kvittering_pdf":
+                has_receipt = True
+        if has_receipt:
+            filing.status = AarsregnskapFilingStatus.MOTTATT.value
+            filing.receipt_received_at = now
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        await db.refresh(company)
+        logger.exception("Årsregnskap receipt archive failed for signed filing %s", filing_id)
+    filing = await aarsregnskap_service.get_filing(db, company, filing_id)
     return _filing_resp(filing, current_hash=computed.content_hash)
 
 
@@ -202,7 +231,9 @@ async def refresh_aarsregnskap_status(
     require_non_test_company(
         context.company, feature="Signering og status for årsregnskap i Altinn"
     )
-    filing = await aarsregnskap_service.get_filing(db, context.company, aarsregnskap_filing_id)
+    filing = await aarsregnskap_service.get_filing(
+        db, context.company, aarsregnskap_filing_id, lock=True
+    )
     app_url = _require_app_url()
     if not filing.altinn_instance_id:
         raise AarsregnskapNotSubmittableError(
@@ -238,34 +269,45 @@ async def refresh_aarsregnskap_status(
             },
         )
 
+    company = context.company
+    filing_id = filing.id
+    filing_year = filing.year
     now = utc_now()
     if result.process_ended:
-        has_receipt = any(a.document_type == "kvittering_pdf" for a in result.artifacts)
-        if has_receipt:
-            filing.status = AarsregnskapFilingStatus.MOTTATT.value
-            filing.receipt_received_at = filing.receipt_received_at or now
-        elif filing.status != AarsregnskapFilingStatus.MOTTATT.value:
+        if filing.status != AarsregnskapFilingStatus.MOTTATT.value:
             filing.status = AarsregnskapFilingStatus.SIGNERT.value
         filing.signed_at = filing.signed_at or now
         filing.error = None
-        await db.flush()
-        for artifact in result.artifacts:
-            await aarsregnskap_service.archive_document(
-                db,
-                storage,
-                company=context.company,
-                filing=filing,
-                document_type=artifact.document_type,
-                filename=artifact.filename,
-                content_type=artifact.content_type,
-                content=artifact.content,
-                external_document_id=artifact.external_document_id,
-            )
+        await db.commit()
+        try:
+            has_receipt = False
+            for artifact in result.artifacts:
+                await aarsregnskap_service.archive_document(
+                    db,
+                    storage,
+                    company=company,
+                    filing=filing,
+                    document_type=artifact.document_type,
+                    filename=artifact.filename,
+                    content_type=artifact.content_type,
+                    content=artifact.content,
+                    external_document_id=artifact.external_document_id,
+                )
+                if artifact.document_type == "kvittering_pdf":
+                    has_receipt = True
+            if has_receipt:
+                filing.status = AarsregnskapFilingStatus.MOTTATT.value
+                filing.receipt_received_at = filing.receipt_received_at or now
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            await db.refresh(company)
+            logger.exception("Årsregnskap receipt archive failed on status poll %s", filing_id)
 
     computed = await aarsregnskap_service.build_computed(
-        db, context.company, filing.year, today=_call_today_norway()
+        db, company, filing_year, today=_call_today_norway()
     )
-    filing = await aarsregnskap_service.get_filing(db, context.company, filing.id)
+    filing = await aarsregnskap_service.get_filing(db, company, filing_id)
     return _filing_resp(filing, current_hash=computed.content_hash)
 
 

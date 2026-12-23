@@ -2,43 +2,70 @@
  * Route-to-English-translation-bundle mapping shared by `scripts/check-i18n.mjs`.
  */
 
+export const BUNDLE_NAMES = [
+  'public_home_bundle',
+  'public_product',
+  'public_legal',
+  'public_dpa',
+  'public_security',
+  'public_guides',
+  'public_ocr',
+  'public_voec',
+  'public_llms',
+  'public_ordbok',
+  'public_kalkulator',
+  'public_landing_geo',
+  'public_compare',
+  'auth_account',
+  'company_admin',
+  'bookkeeping',
+  'invoicing_sales',
+  'bank_finance',
+  'tax_yearend',
+  'payroll_hr',
+  'ai_extended',
+];
+
 export function bundleForPath(pathname) {
   const path =
     !pathname || pathname === '/' ? '/' : pathname.endsWith('/') ? pathname : `${pathname}/`;
   if (path === '/about/' || /^\/google[0-9a-f]+\.html\/?$/.test(path)) return null;
+  if (path === '/') return 'public_home_bundle';
   if (
-    path === '/' ||
     path === '/funksjoner/' ||
-    path === '/gratis-regnskapsprogram/' ||
     path === '/priser/' ||
     path === '/betalte-tillegg/' ||
     path === '/planer/' ||
-    path === '/bankpriser/' ||
-    path === '/kid-og-ocr/' ||
-    path === '/voec-og-importmva/' ||
     path === '/ki/about/' ||
-    path === '/ki/selvhosting/' ||
-    path === '/llms/' ||
-    path === '/selvhosting/' ||
     path === '/datadeling/' ||
-    path === '/personvern/' ||
-    path === '/databehandleravtale/' ||
-    path === '/sikkerhet/' ||
-    path === '/kvantesikkerhet/' ||
-    path === '/status/' ||
-    path === '/vilkar/' ||
-    path === '/ansvar/' ||
     path === '/tilbakemelding/' ||
     path === '/404/' ||
-    path === '/404.html/' ||
-    path.startsWith('/kalkulator/') ||
-    path.startsWith('/kom-i-gang/') ||
-    path.startsWith('/ordbok/') ||
-    path.startsWith('/regnskapsprogram/') ||
-    path.startsWith('/sammenlign/')
+    path === '/404.html/'
   ) {
-    return 'public';
+    return 'public_product';
   }
+  if (path === '/personvern/' || path === '/vilkar/' || path === '/ansvar/') return 'public_legal';
+  if (path === '/databehandleravtale/') return 'public_dpa';
+  if (path === '/status/' || path === '/sikkerhet/' || path === '/kvantesikkerhet/') {
+    return 'public_security';
+  }
+  if (
+    path === '/bankpriser/' ||
+    path === '/selvhosting/' ||
+    path === '/ki/selvhosting/' ||
+    path.startsWith('/kom-i-gang/')
+  ) {
+    return 'public_guides';
+  }
+  if (path === '/kid-og-ocr/') return 'public_ocr';
+  if (path === '/voec-og-importmva/') return 'public_voec';
+  if (path === '/llms/') return 'public_llms';
+  if (path.startsWith('/ordbok/')) return 'public_ordbok';
+  if (path.startsWith('/kalkulator/')) return 'public_kalkulator';
+  if (path === '/gratis-regnskapsprogram/' || path.startsWith('/regnskapsprogram/')) {
+    return 'public_landing_geo';
+  }
+  if (path.startsWith('/sammenlign/')) return 'public_compare';
   if (
     path === '/logg-inn/' ||
     path === '/registrer/' ||

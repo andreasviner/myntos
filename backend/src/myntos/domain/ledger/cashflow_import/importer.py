@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.core.clock import oslo_today
 from myntos.domain.ledger import landbruk, period_locks, posting, vatstatus
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
@@ -152,7 +153,7 @@ async def _evaluate_and_book_candidates(
             "per opplasting. Del filen opp og last inn i flere omganger."
         )
 
-    on_today = today or date.today()
+    on_today = today or oslo_today()
     segments = landbruk.segments_for(company)
     all_segment_types = list(types_for(segments=segments))
     (

@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { isIndexable, PUBLIC_PAGES } from './indexing';
+import { GETTING_STARTED_FEATURED, NAV_FEATURES } from './layout_nav';
 
 /**
  * Every page's source, read the way Vite reads it for the build. `?raw` hands
@@ -17,6 +18,20 @@ const sources = import.meta.glob<string>('../pages/**/*.astro', {
   import: 'default',
   eager: true,
 });
+
+const publicHomeSources = import.meta.glob<string>(
+  [
+    '../components/home/*.astro',
+    '../components/HomeAiAgentsSection.astro',
+    '../components/HomeSiblingSection.astro',
+    '../components/SiteFooter.astro',
+  ],
+  {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  },
+);
 
 /** `../pages/kom-i-gang/index.astro` → `/kom-i-gang/`, `../pages/mva.astro` → `/mva/`. */
 function pathOf(file: string): string {
@@ -82,5 +97,29 @@ describe('isIndexable', () => {
     expect(isIndexable('/databehandleravtale/')).toBe(true);
     expect(isIndexable('/kid-og-ocr/')).toBe(true);
     expect(isIndexable('/llms/')).toBe(true);
+  });
+
+  it('keeps every internal link on the signed-out home page accessible without login', () => {
+    const internalHrefs: { source: string; href: string }[] = [];
+
+    for (const [file, source] of Object.entries(publicHomeSources)) {
+      // Ignore the signed-in-only slim footer links when checking signed-out access.
+      const cleaned = source.replace(
+        /<span class="footer-auth-link" data-auth-only="inn">[\s\S]*?<\/span>/g,
+        '',
+      );
+      for (const match of cleaned.matchAll(/(?:href=["']|href:\s*["'])(\/[^"']*)["']/g)) {
+        internalHrefs.push({ source: file, href: match[1]! });
+      }
+    }
+    for (const item of [...NAV_FEATURES, ...GETTING_STARTED_FEATURED]) {
+      internalHrefs.push({ source: 'layout_nav.ts', href: item.href });
+    }
+
+    const nonPublic = internalHrefs.filter(({ href }) => {
+      const pathOnly = href.split('#')[0]!.split('?')[0]!;
+      return pathOnly !== '' && !isIndexable(pathOnly);
+    });
+    expect(nonPublic).toEqual([]);
   });
 });

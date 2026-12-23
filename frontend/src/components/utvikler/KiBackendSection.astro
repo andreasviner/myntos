@@ -1,0 +1,471 @@
+---
+/**
+ * Egen KI-backend-kortet på `/utvikler/#ki-backend`.
+ *
+ * Skilt ut fra `utvikler.astro` så hovedsiden holder seg kort og modulær.
+ * Logikken ligger i `src/lib/utvikler/ki_backend.ts`.
+ */
+---
+
+<section class="card backend-card" id="ki-backend" data-ki-only>
+  <div class="section-head section-head--compact">
+    <div class="section-head-copy">
+      <div class="title-row">
+        <h2>Egen KI-backend</h2>
+        <span class="badge" id="backend-badge" data-tone="off">Av</span>
+      </div>
+      <p class="card-hint">
+        Bruk din egen Løynd-nøkkel, Løynd on-prem eller en selvhostet KI-modell til «Medium» og
+        «Smart» i Myntos – uten å trenge en KI-plan i Myntos.
+      </p>
+    </div>
+    <div class="section-actions">
+      <button
+        type="button"
+        class="btn btn-ghost btn-small"
+        id="backend-collapse-btn"
+        aria-controls="backend-form"
+        hidden
+      >
+        Skjul skjema
+      </button>
+      <a class="btn btn-ghost btn-small" href="/ki/selvhosting/">Trenger du hjelp?</a>
+    </div>
+  </div>
+
+  <div class="notice-box" id="backend-no-access" hidden>
+    <p>
+      <strong>Krever administrator- eller eierrolle.</strong> Bare en Administrator eller Eier i
+      selskapet kan se eller endre oppsettet for egen KI-backend.
+    </p>
+  </div>
+
+  <div class="notice-box" id="backend-unavailable" hidden>
+    <p>
+      <strong>Krypteringsnøkkel mangler på serveren.</strong> Denne installasjonen av Myntos har ikke
+      satt opp kryptering for API-nøkler ennå, så nøkler kan ikke lagres her. Kontakt den som
+      drifter installasjonen.
+    </p>
+  </div>
+
+  <div class="notice-box" id="backend-ki-off" hidden>
+    <p>
+      KI er slått av for dette selskapet. Du kan fortsatt lagre og teste oppsettet her, men
+      modellene brukes ikke før KI slås på under
+      <a href="/organisasjon/#ki">Innstillinger for selskapet → Tilpasning → KI i Myntos</a>.
+    </p>
+  </div>
+
+  <div class="backend-collapsed" id="backend-collapsed" hidden>
+    <p class="card-hint">
+      Selskapet bruker innebygd Løynd i Norge. Du kan koble til din egen Løynd-nøkkel eller en
+      selvhostet OpenAI-kompatibel server når du ønsker det.
+    </p>
+    <div class="inline-actions">
+      <button
+        type="button"
+        class="btn btn-primary btn-small"
+        id="backend-configure-btn"
+        aria-expanded="false"
+        aria-controls="backend-form"
+      >
+        Konfigurer egen KI-backend
+      </button>
+    </div>
+  </div>
+
+  <form id="backend-form" novalidate hidden>
+    {/* Hurtigvalg: Løynd eller egendefinert OpenAI-kompatibel server. */}
+    <div class="preset-group" role="radiogroup" aria-label="Velg type KI-backend">
+      <label class="preset-card" data-preset-card="loynd">
+        <input type="radio" name="provider" value="loynd" />
+        <span class="preset-title">Løynd</span>
+        <span class="preset-desc">
+          Enklest i Norge og EØS. Lim inn din egen Løynd API-nøkkel eller pek på din egen Løynd
+          on-prem-server.
+        </span>
+      </label>
+      <label class="preset-card" data-preset-card="custom">
+        <input type="radio" name="provider" value="custom" checked />
+        <span class="preset-title">Egendefinert (OpenAI-kompatibel)</span>
+        <span class="preset-desc">
+          Ollama, vLLM, llama.cpp eller en annen OpenAI-kompatibel HTTPS-adresse.
+        </span>
+      </label>
+    </div>
+
+    <p class="provider-tip" id="loynd-tip" hidden>
+      Løynd bruker adressen <code>https://api.loynd.no</code> og modellene <code>medium</code> og
+      <code>high</code> som standard. Hent nøkkel på
+      <a href="https://loynd.no/developers" target="_blank" rel="noopener noreferrer">loynd.no/developers ↗</a>,
+      eller les om egen server hos
+      <a href="https://loynd.no/on-prem/" target="_blank" rel="noopener noreferrer">Løynd on-prem ↗</a>.
+    </p>
+
+    <div class="field-grid">
+      <label class="field">
+        <span>Adresse (URL)</span>
+        <input
+          type="url"
+          id="base-url"
+          name="base_url"
+          maxlength="500"
+          placeholder="https://ki.mittselskap.no"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <span class="field-hint" id="base-url-preview">
+          Offentlig HTTPS-adresse. Du kan skrive bare domenet eller ta med <code>/v1</code>.
+        </span>
+      </label>
+
+      <div class="field">
+        <label for="api-key">API-nøkkel</label>
+        <div class="secret-input-row">
+          <input
+            type="password"
+            id="api-key"
+            name="api_key"
+            maxlength="512"
+            placeholder="sk-... eller loynd_sk_..."
+            autocomplete="new-password"
+            spellcheck="false"
+          />
+          <button type="button" class="btn btn-ghost btn-small" data-toggle-secret="api-key">
+            Vis
+          </button>
+        </div>
+        <div class="key-meta" id="api-key-saved" hidden>
+          <span class="field-hint" id="api-key-hint"></span>
+          <label class="inline-check">
+            <input type="checkbox" id="clear-api-key" />
+            <span>Fjern lagret nøkkel</span>
+          </label>
+        </div>
+        <span class="field-hint" id="api-key-empty-hint">
+          Sendes som <code>Authorization: Bearer …</code>. Lagres kryptert og vises aldri igjen.
+        </span>
+      </div>
+    </div>
+
+    <div class="tier-grid">
+      <div class="tier-box">
+        <div class="tier-head">
+          <h3>Medium-modell</h3>
+          <span class="tier-pill">Medium</span>
+        </div>
+        <p class="field-hint">
+          Raskere modell for bilagslesing, fakturaforslag, KI-chat og analyser.
+        </p>
+        <label class="field">
+          <span>Modellnavn</span>
+          <input
+            type="text"
+            id="medium-model"
+            name="medium_model"
+            maxlength="160"
+            placeholder="f.eks. medium eller qwen2.5:14b"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </label>
+        <div class="tier-overrides" data-per-tier-fields hidden>
+          <label class="field">
+            <span>Egen URL for Medium (valgfritt)</span>
+            <input
+              type="url"
+              id="medium-base-url"
+              name="medium_base_url"
+              maxlength="500"
+              placeholder="Bruker hovedadressen hvis tom"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </label>
+          <div class="field">
+            <label for="medium-api-key">Egen API-nøkkel for Medium (valgfritt)</label>
+            <div class="secret-input-row">
+              <input
+                type="password"
+                id="medium-api-key"
+                name="medium_api_key"
+                maxlength="512"
+                placeholder="Bruker hovednøkkelen hvis tom"
+                autocomplete="new-password"
+                spellcheck="false"
+              />
+              <button
+                type="button"
+                class="btn btn-ghost btn-small"
+                data-toggle-secret="medium-api-key"
+              >
+                Vis
+              </button>
+            </div>
+            <div class="key-meta" id="medium-key-saved" hidden>
+              <span class="field-hint" id="medium-key-hint"></span>
+              <label class="inline-check">
+                <input type="checkbox" id="clear-medium-api-key" />
+                <span>Fjern</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tier-box">
+        <div class="tier-head">
+          <h3>Smart-modell</h3>
+          <span class="tier-pill">Smart</span>
+        </div>
+        <p class="field-hint">
+          Større eller tenkende modell for vanskelige bilag, «Dyp KI-analyse» og «KI-revisor».
+        </p>
+        <label class="field">
+          <span>Modellnavn</span>
+          <input
+            type="text"
+            id="smart-model"
+            name="smart_model"
+            maxlength="160"
+            placeholder="f.eks. high eller qwen3:32b"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </label>
+        <div class="tier-overrides" data-per-tier-fields hidden>
+          <label class="field">
+            <span>Egen URL for Smart (valgfritt)</span>
+            <input
+              type="url"
+              id="smart-base-url"
+              name="smart_base_url"
+              maxlength="500"
+              placeholder="Bruker hovedadressen hvis tom"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </label>
+          <div class="field">
+            <label for="smart-api-key">Egen API-nøkkel for Smart (valgfritt)</label>
+            <div class="secret-input-row">
+              <input
+                type="password"
+                id="smart-api-key"
+                name="smart_api_key"
+                maxlength="512"
+                placeholder="Bruker hovednøkkelen hvis tom"
+                autocomplete="new-password"
+                spellcheck="false"
+              />
+              <button
+                type="button"
+                class="btn btn-ghost btn-small"
+                data-toggle-secret="smart-api-key"
+              >
+                Vis
+              </button>
+            </div>
+            <div class="key-meta" id="smart-key-saved" hidden>
+              <span class="field-hint" id="smart-key-hint"></span>
+              <label class="inline-check">
+                <input type="checkbox" id="clear-smart-api-key" />
+                <span>Fjern</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <label class="check-row">
+      <input type="checkbox" id="per-tier-toggle" />
+      <span>Bruk egne adresser eller nøkler for Medium og Smart</span>
+    </label>
+
+    {/* Avanserte innstillinger: Lite-overstyring, ekstra JSON, headere og hurtigoppsett. */}
+    <details class="advanced-box" id="advanced-details">
+      <summary>Avanserte innstillinger (JSON, Lite-modell og tidsgrense)</summary>
+
+      <div class="advanced-body">
+        <div class="advanced-block">
+          <h3>Overstyr «Lite»-nivået (valgfritt)</h3>
+          <p class="field-hint">
+            La stå tom for å beholde Myntos sin innebygde «Lite»-modell hos Løynd i Norge. Fyller du
+            inn et modellnavn her, sendes også «Lite» og bakgrunnsmerking på «Analyse» til din egen
+            server, inkludert bilder dersom modellen støtter vision.
+          </p>
+          <div class="field-grid">
+            <label class="field">
+              <span>Lite-modellnavn</span>
+              <input
+                type="text"
+                id="free-model"
+                name="free_model"
+                maxlength="160"
+                placeholder="La stå tom for innebygd Løynd"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </label>
+            <label class="field">
+              <span>Egen URL for Lite (valgfritt)</span>
+              <input
+                type="url"
+                id="free-base-url"
+                name="free_base_url"
+                maxlength="500"
+                placeholder="Bruker hovedadressen hvis tom"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </label>
+          </div>
+          <div class="field">
+            <label for="free-api-key">Egen API-nøkkel for Lite (valgfritt)</label>
+            <div class="secret-input-row">
+              <input
+                type="password"
+                id="free-api-key"
+                name="free_api_key"
+                maxlength="512"
+                placeholder="Bruker hovednøkkelen hvis tom"
+                autocomplete="new-password"
+                spellcheck="false"
+              />
+              <button
+                type="button"
+                class="btn btn-ghost btn-small"
+                data-toggle-secret="free-api-key"
+              >
+                Vis
+              </button>
+            </div>
+            <div class="key-meta" id="free-key-saved" hidden>
+              <span class="field-hint" id="free-key-hint"></span>
+              <label class="inline-check">
+                <input type="checkbox" id="clear-free-api-key" />
+                <span>Fjern</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="advanced-block">
+          <h3>Ekstra JSON-parametere og headere</h3>
+          <div class="field-grid">
+            <label class="field">
+              <span>Ekstra JSON i forespørselen (<code>extra_body</code>)</span>
+              <textarea
+                id="extra-body"
+                rows="5"
+                spellcheck="false"
+                placeholder={'{\n  "temperature": 0.1,\n  "reasoning_effort": "medium"\n}'}
+              ></textarea>
+              <span class="field-hint">
+                Slås sammen med JSON-kroppen til <code>/chat/completions</code>. Sett en nøkkel til
+                <code>null</code> for å fjerne standardverdien (for eksempel
+                <code>{`{"temperature": null}`}</code>).
+              </span>
+            </label>
+
+            <div class="field">
+              <label for="extra-headers">Ekstra HTTP-headere som JSON (krypteres)</label>
+              <textarea
+                id="extra-headers"
+                rows="5"
+                spellcheck="false"
+                placeholder={'{\n  "CF-Access-Client-Id": "...",\n  "CF-Access-Client-Secret": "..."\n}'}
+              ></textarea>
+              <div class="key-meta" id="extra-headers-saved" hidden>
+                <span class="field-hint" id="extra-headers-names"></span>
+                <label class="inline-check">
+                  <input type="checkbox" id="clear-extra-headers" />
+                  <span>Fjern lagrede headere</span>
+                </label>
+              </div>
+              <span class="field-hint">
+                Nyttig for Cloudflare Access, egne proxy-tokens eller ekstra autentisering. Verdiene
+                vises aldri igjen etter lagring.
+              </span>
+            </div>
+          </div>
+
+          <label class="field timeout-field">
+            <span>Tidsgrense i sekunder (valgfritt, 10–600)</span>
+            <input
+              type="number"
+              id="timeout-seconds"
+              min="10"
+              max="600"
+              step="1"
+              placeholder="Standard (120 s for Medium, 300 s for Smart)"
+            />
+          </label>
+        </div>
+
+        <div class="advanced-block">
+          <h3>Hurtigoppsett med JSON</h3>
+          <p class="field-hint">
+            Har du fått et ferdig JSON-oppsett fra Løynd on-prem, en kollega eller
+            <a href="/ki/selvhosting/#json">selvhosting-guiden</a>? Lim det inn her for å fylle ut
+            feltene over med et trykk.
+          </p>
+          <textarea
+            id="quick-json"
+            rows="5"
+            spellcheck="false"
+            placeholder={'{\n  "provider": "custom",\n  "base_url": "https://ki.mittselskap.no",\n  "medium_model": "qwen2.5:14b",\n  "smart_model": "qwen3:32b"\n}'}
+          ></textarea>
+          <div class="inline-actions">
+            <button type="button" class="btn btn-ghost btn-small" id="apply-quick-json">
+              Bruk JSON i skjemaet
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="copy-quick-json">
+              Kopier oppsett som JSON (uten nøkler)
+            </button>
+          </div>
+          <p class="status" id="quick-json-status" role="status" hidden></p>
+        </div>
+      </div>
+    </details>
+
+    {/* Aktivering og personvernbekreftelse. */}
+    <div class="backend-terms-box">
+      <label class="check-row check-row--strong">
+        <input type="checkbox" id="backend-enabled" />
+        <span>Bruk denne KI-backenden for selskapet</span>
+      </label>
+      <p class="card-hint">
+        Når egen KI-backend er på, sender Myntos bilagstekster, bilder (for modeller med
+        vision-støtte), spørsmål og regnskapssammendrag for de konfigurerte nivåene direkte til
+        adressen du oppgir. Tekstmodeller faller automatisk tilbake til innebygd Løynd-OCR i Norge
+        (med mindre «Lite» også er overstyrt).
+      </p>
+      <label class="check-row" id="privacy-row">
+        <input type="checkbox" id="privacy-ack" />
+        <span>
+          Jeg forstår at regnskapsopplysninger og bilagstekster sendes til endepunktet jeg legger
+          inn, og at selskapet selv har ansvaret for personvern og hvor serveren kjører (innenfor
+          eller utenfor EØS).
+        </span>
+      </label>
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary" id="backend-save">Lagre oppsett</button>
+      <button type="button" class="btn btn-ghost" id="backend-test">Test tilkobling</button>
+      <button type="button" class="btn btn-ghost btn-danger" id="backend-delete" hidden>
+        Tilbakestill til innebygd Løynd
+      </button>
+      <a class="help-link" href="/ki/selvhosting/">Trenger du hjelp med selvhosting?</a>
+    </div>
+
+    <div class="test-results" id="test-results" hidden>
+      <h3>Resultat fra tilkoblingstest</h3>
+      <ul class="test-list" id="test-list"></ul>
+    </div>
+  </form>
+
+  <p class="status" id="backend-status" role="status" hidden></p>
+</section>

@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import '../styles/compact-cards.css';
+import '../styles/kontantstrom-ask.css';
 import KiInput from '../components/KiInput.astro';
 import KontantstromCompactCard from '../components/KontantstromCompactCard.astro';
 import KontantstromMissingBilagDialog from '../components/KontantstromMissingBilagDialog.astro';
@@ -641,7 +642,7 @@ import Mascot from '../components/Mascot.astro';
               <span class="field-hint" id="vat-date-hint" hidden></span>
             </label>
             <label class="field" data-field="gross_amount" id="amount-field">
-              <span>Beløp inkl. mva <span class="tag" data-tag hidden></span></span>
+              <span><span id="amount-label-text">Beløp inkl. mva</span> <span class="tag" data-tag hidden></span></span>
               <input
                 type="number"
                 name="gross_amount"
@@ -719,7 +720,7 @@ import Mascot from '../components/Mascot.astro';
             {/* Bare når kontoplanen har en annen konto av samme slag som typens
                 egen: et valg med ett alternativ er ikke et spørsmål. */}
             <label class="field" data-field="account_number" id="account-field" hidden>
-              <span>Konto</span>
+              <span>Konto <span class="tag" data-tag hidden></span></span>
               <select name="account_number" id="account-select"></select>
               <span class="field-hint">
                 Typen fører hit. Kontoene du har lagt til i <a href="/kontoplan/">kontoplanen</a>
@@ -1405,107 +1406,6 @@ import Mascot from '../components/Mascot.astro';
     background: transparent;
     opacity: 1;
     cursor: progress;
-  }
-  /* Rammen rundt spørsmålet, og den finnes bare mens det er noe å svare på
-     (eller et svar på vei til modellen). */
-  .ask-box {
-    margin: 0 0 1rem;
-    padding: 0.75rem 0.9rem 0.7rem;
-    border: 1px solid var(--accent-line);
-    border-radius: var(--radius-small);
-    background: var(--accent-soft);
-  }
-  /* Fokuset står i boksen bare mens neste spørsmål er på vei, og boksen er
-     ikke noe man kan trykke på. En ring rundt den ville sett ut som det. */
-  .ask-box:focus {
-    outline: none;
-  }
-  /* «Spørsmål 1 av 2 · Spurt av KI»: liten og dempet, så spørsmålet selv er
-     det man leser først. */
-  .ask-head {
-    margin: 0 0 0.25rem;
-    font-size: 0.78rem;
-    font-weight: 620;
-    color: var(--muted);
-  }
-  /* Gjetning, ikke avlesning: et spørsmål modellen fant på skal ikke se like
-     sikkert ut som et registeret utledet av sin egen lesning. Samme gullfarge
-     som merket «Foreslått av KI» på feltene. */
-  .ask-source {
-    font-weight: 400;
-  }
-  .ask-source::before {
-    content: '·';
-    margin: 0 0.4rem 0 0.2rem;
-    color: var(--gold);
-    font-weight: 700;
-  }
-  .ask-text {
-    margin: 0 0 0.6rem;
-    font-size: 0.98rem;
-  }
-  /* Svarene som knapper. De brytes over flere linjer på en smal skjerm i
-     stedet for å presse siden bredere. Knappene lages av skriptet, derav
-     :global(). */
-  .ask-options {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-  }
-  .ask-options :global(.ask-option) {
-    padding: 0.4rem 0.85rem;
-    border: 1px solid var(--accent-line);
-    border-radius: var(--radius-pill);
-    background: var(--surface);
-    color: var(--fg);
-    font: inherit;
-    font-size: 0.9rem;
-    line-height: 1.25;
-    text-align: left;
-    cursor: pointer;
-  }
-  .ask-options :global(.ask-option:hover) {
-    border-color: var(--accent);
-  }
-  .ask-options :global(.ask-option:focus-visible) {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  /* Svarlinjen: feltet tar bredden, knappen står ved siden av, også på en
-     telefon. min-width: 0 fordi et tekstfelt ellers ikke krymper under sin
-     egen standardbredde, og da skyver det knappen ut av rammen. */
-  .ask-reply {
-    display: flex;
-    gap: 0.5rem;
-    align-items: stretch;
-  }
-  .ask-reply input {
-    flex: 1;
-    min-width: 0;
-    padding: 0.45rem 0.7rem;
-    background: var(--surface);
-  }
-  .ask-options:not([hidden]) + .ask-reply:not([hidden]) {
-    margin-top: 0.55rem;
-  }
-  .ask-more {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem 1.1rem;
-    margin: 0.55rem 0 0;
-    font-size: 0.85rem;
-  }
-  /* Å hoppe over er lov, men det er ikke det rammen ber om. */
-  .ask-skip {
-    color: var(--muted);
-  }
-  .ask-status {
-    margin: 0.55rem 0 0;
-    font-size: 0.86rem;
-    color: var(--muted);
-  }
-  #ask-turn[hidden] + .ask-status {
-    margin-top: 0;
   }
   .direction-confirm {
     margin: 0 0 1rem;

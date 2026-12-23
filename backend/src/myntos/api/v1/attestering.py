@@ -173,6 +173,7 @@ class AttesteringRequestResponse(BaseModel):
     approver_name: str | None
     block_payment_until_approved: bool
     amount: Decimal
+    approved_bank_account: str | None = None
     status: RequestStatus
     required_approvals: int
     approvals_count: int
@@ -226,6 +227,7 @@ def _request_response(view: RequestView) -> AttesteringRequestResponse:
         approver_name=view.approver_name,
         block_payment_until_approved=view.block_payment_until_approved,
         amount=view.amount,
+        approved_bank_account=view.approved_bank_account,
         status=view.status,
         required_approvals=view.required_approvals,
         approvals_count=view.approvals_count,

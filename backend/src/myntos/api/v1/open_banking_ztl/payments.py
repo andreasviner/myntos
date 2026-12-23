@@ -44,6 +44,7 @@ from .schemas import (
     InitiatePsd2SupplierInvoicesRequest,
     InitiatePsd2TaxClaimRequest,
     PaymentInstructionResponse,
+    RefreshFxQuoteRequest,
 )
 
 router = APIRouter(tags=["betalinger"])
@@ -210,8 +211,11 @@ async def initiate_open_banking_payments(
     never open to API keys (rule 5). Creation and BankID SCA approval are separate steps so
     aborting BankID or closing the browser leaves the unsigned payment ready to approve in
     Myntos. Validates bank ``maxBasketSize``, due dates, account numbers, KID checksums,
-    weekend FX closure, and available balance warnings. Refusals: 403
-    ``open_banking_plan_required``; 409 ``open_banking_consent_required``; 422
+    weekend FX closure, and available balance warnings. When sending a ``PaymentBatch`` that
+    was already exported as a ``pain.001`` file, requires ``confirm_channel_switch=true``.
+    Retrying a partially-sent batch skips already-sent or uncertain (``Unknown``) lines so
+    remaining lines can be completed safely. Refusals: 403 ``open_banking_plan_required``;
+    409 ``open_banking_consent_required`` or ``open_banking_conflict``; 422
     ``invalid_open_banking_request``. Needs ``organization:manage``.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
@@ -225,6 +229,7 @@ async def initiate_open_banking_payments(
             connected_account_id=payload.connected_account_id,
             consent_id=payload.consent_id,
             user_id=user.id,
+            confirm_channel_switch=payload.confirm_channel_switch,
         )
     else:
         lines = [
@@ -608,6 +613,7 @@ async def refresh_open_banking_fx_quote(
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
+    payload: RefreshFxQuoteRequest | None = None,
 ) -> PaymentInstructionResponse:
     """Request a new cross-border exchange rate quote from ZTL when an unsigned SPOT/FWD
     payment's quote countdown timer has expired.
@@ -616,11 +622,16 @@ async def refresh_open_banking_fx_quote(
     ``open_banking_not_found``; 409 ``open_banking_conflict``. Needs ``organization:manage``.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    body = payload or RefreshFxQuoteRequest()
     new_row = await ztl_service.refresh_fx_quote(
         db,
         company=context.company,
         instruction_id=instruction_id,
         psu=extract_psu(request),
+        creditor_street=body.creditor_street,
+        creditor_building_number=body.creditor_building_number,
+        creditor_city=body.creditor_city,
+        creditor_post_code=body.creditor_post_code,
         user_id=user.id,
     )
     return instruction_response(new_row)

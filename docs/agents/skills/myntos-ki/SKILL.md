@@ -173,10 +173,15 @@ writes (`POST`/`DELETE` under `…/ki/samtaler`) need `write`.
      scope).
    - `POST /api/v1/companies/{company_id}/ki/samtaler/{thread_id}/utfor-forslag`
      confirms and executes one structured action proposal (`{"action_id": ...}`
-     from `assistant_message.proposed_actions`, or inline `{"action_type":
+     from `assistant_message.proposed_actions`, with optional
+     `clarification_answers`: `{"<clarification_key>": "<option_id>"}` for any
+     blocking `clarifications` attached to the proposal, plus legacy
+     `buyer_suggestion_choice`: `"accept"|"dismiss"` for Enhetsregisteret buyer
+     confirmations, or inline `{"action_type":
      "utkast_faktura"|"utkast_tilbud"|"utkast_manuelt_bilag"|"utkast_kontantstrom"|"reverser_bilag",
-     "payload": {...}}`). Draft invoices and quotes are strictly created as
-     drafts (never auto-issued); manual vouchers, cash-flow entries, and
+     "payload": {...}}`). Draft invoices and quotes are strictly created or
+     updated in place (when `draft_id` references an open company draft) as
+     drafts and never auto-issued; manual vouchers, cash-flow entries, and
      voucher reversals enforce open period locks (manual voucher confirmations
      auto-create missing standard NS 4102 seed accounts such as `2255` on
      demand, and `reverser_bilag` posts a linked reversal in the original
@@ -206,8 +211,8 @@ writes (`POST`/`DELETE` under `…/ki/samtaler`) need `write`.
 7. **Answer or route a front-page request.**
    - `POST /api/v1/companies/{company_id}/ki/ruter` takes
      `{"text": "...", "level": "free"|"medium"|"thinking"|"ultra"}` (plus
-     optional `previous_question`, `previous_answer`, and `attachments`;
-     `read` scope; `KEY_PREVIEW`) and returns a
+     optional `previous_question`, `previous_answer`, `active_invoice_draft_id`,
+     and `attachments`; `read` scope; `KEY_PREVIEW`) and returns a
      structured decision: `kind` (`inline_answer`, `ki_chat`, `faktura_fyll`,
      `tilbud_fyll`, `kontantstrom_fyll`, `manuelt_bilag_fyll`, or `navigate`),
      validated relative `href`, `label`, `summary`, `ki_used`, `reads_books`,
@@ -221,8 +226,12 @@ writes (`POST`/`DELETE` under `…/ki/samtaler`) need `write`.
        the requested `level`, with the usual graceful fallback if quota is
        spent; falls back to a deterministic deadlines summary when no model
        responds).
-     - for prefill kinds: the matching optional prefill object (`tilbud`,
-       `kontantstrom`, or `manuelt_bilag`).
+     - for prefill kinds: the matching optional prefill object (`faktura` with
+       grounded buyer/Enhetsregisteret resolution, extensible declarative
+       `clarifications` for buyer confirmation/disambiguation, VAT/price
+       conflicts, or missing details, and optional `edit_draft_id` for
+       multi-turn front-page revisions; `tilbud`; `kontantstrom`; or
+       `manuelt_bilag`).
    - `POST /api/v1/companies/{company_id}/ki/ruter/strom` takes the same body
      (with `read` scope; `KEY_PREVIEW`) and streams the same decision as
      Server-Sent Events: `status` phase updates (`leser_regnskapet` with

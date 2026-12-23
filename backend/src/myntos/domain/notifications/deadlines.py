@@ -253,7 +253,7 @@ def evaluate_due_for_frist(
             )
         )
 
-    # 3. 24 hours before (evening before deadline until 6h mark) — Time-Sensitive on iOS.
+    # 3. 24 hours before (evening before deadline until 6h mark); Time-Sensitive on iOS.
     if reminder_24h_at <= now_oslo < reminder_6h_at:
         due.append(
             DueDeadlineNotification(

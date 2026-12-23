@@ -81,10 +81,22 @@ from tests._sibling_boundary_requests import (
     REQUESTS,
 )
 from tests._sibling_boundary_sales_helpers import (
+    a_peppol_transmission as _a_peppol_transmission,
+)
+from tests._sibling_boundary_sales_helpers import (
     a_product as _a_product,
 )
 from tests._sibling_boundary_sales_helpers import (
     a_recurring_invoice as _a_recurring_invoice,
+)
+from tests._sibling_boundary_sales_helpers import (
+    an_incoming_attachment_index as _an_incoming_attachment_index,
+)
+from tests._sibling_boundary_sales_helpers import (
+    an_incoming_invoice as _an_incoming_invoice,
+)
+from tests._sibling_boundary_sales_helpers import (
+    an_incoming_mail as _an_incoming_mail,
 )
 from tests._sibling_boundary_verdipapir_helpers import (
     a_formue_valuation as _a_formue_valuation,
@@ -110,8 +122,6 @@ from tests.conftest import (
     insert_bank_consent,
     insert_bank_payment_instruction,
     insert_imported_document,
-    insert_incoming_ehf,
-    insert_incoming_mail,
     insert_mva_filing,
     insert_skattemelding_filing,
     insert_skattemelding_validation_job,
@@ -1042,43 +1052,6 @@ def _a_writedown_event(client: TestClient, company_id: int) -> tuple[int, Callab
         assert event_id in {ev["id"] for ev in diff.json()["writedowns"]}
 
     return event_id, readable
-
-
-def _an_incoming_invoice(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
-    """A supplier's EHF invoice received into the sibling's inbox.
-
-    Reading it, downloading its XML or PDF, booking it or dismissing it through
-    this company's URL would expose or post the other client's supplier bill.
-    """
-    incoming_id = insert_incoming_ehf(client, company_id)
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/peppol/innkommende/{incoming_id}")
-        assert owner.status_code == 200, owner.text
-
-    return incoming_id, readable
-
-
-def _an_incoming_attachment_index(
-    client: TestClient, company_id: int
-) -> tuple[int, Callable[[], None]]:
-    del client, company_id
-    return 0, lambda: None
-
-
-def _an_incoming_mail(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
-    """An emailed supplier PDF received into the sibling's @myntos.no inbox.
-
-    Reading it, downloading its attachment, booking it or dismissing it through
-    this company's URL would expose or post the other client's supplier bill.
-    """
-    mail_id = insert_incoming_mail(client, company_id)
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/mottak/epost/{mail_id}")
-        assert owner.status_code == 200, owner.text
-
-    return mail_id, readable
 
 
 def _a_share_class(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
@@ -3262,6 +3235,7 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     # An incoming supplier EHF invoice sitting in the other client's Peppol inbox.
     "incoming_id": _an_incoming_invoice,
     "index": _an_incoming_attachment_index,
+    "transmission_id": _a_peppol_transmission,
     # An incoming emailed PDF invoice sitting in the other client's @myntos.no inbox.
     "mail_id": _an_incoming_mail,
     # Aksjeeierbok and RF-1086 records belonging to the other client.

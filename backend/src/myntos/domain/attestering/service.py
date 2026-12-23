@@ -31,12 +31,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import utc_now
+from myntos.domain.attestering._guards import (
+    active_rule_for_travel_claim as _active_rule_for_travel_claim_impl,
+)
+from myntos.domain.attestering._guards import (
+    assert_supplier_invoice_approved_for_payment as _assert_supplier_invoice_approved_impl,
+)
+from myntos.domain.attestering._guards import (
+    assert_travel_claim_approved_for_booking_or_payout as _assert_travel_claim_approved_impl,
+)
+from myntos.domain.attestering._guards import (
+    normalize_approval_bank_account as normalize_approval_bank_account,
+)
 from myntos.domain.attestering.errors import (
     AlreadyApprovedByUserError,
     ApprovalConflictError,
     ApprovalForbiddenError,
     ApprovalRequestNotFoundError,
-    ApprovalRequiredBeforePaymentError,
     ApprovalRuleNotFoundError,
     InvalidApprovalError,
 )
@@ -196,6 +207,7 @@ class RequestView:
     approver_name: str | None
     block_payment_until_approved: bool
     amount: Decimal
+    approved_bank_account: str | None
     status: RequestStatus
     required_approvals: int
     approvals_count: int
@@ -868,6 +880,7 @@ async def _hydrate_requests(
                     bool(rule.block_payment_until_approved) if rule is not None else False
                 ),
                 amount=req.amount,
+                approved_bank_account=req.approved_bank_account,
                 status=RequestStatus(req.status),
                 required_approvals=req.required_approvals,
                 approvals_count=req.approvals_count,
@@ -985,6 +998,7 @@ async def submit_for_approval(
 
     party_id: int | None = None
     dim_ids: list[int] = []
+    snapshot_bank_account: str | None = None
     if document_kind is DocumentKind.LEVERANDORFAKTURA:
         # Lock target row so concurrent submissions cannot create duplicate active workflows.
         await db.execute(
@@ -1004,6 +1018,7 @@ async def submit_for_approval(
         # amount, never raw foreign currency face value.
         amount = leverandor_service.effective_nok_gross(invoice)
         party_id = invoice.party_id
+        snapshot_bank_account = normalize_approval_bank_account(invoice.supplier_bank_account)
         dim_ids = sorted(
             {
                 dim_id
@@ -1038,14 +1053,25 @@ async def submit_for_approval(
                 )
             ),
         )
+        .order_by(AttesteringRequest.id.desc())
         .limit(1)
     )
     if existing is not None:
         if existing.status == RequestStatus.GODKJENT.value:
-            raise ApprovalConflictError("dokumentet er allerede attestert og godkjent")
-        raise ApprovalConflictError(
-            "det finnes allerede en aktiv attesteringsforespørsel for dette dokumentet"
-        )
+            # Allow re-submitting a supplier invoice when its creditor bank account
+            # changed (or was added) after an earlier approval so two-person payment
+            # approval can cover the new account cleanly.
+            approved_acct = normalize_approval_bank_account(existing.approved_bank_account)
+            if not (
+                document_kind is DocumentKind.LEVERANDORFAKTURA
+                and snapshot_bank_account is not None
+                and approved_acct != snapshot_bank_account
+            ):
+                raise ApprovalConflictError("dokumentet er allerede attestert og godkjent")
+        else:
+            raise ApprovalConflictError(
+                "det finnes allerede en aktiv attesteringsforespørsel for dette dokumentet"
+            )
 
     matched = await evaluate_rules(
         db,
@@ -1063,6 +1089,7 @@ async def submit_for_approval(
         document_id=document_id,
         matched_rule_id=matched.id if matched is not None else None,
         amount=amount,
+        approved_bank_account=snapshot_bank_account,
         status=RequestStatus.VENTER.value,
         required_approvals=required_approvals,
         approvals_count=0,
@@ -1215,6 +1242,21 @@ async def approve_request(
     if req.approvals_count >= req.required_approvals:
         req.status = RequestStatus.GODKJENT.value
         req.decided_at = now
+        if req.document_kind == DocumentKind.LEVERANDORFAKTURA.value:
+            inv = await db.scalar(
+                select(SupplierInvoice).where(
+                    SupplierInvoice.id == req.document_id,
+                    SupplierInvoice.company_id == company.id,
+                )
+            )
+            if inv is not None:
+                snap_acct = normalize_approval_bank_account(req.approved_bank_account)
+                curr_acct = normalize_approval_bank_account(inv.supplier_bank_account)
+                if snap_acct is not None and curr_acct is not None and snap_acct != curr_acct:
+                    raise ApprovalConflictError(
+                        "kontonummeret på leverandørfakturaen har endret seg etter innsending "
+                        "til attestering. Trekk tilbake og send inn fakturaen på nytt"
+                    )
         if req.document_kind == DocumentKind.REISE.value:
             claim = await db.scalar(
                 select(TravelClaim).where(
@@ -1374,71 +1416,24 @@ async def withdraw_request(
     )[0]
 
 
-# --- Payment blocking hook -------------------------------------------------------
+# --- Payment blocking hook (delegated to _guards.py) -----------------------------
 
 
 async def assert_supplier_invoice_approved_for_payment(
     db: AsyncSession,
     company: Company,
     invoice: SupplierInvoice,
+    *,
+    payment_account: str | None = None,
 ) -> None:
-    """Refuse paying ``invoice`` when an active blocking rule matches without approval.
-
-    Fast no-op when ``company`` has no active rule with
-    ``block_payment_until_approved=True`` for supplier invoices, so existing
-    companies and tests incur minimal overhead and zero behaviour change.
-    """
-    if invoice.is_credit_note:
-        return
-
-    has_blocking_rule = await db.scalar(
-        select(AttesteringRule.id)
-        .where(
-            AttesteringRule.company_id == company.id,
-            AttesteringRule.active.is_(True),
-            AttesteringRule.block_payment_until_approved.is_(True),
-            AttesteringRule.document_kind.in_(
-                (RuleDocumentKind.ALLE.value, RuleDocumentKind.LEVERANDORFAKTURA.value)
-            ),
-        )
-        .limit(1)
-    )
-    if has_blocking_rule is None:
-        return
-
-    dim_ids = sorted(
-        {
-            dim_id
-            for line in leverandor_service.lines_of(invoice)
-            for dim_id in line.dimension_value_ids
-        }
-    )
-    matched = await evaluate_rules(
+    """Refuse paying ``invoice`` when an active blocking rule matches without approval."""
+    await _assert_supplier_invoice_approved_impl(
         db,
         company,
-        document_kind=DocumentKind.LEVERANDORFAKTURA,
-        amount=leverandor_service.effective_nok_gross(invoice),
-        party_id=invoice.party_id,
-        dimension_value_ids=dim_ids,
+        invoice,
+        payment_account=payment_account,
+        evaluate_rules_fn=evaluate_rules,
     )
-    if matched is None or not matched.block_payment_until_approved:
-        return
-
-    approved = await db.scalar(
-        select(AttesteringRequest.id)
-        .where(
-            AttesteringRequest.company_id == company.id,
-            AttesteringRequest.document_kind == DocumentKind.LEVERANDORFAKTURA.value,
-            AttesteringRequest.document_id == invoice.id,
-            AttesteringRequest.status == RequestStatus.GODKJENT.value,
-        )
-        .limit(1)
-    )
-    if approved is None:
-        raise ApprovalRequiredBeforePaymentError(
-            f"leverandørfaktura {invoice.invoice_number} krever godkjent attestering før betaling "
-            f"(regel «{matched.name}»). Send fakturaen til attestering og få den godkjent først"
-        )
 
 
 async def active_rule_for_travel_claim(
@@ -1447,24 +1442,8 @@ async def active_rule_for_travel_claim(
     claim: TravelClaim,
 ) -> AttesteringRule | None:
     """Return the active matching ``AttesteringRule`` for ``claim``, or ``None`` (SEC-05)."""
-    has_rule = await db.scalar(
-        select(AttesteringRule.id)
-        .where(
-            AttesteringRule.company_id == company.id,
-            AttesteringRule.active.is_(True),
-            AttesteringRule.document_kind.in_(
-                (RuleDocumentKind.ALLE.value, RuleDocumentKind.REISE.value)
-            ),
-        )
-        .limit(1)
-    )
-    if has_rule is None:
-        return None
-    return await evaluate_rules(
-        db,
-        company,
-        document_kind=DocumentKind.REISE,
-        amount=claim.total_amount,
+    return await _active_rule_for_travel_claim_impl(
+        db, company, claim, evaluate_rules_fn=evaluate_rules
     )
 
 
@@ -1474,23 +1453,4 @@ async def assert_travel_claim_approved_for_booking_or_payout(
     claim: TravelClaim,
 ) -> None:
     """Refuse booking/payout/payroll when an active rule requires attestering (SEC-05)."""
-    matched = await active_rule_for_travel_claim(db, company, claim)
-    if matched is None:
-        return
-    approved = await db.scalar(
-        select(AttesteringRequest.id)
-        .where(
-            AttesteringRequest.company_id == company.id,
-            AttesteringRequest.document_kind == DocumentKind.REISE.value,
-            AttesteringRequest.document_id == claim.id,
-            AttesteringRequest.status == RequestStatus.GODKJENT.value,
-            AttesteringRequest.amount == claim.total_amount,
-        )
-        .limit(1)
-    )
-    if approved is None:
-        raise ApprovalRequiredBeforePaymentError(
-            f"krav nr. {claim.claim_number} krever godkjent attestering før bokføring eller "
-            f"utbetaling (regel «{matched.name}»). Send kravet til attestering og få det "
-            "godkjent først"
-        )
+    await _assert_travel_claim_approved_impl(db, company, claim, evaluate_rules_fn=evaluate_rules)

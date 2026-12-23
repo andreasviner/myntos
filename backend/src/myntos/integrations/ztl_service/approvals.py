@@ -1,24 +1,29 @@
-"""Separate SCA approval, payment polling, FX quote refresh, cancellation, PDFs, and preflight."""
+"""Separate SCA approval, payment polling, FX quote refresh, and cancellation."""
 
 from __future__ import annotations
 
 import re
-import uuid
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any
+from decimal import Decimal
 
-from sqlalchemy import select
+import httpx
+from sqlalchemy import (
+    func,
+    select,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
 
 from myntos.core.clock import as_utc
+from myntos.core.config import get_settings
 from myntos.domain.bank.errors import (
     InvalidOpenBankingRequestError,
     OpenBankingConflictError,
     OpenBankingConsentRequiredError,
     OpenBankingNotFoundError,
+    OpenBankingRemoteError,
 )
 from myntos.domain.bank.payment_models import (
     BankPaymentInstruction,
@@ -27,19 +32,22 @@ from myntos.domain.bank.payment_models import (
     PaymentBatchStatus,
     PaymentItemStatus,
 )
-from myntos.domain.dokumentarkiv import service as dokumentarkiv_service
 from myntos.domain.ledger.models import (
     Company,
-    CompanyBankAccount,
+    Party,
 )
 from myntos.domain.ledger.posting import (
     ORE,
     ZERO,
 )
-from myntos.integrations import (
-    open_banking,
-    ztl,
-)
+from myntos.domain.leverandor import service as leverandor_service
+from myntos.domain.leverandor.errors import SupplierInvoiceNotFoundError
+from myntos.domain.leverandor.models import SupplierInvoice
+from myntos.domain.lonn.models import PayrollRun, PayrollRunLine, PayrollRunStatus
+from myntos.domain.mva import payments as mva_payments
+from myntos.domain.mva.models import MvaFiling
+from myntos.domain.mva.periods import UnknownPeriodError
+from myntos.integrations import open_banking
 from myntos.integrations.ztl import (
     ZTL_CLIENT,
     PsuContext,
@@ -48,16 +56,13 @@ from myntos.integrations.ztl import (
     ZtlClient,
     ZtlPayrollCancellationResult,
 )
-from myntos.storage.base import DocumentStorage
 
 from ._common import (
     ACTIVE_CONSENT_STATUSES,
     FINAL_PAYMENT_STATUSES,
     ApproveInstructionsResult,
     CancelInstructionResult,
-    FxValidationResult,
     PaymentLineInput,
-    PaymentProgressPdfResult,
     _aggregate_payroll_status,
     _dispatch_bank_webhook_best_effort,
     logger,
@@ -68,25 +73,41 @@ from ._common import (
 from ._common import (
     pkg_utc_now as utc_now,
 )
-from .consents import (
-    get_company_consent,
-    get_connected_account,
+from .consents import get_company_consent
+from .fx import (
+    _build_fx_validation_payload,
+    _require_progress_pdf_eligible,
+    archive_payment_progress_pdf,
+    download_payment_progress_pdf,
+    validate_cross_border_payment_preflight,
 )
 from .gating import (
     record_completed_payment_fees,
     require_payment_fee_agreement,
     require_plan_access,
 )
-from .onboarding import (
-    _resolve_company_orgnr,
-    get_latest_onboarding,
-)
 from .payments import (
-    _normalise_payment_account,
     _resolve_active_consent_and_account,
+    _validate_line_basic,
     initiate_payments,
 )
+from .sync import _bank_constraints_for_consent
 from .timing import evaluate_cross_border_timing
+
+__all__ = [
+    "_build_fx_validation_payload",
+    "_require_progress_pdf_eligible",
+    "_sync_linked_batch_item_status",
+    "approve_payment_instructions",
+    "archive_payment_progress_pdf",
+    "cancel_payment_instruction",
+    "download_payment_progress_pdf",
+    "get_payment_instruction",
+    "list_payment_instructions",
+    "refresh_fx_quote",
+    "refresh_payment_instruction_status",
+    "validate_cross_border_payment_preflight",
+]
 
 # --- Separate SCA Approval, Polling, Refresh Quote & Cancellation ---------------
 
@@ -118,6 +139,99 @@ async def get_payment_instruction(
     return row
 
 
+async def _recheck_underlying_obligations_for_approval(
+    db: AsyncSession,
+    *,
+    company: Company,
+    rows: Sequence[BankPaymentInstruction],
+) -> None:
+    """Re-verify linked supplier invoices, MVA filings, and payroll runs before BankID SCA.
+
+    Between creating an ``Unsigned`` instruction and a human signing it in BankID
+    (including retries or four-eyes second approval), the underlying bill may have
+    been paid manually, reconciled from a bank statement, or reversed. Refuse SCA
+    before money leaves the account.
+    """
+    requested_per_invoice: dict[int, tuple[Decimal, str]] = {}
+    mva_filing_ids: set[int] = set()
+    payroll_run_ids: set[int] = set()
+
+    for row in rows:
+        bitem = row.payment_batch_item
+        supp_id = row.supplier_invoice_id or (
+            bitem.supplier_invoice_id if bitem is not None else None
+        )
+        if supp_id is not None:
+            prev_amt, _ = requested_per_invoice.get(supp_id, (ZERO, row.currency))
+            requested_per_invoice[supp_id] = (prev_amt + row.amount.quantize(ORE), row.currency)
+        if row.mva_filing_id is not None:
+            mva_filing_ids.add(row.mva_filing_id)
+        pr_id = row.payroll_run_id or (bitem.payroll_run_id if bitem is not None else None)
+        if pr_id is not None:
+            payroll_run_ids.add(pr_id)
+
+    for inv_id, (req_amount, ccy) in requested_per_invoice.items():
+        try:
+            inv = await leverandor_service.get_supplier_invoice(
+                db, company=company, supplier_invoice_id=inv_id
+            )
+        except SupplierInvoiceNotFoundError as err:
+            raise OpenBankingConflictError(
+                "Leverandørfakturaen finnes ikke lenger og kan ikke godkjennes i BankID."
+            ) from err
+        settlement = await leverandor_service.settlement_of(db, company=company, invoice=inv)
+        if settlement.reversed_by_voucher_id is not None:
+            raise OpenBankingConflictError(
+                f"Leverandørfaktura {inv.invoice_number} er reversert og kan ikke godkjennes "
+                "i BankID."
+            )
+        if settlement.outstanding <= ZERO:
+            raise OpenBankingConflictError(
+                f"Leverandørfaktura {inv.invoice_number} er allerede betalt i regnskapet og "
+                "kan ikke godkjennes i BankID."
+            )
+        if req_amount > settlement.outstanding.quantize(ORE):
+            raise OpenBankingConflictError(
+                f"Betalingsbeløpet ({req_amount:.2f} {ccy}) overstiger gjenstående beløp "
+                f"({settlement.outstanding:.2f} {ccy}) på leverandørfaktura {inv.invoice_number}."
+            )
+
+    if mva_filing_ids:
+        filings = list(
+            await db.scalars(
+                select(MvaFiling).where(
+                    MvaFiling.company_id == company.id,
+                    MvaFiling.id.in_(sorted(mva_filing_ids)),
+                )
+            )
+        )
+        if filings:
+            try:
+                settled_map = await mva_payments.payments(db, company, filings)
+            except UnknownPeriodError:
+                settled_map = {}
+            for filing in filings:
+                mva_settled = settled_map.get(filing.id)
+                if mva_settled is not None and mva_settled.paid_by is not None:
+                    raise OpenBankingConflictError(
+                        "Mva-meldingen er allerede betalt i regnskapet og kan ikke godkjennes "
+                        "i BankID."
+                    )
+
+    for run_id in sorted(payroll_run_ids):
+        run = await db.scalar(
+            select(PayrollRun).where(
+                PayrollRun.id == run_id,
+                PayrollRun.company_id == company.id,
+            )
+        )
+        if run is None or run.status != PayrollRunStatus.BOKFORT.value:
+            raise OpenBankingConflictError(
+                "Lønnskjøringen er reversert eller ikke bokført lenger og kan ikke godkjennes "
+                "i BankID."
+            )
+
+
 async def approve_payment_instructions(
     db: AsyncSession,
     *,
@@ -147,10 +261,12 @@ async def approve_payment_instructions(
 
     rows = list(
         await db.scalars(
-            select(BankPaymentInstruction).where(
+            select(BankPaymentInstruction)
+            .where(
                 BankPaymentInstruction.company_id == company.id,
                 BankPaymentInstruction.id.in_(unique_ids),
             )
+            .options(selectinload(BankPaymentInstruction.payment_batch_item))
         )
     )
     if len(rows) != len(unique_ids):
@@ -198,6 +314,8 @@ async def approve_payment_instructions(
                     "utenlandsbetalingen."
                 )
         ext_ids.append(row.external_payment_id)
+
+    await _recheck_underlying_obligations_for_approval(db, company=company, rows=rows)
 
     is_payroll = BankPaymentKind.PAYROLL.value in kinds
     approval: ZtlApprovalResult
@@ -380,7 +498,7 @@ async def cancel_payment_instruction(
         raise OpenBankingConflictError(
             "Betalingen har ingen ekstern betalings-ID og kan ikke kanselleres."
         )
-    if row.status in {"Completed", "Cancelled", "Rejected", "Failed"}:
+    if row.status in FINAL_PAYMENT_STATUSES:
         raise OpenBankingConflictError(
             f"Betalingen har allerede sluttstatus «{row.status}» og kan ikke kanselleres."
         )
@@ -453,12 +571,90 @@ async def cancel_payment_instruction(
     )
 
 
+async def _resolve_creditor_address_for_refresh(
+    db: AsyncSession,
+    *,
+    company: Company,
+    old: BankPaymentInstruction,
+    creditor_street: str | None,
+    creditor_city: str | None,
+    creditor_post_code: str | None,
+) -> tuple[str | None, str | None, str | None]:
+    """Resolve creditor postal address from request overrides or linked company records."""
+    street = (creditor_street or "").strip() or None
+    city = (creditor_city or "").strip() or None
+    post_code = (creditor_post_code or "").strip() or None
+    if street and city and post_code:
+        return street, city, post_code
+
+    if old.supplier_invoice_id is not None:
+        inv = await db.scalar(
+            select(SupplierInvoice)
+            .where(
+                SupplierInvoice.id == old.supplier_invoice_id,
+                SupplierInvoice.company_id == company.id,
+            )
+            .options(selectinload(SupplierInvoice.party))
+        )
+        if inv is not None and inv.party is not None:
+            street = street or (inv.party.address_line or "").strip() or None
+            city = city or (inv.party.city or "").strip() or None
+            post_code = post_code or (inv.party.postal_code or "").strip() or None
+            if street and city and post_code:
+                return street, city, post_code
+
+    if old.payroll_run_id is not None:
+        lines = list(
+            await db.scalars(
+                select(PayrollRunLine)
+                .where(
+                    PayrollRunLine.company_id == company.id,
+                    PayrollRunLine.payroll_run_id == old.payroll_run_id,
+                )
+                .options(selectinload(PayrollRunLine.employee))
+            )
+        )
+        old_acct = re.sub(r"[\s.-]+", "", (old.creditor_account or "").upper())
+        for ln in lines:
+            emp = ln.employee
+            if emp is None:
+                continue
+            emp_acct = re.sub(r"[\s.-]+", "", (emp.bank_account or "").upper())
+            if (old_acct and emp_acct == old_acct) or ln.employee_name.strip().lower() == (
+                old.creditor_name or ""
+            ).strip().lower():
+                street = street or (emp.address_line or "").strip() or None
+                city = city or (emp.city or "").strip() or None
+                post_code = post_code or (emp.postal_code or "").strip() or None
+                if street and city and post_code:
+                    return street, city, post_code
+
+    party = await db.scalar(
+        select(Party)
+        .where(
+            Party.company_id == company.id,
+            func.lower(func.trim(Party.name)) == (old.creditor_name or "").strip().lower(),
+        )
+        .order_by(Party.id.desc())
+        .limit(1)
+    )
+    if party is not None:
+        street = street or (party.address_line or "").strip() or None
+        city = city or (party.city or "").strip() or None
+        post_code = post_code or (party.postal_code or "").strip() or None
+    return street, city, post_code
+
+
 async def refresh_fx_quote(
     db: AsyncSession,
     *,
     company: Company,
     instruction_id: int,
     psu: PsuContext,
+    creditor_street: str | None = None,
+    creditor_building_number: str | None = None,
+    creditor_city: str | None = None,
+    creditor_post_code: str | None = None,
     user_id: int | None = None,
     now: datetime | None = None,
     client: ZtlClient = ZTL_CLIENT,
@@ -476,348 +672,143 @@ async def refresh_fx_quote(
             f"Betalingen har status «{old.status}» og kan ikke hente ny valutakurs."
         )
 
+    (
+        resolved_street,
+        resolved_city,
+        resolved_post_code,
+    ) = await _resolve_creditor_address_for_refresh(
+        db,
+        company=company,
+        old=old,
+        creditor_street=creditor_street,
+        creditor_city=creditor_city,
+        creditor_post_code=creditor_post_code,
+    )
+
+    replacement_line = PaymentLineInput(
+        creditor_name=old.creditor_name,
+        creditor_account=old.creditor_account,
+        amount=old.amount,
+        due_date=old.due_date,
+        currency=old.currency,
+        creditor_country=old.creditor_country,
+        creditor_bic=old.creditor_bic,
+        message=old.message,
+        purpose_code=old.purpose_code or "SUPP",
+        creditor_street=resolved_street,
+        creditor_building_number=creditor_building_number,
+        creditor_city=resolved_city,
+        creditor_post_code=resolved_post_code,
+        payment_batch_item_id=old.payment_batch_item_id,
+        supplier_invoice_id=old.supplier_invoice_id,
+        mva_filing_id=old.mva_filing_id,
+        payroll_run_id=old.payroll_run_id,
+    )
+
+    # Pre-validate the replacement locally before cancelling the old quote at
+    # ZTL so an invalid address or weekend market closure never voids the old
+    # instruction without a replacement.
+    active_consent, active_source_acct = await _resolve_active_consent_and_account(
+        db,
+        company=company,
+        connected_account_id=old.connected_account_id,
+        consent_id=old.consent_id,
+    )
+    _, constraints = await _bank_constraints_for_consent(active_consent, client=client)
+    _validate_line_basic(
+        replacement_line,
+        company=company,
+        consent=active_consent,
+        source_acct=active_source_acct,
+        constraints=constraints,
+        today=oslo_now(now).date(),
+    )
+    evaluate_cross_border_timing(replacement_line.due_date, now=now)
+
+    # Attempt to cancel/void the old Unsigned FX payment at ZTL first so we do
+    # not leave an orphaned live instruction upstream. If ZTL refuses
+    # cancellation (for instance because an unsigned/expired quote cannot be
+    # cancelled remotely), record that clearly on the old instruction and still
+    # issue the fresh quote.
+    local_cancel_err: Exception | None = None
+    remote_cancel_note: str | None = None
+    if old.status == "Unsigned" and old.external_payment_id and old.consent_id is not None:
+        old_consent_ext_id: str | None = None
+        try:
+            old_consent = await get_company_consent(db, company=company, consent_id=old.consent_id)
+            old_consent_ext_id = old_consent.external_consent_id
+        except OpenBankingNotFoundError:
+            old_consent_ext_id = None
+        if old_consent_ext_id:
+            cancel_callback = f"{get_settings().frontend_base_url.rstrip('/')}/betalinger/"
+            try:
+                cancel_res = await client.cancel_payment(
+                    consent_id=old_consent_ext_id,
+                    payment_id=old.external_payment_id,
+                    callback_url=cancel_callback,
+                    psu=psu,
+                )
+            except (
+                InvalidOpenBankingRequestError,
+                OpenBankingConflictError,
+                OpenBankingNotFoundError,
+                OpenBankingRemoteError,
+                httpx.HTTPError,
+            ) as cancel_err:
+                logger.warning(
+                    "Best-effort ZTL cancel of replaced unsigned FX instruction %s failed (%s)",
+                    old.id,
+                    type(cancel_err).__name__,
+                )
+                local_cancel_err = cancel_err
+            else:
+                now_ts = utc_now()
+                old.external_cancellation_id = cancel_res.cancellation_id
+                old.cancellation_status = cancel_res.cancellation_request_status[:32]
+                if cancel_res.sca and cancel_res.sca.url:
+                    old.cancellation_url = cancel_res.sca.url[:1024]
+                old.last_ztl_request_id = cancel_res.ztl_request_id or old.last_ztl_request_id
+                if cancel_res.cancellation_request_status == "AUTHORIZATION_REQUIRED":
+                    remote_cancel_note = (
+                        "Erstattet av ny valutakurs (kansellering krever bekreftelse i banken)"
+                    )
+                    old.error_detail = remote_cancel_note
+                    old.updated_at = now_ts
+                else:
+                    old.status = "Cancelled"
+                    old.error_detail = "Erstattet av ny valutakurs (kansellert hos ZTL)"
+                    old.last_status_at = cancel_res.current_status.timestamp or now_ts
+                    old.updated_at = now_ts
+                    await db.commit()
+
     res = await initiate_payments(
         db,
         company=company,
-        items=[
-            PaymentLineInput(
-                creditor_name=old.creditor_name,
-                creditor_account=old.creditor_account,
-                amount=old.amount,
-                due_date=old.due_date,
-                currency=old.currency,
-                creditor_country=old.creditor_country,
-                creditor_bic=old.creditor_bic,
-                message=old.message,
-                purpose_code=old.purpose_code or "SUPP",
-                payment_batch_item_id=old.payment_batch_item_id,
-                supplier_invoice_id=old.supplier_invoice_id,
-                mva_filing_id=old.mva_filing_id,
-                payroll_run_id=old.payroll_run_id,
-            )
-        ],
+        items=[replacement_line],
         psu=psu,
         connected_account_id=old.connected_account_id,
         consent_id=old.consent_id,
         payment_batch_id=old.payment_batch_id,
         user_id=user_id,
+        exclude_instruction_id=old.id,
         now=now,
         client=client,
     )
-    if old.status == "Unsigned":
-        old.status = "Cancelled"
-        old.error_detail = "Erstattet av ny valutakurs"
-        old.updated_at = utc_now()
+    old_refreshed = await get_payment_instruction(db, company=company, instruction_id=old.id)
+    if old_refreshed.status == "Unsigned":
+        old_refreshed.status = "Cancelled"
+        if local_cancel_err is not None:
+            old_refreshed.cancellation_status = "LOCAL_ONLY"
+            old_refreshed.error_code = type(local_cancel_err).__name__[:64]
+            old_refreshed.error_detail = (
+                "Erstattet av ny valutakurs (kun kansellert lokalt; "
+                f"ZTL kunne ikke kansellere: {local_cancel_err})"
+            )[:500]
+        elif remote_cancel_note is not None:
+            old_refreshed.error_detail = remote_cancel_note
+        else:
+            old_refreshed.cancellation_status = old_refreshed.cancellation_status or "LOCAL_ONLY"
+            old_refreshed.error_detail = "Erstattet av ny valutakurs (kun kansellert lokalt)"
+        old_refreshed.updated_at = utc_now()
     await db.flush()
     return res.instructions[0]
-
-
-def _require_progress_pdf_eligible(instr: BankPaymentInstruction) -> str:
-    """Validate that a payment instruction has a downloadable ZTL FX progress PDF."""
-    if not instr.external_payment_id:
-        raise OpenBankingConflictError(
-            "Betalingen mangler ekstern betalings-ID hos ZTL og har ikke betalingsbevis."
-        )
-    if instr.kind != BankPaymentKind.CROSS_BORDER.value:
-        raise OpenBankingConflictError(
-            "Betalingsbevis (PDF) fra ZTL er kun tilgjengelig for utenlandsbetalinger (FX)."
-        )
-    if instr.status not in {"InProgress", "Completed"}:
-        raise OpenBankingConflictError(
-            "Betalingsbevis (PDF) er kun tilgjengelig når utenlandsbetalingen har status "
-            f"«InProgress» eller «Completed» (nåværende status: «{instr.status}»)."
-        )
-    return instr.external_payment_id
-
-
-async def download_payment_progress_pdf(
-    db: AsyncSession,
-    *,
-    company: Company,
-    instruction_id: int,
-    client: ZtlClient = ZTL_CLIENT,
-) -> PaymentProgressPdfResult:
-    """Download the ZTL FX payment progress proof PDF for a cross-border instruction."""
-    instr = await get_payment_instruction(db, company=company, instruction_id=instruction_id)
-    external_id = _require_progress_pdf_eligible(instr)
-    pdf_bytes, req_id = await client.get_payment_progress_pdf(external_id)
-    safe_e2e = re.sub(
-        r"[^A-Za-z0-9._-]+", "-", (instr.end_to_end_id or str(instr.id)).strip()
-    ).strip("-") or str(instr.id)
-    filename = f"betalingsbevis-{safe_e2e}.pdf"
-    if req_id:
-        instr.last_ztl_request_id = req_id
-        await db.flush()
-    return PaymentProgressPdfResult(
-        instruction=instr,
-        pdf_bytes=pdf_bytes,
-        filename=filename,
-        ztl_request_id=req_id,
-    )
-
-
-async def archive_payment_progress_pdf(
-    db: AsyncSession,
-    storage: DocumentStorage,
-    *,
-    company: Company,
-    instruction_id: int,
-    user_id: int | None = None,
-    client: ZtlClient = ZTL_CLIENT,
-) -> tuple[dokumentarkiv_service.DocumentView, BankPaymentInstruction, str | None]:
-    """Download a ZTL FX payment proof PDF and store it in the company's dokumentarkiv."""
-    downloaded = await download_payment_progress_pdf(
-        db, company=company, instruction_id=instruction_id, client=client
-    )
-    instr = downloaded.instruction
-    title = (
-        f"Betalingsbevis {instr.creditor_name} "
-        f"({instr.amount:.2f} {instr.currency}, {instr.due_date.isoformat()})"
-    )[:200]
-    doc = await dokumentarkiv_service.upload_document(
-        db,
-        storage,
-        company=company,
-        content=downloaded.pdf_bytes,
-        filename=downloaded.filename,
-        title=title,
-        party_id=None,
-        loan_id=None,
-        contract_id=None,
-        uploaded_by_user_id=user_id,
-    )
-    view = await dokumentarkiv_service.describe(db, company=company, document_id=doc.id)
-    return view, instr, downloaded.ztl_request_id
-
-
-def _build_fx_validation_payload(
-    *,
-    company: Company,
-    orgnr: str,
-    src_bban: str,
-    src_bic: str,
-    src_currency: str,
-    item: PaymentLineInput,
-    end_to_end_id: str,
-    bic_context: str | None = None,
-) -> dict[str, Any]:
-    """Build a ZTL ``QuoteRequest`` payload for ``POST /api/fx/payments/validate``."""
-    to_type, to_val = _normalise_payment_account(
-        item.creditor_account,
-        country_code=item.creditor_country,
-        bic_context=bic_context,
-    )
-    to_acct: dict[str, Any]
-    if to_type == "iban":
-        to_acct = {"iban": to_val}
-        if item.creditor_bic:
-            to_acct["bic"] = item.creditor_bic.strip().upper()
-    else:
-        if not item.creditor_bic:
-            raise InvalidOpenBankingRequestError(
-                "Utenlandsbetaling uten IBAN krever mottakerens BIC/SWIFT-kode."
-            )
-        to_acct = {
-            "bban": to_val,
-            "bic": item.creditor_bic.strip().upper(),
-        }
-        if item.clearing_code:
-            to_acct["clearingCode"] = item.clearing_code.strip()
-
-    from_addr = {
-        "streetName": (company.address_line or "Storgata")[:70],
-        "buildingNumber": "1",
-        "city": (company.city or "Oslo")[:35],
-        "postCode": (company.postal_code or "0150")[:16],
-        "country": "NO",
-    }
-    to_addr = {
-        "streetName": (item.creditor_street or "Main Street")[:70],
-        "buildingNumber": (item.creditor_building_number or "1")[:16],
-        "city": (item.creditor_city or "City")[:35],
-        "postCode": (item.creditor_post_code or "1000")[:16],
-        "country": item.creditor_country.strip().upper(),
-    }
-
-    remit: dict[str, Any] = {
-        "unstructured": (item.message or item.kid or "Payment")[:140],
-    }
-    if item.kid and item.kid.strip():
-        remit["structured"] = item.kid.strip()[:35]
-    if item.regulatory_reporting_code or item.regulatory_reporting_info:
-        add_info: list[dict[str, str]] = []
-        if item.regulatory_reporting_code:
-            add_info.append({"type": "Purpose", "value": item.regulatory_reporting_code.strip()})
-        if item.regulatory_reporting_info:
-            add_info.append(
-                {"type": "Reason", "value": item.regulatory_reporting_info.strip()[:140]}
-            )
-        remit["additionalInformation"] = add_info
-
-    return {
-        "metadata": {
-            "organizationCountryCode": "NO",
-            "organizationNumber": orgnr,
-            "endToEndId": end_to_end_id,
-        },
-        "from": {
-            "bban": src_bban,
-            "bic": src_bic,
-            "contactInformation": {
-                "name": (company.name or "Selskap")[:70],
-                "address": from_addr,
-            },
-            "currency": src_currency.strip().upper(),
-            "country": "NO",
-        },
-        "to": {
-            "account": to_acct,
-            "contactInformation": {
-                "name": item.creditor_name.strip()[:70],
-                "address": to_addr,
-            },
-        },
-        "amount": {
-            "amount": f"{item.amount.quantize(ORE):.2f}",
-            "currency": item.currency.strip().upper(),
-        },
-        "dueDate": item.due_date.isoformat(),
-        "remittanceInformation": remit,
-    }
-
-
-async def validate_cross_border_payment_preflight(
-    db: AsyncSession,
-    *,
-    company: Company,
-    item: PaymentLineInput,
-    connected_account_id: int | None = None,
-    consent_id: int | None = None,
-    allow_psd2_account_lookup: bool = True,
-    now: datetime | None = None,
-    client: ZtlClient = ZTL_CLIENT,
-) -> FxValidationResult:
-    """Validate a cross-border FX payment against local cutoff rules and ZTL before initiation."""
-    await require_plan_access(db, company=company, now=now)
-    src_bban = ""
-    src_bic = ""
-    src_currency = "NOK"
-    bic_context: str | None = None
-
-    if allow_psd2_account_lookup:
-        if connected_account_id is not None:
-            acct = await get_connected_account(
-                db, company=company, connected_account_id=connected_account_id
-            )
-            src_bban = re.sub(r"[\s.-]+", "", acct.bban or "")
-            src_bic = (
-                (acct.bic or (acct.consent.bic if acct.consent else None) or "").strip().upper()
-            )
-            src_currency = (acct.currency or "NOK").strip().upper()
-            bic_context = acct.consent.bic if acct.consent else acct.bic
-        elif consent_id is not None:
-            consent = await get_company_consent(db, company=company, consent_id=consent_id)
-            bic_context = consent.bic
-            acct_row = next(iter(consent.connected_accounts), None)
-            if acct_row is not None:
-                src_bban = re.sub(r"[\s.-]+", "", acct_row.bban or "")
-                src_bic = (acct_row.bic or consent.bic or "").strip().upper()
-                src_currency = (acct_row.currency or "NOK").strip().upper()
-            else:
-                src_bic = (consent.bic or "").strip().upper()
-        else:
-            try:
-                consent, acct = await _resolve_active_consent_and_account(db, company=company)
-                src_bban = re.sub(r"[\s.-]+", "", acct.bban or "")
-                src_bic = (acct.bic or consent.bic or "").strip().upper()
-                src_currency = (acct.currency or "NOK").strip().upper()
-                bic_context = consent.bic
-            except OpenBankingConsentRequiredError:
-                pass
-
-    if not src_bban or not src_bic:
-        primary_ba = await db.scalar(
-            select(CompanyBankAccount)
-            .where(CompanyBankAccount.company_id == company.id)
-            .order_by(CompanyBankAccount.is_primary.desc(), CompanyBankAccount.id.asc())
-            .limit(1)
-        )
-        if primary_ba is not None:
-            src_bban = src_bban or re.sub(r"[\s.-]+", "", primary_ba.account or "")
-            src_bic = src_bic or (primary_ba.bic or "").strip().upper()
-            src_currency = (primary_ba.currency or src_currency or "NOK").strip().upper()
-
-    if not src_bban or not src_bic:
-        raise InvalidOpenBankingRequestError(
-            "Utenlandsbetaling krever at avsenderkontoen har både BBAN og BIC."
-        )
-
-    latest_ob = (
-        await get_latest_onboarding(db, company=company)
-        if ztl.resolve_environment() == "sandbox"
-        else None
-    )
-    orgnr_override = latest_ob.organization_number if latest_ob is not None else None
-    orgnr = _resolve_company_orgnr(
-        company, organization_number_override=orgnr_override, country_code="NO"
-    )
-
-    local_errors: list[str] = []
-    warnings: list[str] = []
-    is_forward = False
-    today = oslo_now(now).date()
-
-    if not item.creditor_name.strip():
-        local_errors.append("Mottakers navn mangler.")
-    if item.amount <= ZERO:
-        local_errors.append("Betalingsbeløpet må være større enn null.")
-    if item.due_date < today:
-        local_errors.append(
-            "Forfallsdato kan ikke ligge tilbake i tid. Velg dagens dato eller senere."
-        )
-    else:
-        try:
-            is_forward, fx_notices = evaluate_cross_border_timing(item.due_date, now=now)
-            warnings.extend(fx_notices)
-        except InvalidOpenBankingRequestError as err:
-            local_errors.append(str(err))
-
-    e2e = (item.end_to_end_id or f"VAL-{uuid.uuid4().hex[:16].upper()}")[:35]
-    try:
-        payload = _build_fx_validation_payload(
-            company=company,
-            orgnr=orgnr,
-            src_bban=src_bban,
-            src_bic=src_bic,
-            src_currency=src_currency,
-            item=item,
-            end_to_end_id=e2e,
-            bic_context=bic_context,
-        )
-    except InvalidOpenBankingRequestError as err:
-        local_errors.append(str(err))
-        return FxValidationResult(
-            valid=False,
-            errors=tuple(local_errors),
-            warnings=tuple(warnings),
-            is_forward=is_forward,
-            ztl_request_id=None,
-        )
-
-    if local_errors:
-        return FxValidationResult(
-            valid=False,
-            errors=tuple(local_errors),
-            warnings=tuple(warnings),
-            is_forward=is_forward,
-            ztl_request_id=None,
-        )
-
-    valid, remote_errors, req_id = await client.validate_fx_payment(payload)
-    return FxValidationResult(
-        valid=valid,
-        errors=tuple(remote_errors),
-        warnings=tuple(warnings),
-        is_forward=is_forward,
-        ztl_request_id=req_id,
-    )

@@ -811,3 +811,46 @@ def test_an_expired_invitation_is_refused(client: TestClient, database_url: str)
     refused = _lookup(client, token)
     assert refused.status_code == 400
     assert refused.json()["code"] == "invalid_invitation"
+
+
+def test_norwegian_non_ascii_email_invitation_signup_and_accept(
+    client: TestClient,
+) -> None:
+    """Invited employees with æ, ø, or å in their email must be able to register and accept.
+
+    Regression: ``secrets.compare_digest`` raised ``TypeError`` on non-ASCII
+    strings inside ``invitation_matches_email`` during ``POST /auth/register``.
+    """
+    company_id = _books(client)
+    email = "øystein@sæterå.no"
+    invitation = _invite(client, company_id, email, "ansatt")
+    token = invitation["invite_url"].split("token=", maxsplit=1)[1]
+
+    invitee = TestClient(client.app, base_url=TEST_ORIGIN)
+    described = _lookup(invitee, token)
+    assert described.status_code == 200, described.text
+    assert described.json()["email"] == email
+
+    from tests.conftest import PASSWORD
+
+    # Register using the invitation token (exercises invitation_matches_email)
+    # with mixed uppercase Norwegian letters to verify case-folding too.
+    reg = write(
+        invitee,
+        "POST",
+        "/api/v1/auth/register",
+        json={
+            "email": "ØYSTEIN@SÆTERÅ.NO",
+            "password": PASSWORD,
+            "full_name": "Øystein Sæterå",
+            "invitation_token": token,
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    assert reg.json()["user"]["email"] == email
+
+    accepted = write(invitee, "POST", "/api/v1/auth/invitations/accept", json={"token": token})
+    assert accepted.status_code == 200, accepted.text
+    companies = invitee.get("/api/v1/companies").json()
+    joined = next(c for c in companies if c["id"] == company_id)
+    assert joined["role"] == "ansatt"

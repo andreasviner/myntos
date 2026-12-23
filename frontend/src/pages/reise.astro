@@ -25,11 +25,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Registrer reiseregninger, utlegg og ENK-kjørebok etter norske 2026-satser, med bokføring i
-    <code>REISE</code> og dokumentasjons-PDF.
+    Registrer reiseregninger, utlegg og ENK-kjørebok etter norske 2026- og 2027-satser, med
+    bokføring i <code>REISE</code> og dokumentasjons-PDF.
   </p>
 
-  <p class="status" id="page-status" hidden></p>
+  <p class="status" id="page-status" role="status" aria-live="polite" hidden></p>
+  <p class="status warn-banner" id="foreign-rates-provisional" role="status" aria-live="polite" hidden></p>
   <div class="loading-box" id="loading">
     <Loader variant="screen" label="Henter reise og kjørebok …" />
   </div>
@@ -60,13 +61,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   <section class="card" id="rates-card" hidden>
     <details class="rates-details">
       <summary class="rates-summary">
-        <span>2026-satser og satskalkulator (trekkfri sats vs. Statens reiseregulativ)</span>
+        <span>Satser og satskalkulator (trekkfri sats vs. Statens reiseregulativ)</span>
         <span class="muted" id="rates-year-badge"></span>
       </summary>
 
       <div class="rates-content">
-        <p class="card-hint" id="rates-provisional" hidden>
-          Merk: Satsene for valgt år er foreløpige og bygger på siste bekreftede år (2026).
+        <p class="card-hint" id="rates-provisional" role="status" aria-live="polite" hidden>
+          Merk: Satsene for valgt år er foreløpige og bygger på siste bekreftede år.
         </p>
 
         <div class="calc-grid">
@@ -280,7 +281,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </div>
 
-    <p class="status" id="list-status" hidden></p>
+    <p class="status" id="list-status" role="status" aria-live="polite" hidden></p>
     <div class="empty-box empty-box-compact" id="no-claims" hidden>
       <Mascot pose="bilag" width={96} />
       <p>Ingen registreringer funnet for valgt filter.</p>
@@ -322,7 +323,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <span>Satsordning</span>
             <select id="r-rate-scheme">
               <option value="skatteetaten_trekkfri">Trekkfrie satser (Skatteetaten)</option>
-              <option value="statens_sats">Statens reiseregulativ (5,30 kr/km)</option>
+              <option value="statens_sats">Statens reiseregulativ (5,71 kr/km)</option>
             </select>
             <span class="field-hint">
               Statens sats gir trekkpliktig overskudd som rapporteres i a-meldingen.
@@ -409,7 +410,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <div class="actions">
           <button type="submit" class="btn btn-primary" id="btn-save-reise">Lagre utkast</button>
         </div>
-        <p class="status" id="reise-form-status" hidden></p>
+        <p class="status" id="reise-form-status" role="status" aria-live="polite" hidden></p>
       </form>
     </section>
   </div>
@@ -465,7 +466,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
           <div id="trip-items"></div>
 
-          <p class="status warn-banner" id="kb-cap-warning" hidden></p>
+          <p class="status warn-banner" id="kb-cap-warning" role="status" aria-live="polite" hidden></p>
 
           <div class="live-summary" aria-live="polite">
             <div>
@@ -483,7 +484,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               Lagre kjørebok som utkast
             </button>
           </div>
-          <p class="status" id="kb-form-status" hidden></p>
+          <p class="status" id="kb-form-status" role="status" aria-live="polite" hidden></p>
         </form>
       </section>
     </div>
@@ -930,13 +931,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { normaliseAmount } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { createRequestSequence } from '../lib/async_guards';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, fileSize, formatDecimalInput, formatExchangeRateValue, isoDate, kroner, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import {
-    DEFAULT_RATES_2026,
-    OUTLAY_ACCOUNTS,
-    OUTLAY_TAX_CODES,
     canApproveClaim,
     canAttachReceipt,
     canBookClaim,
@@ -948,6 +947,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     claimStatusTone,
     claimTypeLabel,
     decimalToOre,
+    defaultRatesForYear,
     diettTypeLabel,
     estimateDiett,
     estimateKjoring,
@@ -964,42 +964,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     wouldExceedEnkCap,
     type SplitEstimate,
   } from '../lib/reise';
+  import { renderRatesCalculatorIntoDom, renderRatesSectionIntoDom } from '../lib/reise_rates_view';
   import {
-    COMMON_TRAVEL_CURRENCIES,
     createTravelClaimFx,
     importClaimAutopassCsv,
     listForeignDiettRates,
     updateTravelClaimFx,
     type ForeignDiettRate,
     type TravelClaimItemFx,
-    type TravelClaimItemFxPayload,
   } from '../lib/api_reise_utland';
+  import {
+    claimItemToDraftLine,
+    draftLineToPayload,
+    type DraftLineState,
+  } from '../lib/reise_draft';
+  import { buildCheck, buildField, renderReiseDraftLines } from '../lib/reise_editor';
+  import { parseNorwegianAmount } from '../lib/number_parse';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
-
-  interface DraftLineState {
-    item_kind: TravelItemKind;
-    occurred_on: string;
-    description: string;
-    from_place: string;
-    to_place: string;
-    vehicle_reg: string;
-    km: string;
-    passengers: number;
-    trailer: boolean;
-    off_road: boolean;
-    diett_type: TravelDiettType;
-    country_code: string;
-    quantity: number;
-    breakfast_covered: boolean;
-    lunch_covered: boolean;
-    dinner_covered: boolean;
-    gross_amount: string;
-    currency: string;
-    foreign_amount: string;
-    exchange_rate: string;
-    tax_code: string;
-    account_number: string;
-  }
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const reiseFormStatus = el<HTMLParagraphElement>('#reise-form-status');
@@ -1039,6 +1020,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   let ratesData: TravelRatesResponse | null = null;
   let foreignDiettList: ForeignDiettRate[] = [];
+  let foreignRatesProvisional = false;
+  let foreignRatesYear = selectedYear;
   let kjorebokData: KjorebokStatusResponse | null = null;
   let claimsList: TravelClaim[] = [];
   let employeesList: Employee[] = [];
@@ -1050,7 +1033,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
 
   function currentRates(): Omit<TravelRatesResponse, 'company_id' | 'is_enk'> {
-    return ratesData ?? DEFAULT_RATES_2026;
+    return ratesData ?? defaultRatesForYear(selectedYear);
   }
 
   function companyIsEnk(): boolean {
@@ -1096,121 +1079,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     };
   }
 
-  // --- Satsoversikt og direkte 2026-kalkulator ---------------------------------
+  // --- Satsoversikt og direkte satskalkulator ----------------------------------
 
   function renderRatesTable(): void {
-    const r = currentRates();
-    el('#rates-year-badge').textContent = r.provisional
-      ? `${r.year} (foreløpige satser)`
-      : `Bekreftede satser for ${r.year}`;
-    show(el('#rates-provisional'), r.provisional);
-
-    const tbody = el<HTMLTableSectionElement>('#rates-table-body');
-    const rows: Array<[string, string, string, string]> = [
-      [
-        'Kilometergodtgjørelse privat bil (inkl. elbil)',
-        `${r.km_tax_free.replace('.', ',')} kr/km`,
-        `${r.km_statens.replace('.', ',')} kr/km`,
-        `${r.km_excess.replace('.', ',')} kr/km`,
-      ],
-      [
-        'Tillegg: passasjer, tilhenger/utstyr, skogs-/anleggsvei',
-        `+${r.km_passenger_supplement.replace('.', ',')} kr/km per tillegg`,
-        `+${r.km_passenger_supplement.replace('.', ',')} kr/km per tillegg`,
-        '0,00 kr/km',
-      ],
-      [
-        'Ulegitimert nattillegg (innland)',
-        kroner(r.nattillegg_ulegitimert),
-        kroner(r.nattillegg_ulegitimert),
-        kroner('0.00'),
-      ],
-      ...r.diett.map((d): [string, string, string, string] => [
-        `Diett: ${d.label}`,
-        kroner(d.tax_free),
-        kroner(d.statens),
-        kroner(d.excess),
-      ]),
-      [
-        'Måltidstrekk (prosent av diettsats)',
-        'Frokost -20 %, lunsj -30 %, middag -50 %',
-        'Frokost -20 %, lunsj -30 %, middag -50 %',
-        'Trekkes før fordeling',
-      ],
-      [
-        'ENK kjørebok (konto 7080 / 2060)',
-        `${r.km_tax_free.replace('.', ',')} kr/km (under 6 000 km/år)`,
-        'Ikke tillatt for ENK',
-        '0,00 kr/km',
-      ],
-    ];
-
-    tbody.replaceChildren(
-      ...rows.map(([label, taxFree, statens, excess]) => {
-        const tr = document.createElement('tr');
-        tr.append(cell(label), cell(taxFree, true), cell(statens, true), cell(excess, true));
-        return tr;
-      }),
-    );
+    renderRatesSectionIntoDom(currentRates(), foreignRatesProvisional, foreignRatesYear);
   }
 
   function updateCalculator(): void {
-    const r = currentRates();
-    const kmRaw = normaliseAmount(el<HTMLInputElement>('#calc-km').value, 2) ?? '0';
-    const passengers = Math.max(0, Number(el<HTMLInputElement>('#calc-passengers').value) || 0);
-    const trailer = el<HTMLInputElement>('#calc-trailer').checked;
-    const offRoad = el<HTMLInputElement>('#calc-offroad').checked;
-    const diettCode = el<HTMLSelectElement>('#calc-diett-type').value as TravelDiettType | '';
-    const diettQty = Math.max(1, Number(el<HTMLInputElement>('#calc-diett-qty').value) || 1);
-    const nights = Math.max(0, Number(el<HTMLInputElement>('#calc-nights').value) || 0);
-    const breakfast = el<HTMLInputElement>('#calc-breakfast').checked;
-    const lunch = el<HTMLInputElement>('#calc-lunch').checked;
-    const dinner = el<HTMLInputElement>('#calc-dinner').checked;
-
-    const buildFor = (scheme: TravelRateScheme): SplitEstimate => {
-      const parts: SplitEstimate[] = [
-        estimateKjoring({ km: kmRaw, scheme, passengers, trailer, offRoad }, r),
-      ];
-      if (diettCode) {
-        parts.push(
-          estimateDiett(
-            {
-              diettType: diettCode,
-              scheme,
-              quantity: diettQty,
-              breakfastCovered: breakfast,
-              lunchCovered: lunch,
-              dinnerCovered: dinner,
-            },
-            r,
-          ),
-        );
-      }
-      if (nights > 0) {
-        parts.push(estimateNattillegg(nights, r));
-      }
-      return sumSplits(parts);
-    };
-
-    const skatteetaten = buildFor('skatteetaten_trekkfri');
-    const statens = buildFor('statens_sats');
-
-    const tbody = el<HTMLTableSectionElement>('#calc-result-body');
-    const tr1 = document.createElement('tr');
-    tr1.append(
-      cell('Skatteetatens trekkfrie sats'),
-      cell(kroner(skatteetaten.taxFree), true),
-      cell(kroner(skatteetaten.taxable), true),
-      cell(kroner(skatteetaten.gross), true),
-    );
-    const tr2 = document.createElement('tr');
-    tr2.append(
-      cell('Statens reiseregulativ'),
-      cell(kroner(statens.taxFree), true),
-      cell(kroner(statens.taxable), true),
-      cell(kroner(statens.gross), true),
-    );
-    tbody.replaceChildren(tr1, tr2);
+    renderRatesCalculatorIntoDom(currentRates());
   }
 
   // --- Reiseregning / utlegg skjema og linjeberegning ---------------------------
@@ -1316,7 +1192,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             return estimateUtlegg(explicitGross);
           }
           const fxAmt = normaliseAmount(line.foreign_amount, 2);
-          const fxRate = normaliseAmount(line.exchange_rate, 6);
+          const fxRate = parseNorwegianAmount(line.exchange_rate, {
+            decimals: 6,
+            allowThousandsDot: false,
+          });
           if (fxAmt !== null && fxRate !== null && Number(fxAmt) > 0 && Number(fxRate) > 0) {
             return estimateUtlegg((Number(fxAmt) * Number(fxRate)).toFixed(2));
           }
@@ -1352,447 +1231,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     renderDraftLines();
   }
 
-  function buildField(labelText: string, control: HTMLElement): HTMLLabelElement {
-    const label = document.createElement('label');
-    label.className = 'field';
-    const span = document.createElement('span');
-    span.textContent = labelText;
-    label.append(span, control);
-    return label;
-  }
-
-  function buildCheck(labelText: string, checked: boolean, onChange: (val: boolean) => void): HTMLLabelElement {
-    const label = document.createElement('label');
-    label.className = 'check';
-    const input = document.createElement('input');
-    input.type = 'checkbox';
-    input.checked = checked;
-    input.addEventListener('change', () => onChange(input.checked));
-    const span = document.createElement('span');
-    span.textContent = labelText;
-    label.append(input, span);
-    return label;
-  }
-
   function renderDraftLines(): void {
-    const allowed = allowedKindsForReiseForm();
-    const scheme = claimTypeSelect.value === 'utlegg' ? 'skatteetaten_trekkfri' : selectedScheme();
-    const r = currentRates();
-
-    lineItemsContainer.replaceChildren(
-      ...draftLines.map((line, index) => {
-        const row = document.createElement('div');
-        row.className = 'line-row';
-
-        const head = document.createElement('div');
-        head.className = 'line-row-head';
-        const heading = document.createElement('strong');
-        heading.textContent = `Linje ${index + 1}`;
-        const previewSpan = document.createElement('span');
-        previewSpan.className = 'line-row-preview';
-
-        const refreshPreview = (): void => {
-          const split = estimateDraftLine(line, scheme);
-          previewSpan.textContent =
-            split.taxableOre > 0
-              ? `Trekkfritt ${kroner(split.taxFree)} + trekkpliktig ${kroner(split.taxable)} = ${kroner(split.gross)}`
-              : `Sum: ${kroner(split.gross)}`;
-          updateReiseSummary();
-        };
-
-        const removeBtn = document.createElement('button');
-        removeBtn.type = 'button';
-        removeBtn.className = 'btn btn-ghost btn-small';
-        removeBtn.textContent = 'Fjern';
-        removeBtn.disabled = draftLines.length <= 1;
-        removeBtn.addEventListener('click', () => {
-          draftLines.splice(index, 1);
-          renderDraftLines();
-        });
-
-        head.append(heading, previewSpan, removeBtn);
-
-        const fields = document.createElement('div');
-        fields.className = 'line-fields';
-
-        const kindSelect = document.createElement('select');
-        for (const kind of allowed) {
-          const opt = document.createElement('option');
-          opt.value = kind;
-          opt.textContent = itemKindLabel(kind);
-          kindSelect.append(opt);
-        }
-        kindSelect.value = line.item_kind;
-        kindSelect.addEventListener('change', () => {
-          line.item_kind = kindSelect.value as TravelItemKind;
-          renderDraftLines();
-        });
-
-        const dateInput = document.createElement('input');
-        dateInput.type = 'date';
-        dateInput.value = line.occurred_on;
-        dateInput.addEventListener('input', () => {
-          line.occurred_on = dateInput.value;
-        });
-
-        fields.append(buildField('Linjetype', kindSelect), buildField('Dato', dateInput));
-
-        const checksWrap = document.createElement('div');
-        checksWrap.className = 'line-checks';
-
-        if (line.item_kind === 'kjoring') {
-          const fromIn = document.createElement('input');
-          fromIn.type = 'text';
-          fromIn.value = line.from_place;
-          fromIn.placeholder = 'Oslo kontor';
-          fromIn.addEventListener('input', () => {
-            line.from_place = fromIn.value;
-          });
-
-          const toIn = document.createElement('input');
-          toIn.type = 'text';
-          toIn.value = line.to_place;
-          toIn.placeholder = 'Drammen kunde';
-          toIn.addEventListener('input', () => {
-            line.to_place = toIn.value;
-          });
-
-          const kmIn = document.createElement('input');
-          kmIn.type = 'text';
-          kmIn.inputMode = 'decimal';
-          kmIn.value = line.km;
-          kmIn.placeholder = '85';
-          kmIn.addEventListener('input', () => {
-            line.km = kmIn.value;
-            refreshPreview();
-          });
-
-          const passIn = document.createElement('input');
-          passIn.type = 'number';
-          passIn.min = '0';
-          passIn.max = '20';
-          passIn.value = String(line.passengers);
-          passIn.addEventListener('input', () => {
-            line.passengers = Math.max(0, Number(passIn.value) || 0);
-            refreshPreview();
-          });
-
-          const regIn = document.createElement('input');
-          regIn.type = 'text';
-          regIn.value = line.vehicle_reg;
-          regIn.placeholder = 'EK12345';
-          regIn.addEventListener('input', () => {
-            line.vehicle_reg = regIn.value;
-          });
-
-          const descIn = document.createElement('input');
-          descIn.type = 'text';
-          descIn.value = line.description;
-          descIn.placeholder = 'Formål / beskrivelse';
-          descIn.addEventListener('input', () => {
-            line.description = descIn.value;
-          });
-
-          fields.append(
-            buildField('Fra', fromIn),
-            buildField('Til', toIn),
-            buildField('Kilometer', kmIn),
-            buildField('Passasjerer', passIn),
-            buildField('Reg.nr (valgfritt)', regIn),
-            buildField('Beskrivelse', descIn),
-          );
-
-          checksWrap.append(
-            buildCheck('Tilhenger / utstyr (+1,00 kr/km)', line.trailer, (v) => {
-              line.trailer = v;
-              refreshPreview();
-            }),
-            buildCheck('Skogs- / anleggsvei (+1,00 kr/km)', line.off_road, (v) => {
-              line.off_road = v;
-              refreshPreview();
-            }),
-          );
-        } else if (line.item_kind === 'diett') {
-          const countrySelect = document.createElement('select');
-          const domesticOpt = document.createElement('option');
-          domesticOpt.value = '';
-          domesticOpt.textContent = 'Innland (Norge)';
-          countrySelect.append(domesticOpt);
-          for (const f of foreignDiettList) {
-            const opt = document.createElement('option');
-            opt.value = f.code;
-            opt.textContent = `${f.label} (${kroner(f.daily_rate)}/døgn)`;
-            countrySelect.append(opt);
-          }
-          countrySelect.value = line.country_code;
-          countrySelect.addEventListener('change', () => {
-            line.country_code = countrySelect.value;
-            refreshPreview();
-          });
-
-          const diettSelect = document.createElement('select');
-          for (const d of r.diett) {
-            const opt = document.createElement('option');
-            opt.value = d.code;
-            opt.textContent = `${d.label} (${kroner(d.tax_free)})`;
-            diettSelect.append(opt);
-          }
-          diettSelect.value = line.diett_type;
-          diettSelect.addEventListener('change', () => {
-            line.diett_type = diettSelect.value as TravelDiettType;
-            refreshPreview();
-          });
-
-          const qtyIn = document.createElement('input');
-          qtyIn.type = 'number';
-          qtyIn.min = '1';
-          qtyIn.max = '365';
-          qtyIn.value = String(line.quantity);
-          qtyIn.addEventListener('input', () => {
-            line.quantity = Math.max(1, Number(qtyIn.value) || 1);
-            refreshPreview();
-          });
-
-          const descIn = document.createElement('input');
-          descIn.type = 'text';
-          descIn.value = line.description;
-          descIn.placeholder = 'Valgfri kommentar';
-          descIn.addEventListener('input', () => {
-            line.description = descIn.value;
-          });
-
-          fields.append(
-            buildField('Reisemål / utenlandsdiett', countrySelect),
-            buildField('Diettype', diettSelect),
-            buildField('Antall døgn/dager', qtyIn),
-            buildField('Beskrivelse', descIn),
-          );
-
-          checksWrap.append(
-            buildCheck('Frokost dekket (-20 %)', line.breakfast_covered, (v) => {
-              line.breakfast_covered = v;
-              refreshPreview();
-            }),
-            buildCheck('Lunsj dekket (-30 %)', line.lunch_covered, (v) => {
-              line.lunch_covered = v;
-              refreshPreview();
-            }),
-            buildCheck('Middag dekket (-50 %)', line.dinner_covered, (v) => {
-              line.dinner_covered = v;
-              refreshPreview();
-            }),
-          );
-        } else if (line.item_kind === 'nattillegg') {
-          const qtyIn = document.createElement('input');
-          qtyIn.type = 'number';
-          qtyIn.min = '1';
-          qtyIn.max = '365';
-          qtyIn.value = String(line.quantity);
-          qtyIn.addEventListener('input', () => {
-            line.quantity = Math.max(1, Number(qtyIn.value) || 1);
-            refreshPreview();
-          });
-
-          const descIn = document.createElement('input');
-          descIn.type = 'text';
-          descIn.value = line.description;
-          descIn.placeholder = 'Overnatting privat eller uten kvittering';
-          descIn.addEventListener('input', () => {
-            line.description = descIn.value;
-          });
-
-          fields.append(buildField('Antall netter (452 kr/natt)', qtyIn), buildField('Beskrivelse', descIn));
-        } else {
-          // Utlegg med kvittering (NOK eller utenlandsk valuta)
-          const descIn = document.createElement('input');
-          descIn.type = 'text';
-          descIn.value = line.description;
-          descIn.placeholder = 'Flybillett, hotell, parkering eller servering';
-          descIn.addEventListener('input', () => {
-            line.description = descIn.value;
-          });
-
-          const currencySelect = document.createElement('select');
-          for (const cur of COMMON_TRAVEL_CURRENCIES) {
-            const opt = document.createElement('option');
-            opt.value = cur;
-            opt.textContent = cur;
-            currencySelect.append(opt);
-          }
-          currencySelect.value = line.currency || 'NOK';
-          currencySelect.addEventListener('change', () => {
-            line.currency = currencySelect.value;
-            if (line.currency !== 'NOK') {
-              line.tax_code = '0';
-            } else {
-              line.foreign_amount = '';
-              line.exchange_rate = '';
-            }
-            renderDraftLines();
-          });
-
-          const isForeignCurrency = (line.currency || 'NOK') !== 'NOK';
-
-          const grossIn = document.createElement('input');
-          grossIn.type = 'text';
-          grossIn.inputMode = 'decimal';
-          grossIn.value = line.gross_amount;
-          grossIn.placeholder = isForeignCurrency ? 'Beregnes automatisk' : '1 250,00';
-          grossIn.addEventListener('input', () => {
-            line.gross_amount = grossIn.value;
-            refreshPreview();
-          });
-
-          const accSelect = document.createElement('select');
-          for (const acc of OUTLAY_ACCOUNTS) {
-            const opt = document.createElement('option');
-            opt.value = acc.number;
-            opt.textContent = `${acc.number} ${acc.description}`;
-            accSelect.append(opt);
-          }
-          accSelect.value = line.account_number;
-          accSelect.addEventListener('change', () => {
-            line.account_number = accSelect.value;
-          });
-
-          const vatSelect = document.createElement('select');
-          for (const tc of OUTLAY_TAX_CODES) {
-            if (isForeignCurrency && tc.code !== '0') continue;
-            const opt = document.createElement('option');
-            opt.value = tc.code;
-            opt.textContent = tc.label;
-            vatSelect.append(opt);
-          }
-          vatSelect.value = isForeignCurrency ? '0' : line.tax_code;
-          vatSelect.disabled = isForeignCurrency;
-          vatSelect.addEventListener('change', () => {
-            line.tax_code = vatSelect.value;
-          });
-
-          fields.append(buildField('Beskrivelse', descIn), buildField('Valuta', currencySelect));
-
-          if (isForeignCurrency) {
-            const fxAmtIn = document.createElement('input');
-            fxAmtIn.type = 'text';
-            fxAmtIn.inputMode = 'decimal';
-            fxAmtIn.value = line.foreign_amount;
-            fxAmtIn.placeholder = `Beløp i ${line.currency}`;
-            fxAmtIn.addEventListener('input', () => {
-              line.foreign_amount = fxAmtIn.value;
-              refreshPreview();
-            });
-
-            const fxRateIn = document.createElement('input');
-            fxRateIn.type = 'text';
-            fxRateIn.inputMode = 'decimal';
-            fxRateIn.value = line.exchange_rate;
-            fxRateIn.placeholder = 'Valgfri (henter Norges Bank)';
-            fxRateIn.addEventListener('input', () => {
-              line.exchange_rate = fxRateIn.value;
-              refreshPreview();
-            });
-
-            fields.append(
-              buildField(`Beløp (${line.currency})`, fxAmtIn),
-              buildField('Valutakurs (valgfri)', fxRateIn),
-              buildField('NOK (valgfri overstyring)', grossIn),
-            );
-          } else {
-            fields.append(buildField('Bruttobeløp (kr)', grossIn));
-          }
-
-          fields.append(buildField('Konto', accSelect), buildField('Mva-kode', vatSelect));
-        }
-
-        row.append(head, fields);
-        if (checksWrap.childElementCount > 0) {
-          row.append(checksWrap);
-        }
-        refreshPreview();
-        return row;
-      }),
-    );
-    updateReiseSummary();
-  }
-
-  function draftLineToPayload(line: DraftLineState): TravelClaimItemFxPayload {
-    if (line.item_kind === 'kjoring') {
-      const km = normaliseAmount(line.km, 2);
-      if (km === null || Number(km) <= 0) {
-        throw new Error('Oppgi et gyldig antall kilometer over 0 på kjørelinjen.');
-      }
-      return {
-        item_kind: 'kjoring',
-        occurred_on: line.occurred_on,
-        description: line.description.trim(),
-        from_place: line.from_place.trim() || null,
-        to_place: line.to_place.trim() || null,
-        vehicle_reg: line.vehicle_reg.trim() || null,
-        km,
-        passengers: line.passengers,
-        trailer: line.trailer,
-        off_road: line.off_road,
-      };
-    }
-    if (line.item_kind === 'diett') {
-      return {
-        item_kind: 'diett',
-        occurred_on: line.occurred_on,
-        description: line.description.trim(),
-        diett_type: line.diett_type,
-        country_code: line.country_code || null,
-        quantity: line.quantity,
-        breakfast_covered: line.breakfast_covered,
-        lunch_covered: line.lunch_covered,
-        dinner_covered: line.dinner_covered,
-      };
-    }
-    if (line.item_kind === 'nattillegg') {
-      return {
-        item_kind: 'nattillegg',
-        occurred_on: line.occurred_on,
-        description: line.description.trim(),
-        quantity: line.quantity,
-      };
-    }
-    const cur = (line.currency || 'NOK').trim().toUpperCase();
-    if (cur !== 'NOK') {
-      const fxAmt = normaliseAmount(line.foreign_amount, 2);
-      if (fxAmt === null || Number(fxAmt) <= 0) {
-        throw new Error(`Oppgi et gyldig beløp over 0 i ${cur} på utleggslinjen.`);
-      }
-      const fxRateRaw = line.exchange_rate.trim();
-      const fxRate = fxRateRaw ? normaliseAmount(fxRateRaw, 6) : null;
-      if (fxRateRaw && (fxRate === null || Number(fxRate) <= 0)) {
-        throw new Error('Oppgi en gyldig valutakurs over 0, eller la feltet stå tomt for Norges Bank.');
-      }
-      const grossRaw = line.gross_amount.trim();
-      const grossOverride = grossRaw ? normaliseAmount(grossRaw, 2) : null;
-      return {
-        item_kind: 'utlegg',
-        occurred_on: line.occurred_on,
-        description: line.description.trim(),
-        currency: cur,
-        foreign_amount: fxAmt,
-        exchange_rate: fxRate,
-        gross_amount: grossOverride,
-        tax_code: '0',
-        account_number: line.account_number,
-      };
-    }
-    const gross = normaliseAmount(line.gross_amount, 2);
-    if (gross === null || Number(gross) <= 0) {
-      throw new Error('Oppgi et gyldig beløp over 0 på utleggslinjen.');
-    }
-    return {
-      item_kind: 'utlegg',
-      occurred_on: line.occurred_on,
-      description: line.description.trim(),
-      currency: 'NOK',
-      gross_amount: gross,
-      tax_code: line.tax_code,
-      account_number: line.account_number,
-    };
+    renderReiseDraftLines({
+      container: lineItemsContainer,
+      draftLines,
+      allowedKinds: allowedKindsForReiseForm(),
+      scheme: claimTypeSelect.value === 'utlegg' ? 'skatteetaten_trekkfri' : selectedScheme(),
+      rates: currentRates(),
+      foreignDiettList,
+      company,
+      estimateDraftLine,
+      onSummaryChange: updateReiseSummary,
+      onRerender: renderDraftLines,
+    });
   }
 
   function populateEmployeeSelect(): void {
@@ -1889,33 +1340,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     purposeInput.value = claim.purpose ?? '';
     departureInput.value = claim.departure_at ? claim.departure_at.slice(0, 16) : '';
     returnInput.value = claim.return_at ? claim.return_at.slice(0, 16) : '';
-    draftLines = claim.items.map((item) => {
-      const fx = item as unknown as TravelClaimItemFx;
-      return {
-        item_kind: item.item_kind,
-        occurred_on: item.occurred_on,
-        description: item.description,
-        from_place: item.from_place ?? '',
-        to_place: item.to_place ?? '',
-        vehicle_reg: item.vehicle_reg ?? '',
-        km: item.km ?? '',
-        passengers: item.passengers,
-        trailer: item.trailer,
-        off_road: item.off_road,
-        diett_type: item.diett_type ?? 'over_hotell',
-        country_code: fx.country_code ?? '',
-        quantity: item.quantity,
-        breakfast_covered: item.breakfast_covered,
-        lunch_covered: item.lunch_covered,
-        dinner_covered: item.dinner_covered,
-        gross_amount: item.gross_amount,
-        currency: fx.currency ?? 'NOK',
-        foreign_amount: fx.foreign_amount ?? '',
-        exchange_rate: fx.exchange_rate ? formatExchangeRateValue(fx.exchange_rate) : '',
-        tax_code: item.tax_code ?? '0',
-        account_number: item.account_number,
-      };
-    });
+    draftLines = claim.items.map(claimItemToDraftLine);
     clearStatus(reiseFormStatus);
     syncClaimTypeUi();
     el('#reise-form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2795,27 +2220,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     renderClaims();
   }
 
+  const yearSeq = createRequestSequence();
   async function refreshClaimsAndKjorebok(): Promise<void> {
+    const ticket = yearSeq.next();
+    const targetYear = selectedYear;
     const [ratesRes, foreignRes, statusRes, listRes, empRes] = await Promise.all([
-      getTravelRates(company.id, selectedYear),
-      listForeignDiettRates(company.id, selectedYear).catch(() => null),
-      getKjorebokStatus(company.id, selectedYear),
-      listTravelClaims(company.id, { year: selectedYear }),
+      getTravelRates(company.id, targetYear),
+      listForeignDiettRates(company.id, targetYear).catch(() => null),
+      getKjorebokStatus(company.id, targetYear),
+      listTravelClaims(company.id, { year: targetYear }),
       listEmployees(company.id, false).catch(() => [] as Employee[]),
     ]);
-    ratesData = ratesRes;
-    foreignDiettList = foreignRes?.rates ?? [];
-    kjorebokData = statusRes;
-    claimsList = listRes.claims;
-    employeesList = empRes;
-
-    populateEmployeeSelect();
-    renderRatesTable();
-    updateCalculator();
-    renderKjorebokStatus();
-    updateKjorebokSummary();
-    syncTabVisibility();
-    renderClaims();
+    if (!yearSeq.isCurrent(ticket)) return;
+    ratesData = ratesRes; foreignDiettList = foreignRes?.rates ?? [];
+    foreignRatesProvisional = Boolean(foreignRes?.provisional); foreignRatesYear = foreignRes?.year ?? targetYear;
+    kjorebokData = statusRes; claimsList = listRes.claims; employeesList = empRes;
+    populateEmployeeSelect(); renderRatesTable(); updateCalculator();
+    renderKjorebokStatus(); updateKjorebokSummary(); syncTabVisibility(); renderClaims();
   }
 
   // --- Hendelser og oppstart ----------------------------------------------------

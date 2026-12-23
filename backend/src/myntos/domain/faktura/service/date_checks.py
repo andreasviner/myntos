@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core import holidays
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.domain.faktura import compliance
 from myntos.domain.faktura.models import (
     DEFAULT_DOCUMENT_NUMBER_FORMAT,
@@ -256,7 +256,7 @@ async def check_with_books(
     attachments: Sequence[compliance.AttachmentLike] = (),
 ) -> list[compliance.Violation]:
     """Run statutory § 5-1 compliance checks plus book-state checks for the target issue date."""
-    actual_today = today or utc_now().date()
+    actual_today = today or oslo_today()
     effective_date = document.issue_date or actual_today
     found = check_now(
         document,

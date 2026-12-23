@@ -148,6 +148,10 @@ class SendTimedOutError(AdemicoError):
     """The send was made and no answer came, so whether it went is unknown."""
 
 
+class SendUncertainError(SendTimedOutError):
+    """The upload started and the outcome is uncertain (timeout, dropped socket, or 502/503/504)."""
+
+
 @dataclass(frozen=True)
 class RemoteEntity:
     """What Myntos needs from Ademico's record of one legal entity."""

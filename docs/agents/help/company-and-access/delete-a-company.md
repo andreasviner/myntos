@@ -29,6 +29,8 @@ that is the company's own copy of its accounts.
 ## They might ask
 
 - «Hvordan sletter jeg et selskap i Myntos?»
+- «Kan jeg starte året eller regnskapet på nytt i Myntos?»
+- «Hvordan nullstiller eller restarter jeg regnskapet?»
 - «Vi har lagt ned firmaet, hva gjør jeg med regnskapet i Myntos?»
 - «Vi har byttet regnskapsprogram, kan vi slette selskapet?»
 - «Hvor lenge tar Myntos vare på regnskapet etter at jeg har slettet det?»

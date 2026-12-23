@@ -36,7 +36,7 @@ MAX_LINES = 300_000
 #: Altinn's RF-1363 allows at most 10 attachments, so 50 gives generous headroom
 #: for unusually large exports while rejecting 4-digit years (``2024``),
 #: 8-digit dates (``20261216``), 9-digit orgnrs, and 14-digit timestamps
-#: (``20261216112507`` — Conta exports ``…_<orgnr>_<yyyymmddhhmmss>.xml``).
+#: (``20261216112507``; Conta exports ``…_<orgnr>_<yyyymmddhhmmss>.xml``).
 MAX_SPLIT_PARTS = 50
 
 _CHUNK = 1024 * 1024

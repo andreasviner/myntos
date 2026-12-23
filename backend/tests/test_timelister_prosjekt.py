@@ -336,10 +336,8 @@ def test_weekly_flexitime_approval_locking_and_payroll_transfer_end_to_end(
         },
     )
 
-    # Find a Monday in May of THIS_YEAR.
-    may_first = date(THIS_YEAR, 5, 1)
-    monday = may_first + (date(THIS_YEAR, 5, 8) - date(THIS_YEAR, 5, 1))  # safe shift
-    monday = date(THIS_YEAR, 5, 1)
+    # Pick the first Monday in February (never contains Norwegian public holidays in any year).
+    monday = date(THIS_YEAR, 2, 1)
     while monday.weekday() != 0:
         monday = date.fromordinal(monday.toordinal() + 1)
     sunday = date.fromordinal(monday.toordinal() + 6)
@@ -527,7 +525,7 @@ def test_weekly_flexitime_approval_locking_and_payroll_transfer_end_to_end(
         client,
         "POST",
         f"/api/v1/companies/{cid}/timer/timelister/perioder/{period_id}/overfor-lonn",
-        json={"year": THIS_YEAR, "month": 5},
+        json={"year": THIS_YEAR, "month": monday.month},
     )
     assert transferred.status_code == 200, transferred.text
     tbody = transferred.json()

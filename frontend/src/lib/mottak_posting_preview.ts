@@ -6,9 +6,12 @@
  */
 
 import { normaliseAmount } from './amount';
-import type { TaxCode } from './api';
+import type { CompanyCatalogue, TaxCode } from './api';
 import { kroner } from './format';
 import { t } from './i18n';
+import { netOf } from './lines';
+
+const VAT_ONLY_CODES = new Set(['14', '15']);
 
 export interface PostingPreviewInput {
   accountNumber: string | null;
@@ -54,11 +57,15 @@ export function formatPostingPreview(input: PostingPreviewInput): string | null 
 
   const rateBps =
     input.taxCode !== null ? (decimalToScaledBigInt(input.taxCode.rate_percent, 2) ?? 0n) : 0n;
+  const isVatOnly = input.taxCode !== null && VAT_ONLY_CODES.has(input.taxCode.code);
   const isReverseCharge = input.taxCode?.kind === 'omvendt' && rateBps > 0n;
 
   let netOre = grossOre;
   let vatOre = 0n;
-  if (isReverseCharge) {
+  if (isVatOnly) {
+    netOre = grossOre;
+    vatOre = grossOre;
+  } else if (isReverseCharge) {
     vatOre = (grossOre * rateBps + 5000n) / 10000n;
   } else if (rateBps > 0n) {
     const denom = 10000n + rateBps;
@@ -76,8 +83,9 @@ export function formatPostingPreview(input: PostingPreviewInput): string | null 
   const netText = kroner(oreToDecimal(netOre));
   const vatText = kroner(oreToDecimal(vatOre));
 
-  const targetSide =
-    !isReverseCharge && vatOre > 0n
+  const targetSide = isVatOnly
+    ? t(`2710 Inngående mva (${grossText})`, `2710 Input VAT (${grossText})`)
+    : !isReverseCharge && vatOre > 0n
       ? t(
           `${input.accountNumber} (${netText}) + mva ${vatText}`,
           `${input.accountNumber} (${netText}) + VAT ${vatText}`,
@@ -97,4 +105,51 @@ export function formatPostingPreview(input: PostingPreviewInput): string | null 
     return `${base} · ${t(`Beregnet mva ${vatText}`, `Calculated VAT ${vatText}`)}`;
   }
   return base;
+}
+
+export interface CompositePostingPreviewLine {
+  type_code: string;
+  gross_amount: string;
+}
+
+/**
+ * Format a compact single-line summary for a multi-line (composite) booking
+ * on `/innkommende/`, returning null when fewer than 2 valid lines are ready.
+ */
+export function formatCompositePostingPreview(
+  lines: readonly CompositePostingPreviewLine[],
+  catalogue: Pick<CompanyCatalogue, 'types'>,
+  options: { asSupplierInvoice: boolean; paymentMethod: 'bank' | 'kontant' },
+): string | null {
+  if (lines.length < 2) return null;
+  const mapped = lines.map((line) => {
+    const entry = catalogue.types.find((candidate) => candidate.code === line.type_code);
+    return {
+      amount: line.gross_amount,
+      direction: entry?.direction ?? null,
+    };
+  });
+  if (mapped.some((m) => m.direction === null || m.amount.trim() === '')) return null;
+  const net = netOf(mapped);
+  if (net.unreadable.length > 0 || net.direction === null) return null;
+
+  const grossText = kroner(net.amount);
+  const count = lines.length;
+  if (options.asSupplierInvoice) {
+    return t(
+      `${count} linjer · Kredit 2400 Leverandørgjeld (${grossText})`,
+      `${count} lines · Credit 2400 Accounts payable (${grossText})`,
+    );
+  }
+  const contraLabel =
+    options.paymentMethod === 'kontant' ? t('1900 Kontant', '1900 Cash') : t('1920 Bank', '1920 Bank');
+  return net.direction === 'inn'
+    ? t(
+        `Sammensatt bilag (${count} linjer) · Debet ${contraLabel} (${grossText})`,
+        `Composite voucher (${count} lines) · Debit ${contraLabel} (${grossText})`,
+      )
+    : t(
+        `Sammensatt bilag (${count} linjer) · Kredit ${contraLabel} (${grossText})`,
+        `Composite voucher (${count} lines) · Credit ${contraLabel} (${grossText})`,
+      );
 }

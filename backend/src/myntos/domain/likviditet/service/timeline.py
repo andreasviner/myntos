@@ -168,6 +168,8 @@ def _build_warnings(
     pending_psd2_payments_count: int = 0,
     pending_psd2_payments_total: Decimal = ZERO,
     missing_live_balance_warning: bool = False,
+    provisional_years: tuple[int, ...] = (),
+    latest_rates_year: int | None = None,
 ) -> tuple[str, ...]:
     """Generate plain liquidity warnings in Norwegian Bokmål or English."""
     en = is_english()
@@ -301,5 +303,22 @@ def _build_warnings(
                     f"Du har {pending_psd2_payments_count} {noun} som venter på godkjenning eller "
                     "behandling i banken."
                 )
+
+    if provisional_years:
+        years_label = ", ".join(str(yr) for yr in provisional_years)
+        ref_year = latest_rates_year if latest_rates_year is not None else provisional_years[0] - 1
+        warnings.append(
+            (
+                f"Projected payroll, withholding tax, and employer's national insurance for "
+                f"{years_label} use provisional {ref_year} tax tables and rates until official "
+                "rates are enacted."
+            )
+            if en
+            else (
+                f"Beregnet lønn, forskuddstrekk og arbeidsgiveravgift for {years_label} bruker "
+                f"foreløpige skattesatser og trekktabeller fra {ref_year} inntil nye satser er "
+                "vedtatt."
+            )
+        )
 
     return tuple(warnings)

@@ -13,12 +13,13 @@
  * itself lives in an httpOnly cookie no script can touch.
  */
 
-import { ApiError, getSession, logout, type Company, type Session, type User } from './api';
+import { ApiError, getSession, type Company, type Session, type User } from './api';
 import { hydrateSignedInChrome } from './chrome';
 import { reportUnexpectedError, setClientErrorReportingEnabled } from './clienterrors';
 import { clearCompanyLogoCache, renderCompanyAvatar } from './companylogo';
 import { applyFeatures, loadFeatures } from './features';
 import { syncLanguageFromSession, t } from './i18n';
+import { runLogoutFlow } from './logout';
 import {
   activeCompany,
   activeCompanyMovedElsewhere,
@@ -242,7 +243,10 @@ export function patchCachedSessionUser(
   patch: Partial<
     Pick<
       User,
-      'hide_agent_invite_warning' | 'hide_psd2_payment_fee_confirm' | 'mottak_direct_account'
+      | 'hide_agent_invite_warning'
+      | 'hide_psd2_payment_fee_confirm'
+      | 'mottak_direct_account'
+      | 'favorite_nav_paths'
     >
   >,
 ): void {
@@ -355,7 +359,10 @@ function bindSignOutButtons(): void {
     if (signOutButton.dataset.signOutBound === 'true') continue;
     signOutButton.dataset.signOutBound = 'true';
     signOutButton.addEventListener('click', () => {
-      void signOut();
+      signOutButton.disabled = true;
+      void signOut().then((ok) => {
+        if (!ok) signOutButton.disabled = false;
+      });
     });
   }
 }
@@ -478,6 +485,7 @@ export function clearClientSessionState(options: { keepCompanyId?: boolean } = {
         if (
           key !== null &&
           (key.startsWith('myntos.mottak.') ||
+            key.startsWith('myntos.favorites.') ||
             key.startsWith('myntos.faktura-list-state.') ||
             key.startsWith('myntos.setup-dismissed.') ||
             key.startsWith('myntos_hide_agent_invite_warning:') ||
@@ -496,38 +504,36 @@ export function clearClientSessionState(options: { keepCompanyId?: boolean } = {
   setClientErrorReportingEnabled(false);
 }
 
-export async function signOut(): Promise<void> {
-  try {
-    await logout();
-  } finally {
-    // Even if the call failed, the local hint must go: leaving it set would
-    // show the signed-in shell to whoever opens the browser next.
-    clearClientSessionState();
-    window.location.href = '/';
-  }
+export function signOut(): Promise<boolean> {
+  return runLogoutFlow({
+    onSuccess: () => {
+      clearClientSessionState();
+      window.location.href = '/';
+    },
+    retry: () => {
+      void signOut();
+    },
+  });
 }
 
 /**
  * Sign out and straight back in, to come back to this page with a fresh login.
  *
- * For a page that wants proof the person is at the keyboard (deleting a
- * company): a login in the last few minutes is that proof, whichever way the
- * person signs in, so there is no password field to show to somebody who
- * signed up with Google or BankID and never made one.
- *
  * Unlike `signOut`, the company *id* survives, the way it does when a session
  * expires (`forgetActiveCompanyName`): the person comes back to the same
- * company, not the first one on the list. Its name goes, because whoever signs
- * in next on this browser may not be them.
+ * company, not the first one on the list, while its name is cleared.
  */
-export async function signInAgain(): Promise<void> {
+export function signInAgain(): Promise<boolean> {
   const target = window.location.pathname + window.location.search;
-  try {
-    await logout();
-  } finally {
-    clearClientSessionState({ keepCompanyId: true });
-    window.location.href = `/logg-inn/?neste=${encodeURIComponent(target)}`;
-  }
+  return runLogoutFlow({
+    onSuccess: () => {
+      clearClientSessionState({ keepCompanyId: true });
+      window.location.href = `/logg-inn/?neste=${encodeURIComponent(target)}`;
+    },
+    retry: () => {
+      void signInAgain();
+    },
+  });
 }
 
 /**
@@ -547,33 +553,74 @@ export function redirectToLogin(options: { force?: boolean } = {}): void {
   window.location.href = `/logg-inn/?neste=${encodeURIComponent(target)}`;
 }
 
+const REDIRECT_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const ENCODED_SLASH_PREFIX_RE = /^\/(?:%2f|%5c)/i;
+
+/**
+ * Validate a relative redirect path (`?neste=`, internal links) so a crafted
+ * link can never turn login or signup into an open redirect.
+ *
+ * Rejects empty/non-string values, leading/trailing whitespace, ASCII control
+ * characters, backslashes, protocol-relative prefixes (`//`), encoded slash
+ * prefixes (`/%2f`, `/%5c`), and dot-segment tricks (like `/a/..//evil.com` or
+ * `/.//evil.com`) that resolve to `//evil.com` on the same origin before the
+ * browser navigates. Returns `fallback` when rejected.
+ */
+export function safeRedirectPath(raw: unknown, fallback = '/'): string {
+  if (typeof raw !== 'string' || raw.length === 0) return fallback;
+  if (
+    raw !== raw.trim() ||
+    REDIRECT_CONTROL_RE.test(raw) ||
+    raw.includes('\\') ||
+    !raw.startsWith('/') ||
+    raw.startsWith('//') ||
+    ENCODED_SLASH_PREFIX_RE.test(raw)
+  ) {
+    return fallback;
+  }
+
+  const baseOrigin =
+    typeof window !== 'undefined' &&
+    window.location !== undefined &&
+    typeof window.location.origin === 'string' &&
+    /^https?:\/\//i.test(window.location.origin)
+      ? window.location.origin
+      : NEXT_BASE;
+
+  let base: URL;
+  let parsed: URL;
+  try {
+    base = new URL(baseOrigin);
+    parsed = new URL(raw, base);
+  } catch {
+    return fallback;
+  }
+  if (
+    parsed.origin !== base.origin ||
+    !parsed.pathname.startsWith('/') ||
+    parsed.pathname.startsWith('//') ||
+    parsed.pathname.includes('\\') ||
+    ENCODED_SLASH_PREFIX_RE.test(parsed.pathname)
+  ) {
+    return fallback;
+  }
+  const resolved = parsed.pathname + parsed.search + parsed.hash;
+  if (!resolved.startsWith('/') || resolved.startsWith('//') || resolved.includes('\\')) {
+    return fallback;
+  }
+  return resolved;
+}
+
 /**
  * Where `?neste=` may send someone: our own pages, and nowhere else.
  *
- * Site-relative and not protocol-relative, so a crafted link cannot turn our
- * login or signup into an open redirect to somebody else's page that looks like
- * ours. Anything else is answered with the front page rather than refused: the
- * visitor did nothing wrong, and they are signed in either way.
- *
- * Decided by the browser's own URL parser rather than by looking at the first
- * characters, because the parser is what `location.href` uses: it drops tabs
- * and newlines and reads a backslash as a slash, so `/\evil.example` and
- * `/<tab>/evil.example` start with a single slash and still leave the site.
+ * Backwards-compatible alias for `safeRedirectPath`.
  */
-export function safeNext(value: string | null): string {
-  if (value === null || !value.startsWith('/')) return '/';
-  let url: URL;
-  try {
-    url = new URL(value, NEXT_BASE);
-  } catch {
-    return '/';
-  }
-  if (url.origin !== NEXT_BASE) return '/';
-  return url.pathname + url.search + url.hash;
+export function safeNext(value: string | null | undefined, fallback = '/'): string {
+  return safeRedirectPath(value, fallback);
 }
 
-// Any origin of our own works as the base: only whether the result stays on it
-// matters, and what is returned is the path.
+// Fallback origin when running without `window.location.origin` (e.g. Vitest).
 const NEXT_BASE = 'https://myntos.invalid';
 
 // --- Which company the user is looking at ---------------------------------------

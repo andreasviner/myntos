@@ -108,6 +108,7 @@ class CashForecastEventResponse(BaseModel):
     source_route: str
     source_id: int | None
     currency_note: str | None
+    is_provisional: bool = False
 
 
 class CashForecastPointResponse(BaseModel):
@@ -155,6 +156,8 @@ class CashForecastResponse(BaseModel):
     gl_vs_live_bank_diff: Decimal | None = None
     pending_psd2_payments_count: int = 0
     pending_psd2_payments_total: Decimal = Decimal("0.00")
+    provisional: bool = False
+    provisional_years: list[int] = []
 
 
 def _event_resp(ev: likviditet_service.CashForecastEvent) -> CashForecastEventResponse:
@@ -171,6 +174,7 @@ def _event_resp(ev: likviditet_service.CashForecastEvent) -> CashForecastEventRe
         source_route=ev.source_route,
         source_id=ev.source_id,
         currency_note=ev.currency_note,
+        is_provisional=ev.is_provisional,
     )
 
 
@@ -242,6 +246,8 @@ def _forecast_resp(forecast: likviditet_service.CashForecast) -> CashForecastRes
         gl_vs_live_bank_diff=forecast.gl_vs_live_bank_diff,
         pending_psd2_payments_count=forecast.pending_psd2_payments_count,
         pending_psd2_payments_total=forecast.pending_psd2_payments_total,
+        provisional=forecast.provisional,
+        provisional_years=list(forecast.provisional_years),
     )
 
 

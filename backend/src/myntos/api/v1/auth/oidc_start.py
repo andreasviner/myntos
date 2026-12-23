@@ -364,4 +364,13 @@ async def complete_provider_signup(
     if post.configured:
         link = await email_tokens.issue_verification_link(db, user)
         background.add_task(_send_quietly, post, _verification_message(link))
-    return await _sign_in(db, request, response, user, want_token=payload.issue_bearer_token)
+    is_bankid = await service.is_bankid_account(db, user.id)
+    return await _sign_in(
+        db,
+        request,
+        response,
+        user,
+        want_token=payload.issue_bearer_token,
+        auth_method=IdentityProvider.BANKID.value if is_bankid else "oauth",
+        mfa_verified=is_bankid,
+    )

@@ -9,19 +9,28 @@ from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
 from myntos.api.deps import (
     KEY_READ,
     CurrentCompany,
+    CurrentUser,
     DbSession,
+    OutgoingMail,
     Storage,
     key_send,
     key_write,
 )
 from myntos.api.files import file_response
-from myntos.core.doc_mail import eea_doc_mail_provider, is_eea_doc_mail_configured
+from myntos.auth import rate_limit
+from myntos.core.doc_mail import (
+    DocumentMailNotConfiguredError,
+    eea_doc_mail_provider,
+    is_eea_doc_mail_configured,
+)
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import pakkseddel as pakkseddel_pdf
 from myntos.domain.faktura import portal as portal_service
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.portal_models import DocumentEmailKind, ShareDocumentKind
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.errors import EmailVerificationRequiredError
+from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.tilbud import service as tilbud_service
 
 from .helpers import _email_log_response, _extra_attachment_response, _share_link_response
@@ -62,7 +71,7 @@ async def _read_upload_capped(upload: UploadFile, *, max_bytes: int) -> bytes:
     "/companies/{company_id}/utsendelse/delingslenker",
     status_code=status.HTTP_201_CREATED,
     summary="Create customer share link for an invoice or quote",
-    openapi_extra=key_write("opprette kundelenke til dokument"),
+    openapi_extra=key_write("opprette kundelenke til dokument", always_approve=True),
 )
 async def create_delingslenke(
     payload: CreateShareLinkRequest,
@@ -76,6 +85,11 @@ async def create_delingslenke(
     ``portal_url`` as a URL fragment (``/vis-dokument/#token=...``) so it never leaks into
     server access logs or Referer headers. Only the SHA-256 digest is stored in the database.
     Draft sales invoices cannot be shared until issued.
+
+    For AI agent keys, creating a share link always waits for human approval on
+    ``/godkjenning/``, and when ``document_kind`` is ``tilbud`` the raw ``token`` and
+    ``portal_url`` are withheld (``null``) so an agent can never accept the company's own
+    quote on the customer's behalf.
 
     Refusals: 404 ``invoice_not_found`` or ``quote_not_found`` if the target does not belong
     to this company; 422 ``invalid_portal_request`` for draft invoices or invalid expiry days.
@@ -101,6 +115,8 @@ async def create_delingslenke(
     )
     loaded = next((item for item in links if item.id == link.id), link)
     base = _share_link_response(loaded)
+    if context.agent_key is not None and payload.document_kind is ShareDocumentKind.TILBUD:
+        return CreatedShareLinkResponse(**base.model_dump(), token=None, portal_url=None)
     return CreatedShareLinkResponse(**base.model_dump(), token=raw_token, portal_url=portal_url)
 
 
@@ -214,8 +230,10 @@ async def get_epost_status(context: CurrentCompany) -> EeaEmailStatusResponse:
 async def send_dokument_epost(
     payload: SendDocumentEmailRequest,
     context: CurrentCompany,
+    user: CurrentUser,
     db: DbSession,
     storage: Storage,
+    post: OutgoingMail,
 ) -> SendDocumentEmailResponse:
     """Send an issued invoice (faktura), quote (tilbud), or payment reminder (purring) by email
     through the dedicated EEA outbound mail provider, optionally attaching the PDF, extra
@@ -223,14 +241,27 @@ async def send_dokument_epost(
 
     Always writes an immutable audit row in ``document_email_log``. For AI agent keys, this
     route carries ``key_send`` and always waits for human approval on ``/godkjenning/`` because
-    sent emails cannot be recalled.
+    sent emails cannot be recalled. Requires a confirmed account email address (when account
+    mail is configured) and enforces per-user and per-company sliding-window send limits.
 
-    Refusals: 503 ``document_mail_not_configured`` when no EEA mail transport is configured
-    (never falls back to Cloudflare); 404 when the referenced document is not in this company;
-    422 ``invalid_portal_request`` for draft invoices or invalid recipient email addresses.
+    Refusals: 409 ``test_company_forbidden`` for test companies; 503
+    ``document_mail_not_configured`` when no EEA mail transport is configured (never falls
+    back to Cloudflare); 403 ``email_verification_required`` when the sender has not confirmed
+    their own email address; 429 ``document_email_rate_limited`` when send rate limits are
+    exceeded; 404 when the referenced document is not in this company; 422
+    ``invalid_portal_request`` for draft invoices or invalid recipient email addresses.
     Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_non_test_company(context.company, feature="Utsending av dokument på e-post")
+    if not is_eea_doc_mail_configured():
+        raise DocumentMailNotConfiguredError
+    if post.configured and user.email_verified_at is None:
+        raise EmailVerificationRequiredError(
+            "bekreft e-postadressen din først (lenken i e-posten fra Myntos) før du sender "
+            "dokumenter på e-post"
+        )
+    rate_limit.check_document_email_rate_limit(user_id=user.id, company_id=context.company.id)
     log, portal_url = await portal_service.send_company_document_email(
         db,
         storage,
@@ -246,10 +277,18 @@ async def send_dokument_epost(
         include_extra_attachments=payload.include_extra_attachments,
         sent_by_user_id=context.membership.user_id,
     )
+    redacted_portal_url = (
+        None
+        if (
+            context.agent_key is not None
+            and DocumentEmailKind(payload.document_kind) is DocumentEmailKind.TILBUD
+        )
+        else portal_url
+    )
     return SendDocumentEmailResponse(
         company_id=context.company.id,
         log=_email_log_response(log),
-        portal_url=portal_url,
+        portal_url=redacted_portal_url,
     )
 
 

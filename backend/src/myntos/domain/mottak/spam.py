@@ -4,7 +4,7 @@ Unconfirmed HTML/plain-text emails without PDF/image attachments are rendered to
 PDF and placed in ``Søppelpost`` (``status = 'spam'``) with a 30-day retention
 window (``spam_expires_at``). They are never counted as accounting vouchers,
 never exported in SAF-T dumps, and are purged (both DB row and stored PDF blob)
-once their retention expires — unless the user rescues them to ``Mottatt``
+once their retention expires; unless the user rescues them to ``Mottatt``
 (``status = 'ny'``, ``spam_expires_at = NULL``), at which point permanent
 append-only retention under bokføringsloven § 13 applies.
 """

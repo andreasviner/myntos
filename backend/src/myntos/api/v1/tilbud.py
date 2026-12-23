@@ -114,6 +114,8 @@ class QuoteResponse(BaseModel):
     gross_total: Decimal
 
     converted_invoice_id: int | None
+    content_fingerprint: str
+    accepted_fingerprint: str | None = None
     sent_at: datetime | None
     accepted_at: datetime | None
     declined_at: datetime | None
@@ -168,6 +170,7 @@ class UpdateQuoteRequest(BaseModel):
 class QuoteStatusRequest(BaseModel):
     status: QuoteStatusAction
     delivery_date: date | None = None
+    expected_fingerprint: str | None = Field(default=None, max_length=128)
 
 
 class ConvertQuoteRequest(BaseModel):
@@ -245,6 +248,8 @@ def _quote_response(quote: Quote) -> QuoteResponse:
         vat_total=computed.tax_total,
         gross_total=computed.payable,
         converted_invoice_id=quote.converted_invoice_id,
+        content_fingerprint=tilbud_service.quote_content_fingerprint(quote),
+        accepted_fingerprint=quote.accepted_fingerprint,
         sent_at=as_utc(quote.sent_at) if quote.sent_at is not None else None,
         accepted_at=as_utc(quote.accepted_at) if quote.accepted_at is not None else None,
         declined_at=as_utc(quote.declined_at) if quote.declined_at is not None else None,
@@ -488,6 +493,7 @@ async def update_tilbud_status(
         quote_id=quote_id,
         action=payload.status,
         delivery_date=payload.delivery_date,
+        expected_fingerprint=payload.expected_fingerprint,
     )
     return _quote_response(quote)
 

@@ -24,7 +24,7 @@ from myntos.domain.faktura.portal_email import (
     compose_email_bodies,
     email_logo_data_url,
 )
-from tests.conftest import join_company, register, write
+from tests.conftest import join_company, register, verify_latest_email, write
 from tests.test_faktura_api import create_draft, issue, make_company
 
 
@@ -377,6 +377,7 @@ def test_outbound_document_email_embeds_cid_logo_and_honours_email_style(
     captured = _configure_fake_eea_smtp(monkeypatch)
 
     session = register(client, "cid-mail@example.no", full_name="CID Eier")
+    verify_latest_email(client, email="cid-mail@example.no")
     org_id = session["memberships"][0]["organization_id"]
     company = make_company(client, org_id, orgnr="910000047", name="CID Selskap AS")
     cid = company["id"]

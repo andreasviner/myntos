@@ -68,6 +68,18 @@ def _format_webhook_secret_prefix(secret: str) -> str:
 
 
 _ALLOWED_ACCOUNTING_CONFIG_KEYS = ALLOWED_ACCOUNTING_CONFIG_KEYS
+# Config keys that determine where outbound credentials/tokens are transmitted.
+# Changing any of these must invalidate stored secrets so saved API keys or OAuth
+# tokens can never be redirected to an attacker-controlled host or environment.
+_CREDENTIAL_BOUND_CONFIG_KEYS = frozenset(
+    {"store_url", "shop_domain", "base_url", "host", "domain", "environment"}
+)
+
+
+def _norm_endpoint_value(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value).strip().rstrip("/").lower()
 
 
 @dataclass(frozen=True)
@@ -342,13 +354,15 @@ async def update_connection(
             conn.last_error_code = None
             conn.last_error_message = None
 
-    merged_creds = parse_stored_credentials(conn)
+    existing_creds = parse_stored_credentials(conn)
+    incoming_creds: dict[str, str] = {}
     if credentials is not None:
         for key, val in credentials.items():
             if val is not None and str(val).strip():
-                merged_creds[str(key)] = str(val).strip()
+                incoming_creds[str(key)] = str(val).strip()
 
-    merged_cfg = dict(conn.config_json or {})
+    old_cfg = dict(conn.config_json or {})
+    merged_cfg = dict(old_cfg)
     if config is not None:
         for key, val in config.items():
             if val is None or (isinstance(val, str) and not val.strip()):
@@ -358,6 +372,45 @@ async def update_connection(
                     merged_cfg.pop(key, None)
             else:
                 merged_cfg[key] = val
+
+    endpoint_keys = _CREDENTIAL_BOUND_CONFIG_KEYS | {
+        spec.key for spec in adapter.manifest.config_fields if spec.kind == "url"
+    }
+    # Normalize config first (pure validation, no I/O) to compare canonical host/URL
+    # values without false positives on trailing slashes or casing differences.
+    probe_creds = dict(existing_creds)
+    probe_creds.update(incoming_creds)
+    _, normalized_cfg = adapter.validate_inputs(
+        auth_mode=AuthMode(conn.auth_mode),
+        credentials=probe_creds,
+        config=merged_cfg,
+    )
+    endpoint_changed = any(
+        _norm_endpoint_value(old_cfg.get(k)) != _norm_endpoint_value(normalized_cfg.get(k))
+        for k in endpoint_keys
+        if k in old_cfg or k in normalized_cfg
+    )
+
+    if endpoint_changed:
+        # Never carry saved API keys or OAuth tokens over to a new host/shop/environment.
+        merged_creds: dict[str, Any] = dict(incoming_creds)
+        if conn.auth_mode == AuthMode.API_KEY.value:
+            missing_required = [
+                spec.key
+                for spec in adapter.manifest.credential_fields
+                if spec.required and not merged_creds.get(spec.key)
+            ]
+            if missing_required:
+                raise InvalidConnectorConfigError(
+                    "når du endrer adresse eller miljø for tilkoblingen, "
+                    "må du legge inn nye tilgangsnøkler samtidig"
+                )
+        elif conn.auth_mode == AuthMode.OAUTH2.value and not merged_creds:
+            conn.status = "pending_oauth"
+        conn.sync_cursor = None
+    else:
+        merged_creds = dict(existing_creds)
+        merged_creds.update(incoming_creds)
 
     clean_creds, clean_cfg = adapter.validate_inputs(
         auth_mode=AuthMode(conn.auth_mode),

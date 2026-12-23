@@ -1414,15 +1414,17 @@ def test_upload_and_post_release_request_session_before_storage_and_background_w
     orig_post = jobs.post
 
     async def tracked_keep(*args: Any, **kwargs: Any) -> Any:
-        observed["keep_saft_files"] = active[-1].in_transaction()
+        observed["keep_saft_files"] = bool(active) and active[-1].in_transaction()
         return await orig_keep(*args, **kwargs)
 
     async def tracked_read(*args: Any, **kwargs: Any) -> None:
-        observed["jobs.read"] = active[-1].in_transaction()
+        # With function-scoped DbSession, the request session has already torn down before
+        # BackgroundTasks starts; if still open, it must not hold an active transaction.
+        observed["jobs.read"] = bool(active) and active[-1].in_transaction()
         await orig_read(*args, **kwargs)
 
     async def tracked_post(*args: Any, **kwargs: Any) -> None:
-        observed["jobs.post"] = active[-1].in_transaction()
+        observed["jobs.post"] = bool(active) and active[-1].in_transaction()
         await orig_post(*args, **kwargs)
 
     monkeypatch.setattr(intake, "keep_saft_files", tracked_keep)

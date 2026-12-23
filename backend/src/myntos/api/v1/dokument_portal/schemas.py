@@ -51,10 +51,15 @@ class ShareLinkResponse(BaseModel):
 
 
 class CreatedShareLinkResponse(ShareLinkResponse):
-    """Returned once on creation with the raw opaque token and customer portal URL."""
+    """Returned once on creation with the raw opaque token and customer portal URL.
 
-    token: str
-    portal_url: str
+    For quote (``tilbud``) links created via an API/agent key, ``token`` and
+    ``portal_url`` are omitted (``null``) so an agent can never obtain a
+    customer quote acceptance token.
+    """
+
+    token: str | None = None
+    portal_url: str | None = None
 
 
 class PublicSellerResponse(BaseModel):
@@ -139,6 +144,7 @@ class PublicDocumentResponse(BaseModel):
     payment_reference: str | None
     can_respond: bool
     is_expired: bool
+    content_fingerprint: str | None = None
     accepted_by_name: str | None
     accepted_at: datetime | None
     declined_reason: str | None
@@ -152,6 +158,7 @@ class PublicQuoteRespondRequest(BaseModel):
     action: Literal["aksepter", "avsla", "avslå"]
     signer_name: str = Field(min_length=1, max_length=160)
     comment: str | None = Field(default=None, max_length=500)
+    expected_fingerprint: str | None = Field(default=None, max_length=128)
 
 
 # --- Schemas: EEA Document Email --------------------------------------------------------
@@ -222,6 +229,7 @@ class CustomerGroupMemberResponse(BaseModel):
     party_code: str
     name: str
     orgnr: str | None
+    is_business: bool | None = None
     city: str | None
     added_at: datetime
 
@@ -285,6 +293,8 @@ class MassInvoiceRequest(BaseModel):
     currency_code: str = Field(default="NOK", min_length=3, max_length=3)
     exchange_rate: Decimal | None = None
     exchange_rate_date: date | None = None
+    buyer_is_business: bool | None = None
+    customer_buyer_is_business: dict[int, bool] | None = None
     lines: list[MassInvoiceLinePayload] = Field(min_length=1, max_length=100)
 
 
@@ -292,6 +302,7 @@ class MassInvoiceDraftItem(BaseModel):
     document_id: int
     party_id: int | None
     buyer_name: str
+    buyer_is_business: bool = True
     status: str
     due_date: date | None
     net_total: Decimal
@@ -347,6 +358,7 @@ class DueAutoPurringItemResponse(BaseModel):
     allowed: bool
     blocking_reason: str | None
     warnings: list[str]
+    recipient_email: str | None = None
 
 
 class AutoPurringPreviewResponse(BaseModel):
@@ -384,6 +396,7 @@ class RunAutoPurringResponse(BaseModel):
     created_count: int
     created: list[CreatedAutoPurringResponse]
     skipped_document_ids: list[int]
+    skipped_missing_email_document_ids: list[int] = Field(default_factory=list)
 
 
 class InkassoExportRequest(BaseModel):

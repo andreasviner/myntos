@@ -158,7 +158,7 @@ def test_verify_schema_checks_nullability_and_extra_not_null_columns() -> None:
 
 
 def test_migration_fingerprint_ignores_docstrings_comments_formatting_and_downgrade() -> None:
-    original = '''"""Original docstring with an em dash — and explanation."""
+    original = '''"""Original docstring with an em dash: and explanation."""
 
 from typing import Sequence
 

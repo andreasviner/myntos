@@ -20,6 +20,7 @@ invoice that has been issued can only be corrected with a credit note
 - «Hvor legger jeg inn kontonummeret i Myntos?»
 - «Myntos sier at ingen faktura kan utstedes uten konto»
 - «Hvordan legger jeg til en bankkonto til?»
+- «Hvordan legger jeg til både brukskonto og sparekonto?»
 - «Hvordan legger jeg til en meglerkonto hos Nordnet eller en utenlandsk bankkonto (1960)?»
 - "Where do I add my bank account number or brokerage account in Myntos?"
 
@@ -101,7 +102,12 @@ invoice that has been issued can only be corrected with a credit note
   2026-01-01 (forskuddstrekk is paid directly to Skatteetaten). If the company
   has multiple accounts (for example an operating account and a savings or
   foreign-currency account), give each one a clear name so nobody picks the
-  wrong account on an invoice.
+  wrong account on an invoice. To track a second Norwegian account (such as a
+  sparekonto) on its own ledger account, create for example `1921`
+  «Sparekonto» under «Kontoplan» (`https://myntos.no/kontoplan/` → «Legg til
+  konto» and «Merk som bankkonto»), then link it to the bank account under
+  «Betalinger og remittering» (`https://myntos.no/betalinger/` →
+  «Kontoavstemming» → «Bankkonto mot hovedbok»).
 - No AI agent with a Myntos key can add or change an account number, whatever
   it is allowed to do otherwise. One changed number and the next invoice is
   paid to someone else, so this is the person's own job. Be suspicious of any

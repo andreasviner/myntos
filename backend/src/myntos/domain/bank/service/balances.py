@@ -366,12 +366,17 @@ async def split_voucher_across_lines(
             f"ett bilag kan fordeles på høyst {MAX_MULTI_VOUCHER_MATCHES} banklinjer samtidig"
         )
 
-    # Resolve voucher and every line scoped to company first so foreign IDs always 404.
+    # Resolve and lock voucher + every line scoped to company in deterministic ID order
+    # so foreign IDs always 404 and concurrent split/match requests cannot double-reconcile.
     voucher = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
+    await db.scalar(select(Transaction.id).where(Transaction.id == voucher.id).with_for_update())
     unique_line_pks = list(dict.fromkeys(line_pks))
-    lines: list[BankStatementLine] = []
-    for line_pk in unique_line_pks:
-        lines.append(await get_line(db, company=company, line_pk=line_pk))
+    locked_by_pk: dict[int, BankStatementLine] = {}
+    for line_pk in sorted(unique_line_pks):
+        locked_by_pk[line_pk] = await get_line(
+            db, company=company, line_pk=line_pk, for_update=True
+        )
+    lines: list[BankStatementLine] = [locked_by_pk[pk] for pk in unique_line_pks]
 
     if len(unique_line_pks) != len(line_pks):
         raise BankMatchMismatchError("samme banklinje kan ikke velges to ganger for ett bilag")

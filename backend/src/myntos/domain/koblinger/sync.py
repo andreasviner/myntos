@@ -9,14 +9,16 @@ serverless PostgreSQL (Neon 5-minute scale-to-zero) sleeps cleanly between windo
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -24,9 +26,24 @@ from myntos.core.clock import OSLO, as_utc, oslo_today, utc_now
 from myntos.core.config import get_settings
 from myntos.core.schedule import seconds_until_aligned_tick
 from myntos.db.session import release_db_before_io
-from myntos.domain.koblinger.adapters import ConnectionTestResult, get_adapter
+from myntos.domain.koblinger._adjustments import (
+    build_booked_event_adjustment as _build_booked_event_adjustment,
+)
+from myntos.domain.koblinger._adjustments import (
+    event_totals_differ as _event_totals_differ,
+)
+from myntos.domain.koblinger.adapters import (
+    BaseConnectorAdapter,
+    ConnectionTestResult,
+    get_adapter,
+)
+from myntos.domain.koblinger.adapters.base import (
+    ConnectorEventBatch,
+    oauth_token_expires_soon,
+)
 from myntos.domain.koblinger.booking import book_commerce_event, plan_canonical_voucher
 from myntos.domain.koblinger.canonical import (
+    AuthMode,
     CanonicalCommerceEvent,
     EventKind,
     serialize_canonical_event,
@@ -56,6 +73,9 @@ logger = logging.getLogger(__name__)
 _HTTP_TIMEOUT_SECONDS = 25.0
 _MAX_SYNC_WINDOW_DAYS = 90
 _DAILY_ORDER_OVERLAP_PROVIDERS = frozenset({"shopify", "woocommerce"})
+# Providers whose ``EventKind.SETTLEMENT`` events still aggregate an entire
+# trading day (so mid-day polls are partial until the calendar day closes).
+_DAILY_AGGREGATE_SETTLEMENT_PROVIDERS = frozenset({"sumup", "vipps"})
 
 
 @dataclass(frozen=True)
@@ -79,6 +99,80 @@ def build_connector_http_client() -> httpx.AsyncClient:
         timeout=httpx.Timeout(_HTTP_TIMEOUT_SECONDS),
         headers={"User-Agent": "Myntos-Connectors/1.0 (+https://myntos.no)"},
     )
+
+
+async def _persist_refreshed_credentials(
+    db: AsyncSession,
+    connection: CommerceConnection,
+    new_creds: dict[str, Any],
+) -> None:
+    """Persist rotated OAuth tokens immediately before retrying outbound I/O.
+
+    Providers such as Stripe and Zettle invalidate the old ``refresh_token``
+    immediately on rotation; committing right away prevents a subsequent
+    network timeout from rolling back and stranding the connection with a dead
+    refresh token.
+    """
+    connection.credentials_encrypted = json.dumps(new_creds)
+    connection.updated_at = utc_now()
+    await db.commit()
+
+
+def _oauth_access_token_missing(creds: dict[str, Any]) -> bool:
+    return not (
+        str(creds.get("access_token") or "").strip() or str(creds.get("api_key") or "").strip()
+    )
+
+
+async def _run_with_oauth_refresh[T](
+    db: AsyncSession,
+    *,
+    connection: CommerceConnection,
+    adapter: BaseConnectorAdapter,
+    creds: dict[str, Any],
+    cfg: dict[str, Any],
+    http_client: httpx.AsyncClient,
+    operation: Callable[[dict[str, Any]], Awaitable[T]],
+) -> T:
+    """Run ``operation(creds)``, refreshing expired OAuth tokens automatically once.
+
+    Refreshes proactively when ``expires_at`` is within the renewal buffer (or
+    when the access token is empty while a ``refresh_token`` is stored), and
+    retries once on :class:`ConnectorAuthError` (401/403) before marking the
+    connection in error.
+    """
+    settings = get_settings()
+    active_creds = dict(creds)
+    can_refresh = connection.auth_mode == AuthMode.OAUTH2.value and adapter.can_refresh_oauth(
+        credentials=active_creds, settings=settings
+    )
+    refreshed = False
+
+    if can_refresh and (
+        _oauth_access_token_missing(active_creds) or oauth_token_expires_soon(active_creds)
+    ):
+        active_creds = await adapter.refresh_oauth_token(
+            settings=settings,
+            credentials=active_creds,
+            config=cfg,
+            http_client=http_client,
+        )
+        await _persist_refreshed_credentials(db, connection, active_creds)
+        refreshed = True
+
+    try:
+        return await operation(active_creds)
+    except ConnectorAuthError:
+        if not can_refresh or refreshed:
+            raise
+        active_creds = await adapter.refresh_oauth_token(
+            settings=settings,
+            credentials=active_creds,
+            config=cfg,
+            http_client=http_client,
+        )
+        await _persist_refreshed_credentials(db, connection, active_creds)
+        return await operation(active_creds)
 
 
 async def test_connection_live(
@@ -109,6 +203,44 @@ async def test_connection_live(
             await client.aclose()
 
 
+async def test_saved_connection_live(
+    db: AsyncSession,
+    *,
+    connection: CommerceConnection,
+    http_client: httpx.AsyncClient | None = None,
+) -> ConnectionTestResult:
+    """Test a persisted connection, refreshing and saving rotated OAuth tokens if needed."""
+    adapter = get_adapter(connection.provider)
+    creds = parse_stored_credentials(connection)
+    cfg = dict(connection.config_json or {})
+    await release_db_before_io(db)
+    owns_client = http_client is None
+    client = http_client or build_connector_http_client()
+    try:
+        return await _run_with_oauth_refresh(
+            db,
+            connection=connection,
+            adapter=adapter,
+            creds=creds,
+            cfg=cfg,
+            http_client=client,
+            operation=lambda active_creds: adapter.test_connection(
+                credentials=active_creds, config=cfg, http_client=client
+            ),
+        )
+    except InvalidWebhookUrlError as err:
+        raise ConnectorSyncError(
+            f"blokkerte usikker adresse hos {adapter.manifest.name}: {err}"
+        ) from err
+    except httpx.HTTPError as err:
+        raise ConnectorSyncError(
+            f"fikk ikke kontakt med {adapter.manifest.name}: {type(err).__name__}"
+        ) from err
+    finally:
+        if owns_client:
+            await client.aclose()
+
+
 def _is_daily_aggregate_id(provider: str, external_event_id: str) -> bool:
     return external_event_id.startswith(("shopify_day_", "woo_day_")) and (
         provider in _DAILY_ORDER_OVERLAP_PROVIDERS
@@ -118,6 +250,26 @@ def _is_daily_aggregate_id(provider: str, external_event_id: str) -> bool:
 def _is_single_order_id(provider: str, external_event_id: str) -> bool:
     return external_event_id.startswith(("shopify_order_", "woo_order_")) and (
         provider in _DAILY_ORDER_OVERLAP_PROVIDERS
+    )
+
+
+def _is_daily_aggregate_event(provider: str, canonical: CanonicalCommerceEvent) -> bool:
+    """True when ``canonical`` aggregates a calendar day that can grow until midnight."""
+    return canonical.kind is EventKind.DAILY_SALES or (
+        provider in _DAILY_AGGREGATE_SETTLEMENT_PROVIDERS
+    )
+
+
+def _connection_produces_daily_aggregates(
+    provider_slug: str,
+    default_kind: EventKind,
+    cfg: dict[str, Any],
+) -> bool:
+    """True when automatic polling emits daily aggregates (must stop at yesterday)."""
+    if provider_slug in _DAILY_AGGREGATE_SETTLEMENT_PROVIDERS:
+        return True
+    return default_kind is EventKind.DAILY_SALES and not (
+        provider_slug == "shopify" and cfg.get("sync_mode") == "payouts"
     )
 
 
@@ -152,6 +304,37 @@ async def ingest_canonical_events(
         )
     }
 
+    # Preload any prior __adj_* child events for already-booked rows so refunds or
+    # late sales arriving after booking produce exact incremental delta events.
+    booked_ext_ids = [
+        eid
+        for eid, existing in existing_by_ext_id.items()
+        if existing.booked_voucher_id is not None or existing.status == "booked"
+    ]
+    prior_adjs_by_parent: dict[str, list[CommerceEvent]] = defaultdict(list)
+    if booked_ext_ids:
+        like_clauses = [
+            CommerceEvent.external_event_id.like(f"{eid[:148]}__adj_%") for eid in booked_ext_ids
+        ]
+        # Include ALL prior __adj_* rows (including ``ignored``) so sequence numbers
+        # never collide with an ignored adjustment and subsequent refunds surface cleanly.
+        adj_rows = list(
+            await db.scalars(
+                select(CommerceEvent)
+                .where(
+                    CommerceEvent.company_id == company.id,
+                    CommerceEvent.connection_id == connection.id,
+                    or_(*like_clauses),
+                )
+                .order_by(CommerceEvent.id.asc())
+            )
+        )
+        for adj_row in adj_rows:
+            for eid in booked_ext_ids:
+                if adj_row.external_event_id.startswith(f"{eid[:148]}__adj_"):
+                    prior_adjs_by_parent[eid].append(adj_row)
+                    break
+
     # For providers that support BOTH daily order polling and per-order webhooks
     # (Shopify, WooCommerce), track existing event_ids on the same trading days so
     # overlapping daily summaries and single-order webhooks never auto-post twice.
@@ -184,21 +367,22 @@ async def ingest_canonical_events(
             continue
         seen_in_batch.add(ext_id)
 
+        effective_canonical = canonical
+        effective_ext_id = ext_id
         existing_row = existing_by_ext_id.get(ext_id)
         if existing_row is not None:
-            can_refresh_daily = (
-                update_unbooked_daily
-                and canonical.kind is EventKind.DAILY_SALES
-                and existing_row.event_kind == EventKind.DAILY_SALES.value
-                and existing_row.status in {"pending", "needs_review"}
+            is_daily_agg = _is_daily_aggregate_event(connection.provider, canonical)
+            is_unbooked = (
+                existing_row.status in {"pending", "needs_review"}
                 and existing_row.booked_voucher_id is None
-                and (
-                    canonical.transaction_count != existing_row.transaction_count
-                    or canonical.gross_sales != existing_row.gross_sales
-                    or canonical.refunds != existing_row.refunds
-                    or canonical.fees != existing_row.fees
-                    or canonical.net_amount != existing_row.net_amount
-                )
+            )
+            totals_changed = _event_totals_differ(existing_row, canonical)
+            can_refresh_daily = (
+                update_unbooked_daily and is_daily_agg and is_unbooked and totals_changed
+            )
+            # Refresh unbooked single-order webhook events when an order update adds a refund.
+            can_refresh_order = (
+                _is_single_order_id(connection.provider, ext_id) and is_unbooked and totals_changed
             )
             # Allow a full polled settlement (with balance transactions & fees)
             # to upgrade an earlier unbooked webhook stub (transaction_count == 0).
@@ -206,51 +390,112 @@ async def ingest_canonical_events(
                 update_unbooked_daily
                 and canonical.kind is EventKind.SETTLEMENT
                 and existing_row.event_kind == EventKind.SETTLEMENT.value
-                and existing_row.status in {"pending", "needs_review"}
-                and existing_row.booked_voucher_id is None
+                and is_unbooked
                 and existing_row.transaction_count == 0
                 and canonical.transaction_count > 0
             )
-            if not (can_refresh_daily or can_refresh_settlement_stub):
+            if can_refresh_daily or can_refresh_order or can_refresh_settlement_stub:
+                row = existing_row
+                row.event_date = canonical.event_date
+                row.reference = canonical.reference[:64]
+                row.description = canonical.description[:255]
+                row.currency = canonical.currency[:8]
+                row.gross_sales = canonical.gross_sales
+                row.refunds = canonical.refunds
+                row.fees = canonical.fees
+                row.net_amount = canonical.net_amount
+                row.transaction_count = canonical.transaction_count
+                row.canonical_payload = serialize_canonical_event(canonical)
+                row.warnings_json = list(canonical.warnings)
+                row.needs_review = canonical.needs_review
+                row.status = "needs_review" if canonical.needs_review else "pending"
+                row.error_message = None
+                await db.flush()
+                event_ids.append(row.id)
+            elif existing_row.booked_voucher_id is not None or existing_row.status == "booked":
+                adj_result = _build_booked_event_adjustment(
+                    ext_id=ext_id,
+                    existing_row=existing_row,
+                    prior_adj_rows=prior_adjs_by_parent.get(ext_id, []),
+                    canonical=canonical,
+                )
+                if adj_result is None:
+                    duplicates += 1
+                    continue
+                effective_canonical, target_adj_row = adj_result
+                effective_ext_id = effective_canonical.external_event_id[:160]
+                if target_adj_row is not None:
+                    row = target_adj_row
+                    row.event_date = effective_canonical.event_date
+                    row.reference = effective_canonical.reference[:64]
+                    row.description = effective_canonical.description[:255]
+                    row.currency = effective_canonical.currency[:8]
+                    row.gross_sales = effective_canonical.gross_sales
+                    row.refunds = effective_canonical.refunds
+                    row.fees = effective_canonical.fees
+                    row.net_amount = effective_canonical.net_amount
+                    row.transaction_count = effective_canonical.transaction_count
+                    row.canonical_payload = serialize_canonical_event(effective_canonical)
+                    row.warnings_json = list(effective_canonical.warnings)
+                    row.needs_review = effective_canonical.needs_review
+                    row.status = "needs_review" if effective_canonical.needs_review else "pending"
+                    row.error_message = None
+                    await db.flush()
+                    event_ids.append(row.id)
+                else:
+                    row = CommerceEvent(
+                        company_id=company.id,
+                        connection_id=connection.id,
+                        provider=effective_canonical.provider,
+                        external_event_id=effective_ext_id,
+                        event_kind=effective_canonical.kind.value,
+                        event_date=effective_canonical.event_date,
+                        reference=effective_canonical.reference[:64],
+                        description=effective_canonical.description[:255],
+                        currency=effective_canonical.currency[:8],
+                        gross_sales=effective_canonical.gross_sales,
+                        refunds=effective_canonical.refunds,
+                        fees=effective_canonical.fees,
+                        net_amount=effective_canonical.net_amount,
+                        transaction_count=effective_canonical.transaction_count,
+                        canonical_payload=serialize_canonical_event(effective_canonical),
+                        status="needs_review" if effective_canonical.needs_review else "pending",
+                        needs_review=effective_canonical.needs_review,
+                        warnings_json=list(effective_canonical.warnings),
+                    )
+                    try:
+                        async with db.begin_nested():
+                            db.add(row)
+                            await db.flush()
+                    except IntegrityError:
+                        duplicates += 1
+                        continue
+                    prior_adjs_by_parent[ext_id].append(row)
+                    created += 1
+                    event_ids.append(row.id)
+            else:
                 duplicates += 1
                 continue
-            row = existing_row
-            row.event_date = canonical.event_date
-            row.reference = canonical.reference[:64]
-            row.description = canonical.description[:255]
-            row.currency = canonical.currency[:8]
-            row.gross_sales = canonical.gross_sales
-            row.refunds = canonical.refunds
-            row.fees = canonical.fees
-            row.net_amount = canonical.net_amount
-            row.transaction_count = canonical.transaction_count
-            row.canonical_payload = serialize_canonical_event(canonical)
-            row.warnings_json = list(canonical.warnings)
-            row.needs_review = canonical.needs_review
-            row.status = "needs_review" if canonical.needs_review else "pending"
-            row.error_message = None
-            await db.flush()
-            event_ids.append(row.id)
         else:
             row = CommerceEvent(
                 company_id=company.id,
                 connection_id=connection.id,
-                provider=canonical.provider,
-                external_event_id=ext_id,
-                event_kind=canonical.kind.value,
-                event_date=canonical.event_date,
-                reference=canonical.reference[:64],
-                description=canonical.description[:255],
-                currency=canonical.currency[:8],
-                gross_sales=canonical.gross_sales,
-                refunds=canonical.refunds,
-                fees=canonical.fees,
-                net_amount=canonical.net_amount,
-                transaction_count=canonical.transaction_count,
-                canonical_payload=serialize_canonical_event(canonical),
-                status="needs_review" if canonical.needs_review else "pending",
-                needs_review=canonical.needs_review,
-                warnings_json=list(canonical.warnings),
+                provider=effective_canonical.provider,
+                external_event_id=effective_ext_id,
+                event_kind=effective_canonical.kind.value,
+                event_date=effective_canonical.event_date,
+                reference=effective_canonical.reference[:64],
+                description=effective_canonical.description[:255],
+                currency=effective_canonical.currency[:8],
+                gross_sales=effective_canonical.gross_sales,
+                refunds=effective_canonical.refunds,
+                fees=effective_canonical.fees,
+                net_amount=effective_canonical.net_amount,
+                transaction_count=effective_canonical.transaction_count,
+                canonical_payload=serialize_canonical_event(effective_canonical),
+                status="needs_review" if effective_canonical.needs_review else "pending",
+                needs_review=effective_canonical.needs_review,
+                warnings_json=list(effective_canonical.warnings),
             )
             try:
                 async with db.begin_nested():
@@ -265,22 +510,24 @@ async def ingest_canonical_events(
 
         overlap_warnings: list[str] = []
         if connection.provider in _DAILY_ORDER_OVERLAP_PROVIDERS:
-            same_day_existing = existing_same_day_ids.setdefault(canonical.event_date, set())
-            if _is_daily_aggregate_id(connection.provider, ext_id) and any(
+            same_day_existing = existing_same_day_ids.setdefault(
+                effective_canonical.event_date, set()
+            )
+            if _is_daily_aggregate_id(connection.provider, effective_ext_id) and any(
                 _is_single_order_id(connection.provider, other) for other in same_day_existing
             ):
                 overlap_warnings.append(
                     "Det finnes allerede enkeltordrer mottatt via webhook for denne dagen. "
                     "Kontroller før bokføring for å unngå dobbeltføring."
                 )
-            elif _is_single_order_id(connection.provider, ext_id) and any(
+            elif _is_single_order_id(connection.provider, effective_ext_id) and any(
                 _is_daily_aggregate_id(connection.provider, other) for other in same_day_existing
             ):
                 overlap_warnings.append(
                     "Det finnes allerede et samlet dagssalg for denne dagen. "
                     "Kontroller før bokføring for å unngå dobbeltføring."
                 )
-            same_day_existing.add(ext_id)
+            same_day_existing.add(effective_ext_id)
 
         # Evaluate full voucher plan (VAT registration, missing VAT rates, period locks, balance)
         # so the queue status immediately reflects whether human confirmation is needed.
@@ -294,7 +541,7 @@ async def ingest_canonical_events(
             )
         except (LedgerError, KoblingerError) as err:
             row.warnings_json = list(
-                dict.fromkeys([*canonical.warnings, *overlap_warnings, str(err)])
+                dict.fromkeys([*effective_canonical.warnings, *overlap_warnings, str(err)])
             )
             row.needs_review = True
             row.status = "needs_review"
@@ -306,13 +553,19 @@ async def ingest_canonical_events(
             dict.fromkeys([*preview.warnings, *preview.blocking_reasons, *overlap_warnings])
         )
         row.warnings_json = all_warnings
-        row.needs_review = preview.needs_review or not preview.can_book or bool(overlap_warnings)
+        row.needs_review = (
+            effective_canonical.needs_review
+            or preview.needs_review
+            or not preview.can_book
+            or bool(overlap_warnings)
+        )
         row.status = "needs_review" if row.needs_review else "pending"
 
         # Never auto-post an in-progress Norwegian calendar day's daily aggregate:
         # freezing today's partial revenue as an immutable voucher would drop later orders.
         is_open_daily_sales = (
-            canonical.kind is EventKind.DAILY_SALES and canonical.event_date >= today_oslo
+            _is_daily_aggregate_event(connection.provider, effective_canonical)
+            and effective_canonical.event_date >= today_oslo
         )
         can_auto = (
             allow_auto_post
@@ -387,27 +640,47 @@ async def sync_connection(
 
     today = oslo_today()
     cfg = dict(connection.config_json or {})
-    produces_daily_sales = adapter.manifest.default_event_kind is EventKind.DAILY_SALES and not (
-        adapter.manifest.slug == "shopify" and cfg.get("sync_mode") == "payouts"
+    produces_daily_agg = _connection_produces_daily_aggregates(
+        adapter.manifest.slug, adapter.manifest.default_event_kind, cfg
     )
     if until is not None:
-        effective_until = until
-    elif produces_daily_sales:
-        # Automatic daily-sales polling only covers closed Norwegian calendar days
-        # so mid-day syncs never freeze an incomplete day's revenue.
-        effective_until = today - timedelta(days=1)
+        target_until = until
+    elif produces_daily_agg:
+        # Automatic daily-aggregate polling (Shopify/Woo orders, SumUp, Vipps) only covers
+        # closed Norwegian calendar days so mid-day syncs never freeze partial-day revenue.
+        target_until = today - timedelta(days=1)
     else:
-        effective_until = today
+        target_until = today
+
+    cursor_date: date | None = None
+    if connection.sync_cursor:
+        try:
+            cursor_date = date.fromisoformat(connection.sync_cursor.strip()[:10])
+        except ValueError:
+            cursor_date = None
 
     if since is not None:
         effective_since = since
-    elif connection.last_synced_at is not None:
-        # 2-day overlap catches late-settled payouts/orders; dedupe prevents duplicates.
+    elif cursor_date is not None:
+        # Resume from the last SUCCESSFUL sync cursor (with 2-day overlap) rather than
+        # last_synced_at, so outages longer than 2 days never silently drop missed sales.
+        effective_since = cursor_date - timedelta(days=2)
+    elif connection.last_synced_at is not None and connection.last_sync_status == "ok":
         effective_since = as_utc(connection.last_synced_at).astimezone(OSLO).date() - timedelta(
             days=2
         )
     else:
-        effective_since = effective_until - timedelta(days=30)
+        effective_since = target_until - timedelta(days=30)
+
+    effective_until = target_until
+    max_auto_window = 31 if adapter.manifest.slug == "vipps" else _MAX_SYNC_WINDOW_DAYS
+    if (
+        since is None
+        and until is None
+        and (effective_until - effective_since).days > max_auto_window
+    ):
+        # Catch up multi-week/month outages in bounded chunks without failing or dropping days.
+        effective_until = effective_since + timedelta(days=max_auto_window)
 
     if effective_since > effective_until:
         effective_since = effective_until
@@ -429,12 +702,20 @@ async def sync_connection(
     owns_client = http_client is None
     client = http_client or build_connector_http_client()
     try:
-        canonical_events = await adapter.fetch_events(
-            credentials=creds,
-            config=cfg,
-            since=effective_since,
-            until=effective_until,
+        canonical_events = await _run_with_oauth_refresh(
+            db,
+            connection=connection,
+            adapter=adapter,
+            creds=creds,
+            cfg=cfg,
             http_client=client,
+            operation=lambda active_creds: adapter.fetch_events(
+                credentials=active_creds,
+                config=cfg,
+                since=effective_since,
+                until=effective_until,
+                http_client=client,
+            ),
         )
     except ConnectorAuthError as err:
         connection.last_synced_at = utc_now()
@@ -465,6 +746,15 @@ async def sync_connection(
         if owns_client:
             await client.aclose()
 
+    if isinstance(canonical_events, ConnectorEventBatch):
+        fetch_truncated = canonical_events.truncated
+        fetch_advance_cursor = canonical_events.advance_cursor and not canonical_events.truncated
+        fetch_cursor_until = canonical_events.cursor_until
+    else:
+        fetch_truncated = False
+        fetch_advance_cursor = True
+        fetch_cursor_until = None
+
     result = await ingest_canonical_events(
         db,
         company=company,
@@ -474,12 +764,21 @@ async def sync_connection(
         allow_auto_post=allow_auto_post,
     )
     connection.last_synced_at = utc_now()
-    connection.last_sync_status = "ok"
+    connection.last_sync_status = (
+        "partial" if (fetch_truncated or not fetch_advance_cursor) else "ok"
+    )
     if connection.status == "error":
         connection.status = "active"
     connection.last_error_code = None
     connection.last_error_message = None
-    connection.sync_cursor = effective_until.isoformat()
+    if fetch_advance_cursor:
+        next_cursor = (
+            min(effective_until, fetch_cursor_until)
+            if fetch_cursor_until is not None
+            else effective_until
+        )
+        if cursor_date is None or next_cursor >= cursor_date:
+            connection.sync_cursor = next_cursor.isoformat()
     await db.flush()
     return result
 
@@ -520,12 +819,15 @@ async def process_inbound_webhook(
         config=dict(conn.config_json or {}),
     )
     result = await ingest_canonical_events(db, company=company, connection=conn, events=events)
-    conn.last_synced_at = utc_now()
-    conn.last_sync_status = "ok"
-    if conn.status == "error":
-        conn.status = "active"
-    conn.last_error_code = None
-    conn.last_error_message = None
+    # Keep ``last_synced_at`` dedicated to scheduled/manual polls on polling-capable
+    # providers so frequent webhooks never starve periodic catch-up sweeps.
+    if not adapter.manifest.supports_polling:
+        conn.last_synced_at = utc_now()
+        conn.last_sync_status = "ok"
+        if conn.status == "error":
+            conn.status = "active"
+        conn.last_error_code = None
+        conn.last_error_message = None
     await db.flush()
     return result
 

@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from myntos.core.clock import oslo_today
 from myntos.saft.errors import InvalidSaftFileError
 from myntos.saft.formats.common import (
     ORE,
@@ -809,7 +810,7 @@ def parse_tabular_journal(
 
         end_date = (
             date(yr, 12, 31)
-            if yr < date.today().year or not by_year_dates.get(yr)
+            if yr < oslo_today().year or not by_year_dates.get(yr)
             else max(by_year_dates[yr])
         )
         balances = SaftBalances(

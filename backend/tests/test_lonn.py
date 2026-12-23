@@ -310,20 +310,45 @@ def test_feriepenger_rates_and_2026_6g_cap_for_age_60_plus() -> None:
     assert feriepenger.grunnbelop_on(date(2027, 2, 15)) == Decimal("136549.00")
     assert feriepenger.six_g_cap_on(date(2026, 3, 10)) == Decimal("780960.00")
     assert feriepenger.six_g_cap_on(date(2026, 5, 1)) == Decimal("819294.00")
-    # Jan-Apr 2027 legally uses the 1 May 2026 1G; unknown years / post-May-2027 dates fail.
+    # Jan-Apr 2027 legally uses the confirmed 1 May 2026 1G; 1 May-31 Dec 2027
+    # returns the provisional 2027 1G cleanly instead of raising, while 2028+ fails.
     assert feriepenger.grunnbelop(2027) == Decimal("136549.00")
+    assert feriepenger.is_grunnbelop_provisional(2026) is False
+    assert feriepenger.is_grunnbelop_provisional(2027) is True
+    assert feriepenger.is_grunnbelop_provisional_on(date(2027, 4, 30)) is False
+    assert feriepenger.is_grunnbelop_provisional_on(date(2027, 5, 1)) is True
+    assert feriepenger.grunnbelop_on(date(2027, 5, 1)) == Decimal("136549.00")
+    assert feriepenger.grunnbelop_on(date(2027, 12, 31)) == Decimal("136549.00")
+    assert feriepenger.twelve_g_cap(2026) == Decimal("1638588.00")
     with pytest.raises(InvalidPayrollDataError, match="2028"):
         feriepenger.grunnbelop(2028)
     with pytest.raises(InvalidPayrollDataError, match="2022"):
         feriepenger.grunnbelop(2022)
-    with pytest.raises(InvalidPayrollDataError, match="2027-05-01"):
-        feriepenger.grunnbelop_on(date(2027, 5, 1))
+    with pytest.raises(InvalidPayrollDataError, match="2028-01-01"):
+        feriepenger.grunnbelop_on(date(2028, 1, 1))
 
-    # Employee turning 60 in 2026 (born 1966) automatically gets +2.3 % (12.0 % -> 14.3 %).
-    rate_60 = feriepenger.effective_feriepenger_rate(
+    # Per ferieloven § 5 (2) & § 10 (3), the +2.3 % supplement is earned starting
+    # in the calendar year the employee turns 59 (paid out in the holiday year they turn 60):
+    # - born 1966 (turns 60 in 2026): earns 14.3 % in 2026
+    # - born 1967 (turns 59 in 2026, 60 in 2027): earns 14.3 % in 2026
+    # - born 1968 (turns 58 in 2026, 59 in 2027): still 12.0 % in 2026
+    assert feriepenger.effective_feriepenger_rate(
         Decimal("0.1200"), birth_date=date(1966, 9, 15), year=2026
-    )
-    assert rate_60 == Decimal("0.1430")
+    ) == Decimal("0.1430")
+    assert feriepenger.effective_feriepenger_rate(
+        Decimal("0.1200"), birth_date=date(1967, 9, 15), year=2026
+    ) == Decimal("0.1430")
+    assert feriepenger.effective_feriepenger_rate(
+        Decimal("0.1020"), birth_date=date(1967, 1, 1), year=2026
+    ) == Decimal("0.1250")
+    assert feriepenger.effective_feriepenger_rate(
+        Decimal("0.1200"), birth_date=date(1968, 9, 15), year=2026
+    ) == Decimal("0.1200")
+    # Vacation-day entitlement (holiday year) still activates in the year the employee turns 60.
+    assert feriepenger.turns_60_in_or_before(date(1966, 9, 15), 2026) is True
+    assert feriepenger.turns_60_in_or_before(date(1967, 9, 15), 2026) is False
+    assert feriepenger.earns_age_60_supplement(date(1967, 9, 15), 2026) is True
+    assert feriepenger.earns_age_60_supplement(date(1968, 9, 15), 2026) is False
 
     # Crossing the 6G cap (819 294 kr): ordinary 12.0 % applies to all 100 000 kr,
     # while +2.3 % supplement applies only to the remaining 19 294 kr below 6G.

@@ -21,7 +21,7 @@ from myntos.domain.ledger.lookups import MAX_EXPLANATION as MAX_EXPLANATION
 from myntos.domain.ledger.models import Account, Company
 from myntos.domain.ledger.posting import ORE, ZERO
 from myntos.domain.reise.errors import InvalidTravelClaimError
-from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind
+from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind, TrackingSource
 from myntos.domain.reise.rates import DiettType, RateScheme
 
 MAX_CLAIMANT_NAME = 200
@@ -75,6 +75,12 @@ class ClaimItemInput:
     to_place: str | None = None
     vehicle_reg: str | None = None
     km: Decimal | None = None
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    odometer_start: Decimal | None = None
+    odometer_end: Decimal | None = None
+    tracking_source: TrackingSource = TrackingSource.MANUAL
+    project_id: int | None = None
     passengers: int = 0
     trailer: bool = False
     off_road: bool = False
@@ -106,6 +112,32 @@ class ClaimInput:
     return_at: datetime | None = None
     destination: str | None = None
     rate_scheme: RateScheme = RateScheme.SKATTEETATEN_TREKKFRI
+
+
+@dataclass(frozen=True)
+class AppendTripInput:
+    """Input for appending one business drive (GPS or manual) to a draft claim."""
+
+    occurred_on: date
+    from_place: str
+    to_place: str
+    km: Decimal
+    purpose: str
+    claimant_name: str
+    vehicle_reg: str | None = None
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    odometer_start: Decimal | None = None
+    odometer_end: Decimal | None = None
+    tracking_source: TrackingSource = TrackingSource.MANUAL
+    project_id: int | None = None
+    passengers: int = 0
+    trailer: bool = False
+    off_road: bool = False
+    toll_amount: Decimal | None = None
+    rate_scheme: RateScheme = RateScheme.SKATTEETATEN_TREKKFRI
+    employee_id: int | None = None
+    claim_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -168,6 +200,12 @@ class ClaimItemView:
     account_number: str
     tax_free_amount: Decimal
     taxable_amount: Decimal
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    odometer_start: Decimal | None = None
+    odometer_end: Decimal | None = None
+    tracking_source: TrackingSource = TrackingSource.MANUAL
+    project_id: int | None = None
 
 
 @dataclass(frozen=True)

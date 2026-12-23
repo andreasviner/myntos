@@ -50,7 +50,7 @@ from myntos.auth.sessions import (
     revoke_all_sessions,
     revoke_session,
 )
-from myntos.core.clock import as_utc
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.i18n import current_language, normalize_language
 from myntos.core.mail import Mail, Mailer
@@ -67,6 +67,10 @@ from myntos.domain.identity.errors import (
     AccountMailRateLimitedError,
     EmailDeliveryUnavailableError,
     PermissionDeniedError,
+)
+from myntos.domain.identity.favorites import (
+    parse_favorite_nav_paths,
+    serialize_favorite_nav_paths,
 )
 from myntos.domain.identity.models import IdentityProvider, User
 
@@ -133,6 +137,7 @@ async def update_preferences(
         payload.hide_agent_invite_warning is not None
         or payload.hide_psd2_payment_fee_confirm is not None
         or payload.mottak_direct_account is not None
+        or payload.favorite_nav_paths is not None
     ):
         raise PermissionDeniedError(
             "sikkerhets- og varselinnstillinger må endres i Myntos, "
@@ -146,12 +151,15 @@ async def update_preferences(
         user.hide_psd2_payment_fee_confirm = payload.hide_psd2_payment_fee_confirm
     if payload.mottak_direct_account is not None:
         user.mottak_direct_account = payload.mottak_direct_account
+    if payload.favorite_nav_paths is not None:
+        user.favorite_nav_paths = serialize_favorite_nav_paths(payload.favorite_nav_paths)
     await db.flush()
     return AccountPreferencesResponse(
         preferred_language=normalize_language(user.preferred_language),
         hide_agent_invite_warning=bool(user.hide_agent_invite_warning),
         hide_psd2_payment_fee_confirm=bool(user.hide_psd2_payment_fee_confirm),
         mottak_direct_account=bool(user.mottak_direct_account),
+        favorite_nav_paths=parse_favorite_nav_paths(user.favorite_nav_paths),
     )
 
 
@@ -348,6 +356,7 @@ async def erasure_plan(
     Browser sessions only; closed to API keys.
     """
     plan = await erasure.plan_erasure(db, user)
+    totp_current = await totp_service.get_status(db, user)
     return ErasurePlanResponse(
         companies=[
             CompanyOutcomeResponse(
@@ -363,6 +372,7 @@ async def erasure_plan(
         recent_login_until=(
             None if user.has_password else as_utc(session.created_at) + service.RECENT_LOGIN_WINDOW
         ),
+        requires_totp=totp_current.enabled,
     )
 
 
@@ -377,13 +387,23 @@ async def erase(
 ) -> None:
     """Delete the account. Cannot be undone, which is why it asks for proof first.
 
-    POST with a body rather than DELETE: the password travels in the body, and
-    a DELETE with a body is something proxies and fetch implementations are
-    allowed to mishandle.
+    Requires confirming identity (current password, or a recent login within 10
+    minutes on passwordless accounts) plus a valid 6-digit TOTP or recovery code
+    in ``totp_code`` when two-factor authentication is enabled on the account.
+
+    POST with a body rather than DELETE: the password and 2FA code travel in the
+    body, and a DELETE with a body is something proxies and fetch
+    implementations are allowed to mishandle.
+
+    Refusals: 401 ``invalid_totp_code`` when 2FA is active and ``totp_code`` is
+    missing or wrong, 403 ``reauthentication_required`` /
+    ``reauthentication_failed``, 409 ``erasure_blocked`` while sole owner of
+    books others need, and 429 ``account_locked``.
     """
     await service.confirm_identity(
         db, user, password=payload.password, session=session, action="slette kontoen"
     )
+    await totp_service.verify_second_factor(db, user, code=payload.totp_code)
     await erasure.erase_account(db, user, storage=storage)
     clear_session_cookie(response)
 
@@ -474,6 +494,7 @@ async def totp_confirm(
     Closed to agent keys.
     """
     codes = await totp_service.confirm_setup(db, user, code=payload.code)
+    session.mfa_verified_at = utc_now()
     await revoke_all_sessions(db, user.id, except_session_id=session.id)
     _notify_security_event(
         background,

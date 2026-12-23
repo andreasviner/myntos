@@ -7,6 +7,9 @@
  * (`#dashboard`) untouched.
  */
 
+import { initHomeInteractiveShowcase } from './home_interactive_showcase';
+import { initLastCardGreeting } from './home_mynt_eyes';
+import { initHomeShoebox } from './home_shoebox';
 import { LANG_EVENT, t } from './i18n';
 
 type AiHostKey = 'chatgpt' | 'claude' | 'gemini';
@@ -92,7 +95,22 @@ export function initHomePublic(): void {
     window.addEventListener('scroll', syncHeader, { passive: true });
   }
 
-  // 2. Interactive invoice / EHF preview toggle.
+  // 2. On phones the feedback button waits until the hero is scrolled past, so it
+  //    never covers a link in the first screen (`home-hero.css`).
+  const hero = document.querySelector<HTMLElement>("[data-home-section='public'] .hero-wrap");
+  if (hero !== null) {
+    new IntersectionObserver((entries) => {
+      const past = entries.at(-1)?.isIntersecting === false;
+      document.documentElement.toggleAttribute('data-home-past-hero', past);
+    }).observe(hero);
+  }
+
+  // 3. Mynt looks out of the shoebox, and in the last card he looks up at the visitor.
+  //    What he does in the hero is a script of its own, see `HomePublicHero.astro`.
+  initHomeShoebox();
+  initLastCardGreeting();
+
+  // 4. Interactive invoice / EHF preview toggle.
   const invSendBtn = document.getElementById('inv-send-btn');
   const invSentPill = document.getElementById('inv-sent-pill');
   const invStatusSub = document.getElementById('inv-status-sub');
@@ -124,7 +142,7 @@ export function initHomePublic(): void {
     });
   }
 
-  // 3. Interactive local AI voucher confirmation with mascot reaction.
+  // 5. Interactive local AI voucher confirmation with mascot reaction.
   const kiConfirmBtn = document.getElementById('ki-confirm-btn');
   const kiConfirmedPill = document.getElementById('ki-confirmed-pill');
   const kiMascotDefault = document.getElementById('ki-convo-mascot-default');
@@ -140,7 +158,7 @@ export function initHomePublic(): void {
     kiConfirmedPill.addEventListener('click', () => setBooked(false));
   }
 
-  // 4. Dark-mode ChatGPT / Claude / Gemini simulator switcher.
+  // 6. Dark-mode ChatGPT / Claude / Gemini simulator switcher.
   const surface = document.querySelector<HTMLElement>('[data-ai-preview]');
   const hostTabs = [...document.querySelectorAll<HTMLButtonElement>('[data-ai-host]')];
   let activeHost: AiHostKey = 'chatgpt';
@@ -204,7 +222,10 @@ export function initHomePublic(): void {
     if (surface !== null) paintHost(activeHost);
   });
 
-  // 5. Auto-open FAQ items (both top-level and inside #faq-more-group).
+  // 7. Interactive product showcase («Se Myntos i bruk.») right above the FAQ.
+  initHomeInteractiveShowcase();
+
+  // 8. Auto-open FAQ items (both top-level and inside #faq-more-group).
   for (const link of document.querySelectorAll<HTMLAnchorElement>('[data-open-faq]')) {
     link.addEventListener('click', (event) => {
       const targetId = link.dataset.openFaq;

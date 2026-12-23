@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -30,6 +30,7 @@ class PayrollSettingsResponse(BaseModel):
     pii_configured: bool
     skattekort_available: bool
     systembruker_skattekort_klar: bool
+    feriepenger_catchup_warnings: list[str] = Field(default_factory=list)
     updated_at: datetime
 
 
@@ -65,6 +66,17 @@ class EmploymentResponse(BaseModel):
     is_primary: bool
 
 
+class EmployeeTaxCardResponse(BaseModel):
+    year: int
+    skattekort_type: str
+    skattekort_tabell: str | None
+    skattekort_prosent: Decimal | None
+    skattekort_frikort_belop: Decimal | None
+    skattekort_frikort_brukt: Decimal
+    skattekort_source: str | None
+    skattekort_fetched_at: datetime | None
+
+
 class EmployeeResponse(BaseModel):
     id: int
     user_id: int | None
@@ -91,6 +103,7 @@ class EmployeeResponse(BaseModel):
     extra_tax_min_percent: Decimal | None
     is_active: bool
     employments: list[EmploymentResponse]
+    tax_cards: list[EmployeeTaxCardResponse] = Field(default_factory=list)
 
 
 class CreateEmployeeRequest(BaseModel):
@@ -165,7 +178,7 @@ class CreateEmploymentRequest(BaseModel):
     fte_percent: Decimal | _BOUNDED_INPUT_STR = Field(default=Decimal("100.00"))
     hours_per_week: Decimal | _BOUNDED_INPUT_STR = Field(default=Decimal("37.50"))
     salary_type: str = Field(default="fastloenn", max_length=32)
-    remuneration_type: str = Field(default="fastloenn", max_length=32)
+    remuneration_type: str | None = Field(default=None, max_length=32)
     working_time_scheme: str = Field(default="ikkeSkift", max_length=32)
     is_primary: bool = True
 
@@ -176,6 +189,8 @@ class UpdateEmploymentRequest(BaseModel):
     fte_percent: Decimal | _BOUNDED_INPUT_STR | None = None
     hours_per_week: Decimal | _BOUNDED_INPUT_STR | None = None
     occupation_code: str | None = Field(default=None, max_length=16)
+    salary_type: str | None = Field(default=None, max_length=32)
+    remuneration_type: str | None = Field(default=None, max_length=32)
     end_date: date | _BOUNDED_INPUT_STR | None = None
     clear_end_date: bool = False
     end_reason: str | None = Field(default=None, max_length=64)
@@ -189,6 +204,9 @@ class PayrollLineOverrideRequest(BaseModel):
     other_taxable: Decimal | _BOUNDED_INPUT_STR = Decimal("0.00")
     vacation_deduction: Decimal | _BOUNDED_INPUT_STR = Decimal("0.00")
     holiday_pay_payout: Decimal | _BOUNDED_INPUT_STR | None = None
+    holiday_pay_earning_year: Literal["prior", "current"] | int | _BOUNDED_INPUT_STR | None = None
+    holiday_pay_prior_year_part: Decimal | _BOUNDED_INPUT_STR | None = None
+    holiday_pay_same_year_part: Decimal | _BOUNDED_INPUT_STR | None = None
     extra_tax_amount: Decimal | _BOUNDED_INPUT_STR | None = None
     extra_tax_min_percent: Decimal | _BOUNDED_INPUT_STR | None = None
     target_forskuddstrekk: Decimal | _BOUNDED_INPUT_STR | None = None
@@ -203,6 +221,9 @@ class PayrollDraftLineOverrideRequest(BaseModel):
     other_taxable: Decimal | _BOUNDED_INPUT_STR | None = None
     vacation_deduction: Decimal | _BOUNDED_INPUT_STR | None = None
     holiday_pay_payout: Decimal | _BOUNDED_INPUT_STR | None = None
+    holiday_pay_earning_year: Literal["prior", "current"] | int | _BOUNDED_INPUT_STR | None = None
+    holiday_pay_prior_year_part: Decimal | _BOUNDED_INPUT_STR | None = None
+    holiday_pay_same_year_part: Decimal | _BOUNDED_INPUT_STR | None = None
     extra_tax_amount: Decimal | _BOUNDED_INPUT_STR | None = None
     extra_tax_min_percent: Decimal | _BOUNDED_INPUT_STR | None = None
     clear_extra_tax_amount_override: bool = False
@@ -312,9 +333,16 @@ class PayrollRunInputRequest(BaseModel):
     payday: date | _BOUNDED_INPUT_STR | None = None
     is_june_settlement: bool = False
     halv_skatt: bool = False
+    allow_duplicate: bool = False
     overrides: list[PayrollLineOverrideRequest] = Field(default_factory=list)
     variable_lines: list[PayrollVariableLineRequest] = Field(default_factory=list)
     travel_claim_ids: list[int] = Field(default_factory=list)
+
+
+class PostPayrollRunRequest(BaseModel):
+    """Optional confirmation body when posting an intentional second payroll run in one month."""
+
+    allow_duplicate: bool = False
 
 
 class PlannedVoucherLineResponse(BaseModel):
@@ -337,6 +365,9 @@ class PayrollPreviewLineResponse(BaseModel):
     other_taxable: Decimal
     vacation_deduction: Decimal
     holiday_pay_payout: Decimal
+    holiday_pay_prior_year_part: Decimal | None = None
+    holiday_pay_same_year_part: Decimal | None = None
+    requires_holiday_pay_year_choice: bool = False
     travel_tax_free: Decimal
     travel_taxable: Decimal
     net_deduction: Decimal
@@ -394,6 +425,7 @@ class PayrollPreviewResponse(BaseModel):
     voucher_lines: list[PlannedVoucherLineResponse]
     travel_claims: list[LinkedTravelClaimResponse]
     warnings: list[str]
+    holiday_pay_year_required: bool = False
 
 
 class PayrollRunLineResponse(BaseModel):
@@ -410,6 +442,9 @@ class PayrollRunLineResponse(BaseModel):
     other_taxable: Decimal
     vacation_deduction: Decimal
     holiday_pay_payout: Decimal
+    holiday_pay_prior_year_part: Decimal | None = None
+    holiday_pay_same_year_part: Decimal | None = None
+    requires_holiday_pay_year_choice: bool = False
     travel_tax_free: Decimal
     travel_taxable: Decimal
     net_deduction: Decimal
@@ -491,6 +526,8 @@ class PayrollRunResponse(BaseModel):
     lines: list[PayrollRunLineResponse]
     travel_claims: list[LinkedTravelClaimResponse]
     payment_status: PayrollRunPaymentStatusResponse | None = None
+    warnings: list[str] = Field(default_factory=list)
+    holiday_pay_year_required: bool = False
 
 
 class ReversePayrollRunRequest(BaseModel):

@@ -160,7 +160,7 @@ describe('the documents in an old program’s export', () => {
 
   it('are counted in the review, and what is not kept says why', () => {
     expect(archiveLine(archive())).toBe(
-      '«fiken-komplett-gard.zip» har 1\u00a0204 dokumenter (512.0 MB) som tas vare på i Myntos.',
+      '«fiken-komplett-gard.zip» har 1\u00a0204 dokumenter (512,0 MB) som tas vare på i Myntos.',
     );
     expect(skipReason('encrypted')).toBe('låst med passord');
     expect(skipReason('broken')).toBe('kunne ikke pakkes ut');

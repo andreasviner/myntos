@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   WrongCompanyError,
+  api,
+  clearPendingIdempotencyKeys,
+  json,
   request,
   requestBlob,
   streamEmployeeChat,
@@ -39,6 +42,7 @@ function sseResponse(chunks: string[]): Response {
 
 afterEach(() => {
   clearActiveCompany();
+  clearPendingIdempotencyKeys();
   resetClientErrorReporting();
   vi.unstubAllGlobals();
 });
@@ -211,5 +215,103 @@ describe('ansatt api client', () => {
     await expect(
       streamEmployeeChat(5, 1, { content: 'Hei', level: 'free', surface: 'ansatt' }, {}, ac.signal),
     ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('sends Idempotency-Key on POST, reuses on network failure retry, rotates after 2xx, and skips FormData/auth', async () => {
+    setActiveCompany(makeCompany(5));
+    const seen: Array<{ url: string; key: string | null }> = [];
+    let attempt = 0;
+
+    const readKey = (init?: RequestInit): string | null => {
+      const h = init?.headers;
+      if (!h) return null;
+      if (h instanceof Headers) return h.get('Idempotency-Key');
+      if (Array.isArray(h)) {
+        const hit = h.find(([k]) => k.toLowerCase() === 'idempotency-key');
+        return hit ? hit[1] : null;
+      }
+      const hit = Object.entries(h).find(([k]) => k.toLowerCase() === 'idempotency-key');
+      return hit ? hit[1] : null;
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        seen.push({ url, key: readKey(init) });
+        if (url.endsWith('/ansatt/fravaer')) {
+          attempt += 1;
+          if (attempt === 1) throw new TypeError('Failed to fetch');
+          return new Response(JSON.stringify({ id: attempt, company_id: 5 }), {
+            status: 201,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ id: 1, company_id: 5 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    const payload = {
+      kind: 'ferie' as const,
+      start_date: '2026-07-01',
+      end_date: '2026-07-05',
+    };
+    // First POST fails transiently -> key cached
+    await expect(api.createAbsence(5, payload)).rejects.toMatchObject({ code: 'network' });
+    // Retry with identical payload -> same Idempotency-Key
+    await expect(api.createAbsence(5, payload)).resolves.toMatchObject({ id: 2 });
+    // New submission after 2xx -> rotated fresh key
+    await expect(api.createAbsence(5, payload)).resolves.toMatchObject({ id: 3 });
+
+    // Explicit idempotencyKey option honored verbatim
+    await json('/api/v1/companies/5/ansatt/utlegg', 'POST', { title: 'Reise' }, {
+      idempotencyKey: 'test-req-0001',
+    });
+
+    // Forbidden auth route and FormData multipart upload skip Idempotency-Key
+    await api.login('a@b.no', 'pw');
+    const file = new File(['%PDF'], 'kvittering.pdf', { type: 'application/pdf' });
+    await api.attachReceipt(5, 1, file);
+
+    expect(seen[0]?.key).toMatch(/^[!-~]{1,128}$/);
+    expect(seen[1]?.key).toBe(seen[0]?.key);
+    expect(seen[2]?.key).toMatch(/^[!-~]{1,128}$/);
+    expect(seen[2]?.key).not.toBe(seen[0]?.key);
+    expect(seen[3]?.key).toBe('test-req-0001');
+    expect(seen[4]?.key).toBeNull();
+    expect(seen[5]?.key).toBeNull();
+  });
+
+  it('rotates Idempotency-Key on toggle ON -> OFF -> ON even after a transient failure', async () => {
+    setActiveCompany(makeCompany(5));
+    const keys: Array<string | null> = [];
+    let attempt = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const h = init?.headers as Record<string, string> | undefined;
+        keys.push(h?.['Idempotency-Key'] ?? null);
+        attempt += 1;
+        if (attempt === 1) return new Response('Bad Gateway', { status: 502 });
+        return new Response(JSON.stringify({ company_id: 5, ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    await expect(
+      json('/api/v1/companies/5/ansatt/innstillinger', 'PATCH', { enabled: true }),
+    ).rejects.toMatchObject({ status: 502 });
+    await json('/api/v1/companies/5/ansatt/innstillinger', 'PATCH', { enabled: false });
+    await json('/api/v1/companies/5/ansatt/innstillinger', 'PATCH', { enabled: true });
+
+    expect(keys[0]).toBeTruthy();
+    expect(keys[2]).toBeTruthy();
+    expect(keys[2]).not.toBe(keys[0]);
   });
 });

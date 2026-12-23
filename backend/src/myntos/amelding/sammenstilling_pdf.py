@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from myntos.core.formatting import format_decimal as _fmt_dec
 from myntos.core.formatting import format_kroner as _fmt_kr
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.core.i18n import Language
@@ -275,15 +276,17 @@ def render_sammenstilling_pdf(data: SammenstillingData, *, language: Language = 
             )
             start_str = _fmt_date(af.start_date, language=language)
             if en:
+                fte_str = _fmt_dec(af.fte_percent, decimal_sep=".", max_decimals=1)
                 desc = (
                     f"ID {af.arbeidsforhold_id}  |  Start: {start_str}"
-                    f"  |  End: {end_str}  |  FTE: {af.fte_percent:.1f}%  |  "
+                    f"  |  End: {end_str}  |  FTE: {fte_str}%  |  "
                     f"Occupation: {af.occupation_code}"
                 )
             else:
+                fte_str = _fmt_dec(af.fte_percent, max_decimals=1)
                 desc = (
                     f"ID {af.arbeidsforhold_id}  |  Start: {start_str}"
-                    f"  |  Slutt: {end_str}  |  Stilling: {af.fte_percent:.1f} %  |  "
+                    f"  |  Slutt: {end_str}  |  Stilling: {fte_str} %  |  "
                     f"Yrke: {af.occupation_code}"
                 )
             page.text(MARGIN, y, truncate(desc, 8.5, RIGHT_X - MARGIN), size=8.5)

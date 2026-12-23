@@ -8,7 +8,7 @@ both the open MCP Apps JSON-RPC ``postMessage`` protocol
 across ChatGPT, Claude, Gemini/ADK MCP hosts, and MCP Inspector.
 
 All untrusted accounting text (customer names, supplier names, invoice numbers,
-descriptions) is written strictly via ``textContent`` — never ``innerHTML`` — so
+descriptions) is written strictly via ``textContent`` (never ``innerHTML``) so
 text read from a company's books can never execute script inside the iframe.
 """
 

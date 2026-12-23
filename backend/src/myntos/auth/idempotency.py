@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from fastapi import Request
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.datastructures import Headers
@@ -62,9 +62,20 @@ IDEMPOTENCY_REPLAYED_HEADER = "Idempotency-Replayed"
 #: How long a completed idempotent response stays replayable.
 IDEMPOTENCY_TTL = timedelta(hours=24)
 
-#: An ``in_progress`` row older than this is treated as an abandoned crash lock
-#: and replaced so a server restart never permanently wedges a key.
-STALE_LOCK_AFTER = timedelta(minutes=2)
+#: An ``in_progress`` row older than this with no heartbeat renewal is treated
+#: as an abandoned crash lock and replaced so a server crash never permanently
+#: wedges a key. Actively running requests renew their lease every
+#: :data:`LOCK_HEARTBEAT_INTERVAL` and are tracked in memory as well, so a
+#: long-running request (> 2 minutes) can never be re-executed concurrently.
+STALE_LOCK_AFTER = timedelta(minutes=15)
+
+#: How often an actively running idempotent request refreshes ``created_at`` so
+#: even multi-worker peers never mistake a slow request for a crashed process.
+LOCK_HEARTBEAT_INTERVAL = timedelta(seconds=60)
+
+#: Process-local set of ``IdempotencyRecord.id`` rows currently executing in
+#: this worker; never treated as stale while present.
+_ACTIVE_IN_PROGRESS_IDS: set[int] = set()
 
 #: Maximum response body cached for replay (matches the JSON body size cap).
 MAX_CACHED_BODY_BYTES = 2 * 1024 * 1024
@@ -115,6 +126,50 @@ class PendingIdempotency:
 
     record_id: int
     sessions: async_sessionmaker[AsyncSession]
+    heartbeat: asyncio.Task[None] | None = None
+
+
+async def _renew_lock_heartbeat(record_id: int, sessions: async_sessionmaker[AsyncSession]) -> None:
+    """Refresh ``created_at`` periodically while an idempotent request is actively executing."""
+    while True:
+        await asyncio.sleep(LOCK_HEARTBEAT_INTERVAL.total_seconds())
+        try:
+            async with sessions() as store:
+                await store.execute(
+                    update(IdempotencyRecord)
+                    .where(
+                        IdempotencyRecord.id == record_id,
+                        IdempotencyRecord.state == "in_progress",
+                    )
+                    .values(created_at=utc_now())
+                    .execution_options(synchronize_session=False)
+                )
+                await store.commit()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning(
+                "Could not refresh idempotency lock heartbeat %d",
+                record_id,
+                exc_info=True,
+            )
+
+
+async def _stop_pending_tracking(pending: PendingIdempotency) -> None:
+    """Cancel any running heartbeat task and remove ``pending.record_id`` from active locks."""
+    _ACTIVE_IN_PROGRESS_IDS.discard(pending.record_id)
+    if pending.heartbeat is not None and not pending.heartbeat.done():
+        pending.heartbeat.cancel()
+        try:
+            await pending.heartbeat
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            logger.warning(
+                "Idempotency heartbeat task %d ended with error",
+                pending.record_id,
+                exc_info=True,
+            )
 
 
 class IdempotencyReplayedError(Exception):
@@ -225,8 +280,10 @@ async def claim_or_replay(
             )
             if existing is not None:
                 expired = as_utc(existing.expires_at) <= now
+                is_active_local = existing.id in _ACTIVE_IN_PROGRESS_IDS
                 stale_lock = (
                     existing.state == "in_progress"
+                    and not is_active_local
                     and now - as_utc(existing.created_at) >= STALE_LOCK_AFTER
                 )
                 if expired or stale_lock:
@@ -267,9 +324,12 @@ async def claim_or_replay(
             except IntegrityError:
                 await store.rollback()
                 continue
+            _ACTIVE_IN_PROGRESS_IDS.add(record.id)
+            heartbeat = asyncio.create_task(_renew_lock_heartbeat(record.id, sessions))
             request.state.idempotency_pending = PendingIdempotency(
                 record_id=record.id,
                 sessions=sessions,
+                heartbeat=heartbeat,
             )
             return
 
@@ -280,6 +340,7 @@ async def claim_or_replay(
 
 
 async def _delete_claim(pending: PendingIdempotency) -> None:
+    await _stop_pending_tracking(pending)
     try:
         async with pending.sessions() as store:
             await store.execute(
@@ -298,6 +359,7 @@ async def _complete_claim(
     location: str | None,
     body: bytes,
 ) -> None:
+    await _stop_pending_tracking(pending)
     try:
         async with pending.sessions() as store:
             record = await store.get(IdempotencyRecord, pending.record_id)

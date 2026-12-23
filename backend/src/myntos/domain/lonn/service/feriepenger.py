@@ -573,6 +573,10 @@ async def preview_feriepenger_adjustment(
     )
     if not lines:
         warnings.append(f"Ingen bokførte lønnskjøringer med feriepengegrunnlag funnet for {year}.")
+    else:
+        from ._holiday_pay import age_59_feriepenger_catchup_warnings
+
+        warnings.extend(await age_59_feriepenger_catchup_warnings(db, company, year=year))
 
     return FeriepengerAdjustmentPreview(
         year=year,

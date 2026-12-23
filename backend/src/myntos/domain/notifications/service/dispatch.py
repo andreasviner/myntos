@@ -186,6 +186,7 @@ async def dispatch_to_recipient(
     cfg = settings or get_settings()
     sent_any = False
     unconfigured_only = True
+    transient_failure = False
     invalid_device_ids: list[int] = []
 
     for device in devices:
@@ -198,6 +199,7 @@ async def dispatch_to_recipient(
             invalid_device_ids.append(device.id)
         elif outcome.error not in {"not_configured", "disabled"}:
             unconfigured_only = False
+            transient_failure = True
 
     if invalid_device_ids:
         await db.execute(
@@ -215,6 +217,12 @@ async def dispatch_to_recipient(
         await db.delete(log_row)
         await db.flush()
         return DeliveryStatus.SKIPPED_UNCONFIGURED
+    if transient_failure:
+        # Release the dedupe claim on transient push gateway failures (5xx,
+        # timeouts, network faults) so the next sweep retries active devices.
+        await db.delete(log_row)
+        await db.flush()
+        return DeliveryStatus.FAILED
 
     log_row.status = DeliveryStatus.FAILED.value
     await db.flush()

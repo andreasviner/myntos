@@ -53,12 +53,27 @@ def parse_error_payload(response: httpx.Response, *, default_message: str) -> Pa
         if isinstance(raw_corr, str) and raw_corr.strip():
             correlation_id = raw_corr.strip()
         raw_details = raw.get("detaljer")
+        safe_keys: list[str] = []
         if isinstance(raw_details, dict):
-            safe_keys = [
+            safe_keys.extend(
                 str(k).strip()
                 for k in raw_details
                 if isinstance(k, str) and _SAFE_DETAIL_KEY_RE.match(k.strip())
-            ]
+            )
+        # Skatteetaten A-melding ``Feil`` carries ``spesifisering`` entries
+        # (``{kode, melding, sti, angittVerdi}``). Extract only allowlist-shaped
+        # error codes (never ``angittVerdi``, which may carry PII).
+        raw_specs = raw.get("spesifisering")
+        if isinstance(raw_specs, list):
+            for spec in raw_specs:
+                if not isinstance(spec, dict):
+                    continue
+                sk = spec.get("kode")
+                if isinstance(sk, str) and _SAFE_DETAIL_KEY_RE.match(sk.strip()):
+                    sk_clean = sk.strip()
+                    if sk_clean not in safe_keys:
+                        safe_keys.append(sk_clean)
+        if safe_keys:
             detail_keys = tuple(safe_keys[:8])
 
     if not correlation_id:

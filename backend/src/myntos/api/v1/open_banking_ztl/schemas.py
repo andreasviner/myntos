@@ -228,6 +228,7 @@ class InitiatePsd2PaymentsRequest(BaseModel):
     connected_account_id: int | None = Field(default=None, ge=1)
     consent_id: int | None = Field(default=None, ge=1)
     payment_batch_id: int | None = Field(default=None, ge=1)
+    confirm_channel_switch: bool = False
     items: list[PaymentLinePayload] = Field(default_factory=list, max_length=600)
 
 
@@ -417,6 +418,15 @@ class ApprovePsd2InstructionsResponse(BaseModel):
     sca: ScaChallengeResponse | None
     instruction_ids: list[int]
     ztl_request_id: str | None
+
+
+class RefreshFxQuoteRequest(BaseModel):
+    """Optional creditor address overrides when requesting a fresh cross-border FX quote."""
+
+    creditor_street: str | None = Field(default=None, max_length=70)
+    creditor_building_number: str | None = Field(default=None, max_length=16)
+    creditor_city: str | None = Field(default=None, max_length=35)
+    creditor_post_code: str | None = Field(default=None, max_length=16)
 
 
 class CancelPsd2InstructionRequest(BaseModel):

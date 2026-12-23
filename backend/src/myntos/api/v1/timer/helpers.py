@@ -13,6 +13,7 @@ from .schemas import (
     ActiveClockResponse,
     EmployeeTimeSettingsResponse,
     MilestoneInvoiceItemResponse,
+    ProjectAccountBreakdownResponse,
     ProjectProfitabilityResponse,
     ProjectResponse,
     ProjectSummaryResponse,
@@ -249,6 +250,7 @@ def _profitability_response(
         billed_duration_seconds=prof.billed_duration_seconds,
         billed_revenue_nok=prof.billed_revenue_nok,
         draft_billed_nok=prof.draft_billed_nok,
+        gl_dimension_revenue_nok=prof.gl_dimension_revenue_nok,
         unbilled_wip_nok=prof.unbilled_wip_nok,
         total_revenue_nok=prof.total_revenue_nok,
         internal_labor_cost_nok=prof.internal_labor_cost_nok,
@@ -272,4 +274,19 @@ def _profitability_response(
             )
             for m in prof.milestone_invoices
         ],
+        gl_revenue_total_nok=prof.gl_revenue_total_nok,
+        gl_cost_total_nok=prof.gl_cost_total_nok,
+        gl_result_nok=prof.gl_result_nok,
+        accounts=[
+            ProjectAccountBreakdownResponse(
+                account_number=row.account_number,
+                account_name=row.account_name,
+                account_type="inntekt" if row.account_type == "inntekt" else "kostnad",
+                amount_nok=row.amount_nok,
+                voucher_count=row.voucher_count,
+            )
+            for row in prof.accounts
+        ],
+        available_years=list(prof.available_years),
+        year=prof.year,
     )

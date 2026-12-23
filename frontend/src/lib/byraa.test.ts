@@ -164,7 +164,29 @@ describe('OAuth 2.1 + PKCE and MCP helpers', () => {
     ).toEqual(['https://app.example/cb', 'http://localhost:8765/cb']);
 
     const snippet = buildMcpClientConfigSnippet('https://api.myntos.no/api/v1/mcp');
-    expect(JSON.parse(snippet).mcpServers.myntos.url).toBe('https://api.myntos.no/api/v1/mcp');
+    const parsedDefault = JSON.parse(snippet);
+    expect(parsedDefault.mcpServers.myntos.url).toBe('https://api.myntos.no/api/v1/mcp');
+    expect(parsedDefault.mcpServers.myntos.headers.Authorization).toBe(
+      'Bearer myntos_at_DIN_TILGANGSNOKKEL',
+    );
+
+    const oauthSnippet = buildMcpClientConfigSnippet('https://api.myntos.no/api/v1/mcp', {
+      authMode: 'oauth',
+    });
+    const parsedOAuth = JSON.parse(oauthSnippet);
+    expect(parsedOAuth.mcpServers.myntos).toEqual({
+      type: 'http',
+      url: 'https://api.myntos.no/api/v1/mcp',
+    });
+
+    const prefilledSnippet = buildMcpClientConfigSnippet('https://api.myntos.no/api/v1/mcp', {
+      authMode: 'bearer',
+      accessToken: 'myntos_at_live_test_token',
+    });
+    const parsedPrefilled = JSON.parse(prefilledSnippet);
+    expect(parsedPrefilled.mcpServers.myntos.headers.Authorization).toBe(
+      'Bearer myntos_at_live_test_token',
+    );
   });
 
   it('blocks javascript:, non-loopback http:, credentials, fragments, and backslashes in redirect_uri', () => {

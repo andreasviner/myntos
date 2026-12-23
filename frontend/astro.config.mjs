@@ -37,6 +37,30 @@ function verifiedLastmod(pathname) {
   return undefined;
 }
 
+const OWN_COPY = '?oversikt';
+
+/**
+ * Gives Mynt on the signed-in overview (`mynt_overview.ts`) his own copy of the
+ * `mynt_*` files. Code that two scripts share becomes a file of its own, and then
+ * the hero on the front page would have to fetch it before it could move.
+ */
+const myntOwnCopy = {
+  name: 'mynt-own-copy',
+  apply: /** @type {const} */ ('build'),
+  enforce: /** @type {const} */ ('pre'),
+  /**
+   * @this {{ resolve: Function }}
+   * @param {string} source
+   * @param {string | undefined} importer
+   */
+  async resolveId(source, importer) {
+    if (importer === undefined || !source.startsWith('./mynt_')) return null;
+    if (!importer.endsWith(OWN_COPY) && !importer.endsWith('/mynt_overview.ts')) return null;
+    const found = await this.resolve(source, importer.replace(OWN_COPY, ''), { skipSelf: true });
+    return found === null ? null : `${found.id}${OWN_COPY}`;
+  },
+};
+
 /**
  * `site` is what makes the sitemap emit absolute URLs, so it has to match the
  * canonical host exactly; a mismatch there is silently accepted by the build
@@ -59,6 +83,12 @@ export default defineConfig({
     imageService: 'compile',
   }),
   vite: {
+    plugins: [myntOwnCopy],
+    build: {
+      // The hero on the front page moves from the first picture, so its script is
+      // part of the page and not one more file to wait for. The rest as usual.
+      assetsInlineLimit: (file) => (file.includes('HomePublicHero') ? true : undefined),
+    },
     server: {
       fs: {
         // /llms.txt and /llms/<skill>.md are read from docs/agents at build

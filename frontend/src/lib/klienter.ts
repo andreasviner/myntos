@@ -21,8 +21,9 @@ export const ROLE_LABELS: Readonly<Record<string, string>> = {
 export const ROLE_DESCRIPTIONS: Readonly<Record<string, string>> = {
   ansatt:
     'Ansatt: du kan føre egne timer på timelister.myntos.no og bruke ansatt.myntos.no, uten innsyn i selskapets regnskap eller kollegers lønn',
-  revisor: 'Revisor: du kan gjennomgå regnskapet, eksportere SAF-T og lese hendelsesloggen, men ikke endre noe',
-  viewer: 'Leser: du ser regnskapet, men kan ikke endre noe',
+  revisor:
+    'Revisor: du kan gjennomgå regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og lese hendelsesloggen, men ikke endre noe',
+  viewer: 'Leser: du ser regnskapet, inkludert lønn og sykefravær, men kan ikke endre noe',
   member: 'Medlem: du kan føre bilag og lage fakturaer',
   admin: 'Administrator: du kan også styre selskaper og medlemmer',
   owner: 'Eier: du kan alt, også abonnementet',

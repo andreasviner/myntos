@@ -6,29 +6,52 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { clearClientSessionState, safeNext } from './session';
+import { clearClientSessionState, safeNext, safeRedirectPath } from './session';
 
-describe('safeNext', () => {
+describe('safeNext / safeRedirectPath', () => {
   it('keeps a page of our own, with its query and anchor', () => {
     expect(safeNext('/bilag/')).toBe('/bilag/');
     expect(safeNext('/invitasjon/?token=abc#svar')).toBe('/invitasjon/?token=abc#svar');
+    expect(safeRedirectPath('/faktura/?tab=utkast#top')).toBe('/faktura/?tab=utkast#top');
+    expect(safeRedirectPath('/')).toBe('/');
   });
 
-  it('sends anything else to the front page', () => {
+  it('sends anything else to the fallback', () => {
     expect(safeNext(null)).toBe('/');
     expect(safeNext('')).toBe('/');
+    expect(safeRedirectPath(undefined)).toBe('/');
+    expect(safeRedirectPath(123 as unknown as string)).toBe('/');
+    expect(safeRedirectPath('   ')).toBe('/');
+    expect(safeRedirectPath(' /faktura/')).toBe('/');
     expect(safeNext('https://evil.example/')).toBe('/');
     expect(safeNext('//evil.example/')).toBe('/');
+    expect(safeRedirectPath('///evil.example/')).toBe('/');
     expect(safeNext('javascript:alert(1)')).toBe('/');
+    expect(safeRedirectPath('https://evil.example/', '/oversikt/')).toBe('/oversikt/');
   });
 
-  it('is not fooled by what the URL parser reads as a second slash', () => {
-    // Each of these starts with a single slash and still lands on evil.example.
-    expect(safeNext('/\\evil.example/')).toBe('/');
-    expect(safeNext('/\\/evil.example/')).toBe('/');
-    expect(safeNext('/\t/evil.example/')).toBe('/');
-    expect(safeNext('/\n/evil.example/')).toBe('/');
-    expect(safeNext('/\r/evil.example/')).toBe('/');
+  it('is not fooled by backslashes, control chars, encoded slashes, or dot-segment tricks', () => {
+    for (const attack of [
+      '/\\evil.example/',
+      '/\\/evil.example/',
+      '/foo\\bar',
+      '/\t/evil.example/',
+      '/\n/evil.example/',
+      '/\r/evil.example/',
+      '/\u0000/evil.example/',
+      '/%2f/evil.example/',
+      '/%2F/evil.example/',
+      '/%2f%2fevil.example/',
+      '/%5cevil.example/',
+      '%2f%2fevil.example/',
+      '/a/..//evil.example/',
+      '/.//evil.example/',
+      '/%2e//evil.example/',
+      '/a/../%2f/evil.example/',
+    ]) {
+      expect(safeRedirectPath(attack)).toBe('/');
+      expect(safeNext(attack)).toBe('/');
+    }
   });
 });
 

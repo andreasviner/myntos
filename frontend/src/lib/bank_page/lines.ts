@@ -13,6 +13,7 @@ import {
   invoiceSettle,
   psd2BookingRow,
   ruleSuggestionRow,
+  subledgerSuggestionList,
   suggestionList,
   supplierInvoiceSuggestionList,
 } from './line_suggestions';
@@ -277,6 +278,9 @@ export function createLinesController(ctx: BankPageContext): LinesController {
       (s) => s.confidence === 'sterk',
     );
     const weakSuppliers = line.supplier_invoice_suggestions.filter((s) => s.confidence !== 'sterk');
+    const subledgerItems = line.subledger_suggestions ?? [];
+    const strongSubledger = subledgerItems.filter((s) => s.confidence === 'sterk');
+    const weakSubledger = subledgerItems.filter((s) => s.confidence !== 'sterk');
     const strongVouchers = line.suggestions.filter((s) => s.confidence === 'sterk');
     const weakVouchers = line.suggestions.filter((s) => s.confidence !== 'sterk');
     const strongEhfs = line.incoming_ehf_suggestions.filter((s) => s.confidence === 'sterk');
@@ -300,6 +304,11 @@ export function createLinesController(ctx: BankPageContext): LinesController {
       if (suppAll !== null) {
         secondaryExtras.push(suppAll);
         secondaryCount += line.supplier_invoice_suggestions.length;
+      }
+      const subAll = subledgerSuggestionList(ctx, line, subledgerItems);
+      if (subAll !== null) {
+        secondaryExtras.push(subAll);
+        secondaryCount += subledgerItems.length;
       }
       const vouchAll = suggestionList(ctx, line);
       if (vouchAll !== null) {
@@ -327,6 +336,8 @@ export function createLinesController(ctx: BankPageContext): LinesController {
     } else if (vis.foldWeakSuggestions) {
       const suppPrimary = supplierInvoiceSuggestionList(ctx, line, strongSuppliers);
       if (suppPrimary !== null) extras.push(suppPrimary);
+      const subPrimary = subledgerSuggestionList(ctx, line, strongSubledger);
+      if (subPrimary !== null) extras.push(subPrimary);
       const vouchPrimary = suggestionList(ctx, line, strongVouchers);
       if (vouchPrimary !== null) extras.push(vouchPrimary);
       const ehfPrimary = ctx.actions.incomingEhfSuggestionList(line, strongEhfs, true);
@@ -338,6 +349,11 @@ export function createLinesController(ctx: BankPageContext): LinesController {
       if (suppWeak !== null) {
         secondaryExtras.push(suppWeak);
         secondaryCount += weakSuppliers.length;
+      }
+      const subWeak = subledgerSuggestionList(ctx, line, weakSubledger);
+      if (subWeak !== null) {
+        secondaryExtras.push(subWeak);
+        secondaryCount += weakSubledger.length;
       }
       const vouchWeak = suggestionList(ctx, line, weakVouchers);
       if (vouchWeak !== null) {
@@ -357,6 +373,8 @@ export function createLinesController(ctx: BankPageContext): LinesController {
     } else {
       const suppAll = supplierInvoiceSuggestionList(ctx, line);
       if (suppAll !== null) extras.push(suppAll);
+      const subAll = subledgerSuggestionList(ctx, line, subledgerItems);
+      if (subAll !== null) extras.push(subAll);
       const vouchAll = suggestionList(ctx, line);
       if (vouchAll !== null) extras.push(vouchAll);
       const ehfAll = ctx.actions.incomingEhfSuggestionList(line);

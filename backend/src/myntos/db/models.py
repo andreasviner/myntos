@@ -51,6 +51,7 @@ CORE_MODEL_MODULES: tuple[str, ...] = (
     "myntos.domain.ledger.voucher_models",
     "myntos.domain.leverandor.models",
     "myntos.domain.lonn.models",
+    "myntos.domain.lonn.tax_card_models",
     "myntos.domain.mottak.autopost_models",
     "myntos.domain.mottak.models",
     "myntos.domain.mva.models",

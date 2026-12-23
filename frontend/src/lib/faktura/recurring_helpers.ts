@@ -10,6 +10,7 @@ import type {
   RecurringRunTrigger,
 } from '../api';
 import { t } from '../i18n';
+import { parseNorwegianNumber } from '../number_parse';
 import { formatMoney } from './labels';
 
 export interface RecurringTotalsEstimate {
@@ -89,11 +90,9 @@ export function insertPlaceholderToken(
   };
 }
 
-function parseLocaleNumber(raw: string | undefined): number {
-  if (!raw) return 0;
-  const cleaned = raw.trim().replace(/\s+/g, '').replace(',', '.');
-  const parsed = Number(cleaned);
-  return Number.isFinite(parsed) ? parsed : 0;
+function parseLocaleNumber(raw: string | undefined, allowThousandsDot = true): number {
+  const parsed = parseNorwegianNumber(raw, { decimals: 6, allowThousandsDot });
+  return parsed ?? 0;
 }
 
 /**

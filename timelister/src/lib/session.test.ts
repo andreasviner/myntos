@@ -1,27 +1,42 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { safeNext } from './session';
+import { safeNext, safeRedirectPath } from './session';
 
-describe('safeNext (timelister)', () => {
+describe('safeNext / safeRedirectPath (timelister)', () => {
   it('accepts safe relative paths on the portal origin', () => {
     expect(safeNext('/')).toBe('/');
     expect(safeNext('/ki/')).toBe('/ki/');
     expect(safeNext('/godkjenning/?uke=2026-05-01#top')).toBe('/godkjenning/?uke=2026-05-01#top');
+    expect(safeRedirectPath('/faktura/?tab=utkast#top')).toBe('/faktura/?tab=utkast#top');
   });
 
-  it('rejects protocol-relative, backslash, control-char, and external redirects', () => {
+  it('rejects protocol-relative, backslash, control-char, encoded-slash, dot-segment, and external redirects', () => {
     for (const bad of [
       null,
       undefined,
       '',
+      ' /ki/',
       '//evil.example/steal',
+      '///evil.example/steal',
       '/\\evil.example/steal',
+      '/foo\\bar',
       '/\t/evil.example/steal',
       '/\n/evil.example/steal',
+      '/\r/evil.example/steal',
+      '/\u0000/evil.example/steal',
+      '/%2f/evil.example/steal',
+      '/%2f%2fevil.example/steal',
+      '/%5cevil.example/steal',
+      '%2f%2fevil.example/steal',
+      '/a/..//evil.example/steal',
+      '/.//evil.example/steal',
+      '/%2e//evil.example/steal',
       'https://evil.example/steal',
       'javascript:alert(1)',
     ]) {
       expect(safeNext(bad)).toBe('/');
+      expect(safeRedirectPath(bad)).toBe('/');
     }
+    expect(safeRedirectPath('https://evil.example', '/ki/')).toBe('/ki/');
   });
 });
 

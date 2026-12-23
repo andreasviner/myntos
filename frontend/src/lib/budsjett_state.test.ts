@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+
+import { isBudgetScopeLoaded, makeLoadedBudgetScope } from './budsjett_state';
+
+describe('budsjett_state loaded-scope guard', () => {
+  it('refuses saving before any scope has loaded or after a failed load clears loadedScope', () => {
+    expect(
+      isBudgetScopeLoaded(null, 2027, {
+        scenario: 'Hovedbudsjett',
+        budget_kind: 'resultat',
+        dimension_value_id: null,
+      }),
+    ).toBe(false);
+  });
+
+  it('refuses saving when year, scenario, kind, or dimension differs from the loaded scope', () => {
+    const loaded2026 = makeLoadedBudgetScope(2026, {
+      scenario: 'Hovedbudsjett',
+      budget_kind: 'resultat',
+      dimension_value_id: null,
+    });
+
+    expect(
+      isBudgetScopeLoaded(loaded2026, 2026, {
+        scenario: 'Hovedbudsjett',
+        budget_kind: 'resultat',
+        dimension_value_id: null,
+      }),
+    ).toBe(true);
+
+    // Switching year to 2027 while 2026 is loaded (e.g. fetch failed) MUST block save.
+    expect(
+      isBudgetScopeLoaded(loaded2026, 2027, {
+        scenario: 'Hovedbudsjett',
+        budget_kind: 'resultat',
+        dimension_value_id: null,
+      }),
+    ).toBe(false);
+
+    // Switching scenario, budget kind, or dimension MUST also block save.
+    expect(
+      isBudgetScopeLoaded(loaded2026, 2026, {
+        scenario: 'Optimistisk',
+        budget_kind: 'resultat',
+        dimension_value_id: null,
+      }),
+    ).toBe(false);
+    expect(
+      isBudgetScopeLoaded(loaded2026, 2026, {
+        scenario: 'Hovedbudsjett',
+        budget_kind: 'balanse',
+        dimension_value_id: null,
+      }),
+    ).toBe(false);
+    expect(
+      isBudgetScopeLoaded(loaded2026, 2026, {
+        scenario: 'Hovedbudsjett',
+        budget_kind: 'resultat',
+        dimension_value_id: 42,
+      }),
+    ).toBe(false);
+  });
+});

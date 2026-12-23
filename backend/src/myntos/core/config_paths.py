@@ -17,9 +17,16 @@ def active_env_files() -> tuple[Path, ...]:
     dependency) to run from its own ``backend/`` directory (or pass
     ``MYNTOS_ENV_FILE`` when running Alembic across repos) while keeping its
     own database, storage paths, and secrets strictly isolated.
+
+    Setting ``MYNTOS_ENV_FILE=""`` explicitly disables ``.env`` loading
+    altogether (used at the top of ``tests/conftest.py`` so test runs never
+    read a live production ``.env`` during import).
     """
-    explicit = os.environ.get("MYNTOS_ENV_FILE", "").strip()
-    if explicit:
+    raw = os.environ.get("MYNTOS_ENV_FILE")
+    if raw is not None:
+        explicit = raw.strip()
+        if not explicit:
+            return ()
         return (Path(explicit).expanduser().resolve(),)
     cwd = Path.cwd().resolve()
     if cwd.name == "backend" and (cwd.parent / ".env").is_file():

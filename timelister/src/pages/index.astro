@@ -322,6 +322,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     periodStatusLabel,
     resolveDurationSeconds,
   } from '../lib/format';
+  import { refreshAfterWrite } from '../lib/async_guards';
   import { LANG_EVENT, t } from '../lib/i18n';
   import { requirePortalContext } from '../lib/session';
   import { renderWeekGrid, type GridRow } from '../lib/week_grid';
@@ -571,8 +572,9 @@ import PortalLayout from '../layouts/PortalLayout.astro';
           btn.textContent = t('Sletter …', 'Deleting …');
           try {
             await api.deleteMyEntry(cid, entryId);
-            showBanner(t('Timeregistreringen ble slettet.', 'The time entry was deleted.'));
-            await refreshWeek();
+            const delMsg = t('Timeregistreringen ble slettet.', 'The time entry was deleted.');
+            showBanner(delMsg);
+            await refreshAfterWrite(refreshWeek, showBanner, delMsg);
           } catch (err) {
             showBanner(
               err instanceof Error ? err.message : t('Kunne ikke slette.', 'Could not delete.'),
@@ -608,7 +610,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       ).find(
         (el) => el.dataset.rowKey === focusCoord.rowKey && el.dataset.workedOn === focusCoord.workedOn,
       );
-      if (target && !target.disabled) {
+      if (target && !target.disabled && document.activeElement !== target) {
         target.focus({ preventScroll: true });
       }
     }
@@ -815,13 +817,12 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         renderClock();
         const entryDurNb = formatDuration(resolveDurationSeconds(entry.duration_seconds, entry.hours), 'nb');
         const entryDurEn = formatDuration(resolveDurationSeconds(entry.duration_seconds, entry.hours), 'en');
-        showBanner(
-          t(
-            `Stempling lagret: ${entryDurNb} på ${entry.project_name}.`,
-            `Timer saved: ${entryDurEn} on ${entry.project_name}.`,
-          ),
+        const stopMsg = t(
+          `Stempling lagret: ${entryDurNb} på ${entry.project_name}.`,
+          `Timer saved: ${entryDurEn} on ${entry.project_name}.`,
         );
-        await refreshWeek();
+        showBanner(stopMsg);
+        await refreshAfterWrite(refreshWeek, showBanner, stopMsg);
       } catch (err) {
         showBanner(
           err instanceof Error ? err.message : t('Kunne ikke stoppe stempling.', 'Could not stop timer.'),
@@ -862,13 +863,12 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       btn.textContent = t('Kopierer …', 'Copying …');
       try {
         const res = await api.copyPreviousWeek(company.id, weekly.week_start);
-        showBanner(
-          t(
-            `Kopierte ${res.copied_count} registreringer fra forrige uke.`,
-            `Copied ${res.copied_count} ${res.copied_count === 1 ? 'entry' : 'entries'} from the previous week.`,
-          ),
+        const copyMsg = t(
+          `Kopierte ${res.copied_count} registreringer fra forrige uke.`,
+          `Copied ${res.copied_count} ${res.copied_count === 1 ? 'entry' : 'entries'} from the previous week.`,
         );
-        await refreshWeek();
+        showBanner(copyMsg);
+        await refreshAfterWrite(refreshWeek, showBanner, copyMsg);
       } catch (err) {
         showBanner(
           err instanceof Error
@@ -909,13 +909,12 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       try {
         await api.submitMyPeriod(company.id, weekly.week_start, weekly.week_end);
         ($<HTMLDialogElement>('submit-week-dialog')).close();
-        showBanner(
-          t(
-            `Uke ${weekly.iso_week} er sendt inn til godkjenning.`,
-            `Week ${weekly.iso_week} has been submitted for approval.`,
-          ),
+        const subMsg = t(
+          `Uke ${weekly.iso_week} er sendt inn til godkjenning.`,
+          `Week ${weekly.iso_week} has been submitted for approval.`,
         );
-        await refreshWeek();
+        showBanner(subMsg);
+        await refreshAfterWrite(refreshWeek, showBanner, subMsg);
       } catch (err) {
         ($<HTMLDialogElement>('submit-week-dialog')).close();
         showBanner(
@@ -1043,9 +1042,10 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         });
         $<HTMLInputElement>('qe-hours').value = '';
         $<HTMLInputElement>('qe-desc').value = '';
-        showBanner(t('Timeregistrering lagret.', 'Time entry saved.'));
+        const savedMsg = t('Timeregistrering lagret.', 'Time entry saved.');
+        showBanner(savedMsg);
         currentDateIso = worked_on;
-        await refreshWeek();
+        await refreshAfterWrite(refreshWeek, showBanner, savedMsg);
       } catch (err) {
         showBanner(
           err instanceof Error

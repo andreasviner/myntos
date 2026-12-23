@@ -76,6 +76,7 @@ const apiSchema = [
 
     <nav class="jump-nav" aria-label="Hopp til seksjon">
       <a href="#frihet">Frihet</a>
+      <a href="#mcp">MCP</a>
       <a href="#hurtigstart">Hurtigstart</a>
       <a href="#autentisering">Autentisering</a>
       <a href="#paalitelighet">Pålitelighet</a>
@@ -134,6 +135,104 @@ const apiSchema = [
             Hele koden for MVA-regler, validering og feilkoder er offentlig under Elastic License
             2.0, med forklaringer rett i koden.
           </p>
+        </article>
+      </div>
+    </section>
+
+    <section class="api-section" id="mcp">
+      <div class="section-head">
+        <p class="eyebrow">Model Context Protocol · OAuth 2.1</p>
+        <h2>Koble til ChatGPT, Claude, Gemini og Cursor med MCP</h2>
+        <p class="section-lead">
+          Myntos har en innebygd Streamable HTTP Remote MCP-server på
+          <code>https://api.myntos.no/api/v1/mcp</code> med automatisk OAuth 2.1 + PKCE-innlogging
+          og innebygde kort for ubetalte fakturaer, kjøp og mva. Tilgang er slått av som standard
+          til du selv kobler den på, og koster 0 kr.
+        </p>
+      </div>
+
+      <div class="info-pair">
+        <article class="card mcp-guide-card">
+          <h3>1. Koble til automatisk med OAuth 2.1 (anbefalt)</h3>
+          <p>
+            Du trenger ikke kopiere eller fornye nøkler selv. Klienten oppdager OAuth-oppsettet
+            automatisk og åpner Myntos i nettleseren så du kan velge selskap og rettigheter.
+          </p>
+          <div class="mcp-public-url-bar">
+            <code id="api-mcp-url">https://api.myntos.no/api/v1/mcp</code>
+            <button type="button" class="btn btn-primary btn-small" data-copy-target="#api-mcp-url">
+              Kopier MCP-lenke
+            </button>
+          </div>
+          <ol class="mcp-public-steps">
+            <li>
+              Lim inn lenken som ny MCP-kobling (Connector) i ChatGPT, Claude, Gemini, Claude Code
+              eller Cursor.
+            </li>
+            <li>
+              Logg inn på Myntos når samtykkesiden åpnes, og velg det ene selskapet tilkoblingen
+              skal gjelde for.
+            </li>
+            <li>
+              Spør om ubetalte fakturaer, leverandørfakturaer, mva, frister eller nøkkeltall rett i
+              samtalen.
+            </li>
+          </ol>
+          <div class="code-head">
+            <span>JSON-oppsett for Cursor og Claude Code (OAuth 2.1)</span>
+            <button type="button" class="btn btn-ghost btn-small" data-copy-target="#api-mcp-json">
+              Kopier JSON
+            </button>
+          </div>
+          <pre id="api-mcp-json"><code>&#123;
+  "mcpServers": &#123;
+    "myntos": &#123;
+      "type": "http",
+      "url": "https://api.myntos.no/api/v1/mcp"
+    &#125;
+  &#125;
+&#125;</code></pre>
+        </article>
+
+        <article class="card mcp-guide-card">
+          <h3>2. Hva MCP kan gjøre, manuell nøkkel og bruk uten MCP</h3>
+          <p>
+            MCP-serveren har 14 selskapsbundne regnskapsverktøy (blant annet oversikt, bilag,
+            resultat og balanse, fakturaer, kjøp, mva, frister, prosjekter, fakturautkast og
+            bilagsopplasting til Innboks) samt 8 egne verktøy for ansatte og timelister.
+          </p>
+          <ul class="event-list">
+            <li>
+              <strong>Trygge grenser:</strong> Låst til ett selskap per tilkobling. Bokføring og
+              innsending til Skatteetaten skjer aldri uten din godkjenning.
+            </li>
+            <li>
+              <strong>Manuell Bearer-nøkkel:</strong> For MCP-klienter uten OAuth 2.1 kan du
+              generere en nøkkel direkte under <strong>Utviklerinnstillinger</strong> og kopiere
+              ferdig utfylt JSON.
+            </li>
+            <li>
+              <strong>Koble til uten MCP:</strong> Alle agenter og skript uten MCP-støtte kan bruke
+              hele REST-API-et med en engangsnøkkel fra <strong>Inviter en KI</strong> og
+              <code>https://myntos.no/llms.txt</code>.
+            </li>
+          </ul>
+          <div class="card-links" data-auth-only="ut">
+            <a class="btn btn-primary btn-small" href="/registrer/">Opprett gratis konto</a>
+            <a class="btn btn-ghost btn-small" href="/logg-inn/?neste=%2Futvikler%2F%23ekstern-mcp">
+              Logg inn til MCP-oppsett
+            </a>
+            <a class="btn btn-ghost btn-small" href="/llms.txt">Åpne llms.txt</a>
+          </div>
+          <div class="card-links" data-auth-only="inn">
+            <a class="btn btn-primary btn-small" href="/utvikler/#ekstern-mcp">
+              Åpne MCP-oppsett i Utviklerinnstillinger
+            </a>
+            <a class="btn btn-ghost btn-small" href="/organisasjon/?focus=ki-invite#tilgang">
+              Inviter en KI uten MCP
+            </a>
+            <a class="btn btn-ghost btn-small" href="/llms.txt">Åpne llms.txt</a>
+          </div>
         </article>
       </div>
     </section>

@@ -69,7 +69,7 @@ const schema = [
 
   <div class="head page-banner">
     <div class="page-banner-copy">
-      <p class="pill">{k.merkelapp} · 2026-satser</p>
+      <p class="pill">{k.merkelapp} · 2026–2027-satser</p>
       <h1>{k.kortTittel}</h1>
       <p class="lead">{k.ingress}</p>
     </div>
@@ -133,7 +133,7 @@ const schema = [
             <input id="aga-salary" type="number" inputmode="numeric" min="0" step="1000" value="650000" />
           </div>
           <div class="field">
-            <label for="aga-zone">Arbeidsgiveravgiftssone (2026)</label>
+            <label for="aga-zone">Arbeidsgiveravgiftssone (2026–2027)</label>
             <select id="aga-zone">
               {AGA_ZONES_2026.map((zone) => (
                 <option value={zone.code}>{zone.labelNb}</option>
@@ -185,14 +185,21 @@ const schema = [
       <div class="calc-grid">
         <div class="calc-inputs">
           <div class="field">
+            <label for="calc-year">Inntektsår (satser)</label>
+            <select id="calc-year">
+              <option value="2027">2027-satser</option>
+              <option value="2026">2026-satser</option>
+            </select>
+          </div>
+          <div class="field">
             <label for="km-distance">Kjørte kilometer (km)</label>
             <input id="km-distance" type="number" inputmode="decimal" min="0" step="1" value="250" />
           </div>
           <div class="field">
-            <label for="km-scheme">Sats (2026)</label>
+            <label for="km-scheme">Sats</label>
             <select id="km-scheme">
               <option value="skatteetaten">Skatteetatens trekkfrie sats (3,50 kr/km)</option>
-              <option value="statens">Statens reiseregulativ (5,30 kr/km)</option>
+              <option value="statens">Statens reiseregulativ (5,30 kr/km i 2026 / 5,71 kr/km i 2027)</option>
             </select>
           </div>
           <div class="field">
@@ -236,6 +243,13 @@ const schema = [
       <div class="calc-grid">
         <div class="calc-inputs">
           <div class="field">
+            <label for="calc-year">Inntektsår (satser)</label>
+            <select id="calc-year">
+              <option value="2027">2027-satser</option>
+              <option value="2026">2026-satser</option>
+            </select>
+          </div>
+          <div class="field">
             <label for="div-budget">Overskudd i selskapet før lønn/skatt (kr)</label>
             <input id="div-budget" type="number" inputmode="numeric" min="0" step="10000" value="1000000" />
           </div>
@@ -244,16 +258,16 @@ const schema = [
             <input id="div-salary" type="number" inputmode="numeric" min="0" step="10000" value="725000" />
           </div>
           <div class="field">
-            <label for="div-zone">Arbeidsgiveravgiftssone (2026)</label>
+            <label for="div-zone">Arbeidsgiveravgiftssone (2026–2027)</label>
             <select id="div-zone">
               {AGA_ZONES_2026.map((zone) => (
                 <option value={zone.code}>{zone.labelNb}</option>
               ))}
             </select>
           </div>
-          <p class="calc-footnote">
-            Beregnet etter 2026-satser uten skjermingsfradrag og andre private fradrag (22 %
-            selskapsskatt, 37,84 % utbytteskatt, 2026 trinnskatt og trygdeavgift 7,6 %).
+          <p class="calc-footnote" data-out="div-footnote">
+            Beregnet etter valgt års satser uten skjermingsfradrag og andre private fradrag (22 %
+            selskapsskatt, 37,84 % utbytteskatt, trinnskatt og trygdeavgift).
           </p>
         </div>
         <div class="calc-output" aria-live="polite">
@@ -286,29 +300,37 @@ const schema = [
       <div class="calc-grid">
         <div class="calc-inputs">
           <div class="field">
+            <label for="calc-year">Inntektsår (satser)</label>
+            <select id="calc-year">
+              <option value="2027">2027-satser</option>
+              <option value="2026">2026-satser</option>
+            </select>
+          </div>
+          <div class="field">
             <label for="ea-profit">Årsoverskudd før eierlønn og skatt (kr)</label>
             <input id="ea-profit" type="number" inputmode="numeric" min="0" step="10000" value="800000" />
           </div>
           <div class="field">
-            <label for="ea-zone">Arbeidsgiveravgiftssone for AS (2026)</label>
+            <label for="ea-zone">Arbeidsgiveravgiftssone for AS (2026–2027)</label>
             <select id="ea-zone">
               {AGA_ZONES_2026.map((zone) => (
                 <option value={zone.code}>{zone.labelNb}</option>
               ))}
             </select>
           </div>
-          <p class="calc-footnote">
-            Sammenligner ENK (10,8 % trygdeavgift, uten minstefradrag) mot AS når hele overskuddet
-            tas ut som lønn (7,6 % trygdeavgift + AGA), samt sparing i AS etter 22 % selskapsskatt.
+          <p class="calc-footnote" data-out="ea-footnote">
+            Sammenligner ENK (10,8 % trygdeavgift i 2026 / 10,7 % i 2027, uten minstefradrag) mot AS
+            når hele overskuddet tas ut som lønn (7,6 % / 7,5 % trygdeavgift + AGA), samt sparing i
+            AS etter 22 % selskapsskatt.
           </p>
         </div>
         <div class="calc-output" aria-live="polite">
-          <p class="calc-output-label">Netto utbetalt ved 100 % uttak (2026)</p>
+          <p class="calc-output-label" data-out="ea-output-label">Netto utbetalt ved 100 % uttak</p>
           <p class="calc-primary-value" data-out="ea-as-net">511 046 kr</p>
           <p class="calc-primary-sub" data-out="ea-diff">AS (lønn) vs. ENK: se sammenligning under</p>
           <dl class="calc-breakdown">
             <div>
-              <dt>ENK: netto etter skatt (10,8 % trygdeavgift)</dt>
+              <dt data-out="ea-enk-label">ENK: netto etter skatt (trygdeavgift)</dt>
               <dd data-out="ea-enk-net">519 428 kr</dd>
             </div>
             <div>
@@ -430,224 +452,9 @@ const schema = [
 </BaseLayout>
 
 <script>
-  import { isEnglish, LANG_EVENT, t } from '../../lib/i18n';
-  import {
-    calculateEmployerCost,
-    calculateEnkVsAs,
-    calculateHourlyRate,
-    calculateMileage,
-    calculateMva,
-    calculateSalaryVsDividend,
-    type AgaZoneCode,
-  } from '../../lib/kalkulator';
+  import { mountCalculatorPage } from '../../lib/kalkulator_page';
 
-  const shell = document.querySelector<HTMLElement>('[data-calculator]');
-  if (shell !== null) {
-    const kind = shell.dataset.calculator;
-
-    const fmtKr = (value: number, decimals = 0): string => {
-      const locale = isEnglish() ? 'en-GB' : 'nb-NO';
-      const formatted = value.toLocaleString(locale, {
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-      });
-      return isEnglish() ? `NOK ${formatted}` : `${formatted} kr`;
-    };
-
-    const fmtNum = (value: number, decimals = 0): string => {
-      const locale = isEnglish() ? 'en-GB' : 'nb-NO';
-      return value.toLocaleString(locale, {
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-      });
-    };
-
-    const out = (name: string): HTMLElement | null => shell.querySelector(`[data-out="${name}"]`);
-    const numVal = (id: string, fallback = 0): number => {
-      const input = document.getElementById(id) as HTMLInputElement | null;
-      const parsed = Number(input?.value.replace(',', '.') ?? fallback);
-      return Number.isFinite(parsed) ? parsed : fallback;
-    };
-    const strVal = (id: string, fallback = ''): string => {
-      const input = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
-      return input?.value ?? fallback;
-    };
-    const checkedVal = (id: string): boolean =>
-      Boolean((document.getElementById(id) as HTMLInputElement | null)?.checked);
-
-    const update = (): void => {
-      if (kind === 'mva') {
-        const amount = numVal('mva-amount', 1000);
-        const rate = Number(strVal('mva-rate', '25'));
-        const direction = strVal('mva-direction', 'add') === 'remove' ? 'remove' : 'add';
-        const res = calculateMva(amount, rate, direction);
-        const primaryEl = out('mva-gross');
-        const capEl = out('mva-primary-caption');
-        if (direction === 'add') {
-          if (primaryEl) primaryEl.textContent = fmtKr(res.gross, 2);
-          if (capEl) capEl.textContent = t(`Beløp inkl. ${rate} % mva`, `Amount incl. ${rate}% VAT`);
-        } else {
-          if (primaryEl) primaryEl.textContent = fmtKr(res.net, 2);
-          if (capEl) capEl.textContent = t(`Beløp eks. ${rate} % mva`, `Amount excl. ${rate}% VAT`);
-        }
-        const netEl = out('mva-net');
-        const vatEl = out('mva-vat');
-        const grossRowEl = out('mva-gross-row');
-        if (netEl) netEl.textContent = fmtKr(res.net, 2);
-        if (vatEl) vatEl.textContent = fmtKr(res.vat, 2);
-        if (grossRowEl) grossRowEl.textContent = fmtKr(res.gross, 2);
-      } else if (kind === 'arbeidsgiveravgift') {
-        const res = calculateEmployerCost({
-          grossAnnualSalary: numVal('aga-salary', 650000),
-          agaZone: strVal('aga-zone', '1') as AgaZoneCode,
-          feriepengerRate: Number(strVal('aga-ferie', '0.12')),
-          otpRate: numVal('aga-otp', 2) / 100,
-        });
-        const totalEl = out('aga-total');
-        const subEl = out('aga-sub');
-        const grossEl = out('aga-gross');
-        const ferieEl = out('aga-ferie-out');
-        const otpEl = out('aga-otp-out');
-        const taxEl = out('aga-tax');
-        if (totalEl) totalEl.textContent = fmtKr(Math.round(res.totalAnnualCost));
-        if (subEl) {
-          subEl.textContent = t(
-            `${fmtKr(Math.round(res.totalMonthlyCost))}/mnd (+${fmtNum(res.overheadPercent, 1)} % over bruttolønn)`,
-            `${fmtKr(Math.round(res.totalMonthlyCost))}/mo (+${fmtNum(res.overheadPercent, 1)}% above gross salary)`,
-          );
-        }
-        if (grossEl) grossEl.textContent = fmtKr(Math.round(res.grossSalary));
-        if (ferieEl) ferieEl.textContent = fmtKr(Math.round(res.feriepenger));
-        if (otpEl) otpEl.textContent = fmtKr(Math.round(res.otp));
-        if (taxEl) taxEl.textContent = fmtKr(Math.round(res.totalAga));
-      } else if (kind === 'kjoregodtgjorelse') {
-        const res = calculateMileage({
-          km: numVal('km-distance', 250),
-          scheme: strVal('km-scheme', 'skatteetaten') === 'statens' ? 'statens' : 'skatteetaten',
-          passengers: numVal('km-passengers', 0),
-          trailer: checkedVal('km-trailer'),
-          offRoad: checkedVal('km-offroad'),
-        });
-        const totalEl = out('km-total');
-        const rateEl = out('km-rate');
-        const freeEl = out('km-taxfree');
-        const taxEl = out('km-taxable');
-        const warnEl = out('km-enk-warn');
-        if (totalEl) totalEl.textContent = fmtKr(res.total, 2);
-        if (rateEl) {
-          rateEl.textContent =
-            res.taxable > 0
-              ? t(
-                  `${fmtKr(res.ratePerKm, 2)}/km (${fmtKr(res.taxFreePerKm, 2)} trekkfritt)`,
-                  `${fmtKr(res.ratePerKm, 2)}/km (${fmtKr(res.taxFreePerKm, 2)} tax-free)`,
-                )
-              : t(`${fmtKr(res.ratePerKm, 2)}/km (trekkfritt)`, `${fmtKr(res.ratePerKm, 2)}/km (tax-free)`);
-        }
-        if (freeEl) freeEl.textContent = fmtKr(res.taxFree, 2);
-        if (taxEl) taxEl.textContent = fmtKr(res.taxable, 2);
-        if (warnEl) warnEl.hidden = !res.exceedsEnkCap;
-      } else if (kind === 'utbytte-vs-lonn') {
-        const res = calculateSalaryVsDividend({
-          companyBudget: numVal('div-budget', 1000000),
-          chosenSalary: numVal('div-salary', 725000),
-          agaZone: strVal('div-zone', '1') as AgaZoneCode,
-        });
-        const mixNetEl = out('div-mix-net');
-        const mixEffEl = out('div-mix-eff');
-        const allSalEl = out('div-all-salary');
-        const allDivEl = out('div-all-dividend');
-        const mixSalCostEl = out('div-mix-salary-cost');
-        const mixDivGrossEl = out('div-mix-div-gross');
-        if (mixNetEl) mixNetEl.textContent = fmtKr(res.mixNet);
-        if (mixEffEl) {
-          mixEffEl.textContent = t(
-            `Samlet effektiv skatt og AGA: ${fmtNum(res.mixEffectiveTaxPercent, 1)} %`,
-            `Combined effective tax and AGA: ${fmtNum(res.mixEffectiveTaxPercent, 1)}%`,
-          );
-        }
-        if (allSalEl) {
-          allSalEl.textContent = `${fmtKr(res.allSalaryNet)} (${fmtNum(res.allSalaryEffectiveTaxPercent, 1)} %)`;
-        }
-        if (allDivEl) {
-          allDivEl.textContent = `${fmtKr(res.allDividendNet)} (${fmtNum(res.allDividendEffectiveTaxPercent, 1)} %)`;
-        }
-        if (mixSalCostEl) mixSalCostEl.textContent = fmtKr(res.mixSalaryGross + res.mixAga);
-        if (mixDivGrossEl) mixDivGrossEl.textContent = fmtKr(res.mixDividendGross);
-      } else if (kind === 'enk-eller-as') {
-        const res = calculateEnkVsAs({
-          annualProfit: numVal('ea-profit', 800000),
-          agaZone: strVal('ea-zone', '1') as AgaZoneCode,
-        });
-        const asPrimaryEl = out('ea-as-net');
-        const diffEl = out('ea-diff');
-        const enkNetEl = out('ea-enk-net');
-        const asNetEl = out('ea-as-salary-net');
-        const asGrossEl = out('ea-as-gross');
-        const asRetEl = out('ea-as-retained');
-        if (asPrimaryEl) asPrimaryEl.textContent = fmtKr(res.asNet);
-        if (diffEl) {
-          const absDiff = Math.abs(res.netDiffAsMinusEnk);
-          diffEl.textContent =
-            res.netDiffAsMinusEnk >= 0
-              ? t(
-                  `AS gir ${fmtKr(absDiff)} mer utbetalt enn ENK i denne sonen`,
-                  `AS yields ${fmtKr(absDiff)} more take-home pay than ENK in this zone`,
-                )
-              : t(
-                  `ENK gir ${fmtKr(absDiff)} mer ved 100 % uttak; AS gir 22 % skatt på spart overskudd`,
-                  `ENK yields ${fmtKr(absDiff)} more at 100% payout; AS taxes retained profit at 22%`,
-                );
-        }
-        if (enkNetEl) {
-          enkNetEl.textContent = `${fmtKr(res.enkNet)} (${fmtNum(res.enkEffectiveTaxPercent, 1)} %)`;
-        }
-        if (asNetEl) {
-          asNetEl.textContent = `${fmtKr(res.asNet)} (${fmtNum(res.asEffectiveTaxPercent, 1)} %)`;
-        }
-        if (asGrossEl) asGrossEl.textContent = `${fmtKr(res.asSalaryGross)} + ${fmtKr(res.asAga)}`;
-        if (asRetEl) asRetEl.textContent = fmtKr(res.asRetainedAfterTax);
-      } else if (kind === 'timepris') {
-        const companyType = strVal('hr-company', 'as') === 'enk' ? 'enk' : 'as';
-        const zoneWrap = shell.querySelector<HTMLElement>('[data-hr-zone-wrap]');
-        if (zoneWrap) zoneWrap.hidden = companyType !== 'as';
-        const res = calculateHourlyRate({
-          targetAnnualIncome: numVal('hr-income', 700000),
-          annualOverhead: numVal('hr-overhead', 80000),
-          billableHoursPerWeek: numVal('hr-hours', 30),
-          workingWeeksPerYear: numVal('hr-weeks', 44),
-          companyType,
-          agaZone: strVal('hr-zone', '1') as AgaZoneCode,
-        });
-        const exEl = out('hr-exvat');
-        const incEl = out('hr-incvat');
-        const dayEl = out('hr-day');
-        const billEl = out('hr-billable');
-        const annEl = out('hr-annual');
-        const monEl = out('hr-monthly');
-        if (exEl) exEl.textContent = t(`${fmtKr(res.hourlyRateExVat)}/t`, `${fmtKr(res.hourlyRateExVat)}/hr`);
-        if (incEl) {
-          incEl.textContent = t(
-            `${fmtKr(res.hourlyRateIncVat)}/t inkl. 25 % mva`,
-            `${fmtKr(res.hourlyRateIncVat)}/hr incl. 25% VAT`,
-          );
-        }
-        if (dayEl) dayEl.textContent = fmtKr(res.dailyRateExVat);
-        if (billEl) {
-          billEl.textContent = t(
-            `${fmtNum(res.billableHoursPerYear)} timer`,
-            `${fmtNum(res.billableHoursPerYear)} hours`,
-          );
-        }
-        if (annEl) annEl.textContent = fmtKr(res.requiredAnnualRevenueExVat);
-        if (monEl) monEl.textContent = fmtKr(res.monthlyRevenueExVat);
-      }
-    };
-
-    shell.addEventListener('input', update);
-    shell.addEventListener('change', update);
-    document.addEventListener(LANG_EVENT, update);
-    update();
-  }
+  mountCalculatorPage();
 </script>
 
 <style>

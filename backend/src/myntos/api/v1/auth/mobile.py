@@ -109,7 +109,15 @@ async def exchange_mobile_oauth(
     if await service.is_bankid_account(db, user.id):
         raise BankidAccountError("kontoen logger inn med BankID, så logg inn med BankID")
 
-    return await _sign_in(db, request, response, user, want_token=payload.issue_bearer_token)
+    return await _sign_in(
+        db,
+        request,
+        response,
+        user,
+        want_token=payload.issue_bearer_token,
+        auth_method=row.provider.value,
+        mfa_verified=row.provider is IdentityProvider.BANKID,
+    )
 
 
 @router.post("/apple/native")
@@ -195,4 +203,12 @@ async def login_apple_native(
             expires_at=challenge.expires_at,
         )
 
-    return await _sign_in(db, request, response, user, want_token=payload.issue_bearer_token)
+    return await _sign_in(
+        db,
+        request,
+        response,
+        user,
+        want_token=payload.issue_bearer_token,
+        auth_method=IdentityProvider.APPLE.value,
+        mfa_verified=False,
+    )

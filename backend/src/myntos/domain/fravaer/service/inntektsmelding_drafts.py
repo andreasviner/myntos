@@ -19,6 +19,7 @@ from myntos.domain.fravaer.errors import (
 from myntos.domain.fravaer.inntektsmelding import (
     InntektsmeldingRenderData,
     build_inntektsmelding_xml,
+    provisional_6g_warning,
     render_inntektsmelding_pdf,
 )
 from myntos.domain.fravaer.models import (
@@ -201,6 +202,23 @@ async def list_inntektsmelding_drafts(
     return list(await db.scalars(query))
 
 
+def _append_note_within_limit(base: str, suffix: str | None, *, max_len: int = 500) -> str:
+    """Append ``suffix`` onto ``base`` without exceeding ``max_len`` or truncating ``suffix``."""
+    clean_base = base.strip()
+    if not suffix:
+        return clean_base[:max_len]
+    clean_suffix = suffix.strip()
+    if not clean_base:
+        return clean_suffix[:max_len]
+    combined = f"{clean_base} {clean_suffix}"
+    if len(combined) <= max_len:
+        return combined
+    available = max_len - len(clean_suffix) - 1
+    if available <= 0:
+        return clean_suffix[:max_len]
+    return f"{clean_base[:available].rstrip()} {clean_suffix}"
+
+
 async def create_inntektsmelding_draft(
     db: AsyncSession,
     *,
@@ -291,6 +309,12 @@ async def create_inntektsmelding_draft(
     resolved_api = nav_ytelse_api or ytelse_to_nav_api_family(ytelse)
     clean_contact_name = (contact_name or "").strip()[:120] or None
     clean_contact_phone = (contact_phone or "").strip()[:32] or None
+    monthly_6g_cap = quantize_money(six_g_cap_on(resolved_first_day) / Decimal("12"))
+    provisional_note = provisional_6g_warning(
+        resolved_first_day,
+        capped_above_6g=effective_income > monthly_6g_cap,
+    )
+    basis_note = _append_note_within_limit(income_calc.note, provisional_note, max_len=500)
 
     draft = InntektsmeldingDraft(
         company_id=company.id,
@@ -302,7 +326,7 @@ async def create_inntektsmelding_draft(
         employer_period_end=agp_end,
         calculated_monthly_income=clean_calc,
         overridden_monthly_income=clean_override,
-        income_basis_note=income_calc.note[:500],
+        income_basis_note=basis_note,
         employer_requests_refund=employer_requests_refund,
         refund_amount_monthly=clean_refund,
         naturalytelser_dropped_monthly=clean_nat,
@@ -556,6 +580,7 @@ async def create_nav_refund_from_absence(
 
     emp = await _load_employee(db, company, record.employee_id)
     resolved_refund: Decimal
+    provisional_note: str | None = None
     if refund_amount is not None:
         resolved_refund = quantize_money(refund_amount)
     else:
@@ -563,6 +588,10 @@ async def create_nav_refund_from_absence(
         income_res = await compute_three_month_income(db, company, emp, first_absence_day)
         monthly_cap = quantize_money(six_g_cap_on(first_absence_day) / Decimal("12"))
         capped_monthly = min(income_res.monthly_income, monthly_cap)
+        provisional_note = provisional_6g_warning(
+            first_absence_day,
+            capped_above_6g=income_res.monthly_income > monthly_cap,
+        )
         nav_workdays = count_norwegian_workdays(
             period_from, period_to, degree_percent=record.degree_percent
         )
@@ -578,10 +607,11 @@ async def create_nav_refund_from_absence(
         raise InvalidAbsenceDataError("refusjonsbeløpet må være større enn 0 kr")
 
     resolved_ref = (reference or "").strip()[:128] or f"FRAVAER-{record.id}"
-    resolved_note = (note or "").strip()[:500] or (
+    base_note = (note or "").strip() or (
         f"Automatisk opprettet fra fravær #{record.id} "
         f"({record.nav_period_days} NAV-dager, grad {record.degree_percent:.0f} %)"
     )
+    resolved_note = _append_note_within_limit(base_note, provisional_note, max_len=500)
 
     claim = await nav_refund.create_nav_refund(
         db,

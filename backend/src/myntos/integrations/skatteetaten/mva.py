@@ -41,11 +41,6 @@ from myntos.integrations.altinn.instances import (
     InstanceRef,
 )
 
-# The one Skatteetaten scope the MVA flow needs, on the ID-porten client. A
-# client that has not been granted it cannot even start the authorization that
-# asks for it.
-VALIDATION_SCOPE = "skatteetaten:mvameldingvalidering"
-
 # The app's data types. The metadata element goes up first: it names the
 # taxpayer, the period, the category and the innsendingstype, and the melding is
 # read in the light of it.

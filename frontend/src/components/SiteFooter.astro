@@ -13,6 +13,7 @@ interface Props {
 }
 
 const { minimalChrome, chromeLang, trustpilotUrl } = Astro.props;
+const copyrightYear = Math.max(2027, new Date().getFullYear());
 ---
 
 <footer class:list={['site-footer', minimalChrome && 'site-footer-minimal']} lang={chromeLang}>
@@ -84,7 +85,7 @@ const { minimalChrome, chromeLang, trustpilotUrl } = Astro.props;
         as the site's name, which is not what the service is called.
       */}
       <p class="meta">
-        Myntos er en tjeneste fra Lindeman Technologies. © 2026.
+        Myntos er en tjeneste fra Lindeman Technologies AS (org.nr. 938 193 045). © 2026–{copyrightYear}.
         <a href="https://github.com/andreasviner/myntos" rel="noopener">Kildekoden er offentlig</a>.
         Søsterprogram uten KI:
         <a href="https://kronel.no" target="_blank" rel="noopener noreferrer">Kronel.no ↗</a>.

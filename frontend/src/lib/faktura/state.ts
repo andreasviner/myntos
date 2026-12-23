@@ -21,6 +21,7 @@ import type {
   RegisteredUnit,
   ReminderOverview,
   SalesTaxOption,
+  TimeProject,
   Violation,
 } from '../api';
 import type { PartyContact } from '../api_erp';
@@ -127,6 +128,7 @@ export interface FakturaState {
   redatePreviewSeq: number;
   redatePreviewData: ChangeInvoiceDatePreview | null;
   activeProducts: Product[];
+  activeProjects: TimeProject[];
   recurringTemplates: RecurringInvoice[];
   editingRecurringId: number | null;
   pendingRecurringHandoff: Extract<KiHandoff, { kind: 'fast_faktura_fyll' }> | null;
@@ -314,6 +316,7 @@ export function createFakturaState(): FakturaState {
     redatePreviewSeq: 0,
     redatePreviewData: null,
     activeProducts: [],
+    activeProjects: [],
     recurringTemplates: [],
     editingRecurringId: null,
     pendingRecurringHandoff: null,

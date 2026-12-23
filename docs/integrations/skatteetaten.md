@@ -314,7 +314,7 @@ An enkeltpersonforetak (ENK) files its næringsspesifikasjon together with the
 owner's personal skattemelding (`skattemeldingPersonlig`, XSD `skattemelding_v13`
 for 2025 and `skattemelding_v14` for 2026), always on the owner's 11-digit
 **fødselsnummer** (never the orgnr). Code lives in `skattemelding/personlig.py`
-alongside `naeringsspesifikasjon.py`, `service.py`, `codes.py`, `schema.py`,
+alongside `naeringsspesifikasjon/`, `service.py`, `codes.py`, `schema.py`,
 and `api/v1/skattemelding/`:
 
 - **Identity and privacy:** The check and submission use `attempt.pid` from the
@@ -373,7 +373,7 @@ and `api/v1/skattemelding/`:
   - `domain/verdipapirer/` (`OwnedSecurity`, `FormueValuation`) + `/verdipapirer/`
     UI and `api/v1/verdipapirer.py` CRUD routes feed AS fritaksmetoden permanent
     differences (100 % dividend reversal + 3 % taxable share + realized
-    gain/loss) into `naeringsspesifikasjon.py` and distinct tax formue values
+    gain/loss) into `naeringsspesifikasjon/` and distinct tax formue values
     for real estate and shares into `upersonlig.py` and `personlig.py`.
   - Fixed-asset register and næringsspesifikasjon now support saldo group `c2`
     (30 % zero-emission vans), `lineaertavskrevetAnleggsmiddel`, and
@@ -633,6 +633,34 @@ In the same round, outside Skatteetaten:
   UP skatteplikt info arrives in the *valider* response, not in *hent*.
 - Skatteetaten support is effectively unstaffed weeks 28–32 (Norwegian
   summer); plan onboarding around it.
+- **Innrapportering A-melding (A02) og Tilbakemelding (A03)** run on dedicated
+  hosts separate from `api.skatteetaten.no` (which returns HTTP 404 for
+  `/api/amelding/v1`):
+  - **Innrapportering (`skatteetaten/innrapportering-amelding-api` v0.1.2):**
+    `https://innrapporteringamelding.api.skatteetaten.no/v1` in production and
+    `https://innrapporteringamelding.api.skatteetaten-test.no/v1` in test
+    (override via `SKATTEETATEN_AMELDING_API_BASE_URL`). Endpoint:
+    `POST /v1/innsending/{periode}/{opplysningspliktig}` with required UUID
+    `idempotencyKey` header, Maskinporten systembruker scope
+    `skatteetaten:innrapporteringamelding` (Altinn resource
+    `ske-innrapportering-amelding`), and **`Content-Type: application/json`**
+    (`amelding/jsonwriter.py`, lowercase `leveranse`, integer `BeloepSomHeltall`,
+    string decimal `BeloepSomDesimaltall`, array `virksomhet`/`inntektsmottaker`).
+    The REST API rejects XML with `AMLD_1047`; `amelding/xmlwriter.py` (v2.3
+    XSD) is kept for manual download and archiving. Returns
+    `Leveransebekreftelse` (`dialogId`, `forsendelseId`, `meldingsId`).
+  - **Tilbakemelding A03 (`skatteetaten/amelding-tilbakemelding-api` v0.1.0):**
+    `https://ameldingtilbakemelding.api.skatteetaten.no/v1` in production and
+    `https://ameldingtilbakemelding.api.skatteetaten-test.no/v1` in test
+    (override via `SKATTEETATEN_AMELDING_TILBAKEMELDING_API_BASE_URL`).
+    Skatteetaten posts A03 feedback as a new transmission on the submission's
+    Altinn Dialogporten `dialogId` carrying `consumerType: "Api"` attachment URLs
+    to `/v1/forsendelser/{forsendelseId}`. `amelding/service.py:poll_a03_feedback`
+    reads `dialogId` via `integrations/altinn/dialogporten.py`
+    (`digdir:dialogporten`), verifies `party_matches_orgnr` and trusted hostname,
+    returns unchanged `sendt` while processing is still pending, and fetches
+    `A-meldingTilbakemelding` (`mottak[]`, `mottattLeveranse[]`,
+    `innbetalingsinformasjon`, nested `avvik[]`) with `skatteetaten:innrapporteringamelding`.
 - **Avstemmingsrapport A-melding (A07)** runs on dedicated hosts separate from
   `api.skatteetaten.no` (`https://ameldingavstemmingsrapport.api.skatteetaten.no/v1`
   in production, `https://ameldingavstemmingsrapport.api.skatteetaten-test.no/v1`

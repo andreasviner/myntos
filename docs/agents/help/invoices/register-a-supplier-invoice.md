@@ -84,6 +84,7 @@ until the payment actually leaves. The same page handles supplier credit notes
 
 ## Related
 
+- [Record a supplier credit note](https://myntos.no/llms/help/invoices/record-a-supplier-credit-note.md)
 - [What a receipt or invoice (bilag) must legally show](https://myntos.no/llms/help/payments/what-a-legal-receipt-must-show.md)
 - [Pay a supplier invoice](https://myntos.no/llms/help/invoices/pay-a-supplier-invoice.md)
 - [Reverse a supplier invoice](https://myntos.no/llms/help/invoices/reverse-a-supplier-invoice.md)

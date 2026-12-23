@@ -38,7 +38,7 @@ async function readRawWithPrefix(
   stream: ReadableStream<Uint8Array>,
   prefix: Uint8Array,
   maxRawBytes: number,
-): Promise<{ combined: Uint8Array; rawView: Uint8Array } | null> {
+): Promise<{ combined: Uint8Array<ArrayBuffer>; rawView: Uint8Array<ArrayBuffer> } | null> {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let totalRaw = 0;
@@ -70,7 +70,7 @@ async function readRawWithPrefix(
   return { combined, rawView: combined.subarray(prefix.byteLength) };
 }
 
-async function signCombined(secret: string, combined: Uint8Array): Promise<string> {
+async function signCombined(secret: string, combined: Uint8Array<ArrayBuffer>): Promise<string> {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",

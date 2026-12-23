@@ -34,9 +34,53 @@ describe('canShowMottakCompactCard', () => {
     expect(canShowMottakCompactCard({ ...base, status: 'bokfort' })).toBe(false);
     expect(canShowMottakCompactCard({ ...base, supplierModeNeedsInfo: true })).toBe(false);
   });
+
+  it('allows compact card for complete multi-line composite suggestions and blocks incomplete ones', () => {
+    const base = {
+      status: 'ny',
+      mayWrite: true,
+      amount: '',
+      occurredOn: '2026-12-14',
+      hasAccountOrType: false,
+      currency: 'NOK',
+    };
+    expect(
+      canShowMottakCompactCard({
+        ...base,
+        composite: {
+          lineCount: 2,
+          allComplete: true,
+          netDirection: 'ut',
+          netAmount: '1124.00',
+        },
+      }),
+    ).toBe(true);
+    expect(
+      canShowMottakCompactCard({
+        ...base,
+        composite: {
+          lineCount: 2,
+          allComplete: false,
+          netDirection: 'ut',
+          netAmount: '1124.00',
+        },
+      }),
+    ).toBe(false);
+  });
 });
 
 describe('mottakCompactSubtitle', () => {
+  it('includes composite line count in subtitle when compositeLineCount >= 2', () => {
+    expect(
+      mottakCompactSubtitle({
+        source: 'epost',
+        dateIso: '2026-12-13',
+        bookingMode: 'paid',
+        paymentMethod: 'bank',
+        compositeLineCount: 2,
+      }),
+    ).toBe('E-post · Sammensatt bilag (2 linjer) · 13. des. 2026 · Bedriftskonto');
+  });
   it('shows EHF with due date for supplier invoices', () => {
     expect(
       mottakCompactSubtitle({

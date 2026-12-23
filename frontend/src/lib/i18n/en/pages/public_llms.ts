@@ -4,8 +4,10 @@
  */
 
 import type { PatternRule, TranslationBundle } from '../../types';
+import { PUBLIC_SHARED_EXACT } from "./public_shared";
 
 const EXACT: Record<string, string> = {
+  ...PUBLIC_SHARED_EXACT,
   // Page meta and hero
   'LLM-dokumentasjon og KI-støtte i Myntos': 'LLM documentation and AI support in Myntos',
   'Mange bruker ChatGPT, Claude, Gemini eller innebygd KI når de lurer på regnskap. Derfor publiserer Myntos en åpen, maskinlesbar dokumentasjon av hele programmet: hver side, hver knapp, hvert mva-unntak og hvert API-kall, holdt oppdatert automatisk av testene våre.':

@@ -74,10 +74,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     {/* Dokumentene fra Tripletex-utskriften ligger på bilagene de hører til,
         og et år er hundrevis av bilag. Uten dette lette piloten på de to første
         sidene etter septembers dokumenter og meldte dem savnet (2026-10-22). */}
-    <label class="check">
-      <input type="checkbox" id="f-documents" />
-      <span>Bare bilag med dokument</span>
-    </label>
+    <div class="check-row">
+      <label class="check">
+        <input type="checkbox" id="f-documents" />
+        <span>Bare bilag med dokument</span>
+      </label>
+      <label class="check">
+        <input type="checkbox" id="f-hide-reversed" />
+        <span>Skjul reverserte</span>
+      </label>
+    </div>
     <div class="actions">
       <button type="submit" class="btn btn-primary">Vis</button>
       <button type="button" class="btn btn-ghost" id="f-bank">Inn og ut av banken (1920)</button>
@@ -134,11 +140,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .filter-row .field {
     margin-bottom: 0.4rem;
   }
+  .check-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1.25rem;
+    margin-top: 0.4rem;
+  }
   .check {
     display: flex;
     gap: 0.5rem;
     align-items: center;
-    margin: 0.4rem 0 0;
+    margin: 0;
     width: fit-content;
     cursor: pointer;
   }
@@ -279,6 +291,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     AVS: 'Årsavslutning',
   };
 
+  const JOURNAL_PAGE_LINKS: Record<string, { href: string; nb: string; en: string }> = {
+    MANUELT: { href: '/manuelt-bilag/', nb: 'Åpne under Manuelt bilag →', en: 'Open under Manual voucher →' },
+    KJOP: { href: '/leverandorfaktura/', nb: 'Åpne under Leverandørfakturaer →', en: 'Open under Supplier invoices →' },
+    SALG: { href: '/faktura/', nb: 'Åpne under Faktura →', en: 'Open under Invoices →' },
+    LONN: { href: '/lonn/', nb: 'Åpne under Lønn →', en: 'Open under Payroll →' },
+    REISE: { href: '/reise/', nb: 'Åpne under Reise og kjørebok →', en: 'Open under Travel & mileage →' },
+    PERIOD: { href: '/periodisering/', nb: 'Åpne under Periodisering →', en: 'Open under Accruals →' },
+    AVSKR: { href: '/anlegg/', nb: 'Åpne under Anlegg →', en: 'Open under Fixed assets →' },
+    LAAN: { href: '/laan/', nb: 'Åpne under Lån og utbytte →', en: 'Open under Loans & dividends →' },
+    KORT: { href: '/firmakort/', nb: 'Åpne under Firmakort →', en: 'Open under Company cards →' },
+    LAGER: { href: '/lager/', nb: 'Åpne under Lager →', en: 'Open under Inventory →' },
+    MVAJ: { href: '/mva-justeringer/', nb: 'Åpne under MVA-justeringer →', en: 'Open under VAT adjustments →' },
+  };
+
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const year = el<HTMLSelectElement>('#f-year');
   const month = el<HTMLSelectElement>('#f-month');
@@ -286,6 +312,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const account = el<HTMLInputElement>('#f-account');
   const search = el<HTMLInputElement>('#f-search');
   const documents = el<HTMLInputElement>('#f-documents');
+  const hideReversed = el<HTMLInputElement>('#f-hide-reversed');
   const body = el<HTMLTableSectionElement>('#vouchers-body');
   const more = el<HTMLButtonElement>('#more');
 
@@ -312,6 +339,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       account: account.value.trim() || null,
       search: search.value.trim() || null,
       withDocuments: documents.checked,
+      hideReversed: hideReversed.checked,
       // Nyeste først: det som nettopp ble ført, er det man leter etter, og et år
       // hentet fra det gamle programmet la det hundrevis av bilag ned.
       newestFirst: true,
@@ -328,6 +356,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (account.value.trim()) query.set('konto', account.value.trim());
     if (search.value.trim()) query.set('sok', search.value.trim());
     if (documents.checked) query.set('dokument', '1');
+    if (hideReversed.checked) query.set('skjul_reverserte', '1');
     window.history.replaceState(null, '', `${window.location.pathname}?${query.toString()}`);
   }
 
@@ -550,14 +579,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         link.className = 'btn-link';
         const yearParam = year.value ? `&aar=${encodeURIComponent(year.value)}` : '';
         link.href = `/kontantstrom/?rediger=${voucher.id}${yearParam}`;
-        link.textContent = 'Rediger betaling →';
+        link.textContent = t('Rediger betaling →', 'Edit payment →');
         actions.append(link);
-      } else if (voucher.journal === 'MANUELT') {
-        const link = document.createElement('a');
-        link.className = 'btn-link';
-        link.href = '/manuelt-bilag/';
-        link.textContent = 'Åpne under Manuelt bilag →';
-        actions.append(link);
+      } else {
+        const journalLink = JOURNAL_PAGE_LINKS[voucher.journal];
+        if (journalLink !== undefined) {
+          const link = document.createElement('a');
+          link.className = 'btn-link';
+          link.href = journalLink.href;
+          link.textContent = t(journalLink.nb, journalLink.en);
+          actions.append(link);
+        }
       }
       actions.append(note);
       td.append(actions);
@@ -678,6 +710,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
   // Med en gang, som et filter man slår av og på, ikke et felt man fyller ut.
   documents.addEventListener('change', () => void run());
+  hideReversed.addEventListener('change', () => void run());
   el('#f-bank').addEventListener('click', () => {
     account.value = '1920';
     journal.value = '';
@@ -689,6 +722,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     account.value = '';
     search.value = '';
     documents.checked = false;
+    hideReversed.checked = false;
     void run();
   });
   more.addEventListener('click', () => {
@@ -713,6 +747,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     account.value = params.get('konto') ?? '';
     search.value = params.get('sok') ?? '';
     documents.checked = params.get('dokument') === '1';
+    hideReversed.checked = params.get('skjul_reverserte') === '1';
     const journalWanted = params.get('journal');
     if (journalWanted) journal.append(new Option(journalWanted, journalWanted, true, true));
     show(el('#filters'), true);

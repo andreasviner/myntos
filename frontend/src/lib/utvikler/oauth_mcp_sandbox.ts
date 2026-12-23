@@ -1,6 +1,10 @@
 /**
- * OAuth 2.1 + PKCE clients, Remote MCP snippet, and Developer Sandbox cards
+ * Full-width collapsible OAuth 2.1 + PKCE clients and Developer Sandbox cards
  * for `/utvikler/`.
+ *
+ * Compacted by default when visiting `/utvikler/` without a hash, and opened
+ * automatically when arriving via `/utvikler/#oauth-klienter` or
+ * `/utvikler/#sandkasse`.
  */
 
 import { API_BASE_URL, ApiError } from '../api';
@@ -16,20 +20,33 @@ import {
   type OAuthClient,
   type SandboxCompany,
 } from '../api_byraa_dev';
-import {
-  buildMcpClientConfigSnippet,
-  isValidOAuthRedirectUri,
-  parseRedirectUriLines,
-} from '../byraa';
+import { isValidOAuthRedirectUri, parseRedirectUriLines } from '../byraa';
 import { loadCompanies } from '../company';
 import { el, setStatus, show } from '../dom';
 import { isoDate, orgnummer } from '../format';
 import { t } from '../i18n';
 import { setActiveCompany } from '../session';
 
-export function setupDeveloperPlatformCards(): () => Promise<void> {
+export interface DeveloperPlatformCallbacks {
+  onMcpEndpointResolved?: (endpointUrl: string) => void;
+}
+
+export interface DeveloperPlatformController {
+  load(): Promise<void>;
+  syncFromHash(): void;
+}
+
+export function setupDeveloperPlatformCards(
+  callbacks: DeveloperPlatformCallbacks = {},
+): DeveloperPlatformController {
+  const oauthCollapsed = el<HTMLElement>('#oauth-collapsed');
+  const oauthCollapsedSummary = el<HTMLElement>('#oauth-collapsed-summary');
+  const oauthExpandBtn = el<HTMLButtonElement>('#oauth-expand-btn');
+  const oauthCollapseBtn = el<HTMLButtonElement>('#oauth-collapse-btn');
+  const oauthBody = el<HTMLElement>('#oauth-body');
   const oauthMetadataUrlEl = el<HTMLElement>('#oauth-metadata-url');
   const copyOAuthMetaBtn = el<HTMLButtonElement>('#copy-oauth-metadata');
+  const copyOAuthMetaCollapsedBtn = el<HTMLButtonElement>('#copy-oauth-metadata-collapsed');
   const oauthStatus = el<HTMLParagraphElement>('#oauth-clients-status');
   const oauthForm = el<HTMLFormElement>('#oauth-client-form');
   const oauthNameInput = el<HTMLInputElement>('#oauth-client-name');
@@ -38,11 +55,11 @@ export function setupDeveloperPlatformCards(): () => Promise<void> {
   const oauthEmpty = el<HTMLParagraphElement>('#oauth-clients-empty');
   const oauthList = el<HTMLUListElement>('#oauth-clients-list');
 
-  const mcpEndpointUrlEl = el<HTMLElement>('#mcp-endpoint-url');
-  const mcpSnippetCodeEl = el<HTMLElement>('#mcp-snippet-code');
-  const mcpStatus = el<HTMLParagraphElement>('#mcp-status');
-  const copyMcpBtn = el<HTMLButtonElement>('#copy-mcp-snippet');
-
+  const sandboxCollapsed = el<HTMLElement>('#sandbox-collapsed');
+  const sandboxCollapsedSummary = el<HTMLElement>('#sandbox-collapsed-summary');
+  const sandboxExpandBtn = el<HTMLButtonElement>('#sandbox-expand-btn');
+  const sandboxCollapseBtn = el<HTMLButtonElement>('#sandbox-collapse-btn');
+  const sandboxBody = el<HTMLElement>('#sandbox-body');
   const sandboxStatus = el<HTMLParagraphElement>('#sandbox-status');
   const sandboxForm = el<HTMLFormElement>('#sandbox-form');
   const sandboxNameInput = el<HTMLInputElement>('#sandbox-name');
@@ -50,12 +67,66 @@ export function setupDeveloperPlatformCards(): () => Promise<void> {
   const sandboxEmpty = el<HTMLParagraphElement>('#sandbox-empty');
   const sandboxList = el<HTMLUListElement>('#sandbox-list');
 
-  const effectiveApiBase = API_BASE_URL || window.location.origin;
+  const effectiveApiBase = (API_BASE_URL || window.location.origin).replace(/\/+$/, '');
   let oauthMetadataFullUrl = `${effectiveApiBase}/.well-known/oauth-authorization-server`;
-  let mcpEndpointFullUrl = `${effectiveApiBase}/api/v1/mcp`;
+  let oauthExpanded = window.location.hash === '#oauth-klienter';
+  let sandboxExpanded = window.location.hash === '#sandkasse';
+
+  function syncOAuthExpanded(): void {
+    show(oauthCollapsed, !oauthExpanded);
+    show(oauthBody, oauthExpanded);
+    show(oauthCollapseBtn, oauthExpanded);
+    oauthExpandBtn.setAttribute('aria-expanded', String(oauthExpanded));
+  }
+
+  function syncSandboxExpanded(): void {
+    show(sandboxCollapsed, !sandboxExpanded);
+    show(sandboxBody, sandboxExpanded);
+    show(sandboxCollapseBtn, sandboxExpanded);
+    sandboxExpandBtn.setAttribute('aria-expanded', String(sandboxExpanded));
+  }
+
+  oauthExpandBtn.addEventListener('click', () => {
+    oauthExpanded = true;
+    syncOAuthExpanded();
+    oauthNameInput.focus();
+  });
+
+  oauthCollapseBtn.addEventListener('click', () => {
+    oauthExpanded = false;
+    syncOAuthExpanded();
+    oauthExpandBtn.focus();
+  });
+
+  sandboxExpandBtn.addEventListener('click', () => {
+    sandboxExpanded = true;
+    syncSandboxExpanded();
+    sandboxNameInput.focus();
+  });
+
+  sandboxCollapseBtn.addEventListener('click', () => {
+    sandboxExpanded = false;
+    syncSandboxExpanded();
+    sandboxExpandBtn.focus();
+  });
 
   function paintOAuthClients(clients: OAuthClient[]): void {
     show(oauthEmpty, clients.length === 0);
+    oauthCollapsedSummary.textContent =
+      clients.length === 0
+        ? t(
+            'Du har ikke registrert noen manuelle OAuth 2.1-klienter ennå. ChatGPT, Claude, Gemini og Cursor kobles til automatisk.',
+            'You have not registered any manual OAuth 2.1 clients yet. ChatGPT, Claude, Gemini, and Cursor connect automatically.',
+          )
+        : clients.length === 1
+          ? t(
+              'Du har 1 registrert OAuth 2.1-klient på kontoen din.',
+              'You have 1 registered OAuth 2.1 client on your account.',
+            )
+          : t(
+              `Du har ${clients.length} registrerte OAuth 2.1-klienter på kontoen din.`,
+              `You have ${clients.length} registered OAuth 2.1 clients on your account.`,
+            );
     oauthList.replaceChildren(
       ...clients.map((client) => {
         const li = document.createElement('li');
@@ -125,6 +196,21 @@ export function setupDeveloperPlatformCards(): () => Promise<void> {
 
   function paintSandboxes(sandboxes: SandboxCompany[]): void {
     show(sandboxEmpty, sandboxes.length === 0);
+    sandboxCollapsedSummary.textContent =
+      sandboxes.length === 0
+        ? t(
+            'Du har ingen aktive sandkasseselskaper ennå. Opprett et isolert testselskap med demodata på ett klikk.',
+            'You have no active sandbox companies yet. Create an isolated test company with demo data in one click.',
+          )
+        : sandboxes.length === 1
+          ? t(
+              'Du har 1 aktivt sandkasseselskap klart for API- og MCP-testing.',
+              'You have 1 active sandbox company ready for API and MCP testing.',
+            )
+          : t(
+              `Du har ${sandboxes.length} aktive sandkasseselskaper klare for API- og MCP-testing.`,
+              `You have ${sandboxes.length} active sandbox companies ready for API and MCP testing.`,
+            );
     sandboxList.replaceChildren(
       ...sandboxes.map((sb) => {
         const li = document.createElement('li');
@@ -189,7 +275,11 @@ export function setupDeveloperPlatformCards(): () => Promise<void> {
             .then(() => listSandboxes())
             .then((fresh) => {
               paintSandboxes(fresh);
-              setStatus(sandboxStatus, `Sandkassen «${sb.name}» er nullstilt til rene demodata.`, 'ok');
+              setStatus(
+                sandboxStatus,
+                `Sandkassen «${sb.name}» er nullstilt til rene demodata.`,
+                'ok',
+              );
             })
             .catch((error: unknown) => {
               setStatus(
@@ -241,23 +331,20 @@ export function setupDeveloperPlatformCards(): () => Promise<void> {
     );
   }
 
-  copyOAuthMetaBtn.addEventListener('click', async () => {
+  async function copyOAuthMetadata(): Promise<void> {
     try {
       await navigator.clipboard.writeText(oauthMetadataFullUrl);
       setStatus(oauthStatus, 'Kopierte RFC 8414 metadata-URL.', 'ok');
     } catch {
       setStatus(oauthStatus, `Metadata-URL: ${oauthMetadataFullUrl}`, 'ok');
     }
-  });
+  }
 
-  copyMcpBtn.addEventListener('click', async () => {
-    const snippet = buildMcpClientConfigSnippet(mcpEndpointFullUrl);
-    try {
-      await navigator.clipboard.writeText(snippet);
-      setStatus(mcpStatus, 'MCP-konfigurasjon er kopiert til utklippstavlen.', 'ok');
-    } catch {
-      setStatus(mcpStatus, 'Kopier JSON-oppsettet fra kodefeltet under.', 'ok');
-    }
+  copyOAuthMetaBtn.addEventListener('click', () => {
+    void copyOAuthMetadata();
+  });
+  copyOAuthMetaCollapsedBtn.addEventListener('click', () => {
+    void copyOAuthMetadata();
   });
 
   oauthForm.addEventListener('submit', (event) => {
@@ -316,12 +403,15 @@ export function setupDeveloperPlatformCards(): () => Promise<void> {
       })
       .finally(() => {
         sandboxCreateBtn.disabled = false;
-        sandboxCreateBtn.textContent = 'Opprett sandkasseselskap';
+        sandboxCreateBtn.textContent = 'Opprett sandkasse';
       });
   });
 
-  return async function loadDeveloperPlatformCards(): Promise<void> {
-    try {
+  syncOAuthExpanded();
+  syncSandboxExpanded();
+
+  return {
+    async load(): Promise<void> {
       const [meta, clients, sandboxes] = await Promise.all([
         getOAuthMetadata().catch(() => null),
         listOAuthClients().catch(() => []),
@@ -329,15 +419,20 @@ export function setupDeveloperPlatformCards(): () => Promise<void> {
       ]);
       if (meta !== null) {
         oauthMetadataFullUrl = `${meta.issuer.replace(/\/+$/, '')}/.well-known/oauth-authorization-server`;
-        mcpEndpointFullUrl = meta.mcp_endpoint;
+        callbacks.onMcpEndpointResolved?.(meta.mcp_endpoint);
       }
       oauthMetadataUrlEl.textContent = oauthMetadataFullUrl;
-      mcpEndpointUrlEl.textContent = mcpEndpointFullUrl;
-      mcpSnippetCodeEl.textContent = buildMcpClientConfigSnippet(mcpEndpointFullUrl);
       paintOAuthClients(clients);
       paintSandboxes(sandboxes);
-    } catch {
-      mcpSnippetCodeEl.textContent = buildMcpClientConfigSnippet(mcpEndpointFullUrl);
-    }
+    },
+    syncFromHash(): void {
+      if (window.location.hash === '#oauth-klienter') {
+        oauthExpanded = true;
+        syncOAuthExpanded();
+      } else if (window.location.hash === '#sandkasse') {
+        sandboxExpanded = true;
+        syncSandboxExpanded();
+      }
+    },
   };
 }

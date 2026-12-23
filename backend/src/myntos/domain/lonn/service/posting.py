@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -31,6 +31,7 @@ from myntos.domain.lonn.models import (
     PayrollRunStatus,
 )
 from myntos.domain.reise.models import ClaimStatus, TravelClaim
+from myntos.domain.timer.models import TimeEntry, TimesheetPeriod, TimesheetStatus
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError
 
 from ._common import (
@@ -43,8 +44,15 @@ from ._common import (
     _ensure_payroll_journal,
     logger,
 )
+from ._holiday_pay import (
+    compute_accrued_aga_released,
+    compute_holiday_pay_state,
+    resolve_holiday_pay_split,
+)
+from ._posting_freshness import assert_payroll_draft_figures_fresh
+from ._preview_rules import holiday_pay_paid_in_year
 from .drafts import get_payroll_run
-from .preview import _prior_year_accrued_feriepenger, _ytd_totals_for_year
+from .preview import _ytd_totals_for_year
 from .voucher_plan import _build_travel_voucher_lines, _build_voucher_plan
 
 
@@ -98,10 +106,13 @@ async def post_payroll_run(
     company: Company,
     payroll_run_id: int,
     user_id: int | None,
+    allow_duplicate: bool = False,
 ) -> PayrollRun:
     """Post a draft payroll run as one immutable ``LONN`` voucher and archive payslip PDFs."""
-    # Lock the draft payroll run before validating status so concurrent post
-    # requests cannot both post duplicate LONN vouchers or double-deduct debt.
+    # Serialize posting per company first, then lock the draft payroll run so
+    # concurrent posts of two drafts cannot double-post ordinary salary or
+    # pay out the same holiday pay balance twice.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     locked = await db.scalar(
         select(PayrollRun)
         .where(PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id)
@@ -114,6 +125,140 @@ async def post_payroll_run(
         raise PayrollRunStateError("lønnskjøringen er allerede bokført eller reversert")
     if not run.lines:
         raise InvalidPayrollDataError("lønnskjøringen har ingen linjer å bokføre")
+
+    # Guard against accidental duplicate ordinary base salary in the same month
+    # (for instance two drafts created before either was posted).
+    if not allow_duplicate:
+        base_emp_ids = [ln.employee_id for ln in run.lines if ln.base_salary > ZERO]
+        if base_emp_ids:
+            already_paid_base_ids = set(
+                await db.scalars(
+                    select(PayrollRunLine.employee_id)
+                    .join(PayrollRun, PayrollRun.id == PayrollRunLine.payroll_run_id)
+                    .where(
+                        PayrollRun.company_id == company.id,
+                        PayrollRun.year == run.year,
+                        PayrollRun.month == run.month,
+                        PayrollRun.status == PayrollRunStatus.BOKFORT.value,
+                        PayrollRun.id != run.id,
+                        PayrollRunLine.employee_id.in_(base_emp_ids),
+                        PayrollRunLine.base_salary > ZERO,
+                    )
+                )
+            )
+            if already_paid_base_ids:
+                dup_names = [
+                    ln.employee_name for ln in run.lines if ln.employee_id in already_paid_base_ids
+                ]
+                raise PayrollRunConflictError(
+                    f"det finnes allerede en bokført ordinær lønnskjøring for {run.period} for "
+                    f"{', '.join(dup_names)}. Bekreft med allow_duplicate=true hvis du vil "
+                    "bokføre fastlønn på nytt i samme måned."
+                )
+
+    # Resolve and persist explicit prior-year vs. same-year holiday pay splits,
+    # refusing ambiguous payouts where Myntos has no prior-year accrual record
+    # (#1 / #26), and guard against double-paying holiday pay across drafts or
+    # after an earlier final settlement. Never bypassed by allow_duplicate.
+    holiday_lines = [ln for ln in run.lines if ln.holiday_pay_payout > ZERO]
+    holiday_state = (
+        await compute_holiday_pay_state(db, company, up_to_year=run.year, exclude_run_id=run.id)
+        if (run.is_june_settlement or holiday_lines)
+        else None
+    )
+    prior_fp_map = (
+        holiday_state.remaining_map_for_year(run.year - 1) if holiday_state is not None else {}
+    )
+    resolved_hp_splits: dict[int, tuple[Decimal, Decimal]] = {}
+    if holiday_lines and holiday_state is not None:
+        already_paid_hp = await holiday_pay_paid_in_year(
+            db, company, year=run.year, exclude_run_id=run.id
+        )
+        paid_for_prior_year = holiday_state.paid_for_earning_year_map(run.year - 1)
+        for ln in holiday_lines:
+            if (
+                ln.holiday_pay_prior_year_part is not None
+                or ln.holiday_pay_same_year_part is not None
+            ):
+                prior_part = max(ZERO, quantize_money(ln.holiday_pay_prior_year_part or ZERO))
+                same_year_part = max(ZERO, quantize_money(ln.holiday_pay_same_year_part or ZERO))
+                ln.holiday_pay_prior_year_part = prior_part
+                ln.holiday_pay_same_year_part = same_year_part
+            else:
+                split_res = resolve_holiday_pay_split(
+                    holiday_state,
+                    employee=ln.employee,
+                    year=run.year,
+                    is_june_settlement=run.is_june_settlement,
+                    payout=ln.holiday_pay_payout,
+                    current_run_fp_accrued=ln.feriepenger_accrued,
+                )
+                if split_res.requires_year_choice:
+                    raise InvalidPayrollDataError(
+                        f"kan ikke bokføre feriepengeutbetaling ({ln.holiday_pay_payout:.2f} kr) "
+                        f"for {ln.employee_name} uten å vite hvilket år feriepengene ble opptjent. "
+                        f"Oppdater utkastet og oppgi om feriepengene er opptjent i {run.year - 1} "
+                        f'(trekkfritt: holiday_pay_earning_year="prior") eller i {run.year} '
+                        f'(skattepliktig: holiday_pay_earning_year="current"), eller fordel '
+                        "beløpet på holiday_pay_prior_year_part og holiday_pay_same_year_part."
+                    )
+                prior_part = split_res.prior_year_part
+                same_year_part = split_res.same_year_part
+                ln.holiday_pay_prior_year_part = prior_part
+                ln.holiday_pay_same_year_part = same_year_part
+            resolved_hp_splits[ln.employee_id] = (prior_part, same_year_part)
+
+            already_paid_in_year = already_paid_hp.get(ln.employee_id, ZERO)
+            already_paid_for_prior = paid_for_prior_year.get(ln.employee_id, ZERO)
+            already_paid_for_curr = holiday_state.paid_for_year.get(
+                (ln.employee_id, run.year), ZERO
+            )
+            if already_paid_in_year <= ZERO and already_paid_for_prior <= ZERO:
+                continue
+            rem_prior_fp = prior_fp_map.get(ln.employee_id, (ZERO, ZERO))[0]
+            curr_accrued = holiday_state.accrued_fp.get((ln.employee_id, run.year), ZERO)
+            rem_curr_fp = max(
+                ZERO,
+                quantize_money(curr_accrued + ln.feriepenger_accrued - already_paid_for_curr),
+            )
+            prior_exceeds = (
+                prior_part > ZERO and already_paid_for_prior > ZERO and prior_part > rem_prior_fp
+            )
+            curr_exceeds = (
+                same_year_part > ZERO
+                and (already_paid_for_curr > ZERO or already_paid_in_year > ZERO)
+                and same_year_part > rem_curr_fp
+            )
+            if prior_exceeds or curr_exceeds:
+                available_fp = (
+                    rem_prior_fp
+                    if prior_exceeds and not curr_exceeds
+                    else (
+                        rem_curr_fp
+                        if curr_exceeds and not prior_exceeds
+                        else quantize_money(rem_prior_fp + rem_curr_fp)
+                    )
+                )
+                paid_display = (
+                    already_paid_in_year if already_paid_in_year > ZERO else already_paid_for_prior
+                )
+                if available_fp <= ZERO:
+                    if already_paid_in_year > ZERO:
+                        raise PayrollRunConflictError(
+                            f"feriepenger for {ln.employee_name} er allerede utbetalt i "
+                            f"{run.year} ({already_paid_in_year:.2f} kr) og kan ikke utbetales "
+                            "på nytt."
+                        )
+                    raise PayrollRunConflictError(
+                        f"feriepenger for {ln.employee_name} for {run.year - 1} er allerede "
+                        f"utbetalt ved sluttoppgjør ({already_paid_for_prior:.2f} kr) og kan "
+                        "ikke utbetales på nytt."
+                    )
+                raise PayrollRunConflictError(
+                    f"feriepenger for {ln.employee_name} overstiger gjenstående utestående "
+                    f"feriepenger ({available_fp:.2f} kr etter {paid_display:.2f} kr allerede "
+                    f"utbetalt i {run.year}). Oppdater utkastet før bokføring."
+                )
 
     # Enforce open financial year AND monthly period locks on payday!
     financial_year = await ledger_service.ensure_financial_year(
@@ -144,19 +289,27 @@ async def post_payroll_run(
 
     # Reconstruct voucher lines directly from the persisted run lines so what was
     # reviewed in the draft is byte-for-byte what hits the general ledger.
-    prior_fp_map = (
-        await _prior_year_accrued_feriepenger(db, company, run.year - 1)
-        if run.is_june_settlement
-        else {}
-    )
     computed_for_voucher: list[ComputedRunLine] = []
     for ln in run.lines:
-        prior_fp, prior_aga_fp = prior_fp_map.get(ln.employee_id, (ZERO, ZERO))
-        if run.is_june_settlement and ln.holiday_pay_payout > ZERO:
-            if prior_fp > ZERO and ln.holiday_pay_payout == prior_fp and prior_aga_fp > ZERO:
-                prior_aga_rel = prior_aga_fp
-            else:
-                prior_aga_rel = quantize_money(ln.holiday_pay_payout * run.aga_rate)
+        if ln.holiday_pay_payout > ZERO and holiday_state is not None:
+            prior_part, same_year_part = resolved_hp_splits.get(
+                ln.employee_id,
+                (
+                    quantize_money(ln.holiday_pay_prior_year_part or ZERO),
+                    quantize_money(ln.holiday_pay_same_year_part or ZERO),
+                ),
+            )
+            prior_aga_rel = compute_accrued_aga_released(
+                holiday_state,
+                employee_id=ln.employee_id,
+                year=run.year,
+                holiday_pay_payout=ln.holiday_pay_payout,
+                prior_year_part=prior_part,
+                same_year_part=same_year_part,
+                line_feriepenger_accrued=ln.feriepenger_accrued,
+                line_aga_feriepenger_accrued=ln.aga_feriepenger_accrued,
+                nominal_aga_rate=run.aga_rate,
+            )
         else:
             prior_aga_rel = ZERO
         computed_for_voucher.append(
@@ -248,6 +401,18 @@ async def post_payroll_run(
             "en tilknyttet reiseregning har blitt endret etter at lønnsutkastet ble opprettet. "
             "Oppdater utkastet før bokføring."
         )
+
+    # Recalculate withholding, frikort usage, cumulative monthly tabelltrekk,
+    # zone 1a AGA allowance, 12G OTP cap, and 6G senior feriepenger cap against
+    # current posted state and current tax cards so stale drafts never book old
+    # statutory figures into the immutable ledger.
+    await assert_payroll_draft_figures_fresh(
+        db,
+        company=company,
+        run=run,
+        holiday_state=holiday_state,
+        resolved_hp_splits=resolved_hp_splits,
+    )
 
     # Lock linked EmployeeDeduction rows BEFORE posting the voucher and guard against
     # stale drafts over-deducting beyond total_debt_amount or posting inactive deductions.
@@ -386,11 +551,28 @@ async def post_payroll_run(
 
     await db.flush()
 
+    neg_net_count = sum(1 for ln in run.lines if ln.net_pay < ZERO)
+    if neg_net_count > 0:
+        logger.warning(
+            "Posted payroll run %s for company %s with %d negative net-pay line(s)",
+            run.id,
+            company.id,
+            neg_net_count,
+        )
+
     # Generate and archive payslip PDFs per employee (YTD through this run's month).
     ytd_after, _ = await _ytd_totals_for_year(db, company, run.year, max_month=run.month)
+    hp_state_after = (
+        await compute_holiday_pay_state(db, company, up_to_year=run.year) if holiday_lines else None
+    )
     address = _company_address(company)
     for ln in run.lines:
         emp_ytd = ytd_after.get(ln.employee_id, {})
+        ln_taxable_hp = (
+            hp_state_after.per_run_line_split.get((run.id, ln.employee_id), (ZERO, ZERO))[1]
+            if hp_state_after is not None
+            else ZERO
+        )
         pdf_bytes = payslip_pdf.render_payslip_pdf(
             payslip_pdf.PayslipData(
                 company_name=company.name,
@@ -413,6 +595,7 @@ async def post_payroll_run(
                 other_taxable=ln.other_taxable,
                 vacation_deduction=ln.vacation_deduction,
                 holiday_pay_payout=ln.holiday_pay_payout,
+                taxable_holiday_pay=ln_taxable_hp,
                 gross_salary=ln.gross_salary,
                 forskuddstrekk=ln.forskuddstrekk,
                 extra_forskuddstrekk=ln.extra_forskuddstrekk,
@@ -524,6 +707,24 @@ async def reverse_payroll_run(
             else ClaimStatus.GODKJENT.value
         )
 
+    # Release transferred timesheet periods and entries so approved hours can be
+    # transferred into a corrected payroll run (or rejected for edits).
+    await db.execute(
+        update(TimeEntry)
+        .where(TimeEntry.company_id == company.id, TimeEntry.payroll_run_id == run.id)
+        .values(payroll_run_id=None)
+        .execution_options(synchronize_session="fetch")
+    )
+    await db.execute(
+        update(TimesheetPeriod)
+        .where(
+            TimesheetPeriod.company_id == company.id,
+            TimesheetPeriod.payroll_run_id == run.id,
+        )
+        .values(payroll_run_id=None, status=TimesheetStatus.GODKJENT.value)
+        .execution_options(synchronize_session="fetch")
+    )
+
     # Restore deducted_so_far on any EmployeeDeduction rows touched by this run.
     rev_ded_ids = sorted(
         {
@@ -602,6 +803,18 @@ async def get_payslip_pdf(
     # Fallback: regenerate deterministically with YTD through run.month (never prints fnr).
     ytd_map, _ = await _ytd_totals_for_year(db, company, run.year, max_month=run.month)
     emp_ytd = ytd_map.get(line.employee_id, {})
+    line_taxable_hp = ZERO
+    if line.holiday_pay_payout > ZERO:
+        if (
+            line.holiday_pay_prior_year_part is not None
+            or line.holiday_pay_same_year_part is not None
+        ):
+            line_taxable_hp = quantize_money(line.holiday_pay_same_year_part or ZERO)
+        else:
+            hp_state = await compute_holiday_pay_state(db, company, up_to_year=run.year)
+            line_taxable_hp = hp_state.per_run_line_split.get(
+                (run.id, line.employee_id), (ZERO, ZERO)
+            )[1]
     voucher_no: str | None = None
     if run.transaction_pk is not None:
         voucher_no = await db.scalar(
@@ -629,6 +842,7 @@ async def get_payslip_pdf(
             other_taxable=line.other_taxable,
             vacation_deduction=line.vacation_deduction,
             holiday_pay_payout=line.holiday_pay_payout,
+            taxable_holiday_pay=line_taxable_hp,
             gross_salary=line.gross_salary,
             forskuddstrekk=line.forskuddstrekk,
             extra_forskuddstrekk=line.extra_forskuddstrekk,

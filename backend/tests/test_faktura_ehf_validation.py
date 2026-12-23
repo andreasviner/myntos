@@ -411,8 +411,20 @@ def test_a_buyer_without_an_orgnr_is_unroutable_and_stays_refused(client: TestCl
     e-invoice requirement starts and refuses from then. This pins both halves,
     so the refusal cannot be loosened by making the XML look valid.
     """
-    company = signed_in_company(client)
-    _, xml = issued_ehf(client, company, buyer_orgnr=None)
+    session = register(client)
+    company = make_company(
+        client,
+        session["memberships"][0]["organization_id"],
+        first_financial_year=2026,
+    )
+    _, xml = issued_ehf(
+        client,
+        company,
+        buyer_orgnr=None,
+        issue_date="2026-08-16",
+        delivery_date="2026-08-16",
+        due_date="2026-08-30",
+    )
 
     assert rules(fatal(validator().validate(xml))) == {"PEPPOL-EN16931-R010"}
 

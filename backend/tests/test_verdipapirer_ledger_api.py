@@ -394,8 +394,11 @@ def test_average_cost_full_sale_loss_and_valuation_cost_ceiling(client: TestClie
 
 
 def test_multi_year_fritaksmetoden_isolates_posted_events_by_tax_year(client: TestClient) -> None:
-    """Dividends and gains posted in PREV_YEAR vs THIS_YEAR stay isolated per tax year."""
-    company = _make_as_company(client, first_year=PREV_YEAR)
+    """Dividends and gains posted in consecutive supported tax years stay isolated per year."""
+    from myntos.skattemelding import service as skattemelding_service
+
+    year_prev, year_curr = sorted(skattemelding_service.supported_years())[-2:]
+    company = _make_as_company(client, first_year=year_prev)
     cid = company["id"]
 
     sec = write(
@@ -411,13 +414,13 @@ def test_multi_year_fritaksmetoden_isolates_posted_events_by_tax_year(client: Te
     ).json()
     sid = sec["id"]
 
-    # Buy in PREV_YEAR, receive 10 000 kr dividend in PREV_YEAR, 20 000 kr dividend in THIS_YEAR.
+    # Buy in year_prev, receive 10 000 kr dividend in year_prev, 20 000 kr dividend in year_curr.
     assert (
         write(
             client,
             "POST",
             f"/api/v1/companies/{cid}/verdipapirer/{sid}/kjop",
-            json={"event_date": f"{PREV_YEAR}-01-20", "quantity": "100", "gross_amount": "8000.00"},
+            json={"event_date": f"{year_prev}-01-20", "quantity": "100", "gross_amount": "8000.00"},
         ).status_code
         == 201
     )
@@ -426,7 +429,7 @@ def test_multi_year_fritaksmetoden_isolates_posted_events_by_tax_year(client: Te
             client,
             "POST",
             f"/api/v1/companies/{cid}/verdipapirer/{sid}/utbytte",
-            json={"event_date": f"{PREV_YEAR}-05-10", "gross_amount": "10000.00"},
+            json={"event_date": f"{year_prev}-05-10", "gross_amount": "10000.00"},
         ).status_code
         == 201
     )
@@ -435,16 +438,16 @@ def test_multi_year_fritaksmetoden_isolates_posted_events_by_tax_year(client: Te
             client,
             "POST",
             f"/api/v1/companies/{cid}/verdipapirer/{sid}/utbytte",
-            json={"event_date": f"{THIS_YEAR}-05-10", "gross_amount": "20000.00"},
+            json={"event_date": f"{year_curr}-05-10", "gross_amount": "20000.00"},
         ).status_code
         == 201
     )
 
     ov_prev = client.get(
-        f"/api/v1/companies/{cid}/verdipapirer/oversikt", params={"aar": PREV_YEAR}
+        f"/api/v1/companies/{cid}/verdipapirer/oversikt", params={"aar": year_prev}
     ).json()
     ov_this = client.get(
-        f"/api/v1/companies/{cid}/verdipapirer/oversikt", params={"aar": THIS_YEAR}
+        f"/api/v1/companies/{cid}/verdipapirer/oversikt", params={"aar": year_curr}
     ).json()
     assert Decimal(ov_prev["year_fritaksmetoden"]["exempt_dividends"]) == Decimal("10000.00")
     assert Decimal(ov_prev["year_fritaksmetoden"]["taxable_three_percent"]) == Decimal("300.00")
@@ -452,8 +455,8 @@ def test_multi_year_fritaksmetoden_isolates_posted_events_by_tax_year(client: Te
     assert Decimal(ov_this["year_fritaksmetoden"]["taxable_three_percent"]) == Decimal("600.00")
 
     # Verify skattemelding endpoint picks up the exact same year-isolated permanent differences.
-    sm_prev = client.get(f"/api/v1/companies/{cid}/skattemelding", params={"aar": PREV_YEAR})
-    sm_this = client.get(f"/api/v1/companies/{cid}/skattemelding", params={"aar": THIS_YEAR})
+    sm_prev = client.get(f"/api/v1/companies/{cid}/skattemelding", params={"aar": year_prev})
+    sm_this = client.get(f"/api/v1/companies/{cid}/skattemelding", params={"aar": year_curr})
     assert sm_prev.status_code == 200, sm_prev.text
     assert sm_this.status_code == 200, sm_this.text
     assert Decimal(sm_prev.json()["fritaksmetoden"]["exempt_dividends"]) == Decimal("10000.00")

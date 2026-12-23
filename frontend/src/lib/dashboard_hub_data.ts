@@ -105,7 +105,12 @@ function countOverdueByCategory(
   category: 'kundefordring' | 'leverandorgjeld',
 ): number {
   if (forecast === null) return 0;
-  return forecast.overdue_items.filter((item) => item.category === category).length;
+  return forecast.overdue_items.filter((item) => {
+    if (item.category !== category) return false;
+    const ore = parseOre(item.amount);
+    // Exclude positive supplier credit notes from the overdue-to-pay supplier count.
+    return category === 'leverandorgjeld' ? ore < 0n : ore > 0n;
+  }).length;
 }
 
 /**

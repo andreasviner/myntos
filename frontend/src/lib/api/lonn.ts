@@ -52,6 +52,17 @@ export interface Employment {
   is_primary: boolean;
 }
 
+export interface EmployeeTaxCard {
+  year: number;
+  skattekort_type: string;
+  skattekort_tabell: string | null;
+  skattekort_prosent: string | null;
+  skattekort_frikort_belop: string | null;
+  skattekort_frikort_brukt: string;
+  skattekort_source: string | null;
+  skattekort_fetched_at: string | null;
+}
+
 export interface Employee {
   id: number;
   employee_number: string | null;
@@ -77,6 +88,7 @@ export interface Employee {
   extra_tax_min_percent?: string | null;
   is_active: boolean;
   employments: Employment[];
+  tax_cards?: EmployeeTaxCard[];
 }
 
 export interface CreateEmployeePayload {
@@ -151,6 +163,8 @@ export interface UpdateEmploymentPayload {
   fte_percent?: string | null;
   hours_per_week?: string | null;
   occupation_code?: string | null;
+  salary_type?: string | null;
+  remuneration_type?: string | null;
   end_date?: string | null;
   clear_end_date?: boolean;
   end_reason?: string | null;

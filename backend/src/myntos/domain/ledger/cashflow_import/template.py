@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
 from myntos.core.clock import zip_datetime as _zip_datetime
 from myntos.core.i18n import Language
 from myntos.domain.ledger import vatstatus
@@ -68,7 +68,7 @@ async def build_cashflow_template_xlsx(
     today: date | None = None,
 ) -> bytes:
     """Build a company-tailored OOXML ``.xlsx`` import template for In and out."""
-    on_date = today or date.today()
+    on_date = today or oslo_today()
     (
         registered,
         _active_by_number,

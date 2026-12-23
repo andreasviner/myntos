@@ -38,6 +38,7 @@ from decimal import Decimal
 
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import Attachment
@@ -155,6 +156,7 @@ def _filtered(
     account: Account | None,
     search: str | None,
     with_documents: bool,
+    hide_reversed: bool = False,
 ) -> Select[tuple[int]]:
     query = (
         select(Transaction.id)
@@ -200,6 +202,14 @@ def _filtered(
                 Attachment.removed_at.is_(None),
             )
             .exists()
+        )
+    if hide_reversed:
+        rev_alias = aliased(Transaction)
+        query = query.where(
+            Transaction.reverses_transaction_pk.is_(None),
+            ~select(rev_alias.id)
+            .where(rev_alias.reverses_transaction_pk == Transaction.id)
+            .exists(),
         )
     return query
 
@@ -346,6 +356,7 @@ async def list_vouchers(
     account_number: str | None = None,
     search: str | None = None,
     with_documents: bool = False,
+    hide_reversed: bool = False,
     newest_first: bool = False,
     offset: int = 0,
     limit: int = PAGE_SIZE,
@@ -379,31 +390,56 @@ async def list_vouchers(
         if account is None:
             raise AccountNotFoundError(f"kontoplanen har ingen konto {account_number.strip()}")
 
-    ordered = _filtered(company, start, end, journal, account, search, with_documents).order_by(
-        Transaction.transaction_date, Transaction.id
-    )
+    ordered = _filtered(
+        company,
+        start,
+        end,
+        journal,
+        account,
+        search,
+        with_documents,
+        hide_reversed,
+    ).order_by(Transaction.transaction_date, Transaction.id)
     ids = list(await db.scalars(ordered))
     listed = ids[::-1] if newest_first else ids
     page_ids = listed[offset : offset + limit]
 
     movements: dict[int, Decimal] = {}
+    after: dict[int, Decimal] = {}
     opening: Decimal | None = None
+    closing: Decimal | None = None
     if account is not None:
         opening = await _opening(db, company, account, start)
-    if account is not None and ids:
+        # Always compute running balances and the period's closing balance over
+        # ALL posted vouchers touching ``account`` in ``[start, end]``, never
+        # only the filtered ``ids`` subset. Otherwise active filters (journal,
+        # search, with_documents, hide_reversed) drop offsetting vouchers and
+        # double-count or distort both per-row balances and ``closing_balance``.
+        running = opening
         for pk, debit, credit in await db.execute(
             select(
                 TransactionLine.transaction_pk,
                 func.sum(TransactionLine.debit),
                 func.sum(TransactionLine.credit),
             )
+            .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
+            .join(Journal, Journal.id == Transaction.journal_id)
             .where(
+                Journal.company_id == company.id,
+                Transaction.posted_at.is_not(None),
+                Transaction.transaction_date >= start,
+                Transaction.transaction_date <= end,
                 TransactionLine.account_id == account.id,
-                TransactionLine.transaction_pk.in_(ids),
             )
-            .group_by(TransactionLine.transaction_pk)
+            .group_by(TransactionLine.transaction_pk, Transaction.transaction_date)
+            .order_by(Transaction.transaction_date, TransactionLine.transaction_pk)
         ):
-            movements[int(pk)] = (debit or ZERO) - (credit or ZERO)
+            tx_pk = int(pk)
+            net = (debit or ZERO) - (credit or ZERO)
+            movements[tx_pk] = net
+            running += net
+            after[tx_pk] = running
+        closing = running
 
     transactions = (
         {
@@ -446,14 +482,6 @@ async def list_vouchers(
         ],
     )
 
-    # The balance after each voucher, carried in date order whatever order the
-    # page is in, so the same voucher shows the same balance read either way.
-    after: dict[int, Decimal] = {}
-    if opening is not None:
-        running = opening
-        for pk in ids:
-            running += movements.get(pk, ZERO)
-            after[pk] = running
     rows: list[VoucherRow] = []
     for pk in page_ids:
         transaction = transactions[pk]
@@ -491,11 +519,6 @@ async def list_vouchers(
             .order_by(Journal.journal_id)
         )
     ]
-    closing = (
-        opening + sum(movements.values(), ZERO)
-        if opening is not None and account is not None
-        else None
-    )
     return VoucherPage(
         year=year,
         month=month,

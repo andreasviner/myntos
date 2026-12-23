@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Sequence
 from datetime import date
@@ -12,9 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos import ext
 from myntos.core.error_messages_en import translate_error_detail
+from myntos.core.formatting import format_decimal
 from myntos.core.i18n import current_language
 from myntos.domain.bilag import text as bilag_text
-from myntos.domain.ledger import vatstatus
+from myntos.domain.ledger import posting, vatstatus
+from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 from myntos.domain.ledger.errors import InvalidOrgnrError
 from myntos.domain.ledger.models import Account, Company, TaxCode
 from myntos.domain.ledger.orgnr import validate_orgnr
@@ -42,9 +45,10 @@ from .gates import (
     _find_duplicate_reason,
     _load_valid_purchase_accounts_and_tax,
 )
-from .parsing import _ki_suggest_line, _parse_ehf_lines
+from .parsing import _ki_suggest_line, _parse_ehf_lines, _tax_code_rate_percent
 from .rules import get_settings, list_rules, match_coding_rules
 from .types import (
+    _ROUNDING_TOLERANCE_NOK,
     AutopostPreviewBatch,
     CodedLineProposal,
     IncomingEvaluation,
@@ -55,6 +59,93 @@ from .types import (
     logger,
     today_oslo,
 )
+
+_NAME_TOKEN_RE = re.compile(r"[a-z0-9æøå]+")
+_LEGAL_SUFFIX_TOKENS = frozenset(
+    {"as", "asa", "enk", "ans", "da", "nuf", "sa", "ba", "ks", "sti", "fl", "org"}
+)
+
+
+def _name_tokens(value: str) -> set[str]:
+    return {
+        tok
+        for tok in _NAME_TOKEN_RE.findall(value.casefold())
+        if len(tok) >= 2 and tok not in _LEGAL_SUFFIX_TOKENS
+    }
+
+
+def _mail_buyer_mismatch_reason(
+    company: Company,
+    reading: ext.MailPdfReading,
+    extracted_text: str,
+    *,
+    is_en: bool,
+) -> str | None:
+    """Detect invoices addressed to a private person or a different organisation."""
+    own_orgnr = _clean_orgnr_for_match(company.orgnr)
+    reading_orgnrs = {
+        cleaned for raw in (reading.orgnrs or ()) if (cleaned := _clean_orgnr_for_match(raw))
+    }
+    buyer_orgnr = _clean_orgnr_for_match(reading.buyer_orgnr)
+
+    if reading.buyer_mismatch:
+        return (
+            "Invoice recipient does not match this company: held for manual review"
+            if is_en
+            else "Fakturamottakeren ser ikke ut til å stemme med dette selskapet: "
+            "holdt tilbake for manuell kontroll"
+        )
+
+    if buyer_orgnr is not None:
+        if own_orgnr is None or buyer_orgnr != own_orgnr:
+            return (
+                f"Invoice is addressed to another organisation number ({buyer_orgnr}): "
+                "held for manual review"
+                if is_en
+                else f"Fakturaen er adressert til et annet organisasjonsnummer ({buyer_orgnr}): "
+                "holdt tilbake for manuell kontroll"
+            )
+        return None
+
+    # If the company's own org.nr. appears on the document, buyer identity matches.
+    if own_orgnr is not None:
+        if own_orgnr in reading_orgnrs:
+            return None
+        if extracted_text and own_orgnr in re.sub(r"\D", "", extracted_text):
+            return None
+
+    buyer_name = (reading.buyer_name or "").strip()
+    if not buyer_name:
+        return None
+
+    company_tokens = _name_tokens(company.name or "")
+    buyer_tokens = _name_tokens(buyer_name)
+    if company_tokens and buyer_tokens and (company_tokens & buyer_tokens):
+        return None
+
+    # Guard against a misread seller name sitting in buyer_name.
+    seller_tokens = _name_tokens(reading.seller_name or "")
+    if seller_tokens and buyer_tokens and (seller_tokens & buyer_tokens):
+        return None
+
+    # If the company's own name appears verbatim in the PDF text, do not flag a
+    # secondary contact/attention line.
+    norm_company = " ".join(sorted(company_tokens))
+    if (
+        extracted_text.strip()
+        and norm_company
+        and company.name
+        and company.name.strip().casefold() in extracted_text.casefold()
+    ):
+        return None
+
+    return (
+        f"Invoice is addressed to {buyer_name} rather than {company.name}: "
+        "held for manual review (check whether private outlay)"
+        if is_en
+        else f"Fakturaen er adressert til {buyer_name} og ikke {company.name}: "
+        "holdt tilbake for manuell kontroll (kontroller om kjøpet er privat utlegg)"
+    )
 
 
 def _pkg_today_oslo() -> date:
@@ -86,6 +177,7 @@ async def _evaluate_parsed_invoice(
     is_credit_note: bool,
     lines: Sequence[IncomingLineForCoding],
     lines_match_total: bool,
+    verify_printed_vat: bool = False,
     extra_hold_reasons: Sequence[str] = (),
     payment_reference: str | None = None,
     supplier_bank_account: str | None = None,
@@ -149,6 +241,7 @@ async def _evaluate_parsed_invoice(
                 line=raw_line,
                 valid_accounts=valid_accounts,
                 valid_tax_codes=valid_tax_codes,
+                invoice_date=invoice_date,
                 ki_ask_fn=ki_ask_fn,
             )
             if ki_prop is not None:
@@ -231,11 +324,42 @@ async def _evaluate_parsed_invoice(
                 "i kontoplanen"
             )
         if ln.tax_code is not None and ln.tax_code not in valid_tax_codes:
-            hold_reasons.append(
-                f"VAT code {ln.tax_code} in the rule is not valid for purchases"
-                if is_en
-                else f"Mva-kode {ln.tax_code} i regelen er ikke gyldig for kjøp"
-            )
+            seed_tc = TAX_CODES_BY_CODE.get(ln.tax_code)
+            if seed_tc is not None and seed_tc.vat_only:
+                hold_reasons.append(
+                    f"VAT code {ln.tax_code} (100% import VAT) cannot be auto-posted and "
+                    "requires manual review"
+                    if is_en
+                    else f"Mva-kode {ln.tax_code} (100 % innførselsmva) kan ikke bokføres "
+                    "automatisk og krever manuell kontroll"
+                )
+            else:
+                hold_reasons.append(
+                    f"VAT code {ln.tax_code} in the rule is not valid for purchases"
+                    if is_en
+                    else f"Mva-kode {ln.tax_code} i regelen er ikke gyldig for kjøp"
+                )
+        elif (
+            verify_printed_vat
+            and ln.tax_code is not None
+            and ln.gross_amount > ZERO
+            and (tc := valid_tax_codes.get(ln.tax_code)) is not None
+            and kind_of(tc.standard_tax_code) is CodeKind.INNGAAENDE
+        ):
+            tc_pct = _tax_code_rate_percent(tc, invoice_date)
+            if tc_pct is not None and tc_pct > ZERO:
+                _, calc_vat = posting.split_gross(ln.gross_amount, tc_pct / Decimal("100"))
+                if abs(calc_vat - ln.vat_amount) > _ROUNDING_TOLERANCE_NOK or (
+                    ln.vat_amount == ZERO and calc_vat > ZERO
+                ):
+                    hold_reasons.append(
+                        f"Printed VAT ({_kr(ln.vat_amount)} NOK) deviates from VAT calculated "
+                        f"for code {ln.tax_code} ({_kr(calc_vat)} NOK): held for manual review"
+                        if is_en
+                        else f"Mva-beløpet på fakturaen ({_kr(ln.vat_amount)} kr) avviker fra "
+                        f"beregnet mva for mva-kode {ln.tax_code} ({_kr(calc_vat)} kr): "
+                        "holdt tilbake for manuell kontroll"
+                    )
         if ln.dimension_value_id is not None and ln.dimension_value_id not in active_dim_ids:
             hold_reasons.append(
                 f"Dimension value (#{ln.dimension_value_id}) in the rule is deactivated or deleted"
@@ -506,11 +630,13 @@ async def _evaluate_mail_document(
         )
 
     reading = None
+    extracted_text = ""
     if storage is not None and mail_doc.content_type == "application/pdf":
         try:
             raw_bytes = await storage.load(mail_doc.storage_key)
             extracted = await bilag_text.extract_text_isolated(raw_bytes)
             if not extracted.is_empty:
+                extracted_text = extracted.text
                 reading = ext.interpret_mail_pdf(
                     extracted.text,
                     today=_pkg_today_oslo(),
@@ -548,6 +674,47 @@ async def _evaluate_mail_document(
         if reading and reading.vat_amount is not None
         else quantize_money(max(ZERO, gross - net))
     )
+
+    if reading is not None:
+        if len(reading.printed_rates) > 1:
+            rates_fmt = ", ".join(
+                f"{format_decimal(r * Decimal('100'), decimal_sep='.' if is_en else ',')} %"
+                for r in reading.printed_rates
+            )
+            extra_holds.append(
+                f"PDF invoice carries multiple VAT rates ({rates_fmt}): held for manual review"
+                if is_en
+                else f"PDF-fakturaen har flere ulike mva-satser ({rates_fmt}): "
+                "holdt tilbake for manuell kontroll"
+            )
+        if reading.gross_amount is not None and gross > ZERO:
+            if reading.vat_amount is not None and reading.vat_rate is not None:
+                _, expected_vat = posting.split_gross(gross, reading.vat_rate)
+                if abs(vat - expected_vat) > _ROUNDING_TOLERANCE_NOK:
+                    extra_holds.append(
+                        f"Printed VAT ({_kr(vat)} NOK) disagrees with VAT calculated from "
+                        f"the total ({_kr(expected_vat)} NOK): held for manual review"
+                        if is_en
+                        else f"Mva-beløpet på PDF-fakturaen ({_kr(vat)} kr) stemmer ikke med "
+                        f"beregnet mva ut fra totalsummen ({_kr(expected_vat)} kr): "
+                        "holdt tilbake for manuell kontroll"
+                    )
+            if (
+                reading.net_amount is not None
+                and reading.vat_amount is not None
+                and abs((net + vat) - gross) > _ROUNDING_TOLERANCE_NOK
+            ):
+                extra_holds.append(
+                    "Net amount plus VAT on the PDF invoice does not equal the total: "
+                    "held for manual review"
+                    if is_en
+                    else "Sum netto + mva på PDF-fakturaen stemmer ikke med totalsummen: "
+                    "holdt tilbake for manuell kontroll"
+                )
+        buyer_reason = _mail_buyer_mismatch_reason(company, reading, extracted_text, is_en=is_en)
+        if buyer_reason is not None:
+            extra_holds.append(buyer_reason)
+
     invoice_date = reading.invoice_date if reading else None
     due_date = reading.due_date if reading else None
     invoice_number = reading.invoice_number if reading else None
@@ -593,6 +760,7 @@ async def _evaluate_mail_document(
         is_credit_note=is_credit,
         lines=lines,
         lines_match_total=True,
+        verify_printed_vat=bool(reading is not None and reading.vat_amount is not None),
         extra_hold_reasons=extra_holds,
         brreg_lookup_fn=brreg_lookup_fn,
         ki_ask_fn=ki_ask_fn,

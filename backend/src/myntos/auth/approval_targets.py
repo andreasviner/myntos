@@ -31,6 +31,22 @@ from myntos.aarsregnskap import service as aarsregnskap_service
 from myntos.aksjonaer import service as aksjonaer_service
 from myntos.amelding import service as amelding_service
 from myntos.api.errors import is_handled_error
+from myntos.auth._approval_targets_extra import (
+    EXTRA_DESCRIBE,
+    EXTRA_GONE,
+    EXTRA_NAMED,
+    TargetRecordMissingError,
+    describe_archive_document,
+    describe_autopost_rule,
+    describe_body_targets,
+    describe_invoice_extra_attachment,
+    describe_non_numeric_param,
+    describe_reminder_with_invoice,
+    describe_skattemelding_attachment,
+    gone_label_for,
+    own_absence,
+    own_shift,
+)
 from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.anlegg import regnskapsmessig as anlegg_regnskapsmessig
 from myntos.domain.anlegg.register import get_asset
@@ -41,13 +57,11 @@ from myntos.domain.bank.service import get_line, get_statement
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.faktura import recurring as recurring_service
 from myntos.domain.faktura import totals as faktura_totals
-from myntos.domain.faktura.errors import InvalidRecurringInvoiceError, ReminderNotFoundError
+from myntos.domain.faktura.errors import InvalidRecurringInvoiceError
 from myntos.domain.faktura.models import (
     DocumentType,
-    InvoiceReminder,
     InvoiceStatus,
     RecurringInterval,
-    ReminderKind,
     SalesDocument,
     SalesDocumentLine,
 )
@@ -119,32 +133,44 @@ async def _attachment(db: AsyncSession, company: Company, path: str, pk: int) ->
         )
         voucher = f" på bilag {tx.transaction_id}" if tx is not None else ""
         return f"Vedlegget «{attachment.filename}»{voucher}"
+    if "/utsendelse/faktura/" in path:
+        return await describe_invoice_extra_attachment(db, company, pk)
+    if "/skattemelding/" in path:
+        return await describe_skattemelding_attachment(db, company, pk)
     return f"Vedlegget med nummer {pk}"
 
 
 async def _document(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    # ``document_id`` is shared by ``/dokumentarkiv/{document_id}`` (company
+    # document archive) and ``/faktura/{document_id}`` (sales invoices). Check
+    # the path prefix first so deleting an archive document never displays a
+    # draft invoice that happens to share the same numeric ID.
+    if "/dokumentarkiv/" in path:
+        return await describe_archive_document(db, company, pk)
     document = await get_document(db, company=company, document_pk=pk)
     kind = "kreditnota" if document.document_type == DocumentType.KREDITNOTA else "faktura"
+    computed = faktura_totals.totals(document)
+    currency = (document.currency_code or "NOK").upper()
+    amount_text = (
+        f"{_kroner(computed.payable)} kr"
+        if currency == "NOK"
+        else f"{_kroner(computed.payable)} {currency}"
+    )
+    vat_suffix = " inkl. mva" if computed.tax_total > Decimal("0.00") else ""
+    line_count = len(document.lines)
+    line_word = "linje" if line_count == 1 else "linjer"
+    summary = f"{amount_text}{vat_suffix} ({line_count} {line_word})"
     if document.status == InvoiceStatus.UTKAST or document.document_number is None:
-        return f"Utkast til {kind} til {document.buyer_name}"
+        return f"Utkast til {kind} til {document.buyer_name}, {summary}"
     issued = f", utstedt {_dato(document.issue_date)}" if document.issue_date else ""
-    return f"{kind.capitalize()} nr. {document.document_number} til {document.buyer_name}{issued}"
+    return (
+        f"{kind.capitalize()} nr. {document.document_number} til {document.buyer_name}"
+        f"{issued}, {summary}"
+    )
 
 
 async def _reminder(db: AsyncSession, company: Company, path: str, pk: int) -> str:
-    reminder = await db.scalar(
-        select(InvoiceReminder).where(
-            InvoiceReminder.id == pk, InvoiceReminder.company_id == company.id
-        )
-    )
-    if reminder is None:
-        raise ReminderNotFoundError("finner ikke purringen")
-    names = {
-        ReminderKind.BETALINGSPAMINNELSE: "Betalingspåminnelse",
-        ReminderKind.PURRING: "Purring",
-        ReminderKind.INKASSOVARSEL: "Inkassovarsel",
-    }
-    return f"{names[reminder.kind]} nr. {reminder.sequence_no} ({_dato(reminder.sent_date)})"
+    return await describe_reminder_with_invoice(db, company, pk)
 
 
 async def _filing(db: AsyncSession, company: Company, path: str, pk: int) -> str:
@@ -186,6 +212,8 @@ async def _bank_line(db: AsyncSession, company: Company, path: str, pk: int) -> 
 
 
 async def _bank_rule(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    if "/autopost/" in path:
+        return await describe_autopost_rule(db, company, pk)
     rule = await get_bank_rule(db, company=company, rule_pk=pk)
     return f"Bankregelen «{rule.name}» ({rule.direction}, kategori {rule.type_code})"
 
@@ -385,7 +413,14 @@ async def _product(db: AsyncSession, company: Company, path: str, pk: int) -> st
 async def _quote(db: AsyncSession, company: Company, path: str, pk: int) -> str:
     quote = await tilbud_service.get_quote(db, company=company, quote_id=pk)
     label = "Ordrebekreftelse" if quote.kind is QuoteKind.ORDREBEKREFTELSE else "Tilbud"
-    return f"{label} {quote.quote_number} til {quote.buyer_name}"
+    computed = tilbud_service.quote_totals(quote)
+    vat_suffix = " inkl. mva" if computed.tax_total > Decimal("0.00") else ""
+    line_count = len(quote.lines)
+    line_word = "linje" if line_count == 1 else "linjer"
+    return (
+        f"{label} {quote.quote_number} til {quote.buyer_name}, "
+        f"{_kroner(computed.payable)} kr{vat_suffix} ({line_count} {line_word})"
+    )
 
 
 _RECURRING_INTERVAL_LABELS: dict[RecurringInterval, str] = {
@@ -535,7 +570,7 @@ async def _payroll_run(db: AsyncSession, company: Company, path: str, pk: int) -
     run = await lonn_service.get_payroll_run(db, company, pk)
     return (
         f"Lønnskjøringen for {run.period} (utbetaling {_dato(run.payday)}, "
-        f"brutto {_kroner(run.total_gross)} kr)"
+        f"brutto {_kroner(run.total_gross)} kr, netto {_kroner(run.total_net)} kr)"
     )
 
 
@@ -634,9 +669,23 @@ async def _bank_statement(db: AsyncSession, company: Company, path: str, pk: int
 async def _inntektsmelding_draft(db: AsyncSession, company: Company, path: str, pk: int) -> str:
     draft = await fravaer_service.get_inntektsmelding_draft(db, company, pk)
     emp_name = draft.employee.full_name if draft.employee else f"ansatt #{draft.employee_id}"
+    monthly_income = (
+        draft.overridden_monthly_income
+        if draft.overridden_monthly_income is not None
+        else draft.calculated_monthly_income
+    )
+    refund_suffix = ""
+    if draft.employer_requests_refund:
+        refund_amt = (
+            draft.refund_amount_monthly
+            if draft.refund_amount_monthly is not None
+            else monthly_income
+        )
+        refund_suffix = f", refusjon {_kroner(refund_amt)} kr/mnd"
     return (
         f"Inntektsmeldingen ({draft.ytelse}) for {emp_name}, "
-        f"første fraværsdag {_dato(draft.first_absence_day)}"
+        f"første fraværsdag {_dato(draft.first_absence_day)}, "
+        f"beregnet månedslønn {_kroner(monthly_income)} kr{refund_suffix}"
     )
 
 
@@ -707,6 +756,13 @@ _DESCRIBE: dict[str, Describe] = {
     "draft_id": _inntektsmelding_draft,
     "sykmelding_id": _nav_sykmelding,
     "forespoersel_id": _nav_forespoersel,
+    "party_id": _party,
+    "transaction_pk": _voucher,
+    "adjustment_id": _voucher,
+    "reclassification_id": _voucher,
+    "retroactive_id": _voucher,
+    "transfer_id": _voucher,
+    **EXTRA_DESCRIBE,
 }
 
 # Records with no lookup of their own above, named so the person at least
@@ -716,9 +772,11 @@ _NAMED: dict[str, str] = {
     "adjustment_id": "Mva-justeringen",
     "reading_id": "Lesingen av bilaget",
     "payroll_line_id": "Lønnsslippen",
+    **EXTRA_NAMED,
 }
 
 _GONE: dict[str, str] = {
+    **EXTRA_GONE,
     "voucher_id": "Bilaget",
     "attachment_id": "Vedlegget",
     "document_id": "Fakturaen",
@@ -812,8 +870,9 @@ async def describe(
     *,
     role: OrganizationRole | None = None,
     user_id: int | None = None,
+    body: bytes | None = None,
 ) -> list[str]:
-    """One line for each record the request's path names, the company aside.
+    """One line for each record the request's path or JSON body names, the company aside.
 
     When ``role`` lacks ``ledger:read`` (``ansatt``), only allowed employee
     self-service paths (``/ansatt/`` and ``/timelister/meg/``) are described,
@@ -827,9 +886,14 @@ async def describe(
     resolvers = {**_DESCRIBE, **ext.approval_target_resolvers()}
     fallbacks = {**_GONE, **ext.approval_fallback_labels()}
     for name, raw in path_parameters(app, method, path).items():
-        cleaned = raw.strip()
-        cleaned = cleaned.removeprefix("+")
-        if name == "company_id" or not (cleaned.isascii() and cleaned.isdigit()):
+        if name == "company_id":
+            continue
+        cleaned = raw.strip().removeprefix("+")
+        if not (cleaned.isascii() and cleaned.isdigit()):
+            if can_read_books:
+                non_numeric = describe_non_numeric_param(name, raw, path)
+                if non_numeric is not None:
+                    lines.append(non_numeric)
             continue
         pk = int(cleaned)
         if not can_read_books:
@@ -838,12 +902,16 @@ async def describe(
                     lines.append(await _own_claim(db, company, path, pk, user_id=user_id))
                 elif name == "entry_id":
                     lines.append(await _own_time_entry(db, company, path, pk, user_id=user_id))
+                elif name == "absence_id":
+                    lines.append(await own_absence(db, company, path, pk, user_id=user_id))
+                elif name == "shift_id":
+                    lines.append(await own_shift(db, company, path, pk, user_id=user_id))
                 else:
                     continue
             except Exception as exc:
-                if not is_handled_error(exc):
+                if not (isinstance(exc, TargetRecordMissingError) or is_handled_error(exc)):
                     raise
-                gone = fallbacks.get(name, _NAMED.get(name, name))
+                gone = gone_label_for(name, path, fallbacks, _NAMED)
                 lines.append(f"{gone} finnes ikke i regnskapet")
             continue
         describe_one = resolvers.get(name)
@@ -853,24 +921,21 @@ async def describe(
         try:
             lines.append(await describe_one(db, company, path, pk))
         except Exception as exc:
-            if not is_handled_error(exc):
+            if not (isinstance(exc, TargetRecordMissingError) or is_handled_error(exc)):
                 raise
-            gone = (
-                "Anleggshendelsen"
-                if name == "event_id" and "/anlegg/" in path
-                else (
-                    "Det synkroniserte oppgjøret"
-                    if name == "event_id" and "/koblinger/" in path
-                    else (
-                        "Verdipapirhendelsen"
-                        if name == "event_id" and "/verdipapirer/" in path
-                        else (
-                            "Tilkoblingen"
-                            if name == "connection_id"
-                            else fallbacks.get(name, _NAMED.get(name, name))
-                        )
-                    )
-                )
-            )
+            gone = gone_label_for(name, path, fallbacks, _NAMED)
             lines.append(f"{gone} finnes ikke i regnskapet")
+
+    if can_read_books and body:
+        lines.extend(
+            await describe_body_targets(
+                db,
+                company,
+                path,
+                body,
+                describe_sales_document=_document,
+                describe_quote=_quote,
+                is_handled_error=is_handled_error,
+            )
+        )
     return lines

@@ -8,15 +8,17 @@ skill: myntos-kontoplan
 # Mark an account as a bank account
 
 Myntos posts every new payment on 1920 Bankinnskudd (or 1900 Kontanter), and
-the overview counts the money there. Books brought over from another program
-may keep the company's bank somewhere else: Tripletex keeps a farm's operating
-credit line (driftskreditt) on 2390. Until that account is marked as a bank
-account, the overview shows no money in or out on it. Marking moves nothing
-and posts nothing, and it can be undone.
+the overview counts the money there. A company may also keep a second Norwegian
+bank account such as a savings account (`1921 Sparekonto`), or books brought
+over from another program may keep the company's bank somewhere else: Tripletex
+keeps a farm's operating credit line (driftskreditt) on 2390. Until that
+account is marked as a bank account, the overview shows no money in or out on
+it. Marking moves nothing and posts nothing, and it can be undone.
 
 ## They might ask
 
 - «Oversikten viser «Inn i år 0,00», men det har gått penger inn og ut»
+- «Hvordan oppretter og merker jeg en sparekonto (1921) som bankkonto?»
 - «Banken vår står på 2390 driftskreditt, hvordan får jeg den med på oversikten?»
 - «Hvordan merker jeg en konto som bankkonto?»
 - "Myntos shows no money in or out after I imported my books"

@@ -14,40 +14,131 @@ through the authenticated API.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import logging
-import secrets
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final
 
-import httpx
-from cryptography.fernet import Fernet, InvalidToken, MultiFernet
-from fastapi import BackgroundTasks, Request
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.domain.identity.models import User
 from myntos.domain.ledger.models import Company
+from myntos.domain.webhooks.crypto import (
+    _WEBHOOK_FALLBACK_KDF_INFO as _WEBHOOK_FALLBACK_KDF_INFO,
+)
+from myntos.domain.webhooks.crypto import (
+    WEBHOOK_SECRET_PREFIX as WEBHOOK_SECRET_PREFIX,
+)
+from myntos.domain.webhooks.crypto import (
+    WebhookReencryptSummary as WebhookReencryptSummary,
+)
+from myntos.domain.webhooks.crypto import (
+    _cipher as _cipher,
+)
+from myntos.domain.webhooks.crypto import (
+    compute_signature as compute_signature,
+)
+from myntos.domain.webhooks.crypto import (
+    generate_signing_secret as generate_signing_secret,
+)
+from myntos.domain.webhooks.crypto import (
+    is_webhooks_configured as is_webhooks_configured,
+)
+from myntos.domain.webhooks.crypto import (
+    open_secret as open_secret,
+)
+from myntos.domain.webhooks.crypto import (
+    reencrypt_webhook_secrets as reencrypt_webhook_secrets,
+)
+from myntos.domain.webhooks.crypto import (
+    seal_secret as seal_secret,
+)
+from myntos.domain.webhooks.crypto import (
+    verify_signature as verify_signature,
+)
+from myntos.domain.webhooks.delivery import (
+    _QUEUED_SWEEP_BATCH_LIMIT as _QUEUED_SWEEP_BATCH_LIMIT,
+)
+from myntos.domain.webhooks.delivery import (
+    _QUEUED_SWEEP_FIRST_DELAY_SECONDS as _QUEUED_SWEEP_FIRST_DELAY_SECONDS,
+)
+from myntos.domain.webhooks.delivery import (
+    _QUEUED_SWEEP_INTERVAL_SECONDS as _QUEUED_SWEEP_INTERVAL_SECONDS,
+)
+from myntos.domain.webhooks.delivery import (
+    _QUEUED_SWEEP_MIN_AGE_SECONDS as _QUEUED_SWEEP_MIN_AGE_SECONDS,
+)
+from myntos.domain.webhooks.delivery import (
+    WEBHOOK_AUTO_RETRY_MAX_ATTEMPTS as WEBHOOK_AUTO_RETRY_MAX_ATTEMPTS,
+)
+from myntos.domain.webhooks.delivery import (
+    WEBHOOK_DELIVERY_RETENTION_DAYS as WEBHOOK_DELIVERY_RETENTION_DAYS,
+)
+from myntos.domain.webhooks.delivery import (
+    WEBHOOK_MAX_DELIVERIES_PER_ENDPOINT as WEBHOOK_MAX_DELIVERIES_PER_ENDPOINT,
+)
+from myntos.domain.webhooks.delivery import (
+    WEBHOOK_RETRY_BACKOFF_SECONDS as WEBHOOK_RETRY_BACKOFF_SECONDS,
+)
+from myntos.domain.webhooks.delivery import (
+    _HttpDeliveryOutcome as _HttpDeliveryOutcome,
+)
+from myntos.domain.webhooks.delivery import (
+    _is_transient_failure as _is_transient_failure,
+)
+from myntos.domain.webhooks.delivery import (
+    _send_webhook_http as _send_webhook_http,
+)
+from myntos.domain.webhooks.delivery import (
+    deliver_queued_by_ids as deliver_queued_by_ids,
+)
+from myntos.domain.webhooks.delivery import (
+    deliver_record as deliver_record,
+)
+from myntos.domain.webhooks.delivery import (
+    dispatch_event as dispatch_event,
+)
+from myntos.domain.webhooks.delivery import (
+    prune_old_deliveries as prune_old_deliveries,
+)
+from myntos.domain.webhooks.delivery import (
+    retry_delivery as retry_delivery,
+)
+from myntos.domain.webhooks.delivery import (
+    schedule_event as schedule_event,
+)
+from myntos.domain.webhooks.delivery import (
+    send_test_ping as send_test_ping,
+)
+from myntos.domain.webhooks.delivery import (
+    sweep_queued_deliveries as sweep_queued_deliveries,
+)
+from myntos.domain.webhooks.delivery import (
+    sweep_regularly as sweep_regularly,
+)
 from myntos.domain.webhooks.errors import (
     InvalidWebhookDataError,
     InvalidWebhookEventsError,
-    InvalidWebhookUrlError,
-    WebhookNotAvailableError,
     WebhookNotFoundError,
 )
 from myntos.domain.webhooks.models import WebhookDelivery, WebhookEndpoint
 from myntos.domain.webhooks.ssrf import (
-    HostResolver,
-    build_ssrf_transport,
+    HostResolver as HostResolver,
+)
+from myntos.domain.webhooks.ssrf import (
+    build_ssrf_transport as build_ssrf_transport,
+)
+from myntos.domain.webhooks.ssrf import (
     validate_webhook_url,
-    verify_host_addresses_async,
+)
+from myntos.domain.webhooks.ssrf import (
+    verify_host_addresses_async as verify_host_addresses_async,
 )
 
 logger = logging.getLogger(__name__)
@@ -156,7 +247,6 @@ WEBHOOK_EVENT_SET: frozenset[str] = frozenset(WEBHOOK_EVENTS)
 # Synthetic event type sent only by ``POST .../webhooks/{webhook_id}/test``.
 WEBHOOK_TEST_EVENT = "webhook.test"
 
-WEBHOOK_SECRET_PREFIX = "whsec_"  # noqa: S105 - public format prefix, not a credential
 SECRET_DISPLAY_PREFIX_LENGTH = 10
 MAX_ENDPOINTS_PER_COMPANY = 20
 MAX_NAME_LENGTH = 120
@@ -187,82 +277,6 @@ class EndpointWithLastDelivery:
     endpoint: WebhookEndpoint
     last_delivery_status: str | None
     last_delivery_at: datetime | None
-
-
-# --- Encryption & Signing ------------------------------------------------------------
-
-
-_WEBHOOK_FALLBACK_KDF_INFO = b"myntos-webhook-secret-fernet-v1"
-
-
-def _cipher(settings: Settings | None = None) -> Fernet | MultiFernet:
-    from cryptography.fernet import MultiFernet
-
-    from myntos.auth.idporten.vault import derive_domain_fernet_key
-
-    cfg = settings or get_settings()
-    dedicated = cfg.webhook_encryption_key.strip()
-    key = dedicated or cfg.totp_encryption_key.strip() or cfg.government_token_key.strip()
-    if not key:
-        raise WebhookNotAvailableError(
-            "utgående webhooks er ikke slått på i denne installasjonen "
-            "(WEBHOOK_ENCRYPTION_KEY mangler)"
-        )
-    try:
-        raw = key.encode("ascii")
-        base_fernet = Fernet(raw)
-        if dedicated:
-            return base_fernet
-        derived = derive_domain_fernet_key(raw, info=_WEBHOOK_FALLBACK_KDF_INFO)
-        return MultiFernet([Fernet(derived), base_fernet])
-    except (ValueError, TypeError, UnicodeEncodeError) as error:
-        raise WebhookNotAvailableError(
-            "krypteringsnøkkelen for webhooks er feilkonfigurert i denne installasjonen"
-        ) from error
-
-
-def is_webhooks_configured(settings: Settings | None = None) -> bool:
-    """Whether a valid Fernet key is available to seal webhook signing secrets."""
-    try:
-        _cipher(settings)
-    except WebhookNotAvailableError:
-        return False
-    return True
-
-
-def generate_signing_secret() -> str:
-    """Generate a fresh 256-bit webhook signing secret prefixed with ``whsec_``."""
-    return f"{WEBHOOK_SECRET_PREFIX}{secrets.token_urlsafe(32)}"
-
-
-def seal_secret(raw_secret: str, *, settings: Settings | None = None) -> bytes:
-    """Encrypt a plaintext signing secret for storage in ``webhook_endpoint``."""
-    return _cipher(settings).encrypt(raw_secret.encode("utf-8"))
-
-
-def open_secret(blob: bytes, *, settings: Settings | None = None) -> str:
-    """Decrypt a stored signing secret; fail closed if tampered or key changed."""
-    try:
-        return _cipher(settings).decrypt(blob).decode("utf-8")
-    except (InvalidToken, UnicodeDecodeError) as error:
-        raise WebhookNotAvailableError(
-            "kunne ikke dekryptere signeringshemmeligheten for webhook-endepunktet. "
-            "Roter hemmeligheten eller kontakt den som drifter installasjonen"
-        ) from error
-
-
-def compute_signature(secret: str, timestamp: int, body: str | bytes) -> str:
-    """Compute ``sha256=<hex HMAC-SHA256>`` over ``"{timestamp}.{body}"``."""
-    body_text = body.decode("utf-8") if isinstance(body, bytes) else body
-    signed_payload = f"{timestamp}.{body_text}".encode()
-    digest = hmac.new(secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
-    return f"sha256={digest}"
-
-
-def verify_signature(secret: str, timestamp: int, body: str | bytes, signature: str) -> bool:
-    """Constant-time verification of an ``X-Myntos-Signature`` header value."""
-    expected = compute_signature(secret, timestamp, body)
-    return hmac.compare_digest(expected, signature)
 
 
 # --- Validation helpers --------------------------------------------------------------
@@ -508,454 +522,3 @@ async def list_deliveries(
         query.order_by(WebhookDelivery.id.desc()).offset(safe_offset).limit(bounded)
     )
     return list(rows)
-
-
-# --- Delivery & Dispatch -------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class _HttpDeliveryOutcome:
-    status: str  # "delivered" | "failed"
-    http_status: int | None
-    error_code: str | None
-    delivered_at: datetime | None
-
-
-async def _send_webhook_http(
-    *,
-    company_id: int,
-    endpoint_id: int,
-    delivery_id: int,
-    url: str,
-    secret_encrypted: bytes,
-    event_type: str,
-    event_id: str,
-    payload_json: str,
-    instant: datetime,
-    transport: httpx.AsyncBaseTransport | None = None,
-    resolver: HostResolver | None = None,
-    settings: Settings | None = None,
-) -> _HttpDeliveryOutcome:
-    """Perform SSRF validation, HMAC signing, and HTTP POST with no DB session held."""
-    cfg = settings or get_settings()
-    timestamp = int(instant.timestamp())
-
-    try:
-        validate_webhook_url(url, allow_insecure=cfg.webhook_allow_insecure_urls)
-        if resolver is not None and transport is not None:
-            await verify_host_addresses_async(
-                url,
-                allow_insecure=cfg.webhook_allow_insecure_urls,
-                resolver=resolver,
-            )
-    except InvalidWebhookUrlError:
-        logger.warning(
-            "Blocked outbound webhook delivery %d for company %d endpoint %d: ssrf_blocked",
-            delivery_id,
-            company_id,
-            endpoint_id,
-        )
-        return _HttpDeliveryOutcome("failed", None, "ssrf_blocked", None)
-
-    try:
-        raw_secret = open_secret(secret_encrypted, settings=cfg)
-    except WebhookNotAvailableError:
-        logger.warning(
-            "Outbound webhook delivery %d for company %d endpoint %d failed: secret_unavailable",
-            delivery_id,
-            company_id,
-            endpoint_id,
-        )
-        return _HttpDeliveryOutcome("failed", None, "secret_unavailable", None)
-
-    signature = compute_signature(raw_secret, timestamp, payload_json)
-    headers = {
-        "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "Myntos-Webhooks/1.0",
-        "X-Myntos-Event": event_type,
-        "X-Myntos-Delivery": event_id,
-        "X-Myntos-Timestamp": str(timestamp),
-        "X-Myntos-Signature": signature,
-    }
-
-    effective_transport = (
-        transport
-        if transport is not None
-        else build_ssrf_transport(
-            allow_insecure=cfg.webhook_allow_insecure_urls,
-            resolver=resolver,
-        )
-    )
-    try:
-        async with (
-            httpx.AsyncClient(
-                timeout=cfg.webhook_timeout_seconds,
-                follow_redirects=False,
-                transport=effective_transport,
-                trust_env=False,
-            ) as client,
-            # Stream and inspect only the status line without buffering the
-            # remote response body (prevents OOM DoS from multi-GB receivers).
-            client.stream(
-                "POST",
-                url,
-                content=payload_json.encode("utf-8"),
-                headers=headers,
-            ) as response,
-        ):
-            status_code = response.status_code
-    except (InvalidWebhookUrlError, httpx.InvalidURL):
-        logger.warning(
-            "Blocked outbound webhook delivery %d for company %d endpoint %d: ssrf_blocked",
-            delivery_id,
-            company_id,
-            endpoint_id,
-        )
-        return _HttpDeliveryOutcome("failed", None, "ssrf_blocked", None)
-    except httpx.TimeoutException:
-        logger.warning(
-            "Outbound webhook delivery %d for company %d endpoint %d timed out",
-            delivery_id,
-            company_id,
-            endpoint_id,
-        )
-        return _HttpDeliveryOutcome("failed", None, "timeout", None)
-    except httpx.RequestError as error:
-        logger.warning(
-            "Outbound webhook delivery %d for company %d endpoint %d network error: %s",
-            delivery_id,
-            company_id,
-            endpoint_id,
-            type(error).__name__,
-        )
-        return _HttpDeliveryOutcome("failed", None, "network_error", None)
-
-    if 200 <= status_code < 300:
-        return _HttpDeliveryOutcome("delivered", status_code, None, instant)
-    if 300 <= status_code < 400:
-        logger.warning(
-            "Outbound webhook delivery %d for company %d endpoint %d rejected redirect HTTP %d",
-            delivery_id,
-            company_id,
-            endpoint_id,
-            status_code,
-        )
-        return _HttpDeliveryOutcome("failed", status_code, "redirect_rejected", None)
-    logger.warning(
-        "Outbound webhook delivery %d for company %d endpoint %d failed with HTTP %d",
-        delivery_id,
-        company_id,
-        endpoint_id,
-        status_code,
-    )
-    return _HttpDeliveryOutcome("failed", status_code, f"http_{status_code}", None)
-
-
-async def deliver_record(
-    db: AsyncSession,
-    *,
-    endpoint: WebhookEndpoint,
-    delivery: WebhookDelivery,
-    transport: httpx.AsyncBaseTransport | None = None,
-    resolver: HostResolver | None = None,
-    settings: Settings | None = None,
-    now: datetime | None = None,
-) -> WebhookDelivery:
-    """Sign and send one ``WebhookDelivery`` over HTTP POST with SSRF verification.
-
-    Redirects are disabled (``follow_redirects=False``) so a remote 3xx response
-    cannot bounce the request onto an internal IP address. In tests, pass an
-    injected ``transport`` (and optional ``resolver``) so zero live network
-    calls occur.
-    """
-    instant = as_utc(now or utc_now())
-    delivery.attempts += 1
-
-    outcome = await _send_webhook_http(
-        company_id=delivery.company_id,
-        endpoint_id=endpoint.id,
-        delivery_id=delivery.id,
-        url=endpoint.url,
-        secret_encrypted=endpoint.secret_encrypted,
-        event_type=delivery.event_type,
-        event_id=delivery.event_id,
-        payload_json=delivery.payload_json,
-        instant=instant,
-        transport=transport,
-        resolver=resolver,
-        settings=settings,
-    )
-    delivery.status = outcome.status
-    delivery.http_status = outcome.http_status
-    delivery.error_code = outcome.error_code
-    if outcome.delivered_at is not None:
-        delivery.delivered_at = outcome.delivered_at
-    await db.flush()
-    return delivery
-
-
-async def dispatch_event(
-    db: AsyncSession,
-    *,
-    company_id: int,
-    event_type: str,
-    resource_type: str,
-    resource_id: int | str,
-    data: dict[str, Any] | None = None,
-    deliver_now: bool = False,
-    transport: httpx.AsyncBaseTransport | None = None,
-    resolver: HostResolver | None = None,
-    settings: Settings | None = None,
-    now: datetime | None = None,
-) -> list[WebhookDelivery]:
-    """Record (and optionally deliver) a business event to all matching active endpoints.
-
-    Only endpoints belonging to ``company_id`` with ``active=True`` and
-    ``event_type`` in their subscribed ``events`` list receive a delivery row.
-    """
-    if event_type not in WEBHOOK_EVENT_SET:
-        raise InvalidWebhookEventsError(f"ukjent webhook-hendelse: {event_type}")
-
-    endpoints = list(
-        await db.scalars(
-            select(WebhookEndpoint)
-            .where(
-                WebhookEndpoint.company_id == company_id,
-                WebhookEndpoint.active.is_(True),
-            )
-            .order_by(WebhookEndpoint.id)
-        )
-    )
-    matching = [ep for ep in endpoints if event_type in (ep.events or [])]
-    if not matching:
-        return []
-
-    instant = as_utc(now or utc_now())
-    deliveries: list[WebhookDelivery] = []
-    for endpoint in matching:
-        event_id, payload_json = build_event_payload(
-            company_id=company_id,
-            event_type=event_type,
-            resource_type=resource_type,
-            resource_id=resource_id,
-            occurred_at=instant,
-            data=data,
-        )
-        delivery = WebhookDelivery(
-            company_id=company_id,
-            endpoint_id=endpoint.id,
-            event_type=event_type,
-            event_id=event_id,
-            payload_json=payload_json,
-            status="queued",
-            attempts=0,
-            created_at=instant,
-        )
-        db.add(delivery)
-        await db.flush()
-        if deliver_now:
-            await deliver_record(
-                db,
-                endpoint=endpoint,
-                delivery=delivery,
-                transport=transport,
-                resolver=resolver,
-                settings=settings,
-                now=instant,
-            )
-        deliveries.append(delivery)
-    return deliveries
-
-
-async def send_test_ping(
-    db: AsyncSession,
-    *,
-    company: Company,
-    webhook_id: int,
-    transport: httpx.AsyncBaseTransport | None = None,
-    resolver: HostResolver | None = None,
-    settings: Settings | None = None,
-    now: datetime | None = None,
-) -> WebhookDelivery:
-    """Send a signed ``webhook.test`` ping to one company-owned endpoint and record the outcome."""
-    endpoint = await get_endpoint(db, company=company, webhook_id=webhook_id)
-    instant = as_utc(now or utc_now())
-    event_id, payload_json = build_event_payload(
-        company_id=company.id,
-        event_type=WEBHOOK_TEST_EVENT,
-        resource_type="webhook_endpoint",
-        resource_id=endpoint.id,
-        occurred_at=instant,
-    )
-    delivery = WebhookDelivery(
-        company_id=company.id,
-        endpoint_id=endpoint.id,
-        event_type=WEBHOOK_TEST_EVENT,
-        event_id=event_id,
-        payload_json=payload_json,
-        status="queued",
-        attempts=0,
-        created_at=instant,
-    )
-    db.add(delivery)
-    await db.flush()
-    return await deliver_record(
-        db,
-        endpoint=endpoint,
-        delivery=delivery,
-        transport=transport,
-        resolver=resolver,
-        settings=settings,
-        now=instant,
-    )
-
-
-async def retry_delivery(
-    db: AsyncSession,
-    *,
-    company: Company,
-    webhook_id: int,
-    delivery_id: int,
-    transport: httpx.AsyncBaseTransport | None = None,
-    resolver: HostResolver | None = None,
-    settings: Settings | None = None,
-    now: datetime | None = None,
-) -> WebhookDelivery:
-    """Re-send one existing delivery record for ``company``'s webhook endpoint."""
-    endpoint = await get_endpoint(db, company=company, webhook_id=webhook_id)
-    delivery = await db.scalar(
-        select(WebhookDelivery).where(
-            WebhookDelivery.id == delivery_id,
-            WebhookDelivery.endpoint_id == endpoint.id,
-            WebhookDelivery.company_id == company.id,
-        )
-    )
-    if delivery is None:
-        raise WebhookNotFoundError("finner ikke webhook-leveringen")
-    return await deliver_record(
-        db,
-        endpoint=endpoint,
-        delivery=delivery,
-        transport=transport,
-        resolver=resolver,
-        settings=settings,
-        now=now,
-    )
-
-
-async def deliver_queued_by_ids(
-    sessions: async_sessionmaker[AsyncSession],
-    delivery_ids: Sequence[int],
-    *,
-    transport: httpx.AsyncBaseTransport | None = None,
-) -> None:
-    """Deliver queued ``WebhookDelivery`` rows in the background after commit.
-
-    Each delivery loads its metadata in a short session, executes the outbound
-    HTTP POST with **no** database connection or transaction held, and then
-    records the outcome in a second short session so slow receivers cannot pin
-    pool connections or fail sibling deliveries.
-    """
-    if not delivery_ids:
-        return
-    for delivery_id in delivery_ids:
-        try:
-            async with sessions() as db:
-                delivery = await db.get(WebhookDelivery, delivery_id)
-                if delivery is None or delivery.status == "delivered":
-                    continue
-                endpoint = await db.get(WebhookEndpoint, delivery.endpoint_id)
-                if (
-                    endpoint is None
-                    or not endpoint.active
-                    or endpoint.company_id != delivery.company_id
-                ):
-                    continue
-                snap_company_id = delivery.company_id
-                snap_endpoint_id = endpoint.id
-                snap_url = endpoint.url
-                snap_secret = endpoint.secret_encrypted
-                snap_event_type = delivery.event_type
-                snap_event_id = delivery.event_id
-                snap_payload = delivery.payload_json
-
-            instant = utc_now()
-            outcome = await _send_webhook_http(
-                company_id=snap_company_id,
-                endpoint_id=snap_endpoint_id,
-                delivery_id=delivery_id,
-                url=snap_url,
-                secret_encrypted=snap_secret,
-                event_type=snap_event_type,
-                event_id=snap_event_id,
-                payload_json=snap_payload,
-                instant=instant,
-                transport=transport,
-            )
-
-            async with sessions() as db:
-                row = await db.get(WebhookDelivery, delivery_id)
-                if row is None or row.status == "delivered":
-                    continue
-                row.attempts += 1
-                row.status = outcome.status
-                row.http_status = outcome.http_status
-                row.error_code = outcome.error_code
-                if outcome.delivered_at is not None:
-                    row.delivered_at = outcome.delivered_at
-                await db.commit()
-        except Exception:
-            logger.exception("Background webhook delivery failed for delivery %d", delivery_id)
-
-
-async def schedule_event(
-    db: AsyncSession,
-    request: Request,
-    background: BackgroundTasks,
-    *,
-    company_id: int,
-    event_type: str,
-    resource_type: str,
-    resource_id: int | str,
-    data: dict[str, Any] | None = None,
-) -> list[int]:
-    """Queue a business event inside the current transaction and dispatch after commit.
-
-    Zero background work runs when the company has no active webhook subscribed
-    to ``event_type``. If the enclosing request rolls back, the queued rows roll
-    back with it and ``BackgroundTasks`` never executes.
-    """
-    deliveries = await dispatch_event(
-        db,
-        company_id=company_id,
-        event_type=event_type,
-        resource_type=resource_type,
-        resource_id=resource_id,
-        data=data,
-        deliver_now=False,
-    )
-    if not deliveries:
-        return []
-    # Commit before returning so BackgroundTasks (which runs before FastAPI's
-    # yield-dependency teardown commits get_session) and any fast webhook
-    # receiver calling back into the API immediately see both the business
-    # resource and the queued delivery rows.
-    await db.commit()
-    delivery_ids = [item.id for item in deliveries]
-    # Lazy imports avoid circular dependency between domain and api.v1 modules.
-    from myntos.api.v1.saft_innlesing import get_import_sessions
-    from myntos.api.v1.webhooks import get_webhook_transport
-
-    sessions_provider = request.app.dependency_overrides.get(
-        get_import_sessions, get_import_sessions
-    )
-    transport_provider = request.app.dependency_overrides.get(
-        get_webhook_transport, get_webhook_transport
-    )
-    background.add_task(
-        deliver_queued_by_ids,
-        sessions_provider(),
-        delivery_ids,
-        transport=transport_provider(),
-    )
-    return delivery_ids

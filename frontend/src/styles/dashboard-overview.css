@@ -1,0 +1,776 @@
+/* Signed-in overview (`/`) and public-home signed-in bar styles.
+   Extracted from `src/pages/index.astro` and scoped under `#dashboard` (and
+   `.public-home-bar`) so global rules reach script-built rows without `:global()`
+   and never bleed into other pages. */
+
+.public-home-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+  padding: 0.85rem 1.15rem;
+  margin-bottom: 0.5rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.public-home-bar-lead {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.public-home-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-top: 0.42rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+.public-home-bar-text {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.public-home-bar-text strong {
+  color: var(--fg-strong);
+  font-weight: 650;
+}
+.public-home-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1.15rem;
+}
+.public-home-bar-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1rem;
+}
+.public-home-bar-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.25rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 560;
+  text-decoration: none;
+}
+.public-home-bar-links a:hover,
+.public-home-bar-links a:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.public-home-bar-links a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+@media (max-width: 52rem) {
+  .public-home-bar {
+    margin-bottom: 1.5rem;
+  }
+}
+@media (max-width: 44rem) {
+  .public-home-bar {
+    padding: 0.9rem 1rem;
+    gap: 0.5rem;
+  }
+  .public-home-bar-actions {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+  .public-home-bar-links {
+    gap: 0.1rem 0.85rem;
+  }
+  .public-home-bar-links a {
+    min-height: 2.75rem;
+    font-size: 0.87rem;
+  }
+  .public-home-bar .btn {
+    min-height: 2.75rem;
+    justify-content: center;
+  }
+}
+
+#dashboard .dashboard-hint {
+  margin: 1.75rem 0 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+#dashboard .dashboard-hint kbd {
+  padding: 0.08rem 0.35rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-numeric);
+  font-size: 0.78rem;
+}
+#dashboard .empty-compact {
+  padding: 1.75rem 1rem;
+}
+
+#dashboard .page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+  margin-bottom: 1.35rem;
+}
+#dashboard .page-head h1 {
+  margin: 0;
+  font-size: clamp(1.55rem, 1.2rem + 1.3vw, 2.05rem);
+}
+#dashboard .page-head-id {
+  min-width: 0;
+}
+/* Over overskriften og dempet: hyggelig å bli hilst på, ikke noe man leser
+   to ganger. */
+#dashboard .greeting {
+  margin: 0 0 0.15rem;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+#dashboard .company-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+/* Ordet, ikke bare prikken, fordi det er plass til det her: dette er stedet
+   man leser for å vite hvilket regnskap man står i, og «ubekreftet» hører
+   til svaret. Liten og rolig, for ingenting er i stykker. */
+#dashboard .company-unverified {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+#dashboard .company-unverified:hover {
+  color: var(--fg-strong);
+  text-decoration: underline;
+  text-underline-offset: 0.2rem;
+}
+#dashboard .company-unverified .dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: var(--gold);
+}
+/* Høyden er reservert, ikke betinget: linjen står tom til
+   organisasjonsnummeret er hentet, og uten min-height ville hele raden med
+   kort under flyttet seg i det øyeblikket det kom. */
+#dashboard .company-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 1.4rem;
+  margin: 0.28rem 0 0;
+  color: var(--faint);
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+/* Skilletegn mellom det som faktisk står der. `[hidden]` er det linjen
+   skjuler ting med, så selektoren regner bare med synlige naboer: uten det
+   ville en skjult første del gitt en ledende prikk. */
+#dashboard .company-meta > *:not([hidden]) ~ *:not([hidden])::before {
+  content: '·';
+  margin-right: 0.5rem;
+}
+/* Bare synlig når det finnes noe å bytte til. Da er den også en opplysning i
+   seg selv: kontoen har flere regnskap, og dette er ett av dem. */
+#dashboard .company-switch {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+#dashboard .company-switch:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2rem;
+}
+#dashboard .page-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+#dashboard .page-head-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 2.5rem;
+  padding: 0.4rem 0.55rem;
+  margin-inline-end: 0.2rem;
+  color: var(--accent);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: var(--radius-small);
+  transition:
+    color 140ms ease,
+    background-color 140ms ease;
+}
+#dashboard .page-head-link::after {
+  content: '→';
+  font-size: 0.92em;
+}
+#dashboard .page-head-link:hover {
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+}
+#dashboard .page-head-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (max-width: 36rem) {
+  #dashboard .page-head {
+    gap: 0.75rem;
+    margin-bottom: 1.15rem;
+  }
+  #dashboard .page-head-actions {
+    width: 100%;
+    gap: 0.45rem;
+  }
+  #dashboard .page-head-link {
+    width: 100%;
+    margin-inline-end: 0;
+    padding-inline: 0.15rem;
+    min-height: 2.2rem;
+    order: 3;
+  }
+  #dashboard .page-head-actions .btn {
+    padding: 0.52rem 0.75rem;
+    font-size: 0.86rem;
+    flex: 1 1 auto;
+  }
+}
+#dashboard .no-company {
+  max-width: 38rem;
+  margin: 1rem auto 0;
+}
+
+/* Samlet nøkkeltall-linje: ett rolig kort delt med hårtynne linjer i stedet
+   for fire løse bokser med ulik høyde. Nullstiller BaseLayouts `.card + .card`
+   fordi de betingede varselkortene over ofte ligger skjult med `hidden`. */
+#dashboard .card.ledger-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 0;
+  padding: 0;
+  overflow: hidden;
+}
+#dashboard .card.ledger-strip:has(> #ledger-cell-vat[hidden]) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#dashboard .ledger-cell {
+  display: flex;
+  flex-direction: column;
+  padding: 1.3rem 1.55rem;
+  min-width: 0;
+}
+#dashboard .ledger-cell + .ledger-cell {
+  border-left: 1px solid var(--border);
+}
+#dashboard .ledger-cell-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.2rem 0.65rem;
+}
+#dashboard .ledger-cell-link {
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+#dashboard .ledger-cell-link:hover {
+  text-decoration: underline;
+}
+#dashboard .ledger-strip .stat-label {
+  font-size: 0.74rem;
+  letter-spacing: 0.065em;
+  color: var(--faint);
+}
+#dashboard .ledger-strip .stat-value {
+  margin: 0.4rem 0 0;
+  font-size: clamp(1.32rem, 1.12rem + 0.55vw, 1.58rem);
+  font-weight: 720;
+  line-height: 1.2;
+  letter-spacing: -0.022em;
+  color: var(--fg-strong);
+}
+#dashboard .ledger-strip .stat-value.amount-in {
+  color: var(--positive);
+}
+#dashboard .ledger-strip .stat-value.amount-out {
+  color: var(--negative);
+}
+#dashboard .ledger-strip .stat-note {
+  margin: 0.3rem 0 0;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+@media (max-width: 58rem) {
+  #dashboard .card.ledger-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #dashboard .card.ledger-strip:has(> #ledger-cell-vat[hidden]) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  #dashboard .ledger-cell {
+    padding: 1.15rem 1.35rem;
+  }
+  #dashboard .ledger-cell + .ledger-cell {
+    border-left: 0;
+  }
+  #dashboard .ledger-cell:nth-child(even) {
+    border-left: 1px solid var(--border);
+  }
+  #dashboard .ledger-cell:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
+  #dashboard .card.ledger-strip:has(> #ledger-cell-vat[hidden]) .ledger-cell + .ledger-cell {
+    border-left: 1px solid var(--border);
+    border-top: 0;
+  }
+}
+@media (max-width: 36rem) {
+  #dashboard .card.ledger-strip:has(> #ledger-cell-vat[hidden]) {
+    grid-template-columns: 1fr;
+  }
+  #dashboard .card.ledger-strip:has(> #ledger-cell-vat[hidden]) .ledger-cell + .ledger-cell {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+}
+@media (max-width: 30rem) {
+  #dashboard .card.ledger-strip {
+    grid-template-columns: 1fr;
+  }
+  #dashboard .ledger-cell {
+    padding: 1.05rem 1.2rem;
+  }
+  #dashboard .ledger-cell:nth-child(even) {
+    border-left: 0;
+  }
+  #dashboard .ledger-cell + .ledger-cell {
+    border-top: 1px solid var(--border);
+  }
+}
+
+/* To rolige par under nøkkeltallene: fremover (likviditet + frister) og
+   aktivitet i år (siste bevegelser + største poster). */
+#dashboard .overview-pair {
+  display: grid;
+  gap: 1.5rem;
+  margin-top: 1.75rem;
+  align-items: stretch;
+}
+#dashboard .overview-pair--forward {
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
+}
+#dashboard .overview-pair--forward:has(> #forecast-tile[hidden]) {
+  grid-template-columns: 1fr;
+}
+#dashboard .overview-pair--activity {
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+  align-items: start;
+}
+@media (max-width: 66rem) {
+  #dashboard .overview-pair--forward,
+  #dashboard .overview-pair--activity {
+    grid-template-columns: 1fr;
+  }
+}
+#dashboard .overview-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/* Overstyrer BaseLayouts `.card + .card` (spesifisitet 0,2,0) slik at det
+   høyre kortet i hvert to-kolonners par ikke synker ned i trappetrinn. */
+#dashboard .overview-pair > .card + .card {
+  margin-top: 0;
+}
+#dashboard .overview-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+  margin-bottom: 1rem;
+}
+#dashboard .overview-card-head-copy {
+  min-width: 0;
+}
+#dashboard .overview-card-head .card-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+}
+#dashboard .overview-card-head .card-hint {
+  margin: 0.2rem 0 0;
+  font-size: 0.85rem;
+}
+#dashboard .overview-card-link {
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+#dashboard .overview-card-link:hover {
+  text-decoration: underline;
+}
+#dashboard .overview-table th:first-child,
+#dashboard .overview-table td:first-child {
+  padding-left: 0;
+}
+#dashboard .overview-table th:last-child,
+#dashboard .overview-table td:last-child {
+  padding-right: 0;
+}
+#dashboard .recent-table td:first-child {
+  white-space: nowrap;
+}
+/* Største poster i år: første kolonne bryter pent mellom ord slik at
+   Antall og Sum alltid får plass uten horisontal avklipping. */
+#dashboard .by-type-table {
+  width: 100%;
+  table-layout: auto;
+}
+#dashboard .by-type-table th,
+#dashboard .by-type-table td {
+  padding: 0.68rem 0.45rem;
+}
+#dashboard .by-type-table th:first-child,
+#dashboard .by-type-table td:first-child {
+  padding-left: 0;
+  padding-right: 0.55rem;
+  white-space: normal;
+}
+#dashboard .by-type-table th:not(:first-child),
+#dashboard .by-type-table td:not(:first-child) {
+  width: 1%;
+  white-space: nowrap;
+}
+#dashboard .by-type-table th:last-child,
+#dashboard .by-type-table td:last-child {
+  padding-left: 0.6rem;
+  padding-right: 0;
+}
+#dashboard .by-type-table .by-type-cell {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.42rem;
+  min-width: 0;
+}
+#dashboard .by-type-table .by-type-cell .badge {
+  flex-shrink: 0;
+  padding: 0.08rem 0.48rem;
+  font-size: 0.72rem;
+  margin-top: 0.1rem;
+}
+#dashboard .by-type-table .by-type-name {
+  min-width: 0;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-height: 1.38;
+}
+@media (max-width: 34rem) {
+  #dashboard .overview-table th,
+  #dashboard .overview-table td {
+    padding: 0.65rem 0.45rem;
+    font-size: 0.86rem;
+  }
+  #dashboard .by-type-table th,
+  #dashboard .by-type-table td {
+    padding: 0.56rem 0.25rem;
+  }
+  #dashboard .by-type-table th {
+    font-size: 0.72rem;
+  }
+  #dashboard .by-type-table td {
+    font-size: 0.84rem;
+  }
+  #dashboard .by-type-table th:first-child,
+  #dashboard .by-type-table td:first-child {
+    padding-left: 0;
+    padding-right: 0.4rem;
+  }
+  #dashboard .by-type-table th:last-child,
+  #dashboard .by-type-table td:last-child {
+    padding-left: 0.4rem;
+    padding-right: 0;
+  }
+  #dashboard .by-type-table .by-type-cell {
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  #dashboard .by-type-table .by-type-cell .badge {
+    margin-top: 0;
+  }
+  #dashboard .overview-table th:first-child,
+  #dashboard .overview-table td:first-child {
+    padding-left: 0;
+  }
+  #dashboard .overview-table th:last-child,
+  #dashboard .overview-table td:last-child {
+    padding-right: 0;
+  }
+}
+
+#dashboard .deadlines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+#dashboard .deadlines li {
+  padding: 0.15rem 0;
+}
+#dashboard .deadlines li:first-child {
+  padding-top: 0;
+}
+#dashboard .deadlines li:last-child {
+  padding-bottom: 0;
+}
+#dashboard .deadlines li + li {
+  border-top: 1px solid var(--border);
+}
+#dashboard .deadlines li[data-skeleton-row] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.9rem;
+  padding: 0.65rem 0;
+}
+#dashboard .deadlines li[data-skeleton-row]:first-child {
+  padding-top: 0.15rem;
+}
+#dashboard .deadlines li[data-skeleton-row]:last-child {
+  padding-bottom: 0.15rem;
+}
+#dashboard .deadlines .deadline-row,
+#dashboard .deadlines .deadline-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.9rem;
+  margin: 0 -0.55rem;
+  padding: 0.5rem 0.55rem;
+  border-radius: var(--radius-small);
+}
+#dashboard .deadlines li:first-child > .deadline-row,
+#dashboard .deadlines li:first-child > .deadline-link {
+  margin-top: -0.35rem;
+}
+#dashboard .deadlines li:last-child > .deadline-row,
+#dashboard .deadlines li:last-child > .deadline-link {
+  margin-bottom: -0.35rem;
+}
+#dashboard .deadlines .deadline-link {
+  color: inherit;
+  text-decoration: none;
+  transition: background-color 140ms ease;
+}
+#dashboard .deadlines .deadline-link:hover,
+#dashboard .deadlines .deadline-link:focus-visible {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+#dashboard .deadlines .deadline-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+#dashboard .deadlines .deadline-link:hover .deadline-label,
+#dashboard .deadlines .deadline-link:focus-visible .deadline-label {
+  color: var(--accent);
+}
+#dashboard .deadlines .deadline-when {
+  min-width: 6.5rem;
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#dashboard .deadlines .deadline-label {
+  flex: 1 1 11rem;
+  min-width: 0;
+  color: var(--fg-strong);
+  font-weight: 520;
+  transition: color 140ms ease;
+}
+#dashboard .deadlines .deadline-shift {
+  display: block;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 400;
+  margin-top: 0.12rem;
+}
+#dashboard .deadlines .deadline-after {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+#dashboard .deadlines .deadline-distance {
+  color: var(--faint);
+  font-size: 0.83rem;
+  white-space: nowrap;
+}
+#dashboard .deadlines .deadline-arrow {
+  flex-shrink: 0;
+  color: var(--accent);
+  transition: transform 140ms ease;
+}
+#dashboard .deadlines .deadline-link:hover .deadline-arrow,
+#dashboard .deadlines .deadline-link:focus-visible .deadline-arrow {
+  transform: translateX(2px);
+}
+#dashboard .deadlines .badge[data-tone='over'] {
+  background: var(--danger-bg);
+  color: var(--negative);
+}
+@media (prefers-reduced-motion: reduce) {
+  #dashboard .deadlines .deadline-link,
+  #dashboard .deadlines .deadline-label,
+  #dashboard .deadlines .deadline-arrow {
+    transition: none;
+  }
+  #dashboard .deadlines .deadline-link:hover .deadline-arrow,
+  #dashboard .deadlines .deadline-link:focus-visible .deadline-arrow {
+    transform: none;
+  }
+}
+@media (max-width: 34rem) {
+  #dashboard .deadlines .deadline-row,
+  #dashboard .deadlines .deadline-link {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.22rem 0.75rem;
+    min-height: 2.75rem;
+  }
+  #dashboard .deadlines .deadline-when {
+    min-width: 0;
+    order: 1;
+  }
+  #dashboard .deadlines .deadline-after {
+    order: 2;
+    justify-self: end;
+    margin-left: 0;
+  }
+  #dashboard .deadlines .deadline-label {
+    grid-column: 1 / -1;
+    order: 3;
+    flex: none;
+  }
+}
+#dashboard .see-all {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1.35rem;
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+#dashboard .see-all a {
+  text-decoration: none;
+}
+#dashboard .see-all a:hover {
+  text-decoration: underline;
+}
+/* Et beløp som er slik det sto den dagen bøkene slutter, ikke i dag. */
+#dashboard .stat-value[data-stale='true'] {
+  color: var(--muted);
+}
+/* Likviditetskortet beholder ren papirflate også ved negativ prognose;
+   selve advarselen står samlet i en tydelig innrammet linje nederst. */
+#dashboard .forecast-tile[data-tone='danger'] {
+  border-color: var(--danger-line);
+}
+#dashboard .forecast-tile[data-tone='warn'] {
+  border-color: var(--gold-line);
+}
+#dashboard .forecast-tile-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.95rem 1.5rem;
+  margin: 0;
+  padding-top: 0.95rem;
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 30rem) {
+  #dashboard .forecast-tile-metrics {
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+  }
+}
+#dashboard .forecast-tile-metrics div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+  min-width: 0;
+}
+#dashboard .forecast-tile-metrics dt {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+#dashboard .forecast-tile-metrics dd {
+  margin: 0;
+  font-size: 1.04rem;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-numeric);
+  color: var(--fg-strong);
+  white-space: nowrap;
+}
+#dashboard .forecast-tile-metrics dd.amount-in {
+  color: var(--positive);
+}
+#dashboard .forecast-tile-metrics dd.amount-out {
+  color: var(--negative);
+}
+#dashboard .forecast-tile-metrics dd.forecast-tile-sub {
+  font-size: 0.81rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+#dashboard .forecast-tile-warn {
+  margin: 1rem 0 0;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-small);
+  background: var(--danger-bg);
+  font-size: 0.85rem;
+  line-height: 1.48;
+  color: var(--negative);
+  font-weight: 540;
+}
+#dashboard .forecast-tile[data-tone='warn'] .forecast-tile-warn {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+}

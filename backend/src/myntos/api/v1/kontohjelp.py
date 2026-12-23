@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from myntos.api.deps import KEY_READ, NO_KEY_NEEDED, CurrentCompany, DbSession
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.kontohjelp import (
     AppliesTo,
@@ -384,7 +384,7 @@ async def get_company_kontohjelp(
         .all()
     )
 
-    vat_reg = vatstatus.registered_on(context.company, utc_now().date())
+    vat_reg = vatstatus.registered_on(context.company, oslo_today())
     result = search_kontohjelp(
         q,
         category=kategori,

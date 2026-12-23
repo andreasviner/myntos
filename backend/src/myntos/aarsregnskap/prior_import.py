@@ -25,7 +25,6 @@ from __future__ import annotations
 import base64
 import csv
 import io
-import re
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -177,37 +176,12 @@ def _digits(raw: str | None) -> str:
 
 
 def _parse_amount(raw: Any) -> Decimal | None:
-    if raw is None or isinstance(raw, bool):
-        return None
-    if isinstance(raw, Decimal):
-        return raw if (raw.is_finite() and abs(raw.adjusted()) <= 15) else None
-    if isinstance(raw, int):
-        val = Decimal(raw)
-        return val if abs(val.adjusted()) <= 15 else None
-    text = str(raw).strip()
-    if not text:
-        return None
-    # Strip spaces and NBSP; handle Norwegian "1.234,56" or "1 234,56" or "-1234.56".
-    cleaned = text.replace("\u00a0", "").replace(" ", "").replace("\u2212", "-")
-    if "," in cleaned and "." in cleaned:
-        if cleaned.rfind(",") > cleaned.rfind("."):
-            cleaned = cleaned.replace(".", "").replace(",", ".")
-        else:
-            cleaned = cleaned.replace(",", "")
-    elif "," in cleaned:
-        cleaned = cleaned.replace(",", ".")
-    elif cleaned.count(".") > 1:
-        if re.fullmatch(r"[+-]?\d{1,3}(?:\.\d{3})+", cleaned):
-            cleaned = cleaned.replace(".", "")
-        else:
-            return None
+    from myntos.core.amount_parse import parse_optional_decimal
+
     try:
-        val = Decimal(cleaned)
-    except InvalidOperation:
+        return parse_optional_decimal(raw)
+    except ValueError:
         return None
-    if not val.is_finite() or abs(val.adjusted()) > 15:
-        return None
-    return val
 
 
 def _round_opt(raw: Any) -> int | None:

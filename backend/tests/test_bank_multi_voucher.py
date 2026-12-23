@@ -219,6 +219,7 @@ def test_match_outgoing_line_including_bank_marked_account(client: TestClient) -
         "PATCH",
         f"/api/v1/companies/{cid}/kontoplan/{acc_id}",
         json={"is_bank_account": True},
+        params={"aar": YEAR},
     )
     assert marked.status_code == 200, marked.text
 
@@ -530,6 +531,7 @@ def test_match_single_voucher_with_different_date_and_manual_voucher_and_search(
         "POST",
         f"/api/v1/companies/{cid}/kontoplan",
         json={"number": "2390", "description": "Driftskreditt"},
+        params={"aar": YEAR},
     )
     assert add_2390.status_code == 201, add_2390.text
     account_2390_id = next(
@@ -540,6 +542,7 @@ def test_match_single_voucher_with_different_date_and_manual_voucher_and_search(
         "PATCH",
         f"/api/v1/companies/{cid}/kontoplan/{account_2390_id}",
         json={"is_bank_account": True},
+        params={"aar": YEAR},
     )
     assert mark_2390.status_code == 200, mark_2390.text
     credit_line_voucher = write(

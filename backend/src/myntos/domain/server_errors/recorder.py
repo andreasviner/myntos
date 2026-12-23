@@ -37,6 +37,8 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy.exc import DisconnectionError, OperationalError
+from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.types import Scope
 
@@ -57,6 +59,32 @@ logger = logging.getLogger(__name__)
 # How often what was counted is written. Short enough that the operator's page
 # shows a failure the person who met it is still looking at.
 STORE_EVERY_SECONDS = 10.0
+# Deterministic poison-pill errors drop after 3 attempts; transient DB outages
+# (connection drops, Neon wakes, operational/timeout errors) use a separate
+# higher ceiling so a multi-minute DB hiccup never discards `/drift/` errors.
+MAX_POISON_PILL_ATTEMPTS = 3
+MAX_TRANSIENT_DB_ATTEMPTS = 180
+_TRANSIENT_DB_ERRORS: tuple[type[BaseException], ...] = (
+    OperationalError,
+    DisconnectionError,
+    SQLAlchemyTimeoutError,
+    TimeoutError,
+    ConnectionError,
+    OSError,
+)
+
+
+def _is_transient_db_error(error: BaseException) -> bool:
+    """Whether ``error`` (or its cause/context chain) indicates a transient DB/network outage."""
+    seen: set[int] = set()
+    curr: BaseException | None = error
+    while curr is not None and id(curr) not in seen:
+        seen.add(id(curr))
+        if isinstance(curr, _TRANSIENT_DB_ERRORS):
+            return True
+        curr = curr.__cause__ or curr.__context__
+    return False
+
 
 # The innermost frames of a traceback. A request's goes through some twenty
 # frames of Starlette before it reaches Myntos's own, and the failure is at the
@@ -308,6 +336,7 @@ class ErrorRecorder(logging.Handler):
         self._pending: dict[str, Occurrence] = {}
         self._client_pending: dict[str, Occurrence] = {}
         self._failed_attempts: dict[str, int] = {}
+        self._transient_attempts: dict[str, int] = {}
         self._pending_lock = threading.Lock()
         # When the operator was last mailed. In the process, so a restart may
         # mail once more within the hour, which is the cheaper mistake.
@@ -359,23 +388,31 @@ class ErrorRecorder(logging.Handler):
         with self._pending_lock:
             for fp in fingerprints:
                 self._failed_attempts.pop(fp, None)
+                self._transient_attempts.pop(fp, None)
 
     def put_back_with_retry_cap(
-        self, occurrences: list[Occurrence], *, max_attempts: int = 3
+        self,
+        occurrences: list[Occurrence],
+        *,
+        max_attempts: int = MAX_POISON_PILL_ATTEMPTS,
+        transient: bool = False,
     ) -> int:
         """Re-queue failed occurrences up to ``max_attempts``, dropping poison pills.
 
-        Returns how many occurrences were dropped after exhausting retries.
+        Transient DB outages use a dedicated counter (``_transient_attempts``)
+        and ceiling so network/database blips never burn the 3-attempt
+        deterministic poison-pill cap. Returns how many occurrences were dropped.
         """
         dropped = 0
         with self._pending_lock:
+            counter = self._transient_attempts if transient else self._failed_attempts
             for seen in occurrences:
-                attempts = self._failed_attempts.get(seen.fingerprint, 0) + 1
+                attempts = counter.get(seen.fingerprint, 0) + 1
                 if attempts >= max_attempts:
-                    self._failed_attempts.pop(seen.fingerprint, None)
+                    counter.pop(seen.fingerprint, None)
                     dropped += 1
                     continue
-                self._failed_attempts[seen.fingerprint] = attempts
+                counter[seen.fingerprint] = attempts
                 self._add(replace(seen))
         return dropped
 
@@ -460,19 +497,32 @@ async def store_pending(
             await db.commit()
         RECORDER.mark_stored([item.fingerprint for item in taken])
     except Exception as error:
-        # Batch write failed: when multiple occurrences were queued, isolate per
-        # occurrence so a single poison-pill record cannot starve all other errors.
         logger.warning(
             "Could not store %d recorded failures: %s",
             len(taken),
             type(error).__name__,
             exc_info=True,
         )
+        if _is_transient_db_error(error):
+            # Database/network outage: re-queue the whole batch without burning
+            # the 3-attempt poison-pill cap or hammering the DB per item.
+            dropped = RECORDER.put_back_with_retry_cap(
+                taken, max_attempts=MAX_TRANSIENT_DB_ATTEMPTS, transient=True
+            )
+            if dropped:
+                logger.warning(
+                    "Dropped %d error recorder entries after prolonged DB outage",
+                    dropped,
+                )
+            return 0
+        # Deterministic/mixed batch failure: isolate per occurrence so a single
+        # poison-pill record cannot starve healthy errors.
         if len(taken) > 1:
             stored_count = 0
             news = []
             open_now = 0
-            failed_items: list[Occurrence] = []
+            poison_items: list[Occurrence] = []
+            transient_items: list[Occurrence] = []
             for item in taken:
                 try:
                     async with sessions() as db:
@@ -493,10 +543,17 @@ async def store_pending(
                         await db.commit()
                     RECORDER.mark_stored([item.fingerprint])
                     stored_count += 1
-                except Exception:
-                    failed_items.append(item)
-            if failed_items:
-                dropped = RECORDER.put_back_with_retry_cap(failed_items)
+                except Exception as item_error:
+                    if _is_transient_db_error(item_error):
+                        transient_items.append(item)
+                    else:
+                        poison_items.append(item)
+            if transient_items:
+                RECORDER.put_back_with_retry_cap(
+                    transient_items, max_attempts=MAX_TRANSIENT_DB_ATTEMPTS, transient=True
+                )
+            if poison_items:
+                dropped = RECORDER.put_back_with_retry_cap(poison_items)
                 if dropped:
                     logger.warning(
                         "Dropped %d poison-pill error recorder entries after repeated failures",

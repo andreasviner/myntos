@@ -514,7 +514,7 @@ table.bank-table tbody th {
   flex-shrink: 0;
 }
 
-/* Fee level semantic badges (never crimson red — Reserve-Red Rule) */
+/* Fee level semantic badges (never crimson red: Reserve-Red Rule) */
 .gebyr-niva {
   display: inline-flex;
   align-items: center;

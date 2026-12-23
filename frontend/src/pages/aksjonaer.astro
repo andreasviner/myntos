@@ -869,6 +869,10 @@ import '../styles/aksjonaer.css';
     unmatchedRoleCandidates,
   } from '../lib/aksjonaer';
   import {
+    readShareClassFormPayload,
+    readShareholderFormPayload,
+  } from '../lib/aksjonaer_page/class_form';
+  import {
     addEventLineRow as appendEventLineRow,
     distributeEventLines,
     readEventFormPayload,
@@ -876,6 +880,7 @@ import '../styles/aksjonaer.css';
     syncLineConditionalFields as applyLineConditionalFields,
   } from '../lib/aksjonaer_page/event_form';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { createRequestSequence } from '../lib/async_guards';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner } from '../lib/format';
   import { t, translateText } from '../lib/i18n';
@@ -2161,14 +2166,13 @@ import '../styles/aksjonaer.css';
     }
   }
 
+  const refreshSeq = createRequestSequence();
   async function refresh(runAuto = true): Promise<void> {
+    const ticket = refreshSeq.next();
     const data = await getAksjonaer(company.id, year ?? undefined);
-    view = data;
-    year = data.year;
-    renderAll(data);
-    if (runAuto) {
-      void maybeAutoFetch(data);
-    }
+    if (!refreshSeq.isCurrent(ticket)) return;
+    view = data; year = data.year; renderAll(data);
+    if (runAuto) void maybeAutoFetch(data);
   }
 
   // --- Event wiring ---------------------------------------------------------------
@@ -2195,31 +2199,11 @@ import '../styles/aksjonaer.css';
 
   classForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    const fd = new FormData(classForm);
     const editId = el<HTMLInputElement>('#class-edit-id').value.trim();
-    const openingYearRaw = String(fd.get('opening_year') ?? '').trim();
-    const isinRaw = String(fd.get('isin') ?? '').trim();
     const saveBtn = el<HTMLButtonElement>('#class-save');
     saveBtn.disabled = true;
     setStatus(classStatus, '');
-    const commonPayload = {
-      name: String(fd.get('name') ?? '').trim(),
-      isin: isinRaw || null,
-      clear_isin: Boolean(editId && !isinRaw),
-      opening_year: openingYearRaw ? Number(openingYearRaw) : null,
-      clear_opening_year: Boolean(editId && !openingYearRaw),
-      opening_shares: Number(fd.get('opening_shares') ?? 0),
-      opening_par_value: String(fd.get('opening_par_value') ?? '0').replace(',', '.'),
-      opening_share_capital: String(fd.get('opening_share_capital') ?? '0.00').replace(',', '.'),
-      opening_paid_in_capital: String(fd.get('opening_paid_in_capital') ?? '0.00').replace(
-        ',',
-        '.',
-      ),
-      opening_paid_in_premium: String(fd.get('opening_paid_in_premium') ?? '0.00').replace(
-        ',',
-        '.',
-      ),
-    };
+    const commonPayload = readShareClassFormPayload(classForm, editId);
     const req = editId
       ? updateShareClass(company.id, Number(editId), commonPayload)
       : createShareClass(company.id, {
@@ -2430,32 +2414,7 @@ import '../styles/aksjonaer.css';
   holderForm.addEventListener('submit', (event) => {
     event.preventDefault();
     const editId = el<HTMLInputElement>('#holder-edit-id').value.trim();
-    const kind = el<HTMLSelectElement>('#holder-kind').value as 'person' | 'selskap' | 'utenlandsk';
-    const openingHoldings: Record<number, number> = {};
-    for (const inp of holderForm.querySelectorAll<HTMLInputElement>('input[data-opening-class]')) {
-      const scId = Number(inp.dataset.openingClass);
-      const qty = Number(inp.value || '0');
-      if (!Number.isNaN(scId) && !Number.isNaN(qty)) openingHoldings[scId] = qty;
-    }
-
-    const fnrRaw = el<HTMLInputElement>('#holder-fnr').value.trim();
-    const payload = {
-      kind,
-      name: el<HTMLInputElement>('#holder-name').value.trim(),
-      national_id: kind === 'person' ? (fnrRaw || (editId ? undefined : null)) : null,
-      orgnr: kind === 'selskap' ? el<HTMLInputElement>('#holder-orgnr').value.trim() || null : null,
-      foreign_id:
-        kind === 'utenlandsk'
-          ? el<HTMLInputElement>('#holder-foreign-id').value.trim() || null
-          : null,
-      country_code: el<HTMLInputElement>('#holder-country').value.trim().toUpperCase() || 'NO',
-      address: el<HTMLInputElement>('#holder-address').value.trim() || null,
-      postal_code: el<HTMLInputElement>('#holder-postal').value.trim() || null,
-      city: el<HTMLInputElement>('#holder-city').value.trim() || null,
-      email: el<HTMLInputElement>('#holder-email').value.trim() || null,
-      is_own_shares: el<HTMLInputElement>('#holder-own').checked,
-      opening_holdings: openingHoldings,
-    };
+    const payload = readShareholderFormPayload(holderForm, editId);
 
     const saveBtn = el<HTMLButtonElement>('#holder-save');
     saveBtn.disabled = true;

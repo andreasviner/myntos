@@ -63,7 +63,6 @@ from myntos.domain.skatt_ekstra.mva_ekstra import PreviewVoucherLine
 
 FISHING_VOUCHER_TYPE = "fiskerioppgjor"
 FISHING_VAT_CODE = "32"
-FISHING_VAT_RATE = Decimal("0.111100")
 
 DEDUCTION_KINDS: frozenset[str] = frozenset({"lagavgift", "produktavgift", "lott", "annet"})
 DEDUCTION_DEFAULT_ACCOUNTS: dict[str, str] = {

@@ -62,6 +62,7 @@ class PartyResponse(BaseModel):
     default_buyer_reference: str | None = None
     default_order_reference: str | None = None
     reference_required: bool = False
+    is_business: bool | None = None
     balance_account_id: int
 
 
@@ -89,6 +90,9 @@ class CreatePartyRequest(BaseModel):
     # «Krever referanse»: issue refuses an invoice to this customer that has
     # neither «Deres referanse» nor a PO number.
     reference_required: bool = False
+    # Optional explicit B2B/private classification (True = business, False = private consumer,
+    # None = unset). Customers with a Norwegian orgnr are always treated as businesses.
+    is_business: bool | None = None
 
 
 class UpdatePartyRequest(BaseModel):
@@ -104,6 +108,7 @@ class UpdatePartyRequest(BaseModel):
     default_buyer_reference: str | None = Field(default=None, max_length=128)
     default_order_reference: str | None = Field(default=None, max_length=128)
     reference_required: bool | None = None
+    is_business: bool | None = None
 
 
 def _party_response(party: Party) -> PartyResponse:
@@ -121,6 +126,7 @@ def _party_response(party: Party) -> PartyResponse:
         default_buyer_reference=party.default_buyer_reference,
         default_order_reference=party.default_order_reference,
         reference_required=party.reference_required,
+        is_business=party.is_business,
         balance_account_id=party.balance_account_id,
     )
 
@@ -246,6 +252,7 @@ async def create_party(
         default_buyer_reference=payload.default_buyer_reference,
         default_order_reference=payload.default_order_reference,
         reference_required=payload.reference_required,
+        is_business=payload.is_business,
     )
     return _party_response(party)
 
@@ -342,6 +349,8 @@ async def update_party(
         default_order_reference=payload.default_order_reference,
         update_default_order_reference="default_order_reference" in payload.model_fields_set,
         reference_required=payload.reference_required,
+        is_business=payload.is_business,
+        update_is_business="is_business" in payload.model_fields_set,
     )
     return _party_response(party)
 

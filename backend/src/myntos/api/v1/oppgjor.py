@@ -534,6 +534,7 @@ async def parse_settlement_endpoint(
 @router.post(
     "/companies/{company_id}/oppgjor/betaling/bokfor",
     status_code=status.HTTP_201_CREATED,
+    response_model=BookedOppgjorResponse,
     summary="Bokfør betalingsoppgjør (Vipps, Stripe, Klarna, Zettle, SumUp, Shopify)",
     openapi_extra=key_post("bokføre et betalingsoppgjør", attachments=ATTACH_TO_VOUCHER),
 )
@@ -560,12 +561,13 @@ async def book_settlement_endpoint(
     lines with the user first. A posted voucher is immutable and can only be reversed via
     ``POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal``.
 
-    Refuses closed financial years (409 ``closed_financial_year``), locked calendar months
-    (409 ``period_locked``), dates before the first financial year (422
-    ``period_outside_books``), zero-net settlements with no lines (422 ``invalid_oppgjor``),
-    disallowed VAT codes (422 ``tax_code_not_allowed``), and read-only roles such as
-    ``viewer`` or ``revisor`` (403 ``permission_denied``). Needs ``ledger:write`` and key
-    scope ``post``.
+    Refuses already-booked settlements with the same provider and reference (409
+    ``duplicate_settlement``), closed financial years (409 ``closed_financial_year``),
+    locked calendar months (409 ``period_locked``), dates before the first financial year
+    (422 ``period_outside_books``), zero-net settlements with no lines (422
+    ``invalid_oppgjor``), disallowed VAT codes (422 ``tax_code_not_allowed``), and
+    read-only roles such as ``viewer`` or ``revisor`` (403 ``permission_denied``). Needs
+    ``ledger:write`` and key scope ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     settlement_input = SettlementInput(

@@ -790,6 +790,10 @@ class Party(Base):
     # comes straight back and can then only be credited. See
     # myntos.domain.faktura.compliance._check_customer_reference.
     reference_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Explicit business vs private-consumer classification for customers without
+    # an organisation number. NULL means not yet confirmed (defaults to business
+    # for 2027 mandatory B2B e-invoice compliance until confirmed otherwise).
+    is_business: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
     balance_account_id: Mapped[int] = mapped_column(ForeignKey("account.id", ondelete="RESTRICT"))
 
     balance_account: Mapped[Account] = relationship()

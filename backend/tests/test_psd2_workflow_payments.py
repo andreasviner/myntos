@@ -26,11 +26,13 @@ from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.clock import utc_now
 from myntos.domain.bank import pain001 as pain001_module
+from myntos.domain.bank.payment_models import BankPaymentInstruction
 from myntos.domain.lonn.models import Employee, PayrollRun, PayrollRunLine, PayrollRunStatus
 from myntos.domain.mva.models import FilingStatus, MvaFiling
 from myntos.integrations import ztl_service
@@ -553,8 +555,40 @@ def test_payroll_run_split_forskuddstrekk_business_day_and_guards(
     # 2026-05-14 is Ascension Day (Kristi himmelfartsdag), so next business day is 2026-05-15.
     assert tax["due_date"] == "2026-05-15"
 
-    # 2. Friday payout -> skips Saturday 16 + Sunday 17 (Grunnlovsdagen) -> Monday 2026-05-18,
-    #    with explicit KID on forskuddstrekk.
+    # 2. Sending the same payroll run again while instructions are active -> 409 duplicate guard
+    dup_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/lonnskjoringer/{run_id}",
+        json={
+            "due_date": "2026-05-15",
+            "include_forskuddstrekk": True,
+            "forskuddstrekk_kid": VALID_KID,
+        },
+        headers=headers,
+    )
+    assert dup_resp.status_code == 409, dup_resp.text
+    assert dup_resp.json()["code"] == "open_banking_conflict"
+
+    # 2b. Once prior instructions are Rejected/Cancelled, retrying succeeds and Friday payout
+    #     still skips Saturday 16 + Sunday 17 (Grunnlovsdagen) -> Monday 2026-05-18 with KID.
+    async def _mark_run_instructions_inactive() -> None:
+        async with _sessions(client)() as db:
+            rows = list(
+                await db.scalars(
+                    select(BankPaymentInstruction).where(
+                        BankPaymentInstruction.company_id == cid,
+                        BankPaymentInstruction.payroll_run_id == run_id,
+                    )
+                )
+            )
+            assert len(rows) == 3
+            rows[0].status = "Rejected"
+            rows[1].status = "Cancelled"
+            rows[2].status = "Cancelled"
+            await db.commit()
+
+    asyncio.run(_mark_run_instructions_inactive())
     resp_kid = write(
         client,
         "POST",
@@ -670,6 +704,17 @@ def test_mva_filing_and_skattekrav_payments(
     assert mva_instr["kid"] == VALID_KID
     assert mva_instr["amount"] == "22400.00"
     assert mva_instr["due_date"] == "2026-06-10"
+
+    # 1b. Duplicate MVA filing payment while active -> 409 open_banking_conflict
+    mva_dup = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/mva/{filing_ok}",
+        json={},
+        headers=headers,
+    )
+    assert mva_dup.status_code == 409, mva_dup.text
+    assert mva_dup.json()["code"] == "open_banking_conflict"
 
     # 2. Refund MVA return (amount <= 0) -> 422 refusal
     filing_refund = _seed_mva_filing(
@@ -928,12 +973,23 @@ def test_supplier_invoice_missing_ocr_agreement_falls_back_to_message_and_explic
     assert dom_calls[0]["remittanceInformation"] == {"type": "ocr", "value": "2026113056"}
     assert dom_calls[1]["remittanceInformation"] == {"type": "message", "value": "Faktura 5"}
 
-    # English warning localization check
+    # English warning localization check (use a fresh invoice so duplicate-payment guard passes)
+    inv_en = _create_supplier_invoice(
+        client,
+        cid,
+        party_id=sup_id,
+        invoice_number="6",
+        gross_amount="61.25",
+        supplier_bank_account=CREDITOR_NO,
+        payment_reference="2026113056",
+        invoice_date=f"{YEAR}-05-01",
+        due_date=f"{YEAR}-05-20",
+    )
     resp_en = write(
         client,
         "POST",
         f"/api/v1/companies/{cid}/betalinger/bankkobling/leverandorfakturaer",
-        json={"supplier_invoice_ids": [inv["id"]]},
+        json={"supplier_invoice_ids": [inv_en["id"]]},
         headers={**headers, "Accept-Language": "en"},
     )
     assert resp_en.status_code == 201, resp_en.text
@@ -943,6 +999,17 @@ def test_supplier_invoice_missing_ocr_agreement_falls_back_to_message_and_explic
     )
 
     # 2. Ambiguous INVALID_KID (no missing-OCR reason) -> NO silent fallback -> 422 code
+    inv_bad = _create_supplier_invoice(
+        client,
+        cid,
+        party_id=sup_id,
+        invoice_number="7",
+        gross_amount="61.25",
+        supplier_bank_account=CREDITOR_NO,
+        payment_reference="2026113056",
+        invoice_date=f"{YEAR}-05-01",
+        due_date=f"{YEAR}-05-20",
+    )
     fake_ztl.reject_ocr_for_account = (
         CREDITOR_NO,
         "INVALID_KID",
@@ -952,13 +1019,24 @@ def test_supplier_invoice_missing_ocr_agreement_falls_back_to_message_and_explic
         client,
         "POST",
         f"/api/v1/companies/{cid}/betalinger/bankkobling/leverandorfakturaer",
-        json={"supplier_invoice_ids": [inv["id"]]},
+        json={"supplier_invoice_ids": [inv_bad["id"]]},
         headers=headers,
     )
     assert resp_err.status_code == 422, resp_err.text
     assert resp_err.json()["code"] == "open_banking_ocr_not_supported"
 
     # 3. Explicit override via messages / use_message_instead_of_kid succeeds on the first ZTL call
+    inv_ov = _create_supplier_invoice(
+        client,
+        cid,
+        party_id=sup_id,
+        invoice_number="8",
+        gross_amount="61.25",
+        supplier_bank_account=CREDITOR_NO,
+        payment_reference="2026113056",
+        invoice_date=f"{YEAR}-05-01",
+        due_date=f"{YEAR}-05-20",
+    )
     before_count = len(
         [1 for m, p, _ in fake_ztl.recorded_requests if m == "POST" and p == "/api/v2/payments"]
     )
@@ -967,9 +1045,9 @@ def test_supplier_invoice_missing_ocr_agreement_falls_back_to_message_and_explic
         "POST",
         f"/api/v1/companies/{cid}/betalinger/bankkobling/leverandorfakturaer",
         json={
-            "supplier_invoice_ids": [inv["id"]],
-            "use_message_instead_of_kid": [inv["id"]],
-            "messages": {str(inv["id"]): "Faktura 5 abonnement"},
+            "supplier_invoice_ids": [inv_ov["id"]],
+            "use_message_instead_of_kid": [inv_ov["id"]],
+            "messages": {str(inv_ov["id"]): "Faktura 5 abonnement"},
         },
         headers=headers,
     )

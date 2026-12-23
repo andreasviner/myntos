@@ -49,6 +49,25 @@ _DB_DEGRADED_MS = 1500
 _HISTORY_DAYS = 90
 _STARTUP_CHECK_DELAY_SECONDS = 15
 
+# Cache public status responses past Neon's 5-minute scale-to-zero window so
+# external uptime monitors hitting GET /api/v1/status do not keep serverless
+# Postgres awake continuously.
+PUBLIC_STATUS_CACHE_TTL_SECONDS = 360
+_PUBLIC_STATUS_ERROR_CACHE_TTL_SECONDS = 15
+_public_status_cache_version = 0
+
+
+def public_status_cache_version() -> int:
+    """Return the monotonic invalidation counter for cached public status snapshots."""
+    return _public_status_cache_version
+
+
+def invalidate_public_status_cache() -> None:
+    """Bump the invalidation counter so the next ``GET /api/v1/status`` refreshes."""
+    global _public_status_cache_version
+    _public_status_cache_version += 1
+
+
 # Allowlisted component identifiers shown on /status/ and selectable on incidents.
 KNOWN_COMPONENTS: tuple[str, ...] = (
     "api",
@@ -246,6 +265,7 @@ async def record_status_check(
     )
     db.add(row)
     await db.flush()
+    invalidate_public_status_cache()
     return row
 
 
@@ -253,7 +273,10 @@ async def purge_old_checks(db: AsyncSession, *, retention_days: int = _HISTORY_D
     """Delete status check snapshots older than ``retention_days``."""
     cutoff = utc_now() - timedelta(days=max(1, retention_days))
     result = await db.execute(delete(StatusCheck).where(StatusCheck.checked_at < cutoff))
-    return int(result.rowcount or 0)  # type: ignore[attr-defined]
+    deleted = int(result.rowcount or 0)  # type: ignore[attr-defined]
+    if deleted:
+        invalidate_public_status_cache()
+    return deleted
 
 
 async def record_regularly(sessions_factory: Callable[[], AsyncSession]) -> None:
@@ -506,6 +529,7 @@ async def create_incident(
     )
     db.add(incident)
     await db.flush()
+    invalidate_public_status_cache()
     return incident
 
 
@@ -547,6 +571,7 @@ async def update_incident(
 
     incident.updated_at = utc_now()
     await db.flush()
+    invalidate_public_status_cache()
     return incident
 
 
@@ -556,3 +581,4 @@ async def delete_incident(db: AsyncSession, incident_id: int) -> None:
         raise StatusIncidentNotFoundError("fant ikke driftsmeldingen")
     await db.delete(incident)
     await db.flush()
+    invalidate_public_status_cache()

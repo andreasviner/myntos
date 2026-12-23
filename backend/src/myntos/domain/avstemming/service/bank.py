@@ -151,7 +151,24 @@ async def _check_bank(
     today: date,
     gl_1920: Decimal,
     include_psd2: bool = True,
+    gl_bank_by_account: dict[str, Decimal] | None = None,
 ) -> tuple[ReconciliationCheck, BankCheckDetails]:
+    bank_gl_map: dict[str, Decimal] = (
+        dict(gl_bank_by_account) if gl_bank_by_account else {BANK_ACCOUNT: gl_1920}
+    )
+    bank_gl_accounts = tuple(bank_gl_map.keys())
+    gl_bank_total = sum(bank_gl_map.values(), start=ZERO).quantize(ORE)
+    accounts_label = "/".join(bank_gl_accounts)
+    is_multi_gl = len(bank_gl_accounts) > 1
+    per_account_metrics: list[DetailMetric] = (
+        [
+            DetailMetric(f"Saldo hovedbok ({acc})", _fmt_nok(bal), bal)
+            for acc, bal in bank_gl_map.items()
+        ]
+        if is_multi_gl
+        else []
+    )
+
     stmt_query = select(BankStatement).where(
         BankStatement.company_id == company.id,
         BankStatement.to_date <= as_of,
@@ -248,11 +265,12 @@ async def _check_bank(
                 _fmt_oslo_dt(psd2_last_synced_at),
             )
         )
-        if as_of == today and psd2_booked_total is not None and gl_1920 != psd2_booked_total:
-            live_diff = (gl_1920 - psd2_booked_total).quantize(ORE)
+        if as_of == today and psd2_booked_total is not None and gl_bank_total != psd2_booked_total:
+            live_diff = (gl_bank_total - psd2_booked_total).quantize(ORE)
             psd2_issues.append(
                 f"Sanntidssaldo i banken (PSD2: {_fmt_nok(psd2_booked_total)}) avviker fra "
-                f"hovedbok 1920 ({_fmt_nok(gl_1920)}) med {_fmt_nok(live_diff)} per i dag."
+                f"hovedbok {accounts_label} ({_fmt_nok(gl_bank_total)}) med "
+                f"{_fmt_nok(live_diff)} per i dag."
             )
     if psd2_expiring_consents > 0:
         noun = "banksamtykke" if psd2_expiring_consents == 1 else "banksamtykker"
@@ -267,7 +285,7 @@ async def _check_bank(
             max(s.to_date for s in statements) if has_unverified_statements else None
         )
         details = BankCheckDetails(
-            gl_1920_balance=gl_1920,
+            gl_1920_balance=gl_bank_total,
             statement_closing_balance=None,
             statement_date=latest_unverified_date,
             statement_count=len(statements),
@@ -284,7 +302,7 @@ async def _check_bank(
         if has_unverified_statements:
             summary_text = (
                 f"{len(statements)} CSV-kontoutskrift(er) uten bekreftet saldokolonne er importert "
-                f"per {as_of:%d.%m.%Y}. Hovedbok 1920 viser {_fmt_nok(gl_1920)}."
+                f"per {as_of:%d.%m.%Y}. Hovedbok {accounts_label} viser {_fmt_nok(gl_bank_total)}."
             )
             missing_issues.append(
                 "Importerte CSV-kontoutskrifter mangler bekreftet sluttbeholdning. Importer en "
@@ -299,7 +317,7 @@ async def _check_bank(
         else:
             summary_text = (
                 f"Ingen kontoutskrift med bekreftet saldo er importert per {as_of:%d.%m.%Y}. "
-                f"Hovedbok 1920 viser {_fmt_nok(gl_1920)}."
+                f"Hovedbok {accounts_label} viser {_fmt_nok(gl_bank_total)}."
             )
             missing_issues.append(
                 "Last opp camt.053- eller CSV-kontoutskrift fra banken (eller koble banken med "
@@ -307,17 +325,22 @@ async def _check_bank(
             )
         check = ReconciliationCheck(
             code="bank",
-            title="Bank (1920)",
+            title=f"Bank ({accounts_label})",
             status="mangler_grunnlag",
-            accounts=(BANK_ACCOUNT,),
-            gl_balance=gl_1920,
+            accounts=bank_gl_accounts,
+            gl_balance=gl_bank_total,
             reference_balance=None,
             difference=None,
             summary=summary_text,
             drilldown_href="/bank/",
             drilldown_label="Gå til bankavstemming",
             metrics=(
-                DetailMetric("Saldo hovedbok (1920)", _fmt_nok(gl_1920), gl_1920),
+                DetailMetric(
+                    f"Saldo hovedbok ({accounts_label})",
+                    _fmt_nok(gl_bank_total),
+                    gl_bank_total,
+                ),
+                *per_account_metrics,
                 DetailMetric("Importerte kontoutskrifter", str(len(statements))),
                 DetailMetric("Uavstemte banklinjer", str(unmatched_count)),
                 *psd2_metrics,
@@ -334,14 +357,50 @@ async def _check_bank(
         start=ZERO,
     ).quantize(ORE)
     latest_date = max(s.to_date for s in latest_per_account.values())
-    diff = (gl_1920 - stmt_closing).quantize(ORE)
+    diff = (gl_bank_total - stmt_closing).quantize(ORE)
+
+    # Check each bank GL account independently when multiple bank GL accounts exist so
+    # offsetting discrepancies (e.g. 1920 +500 kr and 1921 -500 kr) are never hidden.
+    per_account_issues: list[str] = []
+    if is_multi_gl:
+        stmt_by_gl: dict[str, Decimal] = {}
+        for stmt in latest_per_account.values():
+            gl_acc = (
+                stmt.bank_account.effective_ledger_account
+                if stmt.bank_account is not None
+                else BANK_ACCOUNT
+            )
+            stmt_by_gl[gl_acc] = (
+                stmt_by_gl.get(gl_acc, ZERO) + Decimal(str(stmt.closing_balance)).quantize(ORE)
+            ).quantize(ORE)
+        for acc, gl_bal in bank_gl_map.items():
+            if acc in stmt_by_gl:
+                acc_stmt = stmt_by_gl[acc]
+                acc_diff = (gl_bal - acc_stmt).quantize(ORE)
+                if acc_diff != ZERO:
+                    per_account_issues.append(
+                        f"Saldo på {acc} ({_fmt_nok(gl_bal)}) avviker fra siste kontoutskrift "
+                        f"for kontoen ({_fmt_nok(acc_stmt)}) med {_fmt_nok(acc_diff)}."
+                    )
+            elif gl_bal != ZERO:
+                per_account_issues.append(
+                    f"Konto {acc} har hovedbokssaldo {_fmt_nok(gl_bal)}, men mangler "
+                    f"kontoutskrift med bekreftet saldo per {as_of:%d.%m.%Y}."
+                )
+        for acc, acc_stmt in sorted(stmt_by_gl.items()):
+            if acc not in bank_gl_map and acc_stmt != ZERO:
+                per_account_issues.append(
+                    f"Kontoutskrift for konto {acc} viser {_fmt_nok(acc_stmt)}, men kontoen "
+                    "mangler i bankoppsettet."
+                )
 
     issues: list[str] = []
     if diff != ZERO:
         issues.append(
-            f"Saldo på 1920 ({_fmt_nok(gl_1920)}) avviker fra siste kontoutskrift "
-            f"({_fmt_nok(stmt_closing)}) med {_fmt_nok(diff)}."
+            f"Saldo på {accounts_label} ({_fmt_nok(gl_bank_total)}) avviker fra siste "
+            f"kontoutskrift ({_fmt_nok(stmt_closing)}) med {_fmt_nok(diff)}."
         )
+    issues.extend(per_account_issues)
     if unmatched_count > 0:
         issues.append(
             f"{unmatched_count} banklinje(r) til og med {as_of:%d.%m.%Y} mangler kobling til bilag."
@@ -352,11 +411,13 @@ async def _check_bank(
             f"avstemmingsdato {as_of:%d.%m.%Y}."
         )
 
-    status: CheckStatus = "avstemt" if (diff == ZERO and unmatched_count == 0) else "avvik"
+    status: CheckStatus = (
+        "avstemt" if (diff == ZERO and not per_account_issues and unmatched_count == 0) else "avvik"
+    )
     if status == "avstemt":
         summary = (
-            f"Hovedbok 1920 stemmer med siste kontoutskrift per {latest_date:%d.%m.%Y} "
-            f"({_fmt_nok(gl_1920)}), og alle banklinjer er koblet."
+            f"Hovedbok {accounts_label} stemmer med siste kontoutskrift per "
+            f"{latest_date:%d.%m.%Y} ({_fmt_nok(gl_bank_total)}), og alle banklinjer er koblet."
         )
     else:
         summary = issues[0]
@@ -364,7 +425,7 @@ async def _check_bank(
     issues.extend(psd2_issues)
 
     details = BankCheckDetails(
-        gl_1920_balance=gl_1920,
+        gl_1920_balance=gl_bank_total,
         statement_closing_balance=stmt_closing,
         statement_date=latest_date,
         statement_count=len(statements),
@@ -379,17 +440,22 @@ async def _check_bank(
     )
     check = ReconciliationCheck(
         code="bank",
-        title="Bank (1920)",
+        title=f"Bank ({accounts_label})",
         status=status,
-        accounts=(BANK_ACCOUNT,),
-        gl_balance=gl_1920,
+        accounts=bank_gl_accounts,
+        gl_balance=gl_bank_total,
         reference_balance=stmt_closing,
         difference=diff,
         summary=summary,
         drilldown_href="/bank/",
         drilldown_label="Gå til bankavstemming",
         metrics=(
-            DetailMetric("Saldo hovedbok (1920)", _fmt_nok(gl_1920), gl_1920),
+            DetailMetric(
+                f"Saldo hovedbok ({accounts_label})",
+                _fmt_nok(gl_bank_total),
+                gl_bank_total,
+            ),
+            *per_account_metrics,
             DetailMetric(
                 f"Utgående saldo bank ({latest_date:%d.%m.%Y})",
                 _fmt_nok(stmt_closing),

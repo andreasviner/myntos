@@ -17,7 +17,6 @@ from sqlalchemy.orm import selectinload
 from myntos.core import doc_mail
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
-from myntos.core.mail_guard import non_deliverable_reason
 from myntos.core.schedule import seconds_until_aligned_tick
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura import portal as portal_service
@@ -30,7 +29,6 @@ from myntos.domain.faktura.errors import (
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
     RecurringAutomationMode,
-    RecurringDeliveryChannel,
     RecurringInvoice,
     RecurringInvoiceRun,
     RecurringRunStatus,
@@ -40,13 +38,13 @@ from myntos.domain.faktura.models import (
 from myntos.domain.faktura.portal_models import DocumentEmailKind
 from myntos.domain.ledger.errors import LedgerError
 from myntos.domain.ledger.models import Company
-from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.errors import PeppolError
-from myntos.domain.peppol.models import TransmissionStatus
-from myntos.integrations import ademico, peppol_smp
+from myntos.integrations import ademico
 from myntos.storage.base import DocumentStorage
 
-from .placeholders import advance_date, render_placeholders
+from .delivery import dispatch_recurring_ehf as _dispatch_recurring_ehf
+from .delivery import plan_delivery_channels as _plan_delivery_channels
+from .placeholders import advance_date, format_skipped_periods_note, render_placeholders
 from .preview import expand_template_lines
 from .templates import parse_lines
 
@@ -64,6 +62,7 @@ class ExecuteRecurringResult:
     document: SalesDocument
     template: RecurringInvoice
     run: RecurringInvoiceRun
+    skipped_periods: tuple[date, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -73,7 +72,9 @@ class RecurringSweepSummary:
     drafts_created: int = 0
     invoices_sent: int = 0
     invoices_issued: int = 0
+    uncertain: int = 0
     failed: int = 0
+    skipped_periods: int = 0
 
 
 async def _create_draft_from_template(
@@ -129,6 +130,9 @@ async def _create_draft_from_template(
         buyer_reference=buyer_ref[:128] if buyer_ref else None,
         order_reference=order_ref[:128] if order_ref else None,
         project_reference=template.project_reference,
+        project_id=template.project_id,
+        dimension_value_ids=template.get_dimension_value_ids(),
+        require_active_project=False,
         note=note,
         reverse_charge=template.reverse_charge,
         document_discount_rate=template.document_discount_rate,
@@ -147,19 +151,44 @@ def _advance_template_schedule(
     stamp: datetime,
     document_id: int,
     run_status: RecurringRunStatus,
-) -> None:
-    """Advance ``next_issue_date`` and clear any previous failure markers."""
-    next_date = advance_date(issue_for, template.interval)
+    skip_past_before: date | None = None,
+    attempt_on: date | None = None,
+) -> list[date]:
+    """Advance ``next_issue_date`` using ``anchor_day`` and return any skipped overdue dates.
+
+    When ``skip_past_before`` is provided (automated background sweeps with
+    ``catch_up_missed=False``), ensures ``next_issue_date`` advances strictly
+    past ``skip_past_before`` and stamps ``last_attempt_on = attempt_on`` so a
+    stale/paused template never blasts back-dated invoices across repeated
+    sweeps. Every skipped overdue date is returned so the caller records it on
+    :class:`RecurringInvoiceRun` and logs a warning instead of silently dropping
+    periods.
+    """
+    effective_anchor = template.anchor_day or issue_for.day
+    if template.anchor_day is None:
+        template.anchor_day = effective_anchor
+    next_date = advance_date(issue_for, template.interval, anchor_day=effective_anchor)
+    skipped: list[date] = []
+    if skip_past_before is not None:
+        while next_date <= skip_past_before:
+            if template.end_date is not None and next_date > template.end_date:
+                break
+            skipped.append(next_date)
+            stepped = advance_date(next_date, template.interval, anchor_day=effective_anchor)
+            if stepped <= next_date:
+                break
+            next_date = stepped
     template.next_issue_date = next_date
     template.last_generated_at = stamp
     template.last_document_id = document_id
     template.last_run_status = run_status.value
     template.last_run_error = None
-    template.last_attempt_on = None
+    template.last_attempt_on = attempt_on
     template.failure_count = 0
     template.updated_at = stamp
     if template.end_date is not None and next_date > template.end_date:
         template.active = False
+    return skipped
 
 
 class _TemplateNoLongerDueError(Exception):
@@ -175,6 +204,7 @@ async def generate_draft(
     trigger: RecurringRunTrigger = RecurringRunTrigger.MANUELL,
     due_on_or_before: date | None = None,
     require_automated: bool = False,
+    catch_up_missed: bool = False,
 ) -> tuple[SalesDocument, RecurringInvoice]:
     """Create a normal draft invoice from ``recurring_id`` and advance its schedule.
 
@@ -211,12 +241,35 @@ async def generate_draft(
     draft = await _create_draft_from_template(db, template, company, issue_for=issue_for)
 
     stamp = now or utc_now()
-    _advance_template_schedule(
+    skip_before = (
+        due_on_or_before
+        if (trigger is RecurringRunTrigger.AUTOMATISK and not catch_up_missed)
+        else None
+    )
+    skipped = _advance_template_schedule(
         template,
         issue_for=issue_for,
         stamp=stamp,
         document_id=draft.id,
         run_status=RecurringRunStatus.UTKAST,
+        skip_past_before=skip_before,
+        attempt_on=due_on_or_before if trigger is RecurringRunTrigger.AUTOMATISK else None,
+    )
+    skipped_note = format_skipped_periods_note(skipped) if skipped else None
+    if skipped_note is not None:
+        template.last_run_error = skipped_note[:500]
+        logger.warning(
+            "Recurring invoice draft skipped %d overdue period(s): company_id=%s "
+            "template_id=%s skipped=%s",
+            len(skipped),
+            company.id,
+            template.id,
+            ",".join(d.isoformat() for d in skipped),
+        )
+    summary_text = (
+        f"Opprettet fakturautkast ({skipped_note})"[:255]
+        if skipped_note is not None
+        else "Opprettet fakturautkast"
     )
     run = RecurringInvoiceRun(
         company_id=company.id,
@@ -225,7 +278,8 @@ async def generate_draft(
         scheduled_for=issue_for,
         trigger=trigger.value,
         status=RecurringRunStatus.UTKAST.value,
-        delivery_summary="Opprettet fakturautkast",
+        delivery_summary=summary_text,
+        error_message=skipped_note[:500] if skipped_note is not None else None,
         executed_at=stamp,
     )
     db.add(run)
@@ -280,144 +334,6 @@ async def generate_due_drafts(
     return results
 
 
-async def _plan_delivery_channels(
-    db: AsyncSession,
-    *,
-    company: Company,
-    template: RecurringInvoice,
-) -> tuple[bool, bool, bool]:
-    """Validate delivery preconditions BEFORE issuing so failed preconditions never spend a number.
-
-    Returns ``(send_ehf, send_email, peppol_setup_required)``.
-    """
-    channel = template.delivery_channel
-    is_test = bool(getattr(company, "is_test", False))
-    peppol_configured = ademico.is_configured() and not is_test
-    registration = (
-        await peppol_service.get_registration(db, company=company)
-        if company.has_orgnr and not is_test
-        else None
-    )
-    company_peppol_verified = bool(registration is not None and registration.is_verified)
-    peppol_setup_required = bool(
-        not is_test and company.has_orgnr and peppol_configured and not company_peppol_verified
-    )
-
-    if is_test or channel == RecurringDeliveryChannel.INGEN.value:
-        return False, False, peppol_setup_required
-
-    buyer_orgnr = template.party.orgnr
-    buyer_can_receive_ehf = False
-    if peppol_configured and company_peppol_verified and buyer_orgnr:
-        try:
-            buyer_can_receive_ehf = await peppol_smp.can_receive(buyer_orgnr, credit_note=False)
-        except peppol_smp.SmpLookupError as error:
-            if channel in {
-                RecurringDeliveryChannel.EHF.value,
-                RecurringDeliveryChannel.EHF_OG_EPOST.value,
-            }:
-                raise InvalidRecurringInvoiceError(
-                    "kunne ikke slå opp kundens EHF-mottak i Peppol akkurat nå"
-                ) from error
-            buyer_can_receive_ehf = False
-
-    eea_mail_ready = doc_mail.is_eea_doc_mail_configured() and bool(template.recipient_email)
-
-    if channel == RecurringDeliveryChannel.EHF.value:
-        if not peppol_configured:
-            raise InvalidRecurringInvoiceError("Peppol-tilgangspunkt er ikke konfigurert")
-        if not company_peppol_verified:
-            raise InvalidRecurringInvoiceError(
-                "selskapet må aktivere e-faktura (EHF) før automatisk EHF-sending"
-            )
-        if not buyer_orgnr or not buyer_can_receive_ehf:
-            raise InvalidRecurringInvoiceError("kunden kan ikke motta EHF over Peppol")
-        return True, False, peppol_setup_required
-
-    def _validate_planned_email_addresses() -> None:
-        if not template.recipient_email:
-            return
-        check_deliverability = get_settings().environment == "production"
-        try:
-            clean_to = doc_mail._validate_email_address(template.recipient_email)
-        except Exception as err:
-            raise InvalidRecurringInvoiceError(str(err)) from err
-        if check_deliverability:
-            to_problem = non_deliverable_reason(clean_to)
-            if to_problem is not None:
-                raise InvalidRecurringInvoiceError(
-                    f"mottakerens e-postadresse kan ikke sendes til ({to_problem})"
-                )
-        effective_bcc = (
-            (template.bcc_email or "").strip()
-            or (getattr(company, "invoice_bcc_email", None) or "").strip()
-            or None
-        )
-        if effective_bcc:
-            try:
-                clean_bcc = doc_mail._validate_email_address(
-                    effective_bcc, field_label="blindkopi-adressen"
-                )
-            except Exception as err:
-                raise InvalidRecurringInvoiceError(str(err)) from err
-            if check_deliverability:
-                bcc_problem = non_deliverable_reason(clean_bcc)
-                if bcc_problem is not None:
-                    raise InvalidRecurringInvoiceError(
-                        f"blindkopi-adressen kan ikke sendes til ({bcc_problem})"
-                    )
-        raw_reply_to = (getattr(company, "email", None) or "").strip()
-        if raw_reply_to:
-            try:
-                doc_mail._validate_email_address(raw_reply_to, field_label="svaradressen")
-            except Exception as err:
-                raise InvalidRecurringInvoiceError(str(err)) from err
-
-    if channel == RecurringDeliveryChannel.EPOST.value:
-        if not template.recipient_email:
-            raise InvalidRecurringInvoiceError("mottakerens e-postadresse mangler på malen")
-        if not doc_mail.is_eea_doc_mail_configured():
-            raise InvalidRecurringInvoiceError(
-                "EØS-dokument-e-post er ikke konfigurert på denne installasjonen"
-            )
-        _validate_planned_email_addresses()
-        return False, True, peppol_setup_required
-
-    if channel == RecurringDeliveryChannel.EHF_OG_EPOST.value:
-        if not peppol_configured or not company_peppol_verified:
-            raise InvalidRecurringInvoiceError(
-                "selskapet må aktivere e-faktura (EHF) før automatisk EHF-sending"
-            )
-        if not buyer_orgnr or not buyer_can_receive_ehf:
-            raise InvalidRecurringInvoiceError("kunden kan ikke motta EHF over Peppol")
-        if not template.recipient_email:
-            raise InvalidRecurringInvoiceError("mottakerens e-postadresse mangler på malen")
-        if not doc_mail.is_eea_doc_mail_configured():
-            raise InvalidRecurringInvoiceError(
-                "EØS-dokument-e-post er ikke konfigurert på denne installasjonen"
-            )
-        _validate_planned_email_addresses()
-        return True, True, peppol_setup_required
-
-    # Default: AUTO — prefer EHF over Peppol, fall back to EEA email PDF.
-    if buyer_can_receive_ehf:
-        return True, False, peppol_setup_required
-    if eea_mail_ready:
-        _validate_planned_email_addresses()
-        return False, True, peppol_setup_required
-    if buyer_orgnr and peppol_configured and not company_peppol_verified:
-        raise InvalidRecurringInvoiceError(
-            "selskapet må aktivere e-faktura (EHF) før automatisk utsending"
-        )
-    if not template.recipient_email:
-        raise InvalidRecurringInvoiceError(
-            "kunden kan ikke motta EHF og malen mangler e-postadresse for automatisk utsending"
-        )
-    raise InvalidRecurringInvoiceError(
-        "EØS-dokument-e-post er ikke konfigurert og kunden kan ikke motta EHF"
-    )
-
-
 async def execute_template(
     db: AsyncSession,
     storage: DocumentStorage,
@@ -430,6 +346,7 @@ async def execute_template(
     commit_before_delivery: bool = True,
     due_on_or_before: date | None = None,
     require_automated: bool = False,
+    catch_up_missed: bool = False,
 ) -> ExecuteRecurringResult:
     """Run one recurring template according to its ``automation_mode``.
 
@@ -474,6 +391,8 @@ async def execute_template(
             recurring_id=recurring_id,
             now=stamp,
             trigger=trigger,
+            due_on_or_before=due_on_or_before,
+            catch_up_missed=catch_up_missed,
         )
         run = await db.scalar(
             select(RecurringInvoiceRun)
@@ -486,7 +405,16 @@ async def execute_template(
         )
         if run is None:  # pragma: no cover - row was just flushed above
             raise RecurringInvoiceNotFoundError("finner ikke kjøreloggen for den faste fakturaen")
-        return ExecuteRecurringResult(document=draft, template=updated, run=run)
+        from .placeholders import parse_skipped_periods_from_text
+
+        return ExecuteRecurringResult(
+            document=draft,
+            template=updated,
+            run=run,
+            skipped_periods=tuple(
+                parse_skipped_periods_from_text(run.error_message, run.delivery_summary)
+            ),
+        )
 
     # Phase 1: Pre-check delivery, create draft, issue § 5-1 invoice, advance schedule.
     send_ehf, send_email, peppol_setup_required = await _plan_delivery_channels(
@@ -522,13 +450,32 @@ async def execute_template(
         peppol_setup_required=peppol_setup_required,
     )
 
-    _advance_template_schedule(
+    skip_before = (
+        due_on_or_before
+        if (trigger is RecurringRunTrigger.AUTOMATISK and not catch_up_missed)
+        else None
+    )
+    skipped = _advance_template_schedule(
         template,
         issue_for=issue_for,
         stamp=stamp,
         document_id=issued.id,
         run_status=RecurringRunStatus.UTSTEDT,
+        skip_past_before=skip_before,
+        attempt_on=due_on_or_before if trigger is RecurringRunTrigger.AUTOMATISK else None,
     )
+    skipped_note = format_skipped_periods_note(skipped) if skipped else None
+    if skipped_note is not None:
+        template.last_run_error = skipped_note[:500]
+        logger.warning(
+            "Recurring invoice auto_send skipped %d overdue period(s): company_id=%s "
+            "template_id=%s skipped=%s",
+            len(skipped),
+            company.id,
+            template.id,
+            ",".join(d.isoformat() for d in skipped),
+        )
+    base_summary = "Utstedt uten ekstern utsending" if not (send_ehf or send_email) else "Utstedt"
     run = RecurringInvoiceRun(
         company_id=company.id,
         recurring_invoice_id=template.id,
@@ -537,8 +484,9 @@ async def execute_template(
         trigger=trigger.value,
         status=RecurringRunStatus.UTSTEDT.value,
         delivery_summary=(
-            "Utstedt uten ekstern utsending" if not (send_ehf or send_email) else "Utstedt"
+            f"{base_summary} ({skipped_note})"[:255] if skipped_note is not None else base_summary
         ),
+        error_message=skipped_note[:500] if skipped_note is not None else None,
         executed_at=stamp,
     )
     db.add(run)
@@ -573,7 +521,12 @@ async def execute_template(
         issued = await faktura_service.get_document(db, company=company, document_pk=issued_id)
 
     if not send_ehf and not send_email:
-        return ExecuteRecurringResult(document=issued, template=template, run=run)
+        return ExecuteRecurringResult(
+            document=issued,
+            template=template,
+            run=run,
+            skipped_periods=tuple(skipped),
+        )
 
     # Phase 2: External delivery (Peppol EHF and/or EEA document email).
     # Both channels catch unexpected exceptions too so Phase 1's committed
@@ -582,47 +535,44 @@ async def execute_template(
     delivery_started = time.monotonic()
     delivered_parts: list[str] = []
     errors: list[str] = []
+    ehf_uncertain = False
 
     if send_ehf:
-        try:
-            sendable = await peppol_service.prepare_send(db, company=company, document_pk=issued.id)
-            peppol_service.require_verified(sendable.registration)
-            filename = f"faktura-{issued.document_number or issued.id}.xml"
-            sent = await ademico.send(xml=sendable.xml, filename=filename)
-            await peppol_service.record_transmission(
-                db,
-                company=company,
-                document=sendable.document,
-                remote_document_id=sent.id,
-                recipient=ademico.peppol_address(sendable.buyer_orgnr),
-                status=TransmissionStatus(sent.delivery.status),
-                failure_category=sent.delivery.failure_category,
-                failure_message=sent.delivery.failure_message,
-            )
+        ehf_ok, ehf_uncertain, ehf_error = await _dispatch_recurring_ehf(
+            db,
+            company=company,
+            template_id=template.id,
+            document_id=issued.id,
+            run_id=run.id,
+            trigger_value=trigger.value,
+            commit_before_delivery=commit_before_delivery,
+        )
+        if ehf_ok:
             delivered_parts.append("EHF over Peppol")
-        except (PeppolError, ademico.AdemicoError) as error:
-            errors.append(f"EHF feilet: {error}")
-            logger.error(
-                "Recurring invoice EHF send failed: company_id=%s template_id=%s doc_id=%s "
-                "run_id=%s trigger=%s (%s)",
-                company.id,
-                template.id,
-                issued.id,
-                run.id,
-                trigger.value,
-                type(error).__name__,
+        if ehf_error is not None:
+            errors.append(ehf_error)
+        if commit_before_delivery:
+            template = await db.scalar(
+                select(RecurringInvoice)
+                .options(selectinload(RecurringInvoice.party))
+                .where(
+                    RecurringInvoice.id == recurring_id,
+                    RecurringInvoice.company_id == company.id,
+                )
             )
-        except Exception:
-            errors.append("EHF feilet av en uventet årsak")
-            logger.exception(
-                "Unexpected error sending recurring invoice EHF: company_id=%s template_id=%s "
-                "doc_id=%s run_id=%s trigger=%s",
-                company.id,
-                template.id,
-                issued.id,
-                run.id,
-                trigger.value,
+            if template is None:  # pragma: no cover
+                raise RecurringInvoiceNotFoundError("finner ikke den faste fakturaen")
+            run = await db.scalar(
+                select(RecurringInvoiceRun).where(
+                    RecurringInvoiceRun.id == run_id,
+                    RecurringInvoiceRun.company_id == company.id,
+                )
             )
+            if run is None:  # pragma: no cover
+                raise RecurringInvoiceNotFoundError(
+                    "finner ikke kjøreloggen for den faste fakturaen"
+                )
+            issued = await faktura_service.get_document(db, company=company, document_pk=issued_id)
 
     if send_email and recipient_email:
         try:
@@ -693,13 +643,23 @@ async def execute_template(
     elif delivered_parts and errors:
         final_status = RecurringRunStatus.DELVIS_SENDT
         template.last_sent_at = utc_now()
+    elif ehf_uncertain:
+        # Distinct from ordinary FEILET: invoice was issued and EHF delivery timed out
+        # with unknown outcome; never encourage blind resend.
+        final_status = RecurringRunStatus.UTSTEDT
     else:
         final_status = RecurringRunStatus.FEILET
 
-    summary_text = (
-        " + ".join(delivered_parts) if delivered_parts else "Utstedt, men utsending feilet"
-    )
-    error_text = "; ".join(errors)[:500] if errors else None
+    summary_parts = list(delivered_parts)
+    if ehf_uncertain:
+        summary_parts.insert(0, "Usikker EHF-levering (tidsavbrudd)")
+    summary_text = " + ".join(summary_parts) if summary_parts else "Utstedt, men utsending feilet"
+    if skipped_note is not None:
+        summary_text = f"{summary_text} ({skipped_note})"
+    all_notes = list(errors)
+    if skipped_note is not None:
+        all_notes.append(skipped_note)
+    error_text = "; ".join(all_notes)[:500] if all_notes else None
     run.status = final_status.value
     run.delivery_summary = summary_text[:255]
     run.error_message = error_text
@@ -723,7 +683,12 @@ async def execute_template(
         send_email,
         delivery_ms,
     )
-    return ExecuteRecurringResult(document=issued, template=template, run=run)
+    return ExecuteRecurringResult(
+        document=issued,
+        template=template,
+        run=run,
+        skipped_periods=tuple(skipped),
+    )
 
 
 async def sweep_due_automated(
@@ -732,6 +697,7 @@ async def sweep_due_automated(
     *,
     today: date | None = None,
     now: datetime | None = None,
+    catch_up_missed: bool = False,
 ) -> RecurringSweepSummary:
     """Process all active automated recurring templates due on or before ``today``.
 
@@ -784,7 +750,9 @@ async def sweep_due_automated(
     drafts_created = 0
     invoices_sent = 0
     invoices_issued = 0
+    uncertain = 0
     failed = 0
+    skipped_periods_total = 0
 
     for template_id, company_id, mode, scheduled_for in rows:
         try:
@@ -797,7 +765,7 @@ async def sweep_due_automated(
                 if company is None:
                     continue
                 if mode == RecurringAutomationMode.AUTO_UTKAST.value:
-                    await generate_draft(
+                    draft, _ = await generate_draft(
                         db,
                         company=company,
                         recurring_id=template_id,
@@ -805,7 +773,25 @@ async def sweep_due_automated(
                         trigger=RecurringRunTrigger.AUTOMATISK,
                         due_on_or_before=as_of,
                         require_automated=True,
+                        catch_up_missed=catch_up_missed,
                     )
+                    run_row = await db.scalar(
+                        select(RecurringInvoiceRun)
+                        .where(
+                            RecurringInvoiceRun.company_id == company.id,
+                            RecurringInvoiceRun.recurring_invoice_id == template_id,
+                            RecurringInvoiceRun.sales_document_id == draft.id,
+                        )
+                        .order_by(RecurringInvoiceRun.id.desc())
+                    )
+                    if run_row is not None:
+                        from .placeholders import parse_skipped_periods_from_text
+
+                        skipped_periods_total += len(
+                            parse_skipped_periods_from_text(
+                                run_row.error_message, run_row.delivery_summary
+                            )
+                        )
                     await db.commit()
                     drafts_created += 1
                 else:
@@ -821,14 +807,20 @@ async def sweep_due_automated(
                         commit_before_delivery=True,
                         due_on_or_before=as_of,
                         require_automated=True,
+                        catch_up_missed=catch_up_missed,
                     )
+                    skipped_periods_total += len(result.skipped_periods)
                     if result.run.status in {
                         RecurringRunStatus.SENDT.value,
                         RecurringRunStatus.DELVIS_SENDT.value,
                     }:
                         invoices_sent += 1
                     elif result.run.status == RecurringRunStatus.UTSTEDT.value:
-                        invoices_issued += 1
+                        summary_lower = (result.run.delivery_summary or "").lower()
+                        if "tidsavbrudd" in summary_lower or "usikker" in summary_lower:
+                            uncertain += 1
+                        else:
+                            invoices_issued += 1
                     else:
                         failed += 1
         except _TemplateNoLongerDueError:
@@ -881,7 +873,9 @@ async def sweep_due_automated(
         drafts_created=drafts_created,
         invoices_sent=invoices_sent,
         invoices_issued=invoices_issued,
+        uncertain=uncertain,
         failed=failed,
+        skipped_periods=skipped_periods_total,
     )
 
 

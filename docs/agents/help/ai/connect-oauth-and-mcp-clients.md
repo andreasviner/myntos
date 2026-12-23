@@ -52,7 +52,9 @@ data. Quick MCP setup is available right under «Inviter en KI»
 
 ## Steps: Register an OAuth 2.1 + PKCE client manually
 
-1. Open `https://myntos.no/utvikler/#oauth-klienter` («OAuth 2.1 + PKCE-klienter»).
+1. Open `https://myntos.no/utvikler/#oauth-klienter` («OAuth 2.1 + PKCE-klienter»,
+   which expands automatically from the direct hash link; on `/utvikler/` without
+   a hash, press «Administrer OAuth-klienter» first).
 2. Fill in «Navn på OAuth-klient» (for example «Claude Desktop MCP»).
 3. Enter one or more exact allowed callback addresses under «Tillatte
    tilbakekoblingsadresser (redirect_uri, en per linje)» (for example
@@ -62,9 +64,9 @@ data. Quick MCP setup is available right under «Inviter en KI»
    `http://localhost` / `http://127.0.0.1` without `#` fragments.
 4. Press «Registrer OAuth-klient» and copy the generated `client_id`
    (`myntos_oc_…`) using «Kopier client_id».
-5. Use «Kopier metadata-URL» for standard RFC 8414 discovery
-   (`/.well-known/oauth-authorization-server`, also available at
-   `/api/v1/oauth/metadata`).
+5. Use «Kopier metadata-URL» (or open «Endepunkter og RFC 8414-metadata») for
+   standard RFC 8414 discovery (`/.well-known/oauth-authorization-server`, also
+   available at `/api/v1/oauth/metadata`).
 
 ## Steps: Approve access on «Godkjenn OAuth-tilgang» (`/oauth-godkjenn/`)
 
@@ -89,11 +91,29 @@ data. Quick MCP setup is available right under «Inviter en KI»
 
 ## Steps: Connect to «Ekstern MCP-server (`/api/v1/mcp`)»
 
-1. Open `https://myntos.no/utvikler/#ekstern-mcp`.
-2. Press «Kopier MCP-oppsett» to copy the ready-made Streamable HTTP JSON
-   snippet pointing at `https://api.myntos.no/api/v1/mcp` with
-   `Authorization: Bearer myntos_at_…`.
-3. The Remote MCP Server speaks JSON-RPC 2.0 (`initialize`, `ping`,
+Public (no-login) setup instructions live at `https://myntos.no/api/#mcp`. Once
+signed in:
+
+1. Open `https://myntos.no/utvikler/#ekstern-mcp` (expands automatically from
+   the direct hash link; on `/utvikler/` without a hash, press «Åpne MCP-oppsett»
+   or use the quick «Kopier MCP-lenke» button). If API and MCP access is
+   currently off for the active company, an owner or administrator can turn it
+   on inline with «Slå på API- og MCP-tilgang».
+2. **Automatic OAuth 2.1 (recommended):** on the «OAuth 2.1 (anbefalt)» tab,
+   press «Kopier MCP-lenke» to copy `https://api.myntos.no/api/v1/mcp` (or press
+   «Kopier JSON» for Cursor / Claude Code).
+3. **Manual Bearer key:** switch to the «Manuell nøkkel (Bearer)» tab, enter a
+   name under «Navn på nøkkel», pick permissions under «Hva nøkkelen får gjøre»,
+   and press «Lag nøkkel og fyll inn». Myntos creates and exchanges the key in
+   page memory, prefills the live 15-minute `myntos_at_…` token directly into
+   the JSON snippet, and switches the copy button to «Kopier oppsett med nøkkel»
+   (with «Kopier kun nøkkel», «Forny (+15 min)», and «Tøm nøkkel» alongside).
+4. **Without MCP:** use «Inviter en KI uten MCP →» (or «Inviter en KI (REST API
+   og engangsnøkkel) →») to jump straight to
+   `https://myntos.no/organisasjon/?focus=ki-invite#tilgang` and connect any
+   agent or script via the public REST API and `llms.txt`.
+5. Expand «Tilgjengelige MCP-verktøy (14 regnskapsverktøy + 8 ansattverktøy)»
+   to inspect the tool list. The Remote MCP Server speaks JSON-RPC 2.0 (`initialize`, `ping`,
    `tools/list`, `tools/call`, `resources/list`, `resources/read`), annotates
    every tool with `readOnlyHint`, `destructiveHint`, `idempotentHint`, and
    `openWorldHint`, serves brand-themed inline MCP Apps cards (`ui://widget/*.html`,
@@ -137,13 +157,14 @@ data. Quick MCP setup is available right under «Inviter en KI»
 
 ## Steps: Create, reset or delete a developer sandbox company
 
-1. Open `https://myntos.no/utvikler/#sandkasse` («Sandkasseselskaper for
-   utvikling»).
-2. Optionally type a name in «Navn på nytt sandkasseselskap (valgfritt)» and
-   press «Opprett sandkasseselskap». Myntos creates an isolated synthetic AS
-   (with an org.nr. in the `999` test series, starter kontoplan, 3 parties, 2
-   products, 5 sample cash-flow vouchers, and 2 invoice drafts) with API access
-   enabled.
+1. Open `https://myntos.no/utvikler/#sandkasse` («Sandkasseselskaper», which
+   expands automatically from the direct hash link; on `/utvikler/` without a
+   hash, press «Administrer sandkasser» first).
+2. Optionally type a name in the «Navn (valgfritt, f.eks. Min sandkasse AS)»
+   field and press «Opprett sandkasse». Myntos creates an
+   isolated synthetic AS (with an org.nr. in the `999` test series, starter
+   kontoplan, 3 parties, 2 products, 5 sample cash-flow vouchers, and 2 invoice
+   drafts) with API access enabled.
 3. Press «Åpne i Myntos» to switch into the sandbox, «Nullstill demodata» to
    wipe test entries back to the clean starter dataset, or «Slett» to delete the
    sandbox completely. Real bookkeeping companies can never be reset or deleted

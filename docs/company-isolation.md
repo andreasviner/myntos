@@ -76,7 +76,7 @@ document = await db.scalar(
 ```
 
 Never pass a caller-supplied primary key to `db.get(...)` for any
-company-scoped table — adding one is how this wall gets a hole in it. Every
+company-scoped table; adding one is how this wall gets a hole in it. Every
 `db.get(...)` in the backend is restricted to non-tenant entities (`User`,
 `IdempotencyRecord`, operator-only `StatusIncident`) or internal foreign keys
 dereferenced from an already company-scoped row and cross-checked against

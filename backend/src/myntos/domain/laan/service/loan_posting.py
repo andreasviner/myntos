@@ -262,6 +262,7 @@ async def book_instalment(
     interest_account_number: str | None = None,
     description: str | None = None,
     booked_by_user_id: int | None = None,
+    allow_duplicate: bool = False,
 ) -> tuple[CompanyLoan, CompanyLoanEvent, Transaction]:
     loan = await get_loan_row(db, company=company, loan_id=loan_id, for_update=True)
     if loan.status == LoanStatus.AVSLUTTET.value:
@@ -275,6 +276,42 @@ async def book_instalment(
     total = principal + interest + fee
     if total <= ZERO:
         raise InvalidLoanDataError("summen av avdrag, renter og gebyr må være større enn null")
+
+    if not allow_duplicate:
+        for ev in loan.events:
+            if ev.reversal_transaction_pk is not None:
+                continue
+            if event_type is LoanEventType.TERMIN and ev.event_type == LoanEventType.TERMIN.value:
+                if ev.event_date == event_date:
+                    raise LoanStateError(
+                        f"det er allerede bokført en lånetermin for dette lånet per "
+                        f"{event_date:%d.%m.%Y}. Reverser den eksisterende terminen først hvis "
+                        "den må rettes, eller bruk ekstra avdrag"
+                    )
+                if (ev.event_date.year, ev.event_date.month) == (
+                    event_date.year,
+                    event_date.month,
+                ):
+                    raise LoanStateError(
+                        f"det er allerede bokført en lånetermin for dette lånet i "
+                        f"{event_date:%m.%Y} (per {ev.event_date:%d.%m.%Y}). Reverser den "
+                        "eksisterende terminen først hvis den må rettes, bruk ekstra avdrag, "
+                        "eller oppgi allow_duplicate=true hvis lånet har flere terminer i "
+                        "samme måned"
+                    )
+            if (
+                event_type is LoanEventType.EKSTRA_AVDRAG
+                and ev.event_type == LoanEventType.EKSTRA_AVDRAG.value
+                and ev.event_date == event_date
+                and ev.principal_amount == principal
+                and ev.interest_amount == interest
+                and ev.fee_amount == fee
+            ):
+                raise LoanStateError(
+                    f"det er allerede bokført et identisk ekstra avdrag på {total:.2f} kr for "
+                    f"dette lånet per {event_date:%d.%m.%Y}. Reverser det eksisterende bilaget "
+                    "først hvis det skal rettes"
+                )
 
     _, _, _, _, _, remaining, _, _ = _loan_metrics(loan)
     if principal > remaining:

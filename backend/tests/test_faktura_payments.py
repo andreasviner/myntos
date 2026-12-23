@@ -228,12 +228,18 @@ def test_cash_goes_to_the_cash_account(client: TestClient) -> None:
 
 
 def test_an_unpaid_invoice_past_its_due_date_is_overdue_until_paid(client: TestClient) -> None:
-    company = signed_in_company(client)
     due = TODAY - timedelta(days=1)
+    delivery = due - timedelta(days=14)
+    session = register(client)
+    company = make_company(
+        client,
+        session["memberships"][0]["organization_id"],
+        first_financial_year=delivery.year,
+    )
     invoice = _issued(
         client,
         company["id"],
-        delivery_date=(due - timedelta(days=14)).isoformat(),
+        delivery_date=delivery.isoformat(),
         due_date=due.isoformat(),
     )
     assert invoice["overdue"] is True
@@ -393,7 +399,8 @@ def test_invoice_payment_reversal_refuses_wrong_invoice_draft_reallocation_and_v
     assert draft_res.status_code == 409
     assert draft_res.json()["code"] == "not_payable"
 
-    # Reallocated payment from endre-dato cannot be reversed directly via the replacement invoice.
+    # Reallocated payment from endre-dato can be reversed directly on the replacement
+    # invoice, unwinding both the 1500 reallocation and the original payment atomically.
     target_date = date(THIS_YEAR, 3, 10)
     if target_date == TODAY:
         target_date = date(THIS_YEAR, 2, 10)
@@ -407,14 +414,15 @@ def test_invoice_payment_reversal_refuses_wrong_invoice_draft_reallocation_and_v
     repl = redated.json()["replacement"]
     realloc_voucher = repl["payments"][0]["voucher_id"]
 
-    for url in (
-        f"/api/v1/companies/{cid}/faktura/{repl['id']}/innbetalinger/reverser",
+    undone = write(
+        client,
+        "POST",
         f"/api/v1/companies/{cid}/faktura/{repl['id']}/innbetalinger/{realloc_voucher}/reverser",
-    ):
-        refused = write(client, "POST", url, headers={"Accept-Language": "en"})
-        assert refused.status_code == 409, url
-        assert refused.json()["code"] == "cannot_reverse_here"
-        assert "reallocated" in refused.json()["detail"].lower()
+    )
+    assert undone.status_code == 201, undone.text
+    assert undone.json()["payment_state"] == "ubetalt"
+    assert Decimal(undone.json()["outstanding"]) == Decimal(GROSS)
+    assert undone.json()["payments"] == []
 
     # Viewer cannot reverse payments on an invoice.
     paid_b = _pay(client, cid, inv_b["id"], GROSS).json()

@@ -111,6 +111,7 @@ class DialogAttachment:
     display_name: str
     url: str | None
     media_type: str | None
+    api_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +125,7 @@ class DialogTransmission:
     title: str
     summary: str | None
     attachments: tuple[DialogAttachment, ...]
+    related_transmission_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -289,11 +291,14 @@ def _parse_attachments(raw: Any) -> tuple[DialogAttachment, ...]:
         display_name = _pick_localized(item.get("displayName"), max_len=240) or "Vedlegg"
         chosen_url: str | None = None
         chosen_media: str | None = None
+        api_url: str | None = None
         urls = item.get("urls")
         if isinstance(urls, list):
-            # Prefer a GUI consumer URL if several endpoints are listed.
+            # Prefer a GUI consumer URL for ``url``, and separately preserve any
+            # ``consumerType == "Api"`` endpoint in ``api_url`` for M2M fetches.
+            dict_urls = [u for u in urls if isinstance(u, dict)]
             gui_first = sorted(
-                (u for u in urls if isinstance(u, dict)),
+                dict_urls,
                 key=lambda u: 0 if str(u.get("consumerType") or "").lower() == "gui" else 1,
             )
             for candidate in gui_first:
@@ -302,12 +307,19 @@ def _parse_attachments(raw: Any) -> tuple[DialogAttachment, ...]:
                     chosen_url = safe
                     chosen_media = _clean_text(candidate.get("mediaType"), max_len=120)
                     break
+            for candidate in dict_urls:
+                if str(candidate.get("consumerType") or "").lower() == "api":
+                    safe = safe_https_url(candidate.get("url"))
+                    if safe is not None:
+                        api_url = safe
+                        break
         result.append(
             DialogAttachment(
                 id=_clean_text(item.get("id"), max_len=128),
                 display_name=display_name,
                 url=chosen_url,
                 media_type=chosen_media,
+                api_url=api_url,
             )
         )
     return tuple(result)
@@ -354,6 +366,10 @@ def _parse_transmissions(raw: Any) -> tuple[DialogTransmission, ...]:
         )
         title = _pick_localized(content.get("title"), max_len=255) or "Melding"
         summary = _pick_localized(content.get("summary"), max_len=500)
+        raw_rel = item.get("relatedTransmissionId")
+        related_tx_id = (
+            parse_dialog_uuid(raw_rel) if isinstance(raw_rel, str) else None
+        ) or _clean_text(raw_rel, max_len=128)
         result.append(
             DialogTransmission(
                 id=_clean_text(item.get("id"), max_len=128),
@@ -363,6 +379,7 @@ def _parse_transmissions(raw: Any) -> tuple[DialogTransmission, ...]:
                 title=title,
                 summary=summary,
                 attachments=_parse_attachments(item.get("attachments")),
+                related_transmission_id=related_tx_id,
             )
         )
     return tuple(result)

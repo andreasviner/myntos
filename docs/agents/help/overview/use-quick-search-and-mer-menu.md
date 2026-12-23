@@ -59,7 +59,17 @@ through global quick search (`Ctrl+K` / `Cmd+K`) and the «Mer» menu.
    - **Konsern, bransje og bytte** (group consolidation & advanced tax,
      contracts/leases/HSE, associations & foundations, climate accounting,
      dissolution & standalone SAF-T year-end, import from another program)
-2. On mobile screens, tap the menu button to expand both primary links and the
+2. Rarely used specialty tools that do not match the current company (such as
+   shareholder registers on an ENK, associations/foundations on an AS, or
+   bureau tools when you only manage one company) are automatically compacted
+   into **«Flere spesialverktøy»** at the bottom of the «Mer» menu, and remain
+   instantly searchable in the «Mer» search box and in `Ctrl+K` / `Cmd+K`.
+3. **Pin your own favorites:** Hover or focus any page inside «Mer» and click
+   the quiet star icon beside it to pin it to a slim **Favoritter** bar right
+   below the top header (up to 12 shortcuts, synced across your devices on your
+   account). The bar stays completely hidden until you star at least one page,
+   and clicking the `×` on a chip removes it immediately.
+4. On mobile screens, tap the menu button to expand both primary links and the
    «Mer» categories in one scrollable list.
 
 ### Company and account settings (top right)

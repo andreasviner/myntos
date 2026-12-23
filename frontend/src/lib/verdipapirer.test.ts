@@ -26,6 +26,8 @@ import {
 describe('parseDecimalToOre and oreToDecimalString', () => {
   it('parses Norwegian comma and dot decimals into exact integer øre', () => {
     expect(parseDecimalToOre('12 500,50')).toBe(1250050n);
+    expect(parseDecimalToOre('45.000')).toBe(4500000n);
+    expect(parseDecimalToOre('12 500 kr')).toBe(1250000n);
     expect(parseDecimalToOre('-3400.25')).toBe(-340025n);
     expect(parseDecimalToOre('0')).toBe(0n);
     expect(parseDecimalToOre('')).toBe(0n);

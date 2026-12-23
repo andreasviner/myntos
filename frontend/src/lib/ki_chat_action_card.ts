@@ -10,6 +10,7 @@ import {
   ApiError,
   uploadDocument,
   type Company,
+  type Faktura,
   type KiLevel,
   type RecurringFakturaDraft,
 } from './api';
@@ -21,18 +22,24 @@ import {
   extractActionPreviewRows,
 } from './autopost';
 import { show } from './dom';
+import { mountInlineInvoiceFromChatAction } from './faktura/inline_invoice_card';
 import { kroner } from './format';
 import { t } from './i18n';
 import { buildRecurringPrefillHandoff, storeKiHandoff } from './kirouter';
 import { canInCompany, safeNext } from './session';
 
 export interface ChatActionCardHost {
+  surface?: 'frontpage' | 'chat';
   getCompany: () => Company | undefined;
   getActiveThreadId: () => number | null;
   ensureThread?: () => Promise<number | null>;
   getLevel: () => KiLevel;
   pendingVoucherFiles: Map<number, File[]>;
   clearThreadVoucherFiles: () => void;
+  onInvoiceDraftReady?: (draft: Faktura) => void;
+  onInvoiceIssued?: (issued: Faktura) => void;
+  onInvoiceDiscarded?: (draftId: number) => void;
+  onClarificationReply?: (replyText: string) => void;
 }
 
 function isRecurringDraftPayload(raw: Record<string, unknown>): raw is Record<string, unknown> & RecurringFakturaDraft {
@@ -66,6 +73,19 @@ export function renderChatActionCard(
   proposal: ChatActionProposal,
   host: ChatActionCardHost,
 ): HTMLElement {
+  if (proposal.action_type === 'utkast_faktura') {
+    return mountInlineInvoiceFromChatAction(proposal, {
+      surface: host.surface ?? 'chat',
+      getCompany: host.getCompany,
+      getActiveThreadId: host.getActiveThreadId,
+      ensureThread: host.ensureThread,
+      onDraftReady: host.onInvoiceDraftReady,
+      onDraftIssued: (issued) => host.onInvoiceIssued?.(issued),
+      onDraftDiscarded: host.onInvoiceDiscarded,
+      onClarificationReply: host.onClarificationReply,
+    });
+  }
+
   const company = host.getCompany();
   const card = document.createElement('div');
   card.className = 'chat-action-card';

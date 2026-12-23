@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+from myntos.core.formatting import format_decimal as _fmt_dec
 from myntos.domain.faktura.pdf import _kroner, truncate
 from myntos.domain.klima.service import ClimateReport
 from myntos.domain.ledger.models import Company
@@ -46,7 +47,8 @@ def render_vsme_pdf(
     doc.note(
         "Metode: Kombinasjon av regnskapsbaserte utslippsfaktorer per NS 4102-konto "
         "(lokasjonsbasert norsk strømmiks, Miljødirektoratet/NVE/EXIOBASE) og "
-        "aktivitetsbaserte målinger (kWh, liter drivstoff, km).",
+        "aktivitetsbaserte målinger (kWh, liter drivstoff, km), der målte aktivitetsdata "
+        "erstatter regnskapsbaserte estimater i tilsvarende kategori.",
         size=8,
     )
 
@@ -125,7 +127,7 @@ def render_vsme_pdf(
             doc.page.text(cx_cat, doc.y, truncate(cat.label, 8, 222), size=8)
             doc.page.text(cx_sc, doc.y, _SCOPE_LABELS.get(cat.scope, cat.scope), size=7.5)
             doc.page.right(cx_kg, doc.y, _kroner(cat.co2e_kg), size=8)
-            doc.page.right(cx_pct, doc.y, f"{cat.share_percent} %", size=8)
+            doc.page.right(cx_pct, doc.y, f"{_fmt_dec(cat.share_percent)} %", size=8)
             doc.y -= 11.5
         doc.set_table_header(None)
 
@@ -150,7 +152,9 @@ def render_vsme_pdf(
             doc.ensure(13)
             doc.page.text(ax_desc, doc.y, truncate(ov.description, 8, 212), size=8)
             doc.page.text(ax_sc, doc.y, truncate(f"{ov.scope} / {ov.category}", 7.5, 110), size=7.5)
-            doc.page.right(ax_qty, doc.y, f"{ov.activity_amount} {ov.activity_unit}", size=8)
+            doc.page.right(
+                ax_qty, doc.y, f"{_fmt_dec(ov.activity_amount)} {ov.activity_unit}", size=8
+            )
             doc.page.right(ax_kg, doc.y, _kroner(ov.co2e_kg), size=8)
             doc.y -= 11.5
         doc.set_table_header(None)

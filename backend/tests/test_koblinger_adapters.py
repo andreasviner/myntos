@@ -352,17 +352,22 @@ async def test_vipps_report_api_translation() -> None:
     def handler(req: httpx.Request) -> httpx.Response:
         if req.url.path == "/accesstoken/get":
             return httpx.Response(200, json={"access_token": "vipps_tok"})
-        if req.url.path == "/report/v2/ledgers":
-            return httpx.Response(200, json=[{"ledgerId": "L1", "currency": "NOK"}])
-        if req.url.path == "/report/v2/ledgers/L1/dates/2026-04-15":
+        if req.url.path == "/settlement/v1/ledgers":
+            return httpx.Response(
+                200,
+                json={"items": [{"ledgerId": "L1", "currency": "NOK"}], "cursor": ""},
+            )
+        if req.url.path == "/report/v2/ledgers/L1/funds/dates/2026-04-15":
             return httpx.Response(
                 200,
                 json={
                     "ledgerDate": "2026-04-15",
+                    "hasMore": False,
+                    "tryLater": False,
                     "items": [
-                        {"entryType": "capture", "amount": 250000},
-                        {"entryType": "refund", "amount": -50000},
-                        {"entryType": "transaction_fee", "amount": -3500},
+                        {"entryType": "capture", "amount": 250000, "currency": "NOK"},
+                        {"entryType": "refund", "amount": -50000, "currency": "NOK"},
+                        {"entryType": "transaction_fee", "amount": -3500, "currency": "NOK"},
                     ],
                 },
             )

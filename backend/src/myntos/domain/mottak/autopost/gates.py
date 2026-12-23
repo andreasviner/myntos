@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from myntos.core.i18n import current_language
 from myntos.domain.ledger import kontoplan, period_locks
@@ -15,6 +16,7 @@ from myntos.domain.ledger.chart import (
     CASH_ACCOUNT,
     CREDIT_CARD_ACCOUNT,
     PAYABLES_ACCOUNT,
+    TAX_CODES_BY_CODE,
 )
 from myntos.domain.ledger.errors import PeriodLockedError
 from myntos.domain.ledger.models import (
@@ -244,9 +246,20 @@ async def _load_valid_purchase_accounts_and_tax(
         if a.account_number not in kontoplan.LOCKED_ACCOUNTS
         and a.account_type in (AccountType.KOSTNAD, AccountType.EIENDEL, AccountType.GJELD)
     }
-    tax_codes = list(await db.scalars(select(TaxCode).where(TaxCode.company_id == company.id)))
+    tax_codes = list(
+        await db.scalars(
+            select(TaxCode)
+            .where(TaxCode.company_id == company.id)
+            .options(selectinload(TaxCode.rates))
+        )
+    )
+    # Exclude output codes and 100 %-VAT-only import codes (14/15): the latter
+    # post the entire gross amount to 2710 and must never be auto-posted.
     valid_tax_codes = {
-        t.code: t for t in tax_codes if kind_of(t.standard_tax_code) is not CodeKind.UTGAAENDE
+        t.code: t
+        for t in tax_codes
+        if kind_of(t.standard_tax_code) is not CodeKind.UTGAAENDE
+        and not ((seed := TAX_CODES_BY_CODE.get(t.standard_tax_code)) is not None and seed.vat_only)
     }
     active_dim_ids = set(
         await db.scalars(

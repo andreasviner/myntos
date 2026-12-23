@@ -1,43 +1,11 @@
-"""Travel claims (reiseregning), employee outlays (utlegg), and ENK kjørebok.
-
-``GET    /companies/{id}/reise/satser``
-    Year-versioned Norwegian statutory mileage, diett, nattillegg, and meal
-    deduction rates (2026 confirmed).
-``GET    /companies/{id}/reise/kjorebok/status``
-    ENK kjørebok year-to-date mileage per vehicle against the statutory
-    < 6 000 km/year private-car cap.
-``GET    /companies/{id}/reise``
-    List claims and kjørebok entries for the company, newest first.
-``POST   /companies/{id}/reise``
-    Create a draft claim (utkast) with server-calculated tax-free vs taxable split.
-``GET    /companies/{id}/reise/{claim_id}``
-    Full claim detail with items, linked vouchers, and attached receipts.
-``PATCH  /companies/{id}/reise/{claim_id}``
-    Update a draft claim (utkast only).
-``DELETE /companies/{id}/reise/{claim_id}``
-    Delete an unposted claim (utkast or godkjent).
-``POST   /companies/{id}/reise/{claim_id}/godkjenn``
-    Approve a draft claim (utkast -> godkjent).
-``POST   /companies/{id}/reise/{claim_id}/bokfor``
-    Post balanced double-entry voucher in the ``REISE`` journal.
-``POST   /companies/{id}/reise/{claim_id}/utbetal``
-    Post payout voucher Dr 2910 / Cr 1920 (or 1900) for booked employer claims.
-``POST   /companies/{id}/reise/{claim_id}/reverser``
-    Reverse posted booking and payout vouchers with a written reason.
-``GET    /companies/{id}/reise/{claim_id}/pdf``
-    Download printable Norwegian Reiseregning / Utleggsrapport / Kjørebok PDF.
-``POST   /companies/{id}/reise/{claim_id}/vedlegg``
-    Attach a receipt PDF or image to a booked claim's voucher in the bilag archive.
-"""
+"""Travel claims (reiseregning), employee outlays (utlegg), and ENK kjørebok routes."""
 
 from __future__ import annotations
 
-from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, File, Query, Response, UploadFile, status
-from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
     KEY_READ,
@@ -49,358 +17,63 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
+from myntos.api.v1.reise_schemas import (
+    AppendTripRequest,
+    AutopassImportResponse,
+    BookClaimRequest,
+    ClaimActionResponse,
+    ClaimAttachmentResponse,
+    ClaimItemRequest,
+    ClaimItemResponse,
+    ClaimListResponse,
+    ClaimResponse,
+    CreateClaimRequest,
+    DiettRateResponse,
+    ForeignDiettListResponse,
+    ForeignDiettRateResponse,
+    KjorebokStatusResponse,
+    PayoutClaimRequest,
+    ReverseClaimRequest,
+    TravelRatesResponse,
+    UpdateClaimRequest,
+    VehicleKmStatusResponse,
+)
+from myntos.api.v1.reise_schemas import (
+    build_claim_response as _claim_response,
+)
 from myntos.core.clock import oslo_today as _today
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.chart import REISE_JOURNAL_ID
-from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.reise import pdf as reise_pdf
 from myntos.domain.reise import rates as rate_rules
 from myntos.domain.reise import service
-from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind
-from myntos.domain.reise.rates import DiettType, RateScheme
+from myntos.domain.reise.models import ClaimStatus, ClaimType
+from myntos.domain.reise.rates import DiettType
 
 router = APIRouter(tags=["reise"])
 
-# --- Request / response schemas --------------------------------------------------
-
-
-class DiettRateResponse(BaseModel):
-    code: DiettType
-    label: str
-    tax_free: Decimal
-    statens: Decimal
-    excess: Decimal
-
-
-class TravelRatesResponse(BaseModel):
-    company_id: int
-    year: int
-    provisional: bool
-    is_enk: bool
-    km_tax_free: Decimal
-    km_statens: Decimal
-    km_excess: Decimal
-    km_passenger_supplement: Decimal
-    km_trailer_supplement: Decimal
-    km_off_road_supplement: Decimal
-    enk_km_cap: Decimal
-    nattillegg_ulegitimert: Decimal
-    meal_deduction_breakfast: Decimal
-    meal_deduction_lunch: Decimal
-    meal_deduction_dinner: Decimal
-    diett: list[DiettRateResponse]
-
-
-class VehicleKmStatusResponse(BaseModel):
-    vehicle_reg: str | None
-    booked_km: Decimal
-    draft_km: Decimal
-    booked_amount: Decimal
-    cap_km: Decimal
-    remaining_km: Decimal
-    percent_used: Decimal
-    approaching_cap: bool
-    cap_reached: bool
-
-
-class KjorebokStatusResponse(BaseModel):
-    company_id: int
-    year: int
-    is_enk: bool
-    km_rate: Decimal
-    cap_km: Decimal
-    total_booked_km: Decimal
-    total_draft_km: Decimal
-    total_booked_amount: Decimal
-    vehicles: list[VehicleKmStatusResponse]
-
-
-class ClaimItemRequest(BaseModel):
-    """One line item on a travel claim, outlay report, or ENK kjørebok."""
-
-    item_kind: ItemKind
-    occurred_on: date
-    description: str = Field(default="", max_length=service.MAX_DESCRIPTION)
-    from_place: str | None = Field(default=None, max_length=service.MAX_PLACE)
-    to_place: str | None = Field(default=None, max_length=service.MAX_PLACE)
-    vehicle_reg: str | None = Field(default=None, max_length=service.MAX_VEHICLE_REG)
-    km: Decimal | None = None
-    passengers: int = Field(default=0, ge=0, le=20)
-    trailer: bool = False
-    off_road: bool = False
-    diett_type: DiettType | None = None
-    country_code: str | None = Field(default=None, max_length=64)
-    quantity: int = Field(default=1, ge=1, le=365)
-    breakfast_covered: bool = False
-    lunch_covered: bool = False
-    dinner_covered: bool = False
-    gross_amount: Decimal | None = None
-    currency: str = Field(default="NOK", min_length=3, max_length=3)
-    foreign_amount: Decimal | None = None
-    exchange_rate: Decimal | None = None
-    tax_code: str | None = Field(default=None, max_length=16)
-    account_number: str | None = Field(default=None, max_length=32)
-
-    def to_domain(self) -> service.ClaimItemInput:
-        return service.ClaimItemInput(
-            item_kind=self.item_kind,
-            occurred_on=self.occurred_on,
-            description=self.description,
-            from_place=self.from_place,
-            to_place=self.to_place,
-            vehicle_reg=self.vehicle_reg,
-            km=self.km,
-            passengers=self.passengers,
-            trailer=self.trailer,
-            off_road=self.off_road,
-            diett_type=self.diett_type,
-            country_code=self.country_code,
-            quantity=self.quantity,
-            breakfast_covered=self.breakfast_covered,
-            lunch_covered=self.lunch_covered,
-            dinner_covered=self.dinner_covered,
-            gross_amount=self.gross_amount,
-            currency=self.currency,
-            foreign_amount=self.foreign_amount,
-            exchange_rate=self.exchange_rate,
-            tax_code=self.tax_code,
-            account_number=self.account_number,
-        )
-
-
-class CreateClaimRequest(BaseModel):
-    claim_type: ClaimType
-    claimant_name: str = Field(min_length=1, max_length=service.MAX_CLAIMANT_NAME)
-    employee_id: int | None = None
-    title: str = Field(min_length=1, max_length=service.MAX_TITLE)
-    purpose: str | None = Field(default=None, max_length=service.MAX_PURPOSE)
-    departure_at: datetime | None = None
-    return_at: datetime | None = None
-    destination: str | None = Field(default=None, max_length=service.MAX_DESTINATION)
-    rate_scheme: RateScheme = RateScheme.SKATTEETATEN_TREKKFRI
-    items: list[ClaimItemRequest] = Field(min_length=1)
-
-
-class UpdateClaimRequest(BaseModel):
-    claimant_name: str | None = Field(default=None, max_length=service.MAX_CLAIMANT_NAME)
-    employee_id: int | None = None
-    title: str | None = Field(default=None, max_length=service.MAX_TITLE)
-    purpose: str | None = Field(default=None, max_length=service.MAX_PURPOSE)
-    departure_at: datetime | None = None
-    return_at: datetime | None = None
-    destination: str | None = Field(default=None, max_length=service.MAX_DESTINATION)
-    rate_scheme: RateScheme | None = None
-    items: list[ClaimItemRequest] | None = None
-
-
-class BookClaimRequest(BaseModel):
-    posting_date: date | None = None
-
-
-class PayoutClaimRequest(BaseModel):
-    paid_on: date | None = None
-    payment_method: PaymentMethod = PaymentMethod.BANK
-
-
-class ReverseClaimRequest(BaseModel):
-    explanation: str = Field(min_length=1, max_length=service.MAX_EXPLANATION)
-
-
-class ClaimAttachmentResponse(BaseModel):
-    id: int
-    filename: str
-    content_type: str
-    byte_size: int
-
-
-class ClaimItemResponse(BaseModel):
-    id: int
-    line_no: int
-    item_kind: ItemKind
-    occurred_on: date
-    description: str
-    from_place: str | None
-    to_place: str | None
-    vehicle_reg: str | None
-    km: Decimal | None
-    passengers: int
-    trailer: bool
-    off_road: bool
-    diett_type: DiettType | None
-    country_code: str | None = None
-    quantity: int
-    breakfast_covered: bool
-    lunch_covered: bool
-    dinner_covered: bool
-    gross_amount: Decimal
-    currency: str = "NOK"
-    foreign_amount: Decimal | None = None
-    exchange_rate: Decimal | None = None
-    tax_code: str | None
-    account_number: str
-    tax_free_amount: Decimal
-    taxable_amount: Decimal
-
-
-class ForeignDiettRateResponse(BaseModel):
-    code: str
-    country: str
-    city: str | None
-    label: str
-    daily_rate: Decimal
-    tax_free_hotel: Decimal
-    tax_free_day_6_12: Decimal
-    statens_day_6_12: Decimal
-    excess_day_6_12: Decimal
-    tax_free_day_over_12: Decimal
-    statens_day_over_12: Decimal
-    excess_day_over_12: Decimal
-
-
-class ForeignDiettListResponse(BaseModel):
-    company_id: int
-    year: int
-    provisional: bool
-    count: int
-    rates: list[ForeignDiettRateResponse]
-
-
-class AutopassImportResponse(BaseModel):
-    company_id: int
-    claim_id: int
-    imported_count: int
-    skipped_count: int
-    added_amount: Decimal
-    warnings: list[str]
-    claim: ClaimResponse
-
-
-class ClaimResponse(BaseModel):
-    company_id: int
-    id: int
-    claim_number: int
-    claim_type: ClaimType
-    status: ClaimStatus
-    journal: str
-    employee_id: int | None
-    payroll_run_id: int | None
-    claimant_name: str
-    title: str
-    purpose: str | None
-    departure_at: datetime | None
-    return_at: datetime | None
-    destination: str | None
-    rate_scheme: RateScheme
-    total_amount: Decimal
-    tax_free_amount: Decimal
-    taxable_amount: Decimal
-    transaction_id: int | None
-    voucher_no: str | None
-    payout_transaction_id: int | None
-    payout_voucher_no: str | None
-    reversal_transaction_id: int | None
-    reversal_voucher_no: str | None
-    payout_reversal_transaction_id: int | None
-    payout_reversal_voucher_no: str | None
-    approved_by_id: int | None
-    approved_by_name: str | None
-    approved_at: datetime | None
-    created_by_id: int | None
-    created_by_name: str | None
-    created_at: datetime
-    items: list[ClaimItemResponse]
-    attachments: list[ClaimAttachmentResponse]
-
-
-class ClaimListResponse(BaseModel):
-    company_id: int
-    journal: str
-    is_enk: bool
-    claims: list[ClaimResponse]
-
-
-class ClaimActionResponse(BaseModel):
-    company_id: int
-    claim: ClaimResponse
-    voucher_ids: list[int]
-    voucher_nos: list[str]
-
-
-def _claim_response(view: service.ClaimView) -> ClaimResponse:
-    return ClaimResponse(
-        company_id=view.company_id,
-        id=view.id,
-        claim_number=view.claim_number,
-        claim_type=view.claim_type,
-        status=view.status,
-        journal=view.journal,
-        employee_id=view.employee_id,
-        payroll_run_id=view.payroll_run_id,
-        claimant_name=view.claimant_name,
-        title=view.title,
-        purpose=view.purpose,
-        departure_at=view.departure_at,
-        return_at=view.return_at,
-        destination=view.destination,
-        rate_scheme=view.rate_scheme,
-        total_amount=view.total_amount,
-        tax_free_amount=view.tax_free_amount,
-        taxable_amount=view.taxable_amount,
-        transaction_id=view.transaction_id,
-        voucher_no=view.voucher_no,
-        payout_transaction_id=view.payout_transaction_id,
-        payout_voucher_no=view.payout_voucher_no,
-        reversal_transaction_id=view.reversal_transaction_id,
-        reversal_voucher_no=view.reversal_voucher_no,
-        payout_reversal_transaction_id=view.payout_reversal_transaction_id,
-        payout_reversal_voucher_no=view.payout_reversal_voucher_no,
-        approved_by_id=view.approved_by_id,
-        approved_by_name=view.approved_by_name,
-        approved_at=view.approved_at,
-        created_by_id=view.created_by_id,
-        created_by_name=view.created_by_name,
-        created_at=view.created_at,
-        items=[
-            ClaimItemResponse(
-                id=item.id,
-                line_no=item.line_no,
-                item_kind=item.item_kind,
-                occurred_on=item.occurred_on,
-                description=item.description,
-                from_place=item.from_place,
-                to_place=item.to_place,
-                vehicle_reg=item.vehicle_reg,
-                km=item.km,
-                passengers=item.passengers,
-                trailer=item.trailer,
-                off_road=item.off_road,
-                diett_type=item.diett_type,
-                country_code=item.country_code,
-                quantity=item.quantity,
-                breakfast_covered=item.breakfast_covered,
-                lunch_covered=item.lunch_covered,
-                dinner_covered=item.dinner_covered,
-                gross_amount=item.gross_amount,
-                currency=item.currency,
-                foreign_amount=item.foreign_amount,
-                exchange_rate=item.exchange_rate,
-                tax_code=item.tax_code,
-                account_number=item.account_number,
-                tax_free_amount=item.tax_free_amount,
-                taxable_amount=item.taxable_amount,
-            )
-            for item in view.items
-        ],
-        attachments=[
-            ClaimAttachmentResponse(
-                id=att.id,
-                filename=att.filename,
-                content_type=att.content_type,
-                byte_size=att.byte_size,
-            )
-            for att in view.attachments
-        ],
-    )
+__all__ = [
+    "AppendTripRequest",
+    "AutopassImportResponse",
+    "BookClaimRequest",
+    "ClaimActionResponse",
+    "ClaimAttachmentResponse",
+    "ClaimItemRequest",
+    "ClaimItemResponse",
+    "ClaimListResponse",
+    "ClaimResponse",
+    "CreateClaimRequest",
+    "DiettRateResponse",
+    "ForeignDiettListResponse",
+    "ForeignDiettRateResponse",
+    "KjorebokStatusResponse",
+    "PayoutClaimRequest",
+    "ReverseClaimRequest",
+    "TravelRatesResponse",
+    "UpdateClaimRequest",
+    "VehicleKmStatusResponse",
+    "router",
+]
 
 
 _YearQuery = Annotated[int | None, Query(alias="aar", ge=2000, le=2100)]
@@ -434,6 +107,7 @@ async def get_travel_rates(context: CurrentCompany, aar: _YearQuery = None) -> T
         company_id=context.company.id,
         year=table.year,
         provisional=table.provisional,
+        foreign_provisional=table.foreign_provisional,
         is_enk=service.is_enk(context.company),
         km_tax_free=table.km_tax_free,
         km_statens=table.km_statens,
@@ -443,6 +117,7 @@ async def get_travel_rates(context: CurrentCompany, aar: _YearQuery = None) -> T
         km_off_road_supplement=table.km_off_road_supplement,
         enk_km_cap=table.enk_km_cap,
         nattillegg_ulegitimert=table.nattillegg_ulegitimert,
+        kompensasjonstillegg_utland=table.kompensasjonstillegg_utland,
         meal_deduction_breakfast=table.meal_deduction_breakfast,
         meal_deduction_lunch=table.meal_deduction_lunch,
         meal_deduction_dinner=table.meal_deduction_dinner,
@@ -507,7 +182,8 @@ async def list_foreign_diett_rates(
     return ForeignDiettListResponse(
         company_id=context.company.id,
         year=table.year,
-        provisional=table.provisional,
+        provisional=table.foreign_provisional,
+        kompensasjonstillegg_utland=table.kompensasjonstillegg_utland,
         count=len(out),
         rates=out,
     )
@@ -557,6 +233,72 @@ async def get_kjorebok_status(
             for v in view.vehicles
         ],
     )
+
+
+@router.post(
+    "/companies/{company_id}/reise/kjorebok/tur",
+    status_code=status.HTTP_201_CREATED,
+    summary="Log one GPS or manual business drive into kjørebok or reiseregning",
+    openapi_extra=key_write("registrere en kjøretur i kjørebok eller reiseregning"),
+)
+async def append_kjorebok_trip(
+    payload: AppendTripRequest,
+    user: CurrentUser,
+    context: CurrentCompany,
+    db: DbSession,
+) -> ClaimResponse:
+    """Record one GPS-tracked or manual business drive as a draft mileage line.
+
+    - For an ENK (sole proprietorship) without ``claim_id``, automatically
+      appends the trip to the open monthly ``utkast`` ``kjorebok`` titled
+      ``Kjørebok - <måned> <år>`` (or creates that monthly draft if none is
+      open).
+    - For an AS or other employer without ``claim_id``, creates a draft
+      ``reiseregning`` (plus an optional VAT-free toll outlay line on 7140 if
+      ``toll_amount`` is positive).
+    - When ``claim_id`` is provided, appends the trip line to that specific
+      ``utkast`` claim.
+
+    Combine with ``Idempotency-Key`` for safe mobile offline retries. Nothing
+    is posted to the general ledger until approved and booked.
+
+    Refusals: 404 ``travel_claim_not_found``, 409 ``claim_not_editable``, 422
+    (``invalid_travel_claim``, ``invalid_amount``, ``unsupported_rate_year``).
+    Requires role Medlem or above and scope ``write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    claimant_name = (payload.claimant_name or "").strip() or (
+        (user.full_name or "").strip() or user.email
+    )
+    claim = await service.append_kjoring_trip(
+        db,
+        company=context.company,
+        data=service.AppendTripInput(
+            occurred_on=payload.occurred_on,
+            from_place=payload.from_place,
+            to_place=payload.to_place,
+            km=payload.km,
+            purpose=payload.purpose,
+            claimant_name=claimant_name,
+            vehicle_reg=payload.vehicle_reg,
+            started_at=payload.started_at,
+            ended_at=payload.ended_at,
+            odometer_start=payload.odometer_start,
+            odometer_end=payload.odometer_end,
+            tracking_source=payload.tracking_source,
+            project_id=payload.project_id,
+            passengers=payload.passengers,
+            trailer=payload.trailer,
+            off_road=payload.off_road,
+            toll_amount=payload.toll_amount,
+            rate_scheme=payload.rate_scheme,
+            employee_id=payload.employee_id,
+            claim_id=payload.claim_id,
+        ),
+        created_by_user_id=user.id,
+    )
+    view = await service.get_claim(db, company=context.company, claim_id=claim.id)
+    return _claim_response(view)
 
 
 @router.get("/companies/{company_id}/reise", openapi_extra=KEY_READ)
@@ -839,13 +581,19 @@ async def payout_travel_claim(
     db: DbSession,
     payload: PayoutClaimRequest | None = None,
 ) -> ClaimActionResponse:
-    """Record payout of a booked reiseregning or utlegg: Debit 2910 / Credit 1920 Bank.
+    """Record payout of a booked tax-free reiseregning or utlegg: Debit 2910 / Credit 1920 Bank.
 
     Clears the employee liability on account ``2910`` against ``1920
     Bankinnskudd`` (or ``1900 Kontanter`` when ``payment_method="kontant"``) in
     the ``REISE`` journal and moves status from ``bokfort`` to ``utbetalt``.
     Not used for ENK ``kjorebok``, which settles directly against ``2060
     Privatkonto`` on booking.
+
+    Claims with a taxable excess (``taxable_amount > 0``, e.g. Statens
+    reiseregulativ above tax-free rates) are refused with 409
+    ``claim_not_payable`` because the taxable portion requires forskuddstrekk,
+    arbeidsgiveravgift (AGA), and A-melding reporting via a payroll run
+    (``/lonn/``).
 
     Note: this records the bookkeeping entry after payout has been made; it
     does not initiate a bank transfer. Respects closed years and period locks.

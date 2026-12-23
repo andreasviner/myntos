@@ -9,6 +9,7 @@ import hashlib
 import json
 import secrets
 import struct
+from datetime import date
 from typing import Any
 
 import pytest
@@ -878,7 +879,7 @@ def test_developer_sandbox_create_reset_delete_and_protection(
             f"/api/v1/companies/{sb_id}/cashflow",
             json={
                 "type_code": "kontorrekvisita",
-                "occurred_on": "2026-04-02",
+                "occurred_on": date.today().isoformat(),
                 "gross_amount": "999.00",
                 "description": "Midlertidig testbilag",
             },
@@ -1457,7 +1458,7 @@ def test_mcp_project_reports_permissions_and_gbp_draft(feature_client: TestClien
     assert dim_rep["structuredContent"]["count"] == 1
     assert dim_rep["structuredContent"]["dimensions"][0]["rows"][0]["costs"] == "13500.00"
 
-    # 5. create_invoice_draft in GBP (editable draft only — never issued or sent)
+    # 5. create_invoice_draft in GBP (editable draft only: never issued or sent)
     gbp_draft = call_tool(
         6,
         "create_invoice_draft",

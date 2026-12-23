@@ -184,6 +184,9 @@ const EXACT: Record<string, string> = {
   Inntekter: 'Income',
   Fase: 'Phase',
   Post: 'Item',
+  'Filtrer prosjektregnskap etter år': 'Filter project ledger by year',
+  'Resultat per konto (bokført)': 'Profit and loss by account (posted)',
+  'Åpne bilagsjournal →': 'Open voucher journal →',
 
   // =========================================================================
   // /amelding/: A-melding & reconciliation
@@ -218,6 +221,8 @@ const EXACT: Record<string, string> = {
     'No active employments or posted payroll runs for the selected month.',
   'Last ned A02 XML': 'Download A02 XML',
   'Send a-melding til Skatteetaten': 'Submit A-melding to Skatteetaten',
+  'Perioden er endret. Klikk «Forhåndsvis periode» for å kontrollere tallene før du sender.':
+    'Period changed. Click "Preview period" to review the figures before submitting.',
   'For å sende direkte til Skatteetaten må selskapet ha godkjent Altinn-systembruker med tilgang til «A-melding» under':
     'To submit directly to Skatteetaten, the company needs an approved Altinn system user with access to "A-melding" under',
   '. Du kan alltid laste ned A02 XML og levere manuelt.':
@@ -1851,6 +1856,28 @@ const EXACT: Record<string, string> = {
   'Vil du hente skattekort automatisk fra Skatteetaten? Sett opp en Altinn-systembruker med tilgang til «Skattekort til arbeidsgiver» under':
     'Want to fetch tax cards automatically from Skatteetaten? Set up an Altinn system user with access to "Skattekort til arbeidsgiver" under',
   'Innstillinger → Altinn-tilkobling': 'Settings → Altinn connection',
+  'Lønnstype (A-melding)': 'Pay type (A-melding)',
+  'Rapporteres som avlønningstype i A-meldingen. Velg «Timelønn» for timeansatte.':
+    'Reported as remuneration type in the A-melding. Select "Hourly wage" for hourly staff.',
+  'Sluttdato (valgfritt, ved avslutning)': 'End date (optional, when ending employment)',
+  'La stå tomt for et aktivt arbeidsforhold. Når sluttdato er satt, rapporteres avslutningen i A-meldingen for sluttdatoens måned.':
+    'Leave blank for an active employment. When an end date is set, the termination is reported in the A-melding for that month.',
+  'Årsak til sluttdato (A-melding, valgfritt)': 'Reason for end date (A-melding, optional)',
+  'Ingen årsak angitt (valgfritt)': 'No reason specified (optional)',
+  'Arbeidstaker har sagt opp selv': 'Employee resigned',
+  'Arbeidsgiver har sagt opp': 'Employer terminated',
+  'Kontrakt, engasjement eller vikariat er utløpt': 'Contract or temporary engagement expired',
+  'Endring i organisasjon eller internt jobbskifte': 'Organisational change or internal transfer',
+  'Byttet lønnssystem eller regnskapsfører': 'Changed payroll system or accountant',
+  'Arbeidsforholdet skulle aldri vært rapportert': 'Employment should never have been reported',
+  'Fjern sluttdato': 'Clear end date',
+  'Registrer reiseregninger, utlegg og ENK-kjørebok etter norske 2026- og 2027-satser, med bokføring i':
+    'Record travel claims, expenses, and ENK mileage logs using Norwegian 2026 and 2027 rates, posted to',
+  'Satser og satskalkulator (trekkfri sats vs. Statens reiseregulativ)':
+    'Rates and rate calculator (tax-free rate vs. government travel rates)',
+  'Merk: Satsene for valgt år er foreløpige og bygger på siste bekreftede år.':
+    'Note: Rates for the selected year are provisional and based on the latest confirmed year.',
+  'Statens reiseregulativ (5,71 kr/km)': 'Government travel rates (NOK 5.71/km)',
 };
 
 const PATTERNS: readonly PatternRule[] = [
@@ -3142,6 +3169,12 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(\d+) t (\d{2}) min$/,
     replace: '$1 h $2 min',
+  },
+  {
+    pattern:
+      /^Send a-melding for (januar|februar|mars|april|mai|juni|juli|august|september|oktober|november|desember) (\d{4})$/i,
+    replace: (_m, mon: string, yr: string) =>
+      `Submit a-melding for ${NB_MONTH_NAMES[mon.toLowerCase()] ?? mon} ${yr}`,
   },
   {
     pattern: /^([^:]+): (\d+(?:,\d+)?) t$/,

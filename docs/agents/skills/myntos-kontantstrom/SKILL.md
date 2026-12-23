@@ -139,6 +139,14 @@ few screenshots.
      one press. An option with a `type_code` or `tax_code` is that value for
      that field; `split: true` means the payment is several things and belongs
      in a composite entry (below).
+   - `suggested_lines` (when present with 2 or more items) means the AI is
+     proposing **one composite entry (`sammensatt bilag`)** instead of a single
+     category, for example a freight bill mixing customs duty/handling fee with
+     border import VAT (code `14`), or a receipt with both 25 % and 15 % VAT.
+     Each item carries `type_code`, optional `type_label`, `gross_amount`,
+     optional `tax_code`, `description`, and `account_number`. Show every line
+     and the total to the person, wait for a yes, and submit them to
+     `POST /api/v1/companies/{company_id}/cashflow/sammensatt` (below).
    - `reading_id` is where to send the answers (step 4). Null when no model was
      asked, and null when the model gave no reading of one of the files: then
      the warnings say «denne gangen», nothing is known to be wrong with the
@@ -325,9 +333,10 @@ these is wrong somewhere (the net milk money as the sale understates the sale
 and its VAT; the fee vanishes into the sales). Book it as a composite entry:
 one line per trade, one voucher, one bilagsnummer.
 
-1. Read the bilag into a proposal as usual (steps 1 to 4 above). The proposal
-   is for one category; use it for the date, the counterparty and the main
-   line, and read the rest of the lines off the document with the person.
+1. Read the bilag into a proposal as usual (steps 1 to 4 above). When the
+   proposal returns `suggested_lines` (2+ lines), start from those proposed
+   lines; otherwise use the proposal for the date, the counterparty and the
+   main line, and read the rest of the lines off the document with the person.
 2. **Show the person every line and the net**, and wait for a yes: each line's
    category `label`, gross amount and VAT code, and what they add up to, which
    must equal what the bank shows. A money-in category adds, a money-out

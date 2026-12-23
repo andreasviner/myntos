@@ -45,6 +45,7 @@ def _setup_company(
     orgnr: str = ORG_A,
     vat_registered: bool = True,
     bank_account: str | None = "15062033158",
+    first_financial_year: int = THIS_YEAR,
 ) -> dict[str, Any]:
     session = register(client, email, full_name="Kari Nordmann")
     org_id = session["memberships"][0]["organization_id"]
@@ -52,7 +53,7 @@ def _setup_company(
         "organization_id": org_id,
         "orgnr": orgnr,
         "name": "Nordmann Drift AS",
-        "first_financial_year": THIS_YEAR,
+        "first_financial_year": first_financial_year,
         "vat_registered": vat_registered,
     }
     if bank_account is not None:
@@ -359,8 +360,6 @@ def test_supplier_credit_note_flips_debit_credit_and_refund_settles_it(client: T
 
 
 def test_payments_overdue_reversal_and_payment_reversal_reopens_bill(client: TestClient) -> None:
-    company = _setup_company(client)
-    supplier = _create_supplier(client, company["id"])
     today = today_in_norway()
     past_invoice = date(THIS_YEAR, 1, 5)
     past_due = date(THIS_YEAR, 1, 15)
@@ -368,6 +367,8 @@ def test_payments_overdue_reversal_and_payment_reversal_reopens_bill(client: Tes
     if past_due >= today:
         past_invoice = today - timedelta(days=10)
         past_due = today - timedelta(days=2)
+    company = _setup_company(client, first_financial_year=past_invoice.year)
+    supplier = _create_supplier(client, company["id"])
 
     inv = write(
         client,
@@ -564,7 +565,7 @@ def test_partial_payment_before_due_date_has_delvis_betalt_state(client: TestCli
 
 
 def test_bank_outgoing_line_matches_and_settles_supplier_invoice(client: TestClient) -> None:
-    company = _setup_company(client, bank_account="15062033158")
+    company = _setup_company(client, bank_account="15062033158", first_financial_year=2026)
     # Import March camt.053 statement containing outgoing Kontorland AS line (1250.00, 2026-03-14)
     # and incoming Kunde AS line.
     imported = write(
@@ -637,7 +638,7 @@ def test_bank_outgoing_line_matches_and_settles_supplier_invoice(client: TestCli
 
 
 def test_mottatt_ehf_and_email_book_as_unpaid_supplier_invoice(client: TestClient) -> None:
-    company = _setup_company(client)
+    company = _setup_company(client, first_financial_year=2026)
     ehf_id = insert_incoming_ehf(client, company["id"])
 
     # Book received EHF as an unpaid supplier invoice onto 2400!

@@ -113,6 +113,7 @@ def test_account_language_preference_roundtrip_and_validation(client: TestClient
         "hide_agent_invite_warning": False,
         "hide_psd2_payment_fee_confirm": False,
         "mottak_direct_account": False,
+        "favorite_nav_paths": [],
     }
 
     me = client.get("/api/v1/auth/me")
@@ -141,6 +142,7 @@ def test_account_language_preference_roundtrip_and_validation(client: TestClient
         "hide_agent_invite_warning": False,
         "hide_psd2_payment_fee_confirm": False,
         "mottak_direct_account": False,
+        "favorite_nav_paths": [],
     }
 
 
@@ -377,11 +379,11 @@ def test_account_emails_in_english() -> None:
     assert "https://myntos.no/frigjor-epost/#token=rel123" in b_release.text
     assert "30 minutes" in b_release.text
     assert "does not grant any access to the other account" in b_release.text
-    assert "—" not in b_release.text
+    assert "\u2014" not in b_release.text
     assert b_release.html is not None
     assert "Release email address" in b_release.html
     assert "https://myntos.no/frigjor-epost/#token=rel123" in b_release.html
-    assert "—" not in b_release.html
+    assert "\u2014" not in b_release.html
 
     sw_email = switch_to_email_mail(
         to="ada@example.no",
@@ -1065,6 +1067,7 @@ def test_direct_json_response_422_and_502_localize_in_english(client: TestClient
             "organization_id": org_id,
             "name": "Private Books",
             "is_private": True,
+            "first_financial_year": 2026,
             "address_line": "Storgata 5",
         },
     )
@@ -1243,6 +1246,7 @@ def test_2xx_endpoints_localize_setup_mva_amelding_faktura_and_purring(
             "organization_id": org_id,
             "name": "Fjord Consult AS",
             "orgnr": "910000012",
+            "first_financial_year": 2026,
             "address_line": "Fjordveien 1",
             "postal_code": "0150",
             "city": "Oslo",

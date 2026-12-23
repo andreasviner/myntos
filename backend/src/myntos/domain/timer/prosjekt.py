@@ -22,25 +22,16 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import case, func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import as_utc, utc_now
+from myntos.core.clock import as_utc, oslo_today
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura import totals as faktura_totals
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
 from myntos.domain.identity.models import User
-from myntos.domain.ledger.chart import CLOSING_JOURNAL_ID, OPENING_JOURNAL_ID
-from myntos.domain.ledger.models import (
-    Account,
-    AccountType,
-    Company,
-    Journal,
-    Transaction,
-    TransactionLine,
-    TransactionLineAnalysis,
-)
+from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import quantize_money as _q2
 from myntos.domain.ledger.report_csv import (
     _company_header,
@@ -49,6 +40,7 @@ from myntos.domain.ledger.report_csv import (
     _fmt_date,
     _safe_text,
 )
+from myntos.domain.timer import project_ledger
 from myntos.domain.timer import service as timer_service
 from myntos.domain.timer.duration import compute_amount_from_seconds, seconds_to_hours_2dp
 from myntos.domain.timer.errors import (
@@ -64,6 +56,7 @@ from myntos.domain.timer.models import (
     ProjectRebillExpense,
     TimeEntry,
 )
+from myntos.domain.timer.project_ledger import ProjectAccountRow
 
 ZERO = Decimal("0.00")
 _HUNDRED = Decimal("100")
@@ -111,6 +104,7 @@ class ProjectProfitability:
     billed_hours: Decimal
     billed_revenue_nok: Decimal
     draft_billed_nok: Decimal
+    gl_dimension_revenue_nok: Decimal
     unbilled_wip_nok: Decimal
     total_revenue_nok: Decimal
     internal_labor_cost_nok: Decimal
@@ -122,6 +116,12 @@ class ProjectProfitability:
     gross_margin_percent: Decimal | None
     remaining_contract_value_nok: Decimal | None
     milestone_invoices: tuple[MilestoneInvoiceItem, ...]
+    gl_revenue_total_nok: Decimal = ZERO
+    gl_cost_total_nok: Decimal = ZERO
+    gl_result_nok: Decimal = ZERO
+    accounts: tuple[ProjectAccountRow, ...] = ()
+    available_years: tuple[int, ...] = ()
+    year: int | None = None
     total_duration_seconds: int = 0
     billable_duration_seconds: int = 0
     unbilled_duration_seconds: int = 0
@@ -172,55 +172,6 @@ def _descendant_ids(root_id: int, children_by_parent: dict[int, list[int]]) -> l
     return ordered
 
 
-async def _gl_dimension_expenses(
-    db: AsyncSession,
-    *,
-    company: Company,
-    dimension_value_ids: Sequence[int],
-    exclude_transaction_pks: Sequence[int],
-) -> Decimal:
-    """Sum posted GL cost-account lines allocated to ``dimension_value_ids``."""
-    unique_dims = sorted(set(dimension_value_ids))
-    if not unique_dims:
-        return ZERO
-
-    query = (
-        select(
-            func.coalesce(
-                func.sum(
-                    case((TransactionLine.debit > 0, TransactionLineAnalysis.amount), else_=ZERO)
-                ),
-                ZERO,
-            ),
-            func.coalesce(
-                func.sum(
-                    case((TransactionLine.credit > 0, TransactionLineAnalysis.amount), else_=ZERO)
-                ),
-                ZERO,
-            ),
-        )
-        .select_from(TransactionLineAnalysis)
-        .join(TransactionLine, TransactionLine.id == TransactionLineAnalysis.line_id)
-        .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
-        .join(Journal, Journal.id == Transaction.journal_id)
-        .join(Account, Account.id == TransactionLine.account_id)
-        .where(
-            Journal.company_id == company.id,
-            Journal.journal_id.not_in((OPENING_JOURNAL_ID, CLOSING_JOURNAL_ID)),
-            Transaction.posted_at.is_not(None),
-            Account.account_type == AccountType.KOSTNAD,
-            TransactionLineAnalysis.dimension_value_id.in_(unique_dims),
-        )
-    )
-    if exclude_transaction_pks:
-        query = query.where(Transaction.id.not_in(sorted(set(exclude_transaction_pks))))
-
-    row = (await db.execute(query)).one()
-    debit = Decimal(str(row[0]))
-    credit = Decimal(str(row[1]))
-    return _q2(debit - credit)
-
-
 async def _load_company_cost_rates(db: AsyncSession, company: Company) -> dict[int, Decimal]:
     rows = await db.execute(
         select(EmployeeTimeSettings.employee_id, EmployeeTimeSettings.internal_cost_rate).where(
@@ -237,6 +188,7 @@ async def _compute_profitability_for_projects(
     target_projects: Sequence[Project],
     all_company_projects: Sequence[Project],
     include_subprojects: bool,
+    year: int | None = None,
 ) -> list[ProjectProfitability]:
     if not target_projects:
         return []
@@ -281,10 +233,22 @@ async def _compute_profitability_for_projects(
             .order_by(ProjectMilestoneInvoice.created_at.asc(), ProjectMilestoneInvoice.id.asc())
         )
     )
+    direct_project_docs = list(
+        await db.scalars(
+            select(SalesDocument)
+            .options(selectinload(SalesDocument.lines))
+            .where(
+                SalesDocument.company_id == company.id,
+                SalesDocument.project_id.in_(sorted(needed_project_ids)),
+                SalesDocument.document_type == DocumentType.FAKTURA,
+            )
+        )
+    )
     cost_rates = await _load_company_cost_rates(db, company)
 
-    # Load all referenced SalesDocuments + any issued credit notes against them.
-    linked_doc_ids: set[int] = set()
+    # Load all referenced SalesDocuments (from hours, outlays, milestones, or
+    # direct SalesDocument.project_id) + any issued credit notes against them.
+    linked_doc_ids: set[int] = {doc.id for doc in direct_project_docs}
     for entry in all_entries:
         if entry.invoiced_document_id is not None:
             linked_doc_ids.add(entry.invoiced_document_id)
@@ -294,20 +258,24 @@ async def _compute_profitability_for_projects(
     for ms in all_milestones:
         linked_doc_ids.add(ms.sales_document_id)
 
-    docs_by_id: dict[int, SalesDocument] = {}
+    docs_by_id: dict[int, SalesDocument] = {doc.id: doc for doc in direct_project_docs}
     credited_by_doc_id: dict[int, Decimal] = defaultdict(lambda: ZERO)
+    credit_tx_pks_by_doc_id: dict[int, list[int]] = defaultdict(list)
     if linked_doc_ids:
-        docs = list(
-            await db.scalars(
-                select(SalesDocument)
-                .options(selectinload(SalesDocument.lines))
-                .where(
-                    SalesDocument.company_id == company.id,
-                    SalesDocument.id.in_(sorted(linked_doc_ids)),
+        missing_doc_ids = sorted(linked_doc_ids - set(docs_by_id))
+        if missing_doc_ids:
+            extra_docs = list(
+                await db.scalars(
+                    select(SalesDocument)
+                    .options(selectinload(SalesDocument.lines))
+                    .where(
+                        SalesDocument.company_id == company.id,
+                        SalesDocument.id.in_(missing_doc_ids),
+                    )
                 )
             )
-        )
-        docs_by_id = {d.id: d for d in docs}
+            for doc in extra_docs:
+                docs_by_id[doc.id] = doc
         credit_notes = list(
             await db.scalars(
                 select(SalesDocument)
@@ -322,14 +290,26 @@ async def _compute_profitability_for_projects(
         )
         for cn in credit_notes:
             if cn.credits_document_pk is not None:
-                credited_by_doc_id[cn.credits_document_pk] += _doc_net_nok(cn)
+                if year is None or (cn.issue_date is not None and cn.issue_date.year == year):
+                    credited_by_doc_id[cn.credits_document_pk] += _doc_net_nok(cn)
+                if cn.transaction_pk is not None:
+                    credit_tx_pks_by_doc_id[cn.credits_document_pk].append(cn.transaction_pk)
+
+    direct_docs_by_proj: dict[int, list[int]] = defaultdict(list)
+    for doc in direct_project_docs:
+        if doc.project_id is not None:
+            direct_docs_by_proj[doc.project_id].append(doc.id)
 
     entries_by_proj: dict[int, list[TimeEntry]] = defaultdict(list)
     for entry in all_entries:
+        if year is not None and entry.worked_on.year != year:
+            continue
         entries_by_proj[entry.project_id].append(entry)
 
     expenses_by_proj: dict[int, list[ProjectRebillExpense]] = defaultdict(list)
     for exp in all_expenses:
+        if year is not None and exp.created_at.year != year:
+            continue
         expenses_by_proj[exp.project_id].append(exp)
 
     milestones_by_proj: dict[int, list[ProjectMilestoneInvoice]] = defaultdict(list)
@@ -343,11 +323,13 @@ async def _compute_profitability_for_projects(
         proj_expenses: list[ProjectRebillExpense] = []
         proj_milestones: list[ProjectMilestoneInvoice] = []
         dim_value_ids: list[int] = []
+        proj_doc_ids: set[int] = set()
 
         for pid in scope_ids:
             proj_entries.extend(entries_by_proj.get(pid, ()))
             proj_expenses.extend(expenses_by_proj.get(pid, ()))
             proj_milestones.extend(milestones_by_proj.get(pid, ()))
+            proj_doc_ids.update(direct_docs_by_proj.get(pid, ()))
             member = projects_by_id.get(pid)
             if member is not None and member.dimension_value_id is not None:
                 dim_value_ids.append(member.dimension_value_id)
@@ -359,7 +341,6 @@ async def _compute_profitability_for_projects(
         unbilled_by_group: dict[tuple[str, Decimal], int] = defaultdict(int)
         labor_seconds_by_emp: dict[int, int] = defaultdict(int)
 
-        proj_doc_ids: set[int] = set()
         for entry in proj_entries:
             secs = entry.duration_seconds
             total_seconds += secs
@@ -409,19 +390,19 @@ async def _compute_profitability_for_projects(
         milestone_billed_or_draft_net = ZERO
         for ms in proj_milestones:
             proj_doc_ids.add(ms.sales_document_id)
-            doc = docs_by_id.get(ms.sales_document_id)
-            if doc is None:
+            ms_doc = docs_by_id.get(ms.sales_document_id)
+            if ms_doc is None:
                 continue
-            net_nok = _doc_net_nok(doc)
-            credited = credited_by_doc_id.get(doc.id, ZERO)
+            net_nok = _doc_net_nok(ms_doc)
+            credited = credited_by_doc_id.get(ms_doc.id, ZERO)
             effective_ms_net = max(ZERO, net_nok - credited)
             milestone_billed_or_draft_net += effective_ms_net
             milestone_items.append(
                 MilestoneInvoiceItem(
                     id=ms.id,
-                    sales_document_id=doc.id,
-                    document_number=doc.document_number,
-                    status=doc.status.value,
+                    sales_document_id=ms_doc.id,
+                    document_number=ms_doc.document_number,
+                    status=ms_doc.status.value,
                     description=ms.description,
                     percent_billed=(
                         _q2(ms.percent_billed) if ms.percent_billed is not None else None
@@ -433,27 +414,54 @@ async def _compute_profitability_for_projects(
 
         billed_revenue = ZERO
         draft_billed = ZERO
+        billed_invoice_tx_pks: list[int] = []
         for doc_id in sorted(proj_doc_ids):
-            doc = docs_by_id.get(doc_id)
-            if doc is None:
+            linked_doc = docs_by_id.get(doc_id)
+            if linked_doc is None:
                 continue
-            if doc.document_type is DocumentType.KREDITNOTA:
+            if linked_doc.document_type is DocumentType.KREDITNOTA:
                 continue
-            net_nok = _doc_net_nok(doc)
-            if doc.status is InvoiceStatus.UTSTEDT:
-                credited = credited_by_doc_id.get(doc.id, ZERO)
+            if linked_doc.status is InvoiceStatus.UTSTEDT:
+                if linked_doc.transaction_pk is not None:
+                    billed_invoice_tx_pks.append(linked_doc.transaction_pk)
+                billed_invoice_tx_pks.extend(credit_tx_pks_by_doc_id.get(linked_doc.id, ()))
+                if year is not None and (
+                    linked_doc.issue_date is None or linked_doc.issue_date.year != year
+                ):
+                    continue
+                net_nok = _doc_net_nok(linked_doc)
+                credited = credited_by_doc_id.get(linked_doc.id, ZERO)
                 billed_revenue += net_nok - credited
             else:
-                draft_billed += net_nok
+                draft_year = (
+                    linked_doc.issue_date.year
+                    if linked_doc.issue_date
+                    else linked_doc.created_at.year
+                )
+                if year is not None and draft_year != year:
+                    continue
+                draft_billed += _doc_net_nok(linked_doc)
 
         billed_revenue = _q2(billed_revenue)
         draft_billed = _q2(draft_billed)
+
+        ledger_data = await project_ledger.project_ledger_breakdown(
+            db,
+            company=company,
+            dimension_value_ids=dim_value_ids,
+            exclude_revenue_tx_pks=billed_invoice_tx_pks,
+            exclude_expense_tx_pks=rebill_tx_pks,
+            fallback_invoice_tx_pks=billed_invoice_tx_pks,
+            year=year,
+        )
+        gl_dim_revenue = ledger_data.gl_dimension_revenue_nok
+        gl_dim_expenses = ledger_data.gl_dimension_expenses_nok
 
         if project.billing_type == ProjectBillingType.FASTPRIS.value:
             contract_value = project.fixed_price_amount or ZERO
             earned_fixed = _q2(contract_value * project.progress_percent / _HUNDRED)
             unbilled_wip = _q2(earned_fixed - billed_revenue + unbilled_expenses_billable)
-            total_revenue = _q2(billed_revenue + unbilled_wip)
+            total_revenue = _q2(billed_revenue + gl_dim_revenue + unbilled_wip)
             remaining_contract = (
                 _q2(project.fixed_price_amount - milestone_billed_or_draft_net)
                 if project.fixed_price_amount is not None
@@ -461,15 +469,9 @@ async def _compute_profitability_for_projects(
             )
         else:
             unbilled_wip = _q2(unbilled_hours_amount + unbilled_expenses_billable)
-            total_revenue = _q2(billed_revenue + draft_billed + unbilled_wip)
+            total_revenue = _q2(billed_revenue + draft_billed + gl_dim_revenue + unbilled_wip)
             remaining_contract = None
 
-        gl_dim_expenses = await _gl_dimension_expenses(
-            db,
-            company=company,
-            dimension_value_ids=dim_value_ids,
-            exclude_transaction_pks=rebill_tx_pks,
-        )
         direct_expenses = _q2(rebill_cost_nok + gl_dim_expenses)
         internal_labor_cost = _q2(internal_labor_cost)
         total_cost = _q2(internal_labor_cost + direct_expenses)
@@ -527,6 +529,7 @@ async def _compute_profitability_for_projects(
                 billed_hours=_q2(billed_hours),
                 billed_revenue_nok=billed_revenue,
                 draft_billed_nok=draft_billed,
+                gl_dimension_revenue_nok=gl_dim_revenue,
                 unbilled_wip_nok=unbilled_wip,
                 total_revenue_nok=total_revenue,
                 internal_labor_cost_nok=internal_labor_cost,
@@ -538,6 +541,12 @@ async def _compute_profitability_for_projects(
                 gross_margin_percent=gross_margin_pct,
                 remaining_contract_value_nok=remaining_contract,
                 milestone_invoices=tuple(milestone_items),
+                gl_revenue_total_nok=ledger_data.gl_revenue_total_nok,
+                gl_cost_total_nok=ledger_data.gl_cost_total_nok,
+                gl_result_nok=ledger_data.gl_result_nok,
+                accounts=ledger_data.accounts,
+                available_years=ledger_data.available_years,
+                year=year,
                 total_duration_seconds=total_seconds,
                 billable_duration_seconds=billable_seconds,
                 unbilled_duration_seconds=unbilled_seconds,
@@ -553,8 +562,9 @@ async def project_profitability(
     company: Company,
     project_id: int,
     include_subprojects: bool = False,
+    year: int | None = None,
 ) -> ProjectProfitability:
-    """Compute live profitability, WIP, cost breakdown, and gross margin for one project."""
+    """Compute live profitability, WIP, GL account P&L, and gross margin for one project."""
     project = await timer_service.get_project(db, company=company, project_id=project_id)
     all_projects = list(
         await db.scalars(timer_service._project_query().where(Project.company_id == company.id))
@@ -565,6 +575,7 @@ async def project_profitability(
         target_projects=[project],
         all_company_projects=all_projects,
         include_subprojects=include_subprojects,
+        year=year,
     )
     return items[0]
 
@@ -574,6 +585,7 @@ async def list_projects_profitability(
     *,
     company: Company,
     active_only: bool = False,
+    year: int | None = None,
 ) -> list[ProjectProfitability]:
     """Compute profitability for every project in ``company`` (used by CSV export)."""
     all_projects = list(
@@ -590,6 +602,7 @@ async def list_projects_profitability(
         target_projects=target,
         all_company_projects=all_projects,
         include_subprojects=False,
+        year=year,
     )
 
 
@@ -693,6 +706,7 @@ async def bill_fixed_price_milestone(
         delivery_date=delivery_date,
         delivery_place=customer.city or company.city,
         due_date=due_date,
+        project_id=project.id,
         project_reference=project.code[:128],
         note=resolved_note,
         lines=[
@@ -756,7 +770,7 @@ def render_project_profitability_csv(
     as_of: date | None = None,
 ) -> bytes:
     """Render project profitability report as Norwegian Excel CSV (UTF-8 BOM, ``;``, ``,``)."""
-    report_date = as_of or utc_now().date()
+    report_date = as_of or oslo_today()
     csv_rows = _company_header(
         company,
         "Prosjektlønnsomhet (prosjektregnskap)",

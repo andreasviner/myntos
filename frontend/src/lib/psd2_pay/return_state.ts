@@ -153,7 +153,11 @@ export function classifyPsd2ReturnOutcome(
     (i) => i.status === 'Unsigned' && i.status_reason !== 'PartlySigned',
   );
   const rejected = instructions.filter(
-    (i) => i.status === 'Rejected' || i.status === 'Cancelled' || i.status === 'Failed',
+    (i) =>
+      i.status === 'Rejected' ||
+      i.status === 'Cancelled' ||
+      i.status === 'Failed' ||
+      i.status === 'PartiallyFailed',
   );
 
   if (completed.length === instructions.length) {

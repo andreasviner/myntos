@@ -57,8 +57,12 @@ _OSLO_TZ = ZoneInfo("Europe/Oslo")
 _SANDBOX_MOCK_BIC = "ZTLXDKXX"
 _SANDBOX_MOCK_ACCOUNT_RE = re.compile(r"^\d{10,16}$")
 
-# Final states according to ZTL API V2 docs.
-FINAL_PAYMENT_STATUSES = frozenset({"Completed", "Rejected", "Cancelled", "Failed"})
+# Final ZTL V2 states plus local PartiallyFailed aggregate for mixed payrolls.
+FINAL_PAYMENT_STATUSES = frozenset(
+    {"Completed", "PartiallyFailed", "Rejected", "Cancelled", "Failed"}
+)
+# Payment statuses that do not represent an active or completed bank payment.
+INACTIVE_PAYMENT_STATUSES = frozenset({"Failed", "Rejected", "Cancelled"})
 FINAL_ONBOARDING_STATUSES = frozenset({"Accepted", "Rejected", "Cancelled"})
 # Local BankConsent statuses that remain usable for live AIS/PIS calls.
 ACTIVE_CONSENT_STATUSES = frozenset(
@@ -239,6 +243,7 @@ class PayrollRecipientInput:
     city: str | None = None
     post_code: str | None = None
     end_to_end_id: str | None = None
+    employee_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -422,12 +427,22 @@ def _aggregate_payroll_status(txs: Sequence[dict[str, object]]) -> str:
         return next(iter(statuses))
     if "CustomerActionRequired" in statuses:
         return "CustomerActionRequired"
+    if "PartlySigned" in statuses:
+        return "PartlySigned"
     if "Unsigned" in statuses:
         return "Unsigned"
-    if "InProgress" in statuses:
+    if statuses & {"InProgress", "Pending", "Scheduled"}:
         return "InProgress"
-    if "Completed" in statuses:
+    has_completed = "Completed" in statuses
+    has_failure = bool(statuses & {"Rejected", "Failed", "Cancelled"})
+    if has_completed and has_failure:
+        return "PartiallyFailed"
+    if has_completed:
         return "Completed"
     if "Rejected" in statuses:
         return "Rejected"
+    if "Failed" in statuses:
+        return "Failed"
+    if "Cancelled" in statuses:
+        return "Cancelled"
     return "InProgress"

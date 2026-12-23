@@ -552,7 +552,7 @@ is rate-limited (rolling-hour per user and per company) and checks
 when the company is not yet confirmed. When Myntos polls the approved request
 (`POST .../altinn/systembruker/oppdater`, «Sjekk status i Altinn»), it verifies
 that Altinn's approved `partyOrgNo` matches the company's `orgnr` and
-automatically stamps `verified_at` and `verified_by_user_id` on the company —
+automatically stamps `verified_at` and `verified_by_user_id` on the company  - 
 scoping access to that single company and chosen services (the recommended
 default set, or a narrower subset such as RF-1086 alone under «Avansert» on
 `/organisasjon/#altinn`) while Myntos holds zero ID-porten token.

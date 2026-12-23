@@ -158,8 +158,14 @@ export interface Faktura {
   order_reference: string | null;
   /** Our own quote/order number (BT-14), set when made from a quote. */
   sales_order_reference?: string | null;
-  /** The project code (BT-11), set when made from hours. */
+  /** The project code (BT-11), set when made from hours or linked to a project. */
   project_reference?: string | null;
+  /** Linked time/project record ID (automatically tagged onto PROSJEKT dimension at issue). */
+  project_id?: number | null;
+  project_code?: string | null;
+  project_name?: string | null;
+  /** Analytical dimensions (avdeling, prosjekt, driftsgren) stamped onto 3xxx revenue lines. */
+  dimension_value_ids?: number[];
   /** The KID. Null on a draft even when one is coming, since it carries the invoice number. */
   payment_reference: string | null;
   /** Whether issuing assigns that KID from the invoice number. */
@@ -284,6 +290,9 @@ export interface FakturaPayload {
   exchange_rate_date?: string | null;
   buyer_reference?: string | null;
   order_reference?: string | null;
+  project_reference?: string | null;
+  project_id?: number | null;
+  dimension_value_ids?: number[] | null;
   /**
    * A KID to use. The empty string clears it, and `null` means "leave it alone"
    * throughout this payload, so it could not otherwise be removed once set.
@@ -325,6 +334,8 @@ export interface DraftedLine {
   unit_code: string;
   unit_price: string;
   tax_code: string;
+  discount_percent?: string | null;
+  income_account_number?: string | null;
 }
 
 export interface LineDraft {
@@ -335,6 +346,8 @@ export interface LineDraft {
    */
   lines: DraftedLine[];
   warnings: string[];
+  /** Structured follow-up questions/confirmations rendered generically by every KI surface. */
+  clarifications?: DraftClarification[];
   /** The KI level that answered, or null when no model was asked. */
   ki_level?: KiLevel | null;
 }
@@ -361,6 +374,58 @@ export interface RegisterBuyerSuggestion {
   country: string | null;
   bankrupt: boolean;
   under_liquidation: boolean;
+}
+
+export interface ClarificationPatch {
+  party_id?: number | null;
+  clear_party?: boolean;
+  buyer_name?: string | null;
+  buyer_orgnr?: string | null;
+  clear_buyer_orgnr?: boolean;
+  buyer_orgnr_source?: 'tekst' | 'enhetsregisteret' | null;
+  buyer_is_business?: boolean | null;
+  buyer_address_line?: string | null;
+  buyer_postal_code?: string | null;
+  buyer_city?: string | null;
+  buyer_country?: string | null;
+  invoice_email?: string | null;
+  delivery_date?: string | null;
+  delivery_place?: string | null;
+  due_date?: string | null;
+  buyer_reference?: string | null;
+  order_reference?: string | null;
+  project_reference?: string | null;
+  project_id?: number | null;
+  dimension_value_ids?: number[] | null;
+  currency_code?: string | null;
+  language?: 'nb' | 'en' | null;
+  note?: string | null;
+  line_index?: number | null;
+  tax_code?: string | null;
+  unit_price?: string | null;
+  lines?: DraftedLine[] | null;
+  buyer_suggestion_choice?: 'accept' | 'dismiss' | null;
+}
+
+export interface ClarificationOption {
+  id: string;
+  label: string;
+  detail?: string | null;
+  style?: 'primary' | 'secondary';
+  patch?: ClarificationPatch | null;
+  reply_text?: string | null;
+}
+
+export interface DraftClarification {
+  key: string;
+  kind: 'confirm' | 'choice' | 'input';
+  question: string;
+  meta?: string | null;
+  blocking?: boolean;
+  options?: ClarificationOption[];
+  allow_free_text?: boolean;
+  input_placeholder?: string | null;
+  input_submit_label?: string | null;
 }
 
 /**
@@ -401,8 +466,16 @@ export interface FakturaDraft {
   order_reference?: string | null;
   /** Optional free text («Fritekst på fakturaen»); absent from older backends. */
   note?: string | null;
+  currency_code?: string | null;
+  language?: string | null;
+  document_discount_percent?: string | null;
+  document_discount_amount?: string | null;
+  /** Set when revising an existing open invoice draft via multi-turn AI editing. */
+  edit_draft_id?: number | null;
   lines: DraftedLine[];
   warnings: string[];
+  /** Structured follow-up questions/confirmations rendered generically by every KI surface. */
+  clarifications?: DraftClarification[];
   /** The KI level that answered, or null when no model was asked. */
   ki_level?: KiLevel | null;
 }

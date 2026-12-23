@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 if TYPE_CHECKING:
     from fastapi import BackgroundTasks, Request
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import OSLO, as_utc, utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.core.i18n import normalize_language
 from myntos.domain.identity.models import CompanyMembership, User
@@ -124,7 +124,11 @@ async def notify_mva_threshold_for_company(
     )
     if snap.status is ThresholdStatus.PASSERT:
         milestone = "crossed"
-        bucket = (snap.crossed_on or snap.as_of).isoformat()
+        # Stable deduplication bucket per company + threshold level (50 000 /
+        # 140 000 kr) rather than ``snap.crossed_on``: in a sliding 12-month
+        # window, older invoices dropping off shifts ``crossed_on`` forward and
+        # would otherwise re-fire the "VAT limit passed" push repeatedly.
+        bucket = str(int(snap.threshold_amount))
     elif snap.status is ThresholdStatus.NAERMER_SEG:
         milestone = "approaching"
         half = 1 if snap.as_of.month <= 6 else 2
@@ -277,11 +281,24 @@ async def sweep_mva_thresholds(
     if not company_ids:
         return 0
 
-    companies = list(await db.scalars(select(Company).where(Company.id.in_(company_ids))))
-    ref_day = (now or utc_now()).date()
+    ref_day = as_utc(now or utc_now()).astimezone(OSLO).date()
     sent_total = 0
-    for company in companies:
-        sent_total += await notify_mva_threshold_for_company(
-            db, company=company, as_of=ref_day, settings=cfg
-        )
+    for cid in company_ids:
+        try:
+            company = await db.scalar(select(Company).where(Company.id == cid))
+            if company is None:
+                continue
+            sent_for_company = await notify_mva_threshold_for_company(
+                db, company=company, as_of=ref_day, settings=cfg
+            )
+            await db.commit()
+            sent_total += sent_for_company
+        except Exception as exc:
+            await db.rollback()
+            logger.warning(
+                "MVA threshold sweep failed for company %d: %s",
+                cid,
+                type(exc).__name__,
+                exc_info=True,
+            )
     return sent_total

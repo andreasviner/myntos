@@ -1,9 +1,11 @@
 import {
   applyBankRuleToLine,
   confirmBankMatch,
+  createFromBankLine,
   settleInvoiceFromBankLine,
   settleSupplierInvoiceFromBankLine,
   type BankLine,
+  type SubledgerSuggestion,
 } from '../api';
 import { bookPsd2PaymentInstruction } from '../api_bank_payments';
 import { setStatus } from '../dom';
@@ -272,6 +274,98 @@ export function supplierInvoiceSuggestionList(
           });
       });
       item.append(settle);
+    }
+    list.append(item);
+  }
+  return list;
+}
+
+/** 1-click open 1500/2400 (opening-balance / unlinked) subledger settlement strip (feedback #41). */
+export function subledgerSuggestionList(
+  ctx: BankPageContext,
+  line: BankLine,
+  items: readonly SubledgerSuggestion[] = line.subledger_suggestions ?? [],
+): HTMLElement | null {
+  if (items.length === 0) return null;
+  const list = node('ul', undefined, 'suggestions');
+  for (const suggestion of items) {
+    const item = node('li', undefined, 'suggestion');
+    item.dataset.confidence = suggestion.confidence;
+    const isCustomer = suggestion.account_number === '1500';
+    const body = node('div', undefined, 'suggestion-body');
+    const title = node(
+      'div',
+      isCustomer
+        ? t(
+            `Åpen kundefordring (konto 1500): ${suggestion.party_name} · åpen saldo ${kroner(suggestion.open_balance)}`,
+            `Open customer receivable (account 1500): ${suggestion.party_name} · open balance ${kroner(suggestion.open_balance)}`,
+          )
+        : t(
+            `Åpen leverandørgjeld (konto 2400): ${suggestion.party_name} · åpen saldo ${kroner(suggestion.open_balance)}`,
+            `Open supplier payable (account 2400): ${suggestion.party_name} · open balance ${kroner(suggestion.open_balance)}`,
+          ),
+      'suggestion-title',
+    );
+    body.append(
+      title,
+      node(
+        'div',
+        suggestion.reasons.map((r) => translateText(r)).join(' · '),
+        'muted suggestion-reasons',
+      ),
+    );
+    item.append(body);
+    if (mayWrite(ctx)) {
+      const btn = node(
+        'button',
+        isCustomer
+          ? t('Før innbetaling (1500)', 'Post payment (1500)')
+          : t('Før betaling (2400)', 'Post payment (2400)'),
+        'btn btn-primary btn-tiny',
+      );
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        const desc = isCustomer
+          ? t(
+              `Innbetaling kundefordring, ${suggestion.party_name}`,
+              `Customer receivable payment, ${suggestion.party_name}`,
+            )
+          : t(
+              `Betaling leverandørgjeld, ${suggestion.party_name}`,
+              `Supplier payable payment, ${suggestion.party_name}`,
+            );
+        const confirmed = window.confirm(
+          isCustomer
+            ? t(
+                `Føre ${kroner(line.amount)} fra ${isoDate(line.booking_date)} mot åpen kundefordring (konto 1500) for ${suggestion.party_name}?\n\nBilaget føres uten mva (kode 0) og reduserer kundens åpne saldo i reskontroen.`,
+                `Post ${kroner(line.amount)} from ${isoDate(line.booking_date)} against open receivable (account 1500) for ${suggestion.party_name}?\n\nPosted without VAT (code 0), reducing the customer's open subledger balance.`,
+              )
+            : t(
+                `Føre ${kroner(line.amount)} fra ${isoDate(line.booking_date)} mot åpen leverandørgjeld (konto 2400) for ${suggestion.party_name}?\n\nBilaget føres uten mva (kode 0) og reduserer leverandørens åpne saldo i reskontroen.`,
+                `Post ${kroner(line.amount)} from ${isoDate(line.booking_date)} against open payable (account 2400) for ${suggestion.party_name}?\n\nPosted without VAT (code 0), reducing the supplier's open subledger balance.`,
+              ),
+        );
+        if (!confirmed) return;
+        btn.disabled = true;
+        createFromBankLine(ctx.company.id, line.id, {
+          type_code: suggestion.type_code,
+          description: desc.slice(0, 255),
+          tax_code: '0',
+          party_id: suggestion.party_id,
+        })
+          .then(async () => {
+            await ctx.actions.refreshSubledgers().catch(() => undefined);
+            await ctx.actions.refreshLines();
+          })
+          .catch((error: unknown) => {
+            btn.disabled = false;
+            setStatus(
+              ctx.linesStatus,
+              message(error, t('Vi fikk ikke ført oppgjøret.', 'Could not post the settlement.')),
+            );
+          });
+      });
+      item.append(btn);
     }
     list.append(item);
   }

@@ -1,7 +1,8 @@
-"""HTTP client operations for Skatteetaten A-melding (A02 submit, A03 feedback, A07 fetch)."""
+"""HTTP client operations for Skatteetaten A-melding (A02 JSON submit, A03 feedback, A07 fetch)."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from urllib.parse import quote
 
@@ -9,13 +10,12 @@ import httpx
 
 from myntos.core.config import Settings
 from myntos.domain.ledger.posting import ZERO
-from myntos.integrations.skatteetaten._common import parse_iso_date as _parse_date
 
+from .a03_parser import parse_a03_feedback
 from .a07_parser import _parse_a07_report, parse_a07_detailed_json
 from .types import (
     _A07_POLL_DELAYS,
     A03Feedback,
-    A03PaymentInfo,
     A07DetailedReport,
     A07Report,
     AmeldingSubmitReceipt,
@@ -25,8 +25,9 @@ from .types import (
     _pkg_client,
     _pkg_sleep,
     avstemming_base_url,
-    base_url,
+    innrapportering_base_url,
     logger,
+    tilbakemelding_base_url,
 )
 
 
@@ -35,24 +36,25 @@ async def submit_amelding(
     *,
     periode: str,
     opplysningspliktig: str,
-    xml_payload: str,
+    json_payload: dict[str, Any],
     idempotency_key: str,
     settings: Settings | None = None,
 ) -> AmeldingSubmitReceipt:
-    """POST ``/innsending/{periode}/{opplysningspliktig}`` with canonical A02 XML."""
+    """POST ``/v1/innsending/{periode}/{opplysningspliktig}`` with OpenAPI 3.0.3 JSON."""
     url = (
-        f"{base_url(settings)}/innsending/"
+        f"{innrapportering_base_url(settings)}/innsending/"
         f"{quote(periode, safe='')}/{quote(opplysningspliktig, safe='')}"
     )
     headers = {
         "Authorization": f"Bearer {token}",
         "idempotencyKey": idempotency_key,
-        "Content-Type": "application/xml",
+        "Content-Type": "application/json",
         "Accept": "application/json",
     }
+    body_bytes = json.dumps(json_payload, ensure_ascii=False).encode("utf-8")
     try:
         async with _pkg_client() as client:
-            response = await client.post(url, content=xml_payload.encode("utf-8"), headers=headers)
+            response = await client.post(url, content=body_bytes, headers=headers)
     except httpx.HTTPError as err:
         logger.warning(
             "Skatteetaten A-melding POST /innsending/{periode}/{orgnr} transport error: %s",
@@ -81,20 +83,22 @@ async def submit_amelding(
             status_code=response.status_code,
         )
     forsendelses_id = str(
-        body.get("forsendelsesId") or body.get("forsendelseId") or body.get("id") or ""
+        body.get("forsendelseId") or body.get("forsendelsesId") or body.get("id") or ""
     ).strip()
     if not forsendelses_id:
         raise SkatteetatenAmeldingError(
-            "Skatteetaten returnerte ingen forsendelsesId etter innsending av a-melding.",
+            "Skatteetaten returnerte ingen forsendelseId etter innsending av a-melding.",
             status_code=response.status_code,
         )
     dialog_id = str(body["dialogId"]).strip() if body.get("dialogId") else None
+    meldings_id = str(body["meldingsId"]).strip() if body.get("meldingsId") else None
     raw_status = str(body.get("status") or "sendt").strip().lower()
     mapped = "godkjent" if raw_status in {"godkjent", "accepted"} else "sendt"
     return AmeldingSubmitReceipt(
         forsendelses_id=forsendelses_id,
         dialog_id=dialog_id,
         status=mapped,
+        meldings_id=meldings_id,
     )
 
 
@@ -102,10 +106,11 @@ async def fetch_a03_feedback(
     token: str,
     *,
     forsendelses_id: str,
+    meldings_id: str | None = None,
     settings: Settings | None = None,
 ) -> A03Feedback:
-    """GET ``/forsendelser/{forsendelses_id}`` and parse A03 status and payment info."""
-    url = f"{base_url(settings)}/forsendelser/{quote(forsendelses_id, safe='')}"
+    """GET ``/v1/forsendelser/{forsendelseId}`` on Skatteetaten's Tilbakemelding API."""
+    url = f"{tilbakemelding_base_url(settings)}/forsendelser/{quote(forsendelses_id, safe='')}"
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
@@ -139,66 +144,11 @@ async def fetch_a03_feedback(
             status_code=response.status_code,
         )
 
-    raw_code = str(body.get("status") or body.get("tilbakemeldingsstatus") or "").strip()
-    low = raw_code.lower()
-    if low in {"godkjent", "ok", "accepted", "godkjent_med_advarsel", "ferdig_godkjent"}:
-        norm_status = "godkjent"
-    elif low in {"avvist", "feilet", "rejected", "error"}:
-        norm_status = "avvist"
-    else:
-        norm_status = "sendt"
-
-    raw_pay = body.get("betalingsinformasjon")
-    pay_obj: dict[str, Any] = raw_pay if isinstance(raw_pay, dict) else {}
-
-    def _pay_str(*keys: str) -> str | None:
-        for k in keys:
-            val = pay_obj.get(k)
-            if val:
-                return str(val).strip()
-        return None
-
-    payment = A03PaymentInfo(
-        kontonummer=_pay_str("kontonummer", "konto"),
-        forskuddstrekk_kid=_pay_str("forskuddstrekkKid", "kidForskuddstrekk"),
-        forskuddstrekk_forfall=_parse_date(
-            pay_obj.get("forskuddstrekkForfallsdato")
-            or pay_obj.get("forskuddstrekkForfall")
-            or pay_obj.get("forfallsdatoForskuddstrekk")
-        ),
-        aga_kid=_pay_str("arbeidsgiveravgiftKid", "kidArbeidsgiveravgift", "agaKid"),
-        aga_forfall=_parse_date(
-            pay_obj.get("arbeidsgiveravgiftForfallsdato")
-            or pay_obj.get("agaForfall")
-            or pay_obj.get("forfallsdatoArbeidsgiveravgift")
-        ),
-    )
-
-    raw_msgs = body.get("avvik") or body.get("meldinger") or body.get("tilbakemeldinger") or []
-    messages: list[dict[str, str]] = []
-    if isinstance(raw_msgs, list):
-        for item in raw_msgs:
-            if not isinstance(item, dict):
-                continue
-            messages.append(
-                {
-                    "alvorlighetsgrad": str(
-                        item.get("alvorlighetsgrad") or item.get("severity") or "info"
-                    ),
-                    "kode": str(item.get("kode") or item.get("id") or ""),
-                    "beskrivelse": str(
-                        item.get("beskrivelse") or item.get("melding") or item.get("tekst") or ""
-                    ),
-                }
-            )
-
-    return A03Feedback(
+    return parse_a03_feedback(
+        body,
         forsendelses_id=forsendelses_id,
-        status=norm_status,
-        status_code=raw_code or None,
-        payment=payment,
-        messages=tuple(messages),
         raw_bytes=response.content,
+        meldings_id=meldings_id,
     )
 
 

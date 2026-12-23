@@ -57,6 +57,8 @@ from myntos.api.v1 import mottak_helpers
 from myntos.api.v1.mottak_schemas import (
     AddAllowedSenderRequest,
     AddAllowedSenderResponse,
+    AttachInboxDocumentsRequest,
+    AttachInboxDocumentsResponse,
     BookIncomingMailRequest,
     BulkImportModeRequest,
     BulkImportModeResponse,
@@ -181,6 +183,9 @@ async def inbound_email_webhook(
         status=result.outcome,
         stored=result.stored,
         skipped_attachments=result.skipped_attachments,
+        dropped_attachments=result.dropped_attachments,
+        dropped_attachment_names=list(result.dropped_attachment_names),
+        warning=result.warning,
         reason=result.reason,
     )
 
@@ -670,13 +675,10 @@ async def book_incoming_mail(
     1920/1900 (default, same rules as ``POST …/cashflow``), or when
     ``as_supplier_invoice=true`` as an unpaid supplier invoice (or credit note)
     onto 2400 Leverandørgjeld in journal ``KJOP`` (requiring ``party_id`` and
-    ``invoice_number``). Supply either ``type_code`` (a cash-flow category from
-    ``GET …/cashflow/types``) or ``account_number`` alone to book directly
-    against any active, non-locked account in the company's kontoplan (for
-    example ``"6600"`` or ``"1700"``). Files the received PDF or image into the
-    append-only bilag archive attached to that voucher, and marks the email
-    item ``bokfort`` with its ``voucher_id`` (and ``supplier_invoice_id`` when
-    booked onto 2400).
+    ``invoice_number``). Supply ``type_code``, ``account_number`` alone, or
+    ``lines`` (2-40 composite lines, e.g. import VAT + freight) to post one
+    multi-line voucher. Files the received PDF or image into the append-only
+    bilag archive and marks the item ``bokfort`` with its ``voucher_id``.
 
     Irreversible once posted (needs ``post`` scope for keys; may answer 202
     ``approval_pending``). Refuses 409 ``mail_document_already_booked``, 409
@@ -692,6 +694,17 @@ async def book_incoming_mail(
             "en API-nøkkel kan ikke sette leverandørens bankkontonummer ved bokføring (regel 5). "
             "Utelat supplier_bank_account eller la personen legge inn kontonummer selv."
         )
+    from myntos.domain.timer import project_dimension
+
+    _, resolved_dims = await project_dimension.resolve_project_dimension_ids(
+        db,
+        company=context.company,
+        project_id=payload.project_id,
+        dimension_value_ids=payload.dimension_value_ids,
+    )
+    resolved_lines = await mottak_helpers.build_composite_parts(
+        db, company=context.company, lines=payload.lines
+    )
     doc, _ = await mottak_service.book_mail_document(
         db,
         storage,
@@ -700,18 +713,20 @@ async def book_incoming_mail(
         type_code=payload.type_code,
         occurred_on=payload.occurred_on,
         gross_amount=payload.gross_amount,
+        lines=resolved_lines,
         description=payload.description,
         tax_code=payload.tax_code,
         payment_method=payload.payment_method,
         party_id=payload.party_id,
         account_number=payload.account_number,
-        dimension_value_ids=payload.dimension_value_ids,
+        dimension_value_ids=resolved_dims,
         as_supplier_invoice=payload.as_supplier_invoice,
         invoice_number=payload.invoice_number,
         due_date=payload.due_date,
         payment_reference=payload.payment_reference,
         supplier_bank_account=payload.supplier_bank_account,
         is_credit_note=payload.is_credit_note,
+        extra_mail_ids=payload.extra_mail_ids,
         created_by_user_id=user.id,
         created_via_agent_key_id=context.agent_key.id if context.agent_key is not None else None,
     )
@@ -785,3 +800,60 @@ async def reopen_incoming_mail(
             mail_ids=(doc.id,),
         )
     return detail
+
+
+@router.post(
+    "/companies/{company_id}/mottak/koble-bilag",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post(
+        "legge ved dokumenter fra Innboks på et eksisterende bilag", mottak_mail=True
+    ),
+)
+async def attach_inbox_documents_to_voucher(
+    payload: AttachInboxDocumentsRequest,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+) -> AttachInboxDocumentsResponse:
+    """Attach 1 to 10 unhandled Innboks documents/PDFs onto an already-posted voucher.
+
+    Copies each selected Innboks document into the append-only bilag archive on
+    ``voucher_id`` (bokføringsloven § 13) and marks each Innboks row ``bokfort``
+    pointing at that voucher. Useful when a voucher is already posted and one
+    or more supporting PDFs, appendices, or receipts arrived in Innboks.
+
+    Irreversible once archived (needs ``post`` scope for keys; may answer 202
+    ``approval_pending``). Refusals: 404 ``voucher_not_found`` or
+    ``mail_document_not_found``; 409 ``mail_document_already_booked``,
+    ``mail_document_dismissed``, or ``mail_document_in_spam``; 422
+    ``mail_document_invalid``. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    voucher, attached = await mottak_service.attach_mail_documents_to_voucher(
+        db,
+        storage,
+        company=context.company,
+        voucher_id=payload.voucher_id,
+        mail_ids=payload.mail_ids,
+        uploaded_by_user_id=user.id,
+    )
+    allowed = await _allowed_senders_for(db, context.company)
+    members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
+    ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
+        db, company=context.company, voucher_pks=[voucher.id]
+    )
+    return AttachInboxDocumentsResponse(
+        voucher_id=voucher.id,
+        voucher_no=voucher.transaction_id,
+        attached_count=len(attached),
+        items=[
+            mottak_helpers.build_mail_summary(
+                item,
+                member_emails=members,
+                allowed_senders=allowed,
+                supplier_invoice_by_voucher=ap_links,
+            )
+            for item in attached
+        ],
+    )

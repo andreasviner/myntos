@@ -187,3 +187,86 @@ def test_operator_incident_lifecycle_updates_public_status(
     deleted = client.delete(f"{INCIDENTS_URL}/{inc_id}", headers=_as(operator_key))
     assert deleted.status_code == 204
     assert client.get(INCIDENTS_URL, headers=_as(operator_key)).json() == []
+
+
+def test_public_status_ttl_cache_skips_db_and_invalidates_on_incident_mutation(
+    client: TestClient,
+    operator_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Repeated GET /api/v1/status hits cache (>= 6 min TTL) and invalidates on mutations."""
+    from typing import Any
+
+    from myntos.api.v1 import status as status_api
+
+    assert status_api.PUBLIC_STATUS_CACHE_TTL_SECONDS >= 360
+    status_api.clear_public_status_cache()
+
+    calls = 0
+    orig_build = status_service.build_public_status
+
+    async def counting_build(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        return await orig_build(*args, **kwargs)
+
+    monkeypatch.setattr(status_service, "build_public_status", counting_build)
+
+    # First call hits DB; second & third calls must serve from cache without touching DB.
+    r1 = client.get(STATUS_URL)
+    r2 = client.get(STATUS_URL)
+    r3 = client.get(STATUS_URL)
+    assert r1.status_code == r2.status_code == r3.status_code == 200
+    assert calls == 1
+    assert r1.json()["checked_at"] == r2.json()["checked_at"] == r3.json()["checked_at"]
+
+    # Creating an incident invalidates the cache immediately -> next GET re-queries DB.
+    created = client.post(
+        INCIDENTS_URL,
+        headers=_as(operator_key),
+        json={
+            "title": "Planlagt vedlikehold",
+            "body": "Kort vedlikeholdsvindu.",
+            "status": "investigating",
+            "impact": "minor",
+            "affected_components": ["api"],
+        },
+    )
+    assert created.status_code == 201, created.text
+    inc_id = created.json()["id"]
+
+    r4 = client.get(STATUS_URL)
+    assert r4.status_code == 200
+    assert calls == 2
+    assert r4.json()["status"] == "degraded"
+    assert len(r4.json()["active_incidents"]) == 1
+
+    # Repeated GET hits the refreshed cache again.
+    r5 = client.get(STATUS_URL)
+    assert r5.status_code == 200
+    assert calls == 2
+
+    # Resolving invalidates immediately.
+    resolved = client.patch(
+        f"{INCIDENTS_URL}/{inc_id}",
+        headers=_as(operator_key),
+        json={"status": "resolved"},
+    )
+    assert resolved.status_code == 200
+    r6 = client.get(STATUS_URL)
+    assert calls == 3
+    assert r6.json()["status"] == "operational"
+    assert r6.json()["active_incidents"] == []
+
+    # Deleting invalidates immediately.
+    deleted = client.delete(f"{INCIDENTS_URL}/{inc_id}", headers=_as(operator_key))
+    assert deleted.status_code == 204
+    r7 = client.get(STATUS_URL)
+    assert calls == 4
+    assert r7.json()["recent_incidents"] == []
+
+    # Explicit cache clear forces a fresh DB read.
+    status_api.clear_public_status_cache()
+    r8 = client.get(STATUS_URL)
+    assert r8.status_code == 200
+    assert calls == 5

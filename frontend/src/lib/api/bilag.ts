@@ -75,6 +75,8 @@ export interface VoucherFilter {
   search?: string | null;
   /** Only vouchers with an active document in the bilag archive. */
   withDocuments?: boolean;
+  /** Hide reversed originals and their linked reversal vouchers. */
+  hideReversed?: boolean;
   /** The newest first; the API's default is the oldest first. */
   newestFirst?: boolean;
   offset?: number;
@@ -87,6 +89,7 @@ export function listVouchers(companyId: number, filter: VoucherFilter): Promise<
   if (filter.account) query.set('konto', filter.account);
   if (filter.search) query.set('sok', filter.search);
   if (filter.withDocuments) query.set('med_dokument', 'true');
+  if (filter.hideReversed) query.set('skjul_reverserte', 'true');
   if (filter.newestFirst) query.set('rekkefolge', 'nyeste');
   if (filter.offset) query.set('fra', String(filter.offset));
   return request<VoucherPage>(`/api/v1/companies/${companyId}/bilag?${query.toString()}`);

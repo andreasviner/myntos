@@ -56,6 +56,8 @@ async def issue_session(
     *,
     user_agent: str | None = None,
     ip_address: str | None = None,
+    auth_method: str | None = None,
+    mfa_verified_at: datetime | None = None,
 ) -> IssuedSession:
     """Create a session for ``user`` and return it with its plaintext token."""
     settings = get_settings()
@@ -71,6 +73,8 @@ async def issue_session(
         # so truncating is better than failing the login.
         user_agent=user_agent[:255] if user_agent else None,
         ip_address=ip_address[:45] if ip_address else None,
+        auth_method=auth_method[:32] if auth_method else None,
+        mfa_verified_at=mfa_verified_at,
     )
     db.add(session)
     await db.flush()

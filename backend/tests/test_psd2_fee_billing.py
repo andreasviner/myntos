@@ -912,6 +912,7 @@ def test_psd2_fee_confirm_preference_and_env_rates(
         "hide_agent_invite_warning": False,
         "hide_psd2_payment_fee_confirm": True,
         "mottak_direct_account": False,
+        "favorite_nav_paths": [],
     }
     me1 = client.get("/api/v1/auth/me")
     assert me1.status_code == 200

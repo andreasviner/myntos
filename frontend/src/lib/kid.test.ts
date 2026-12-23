@@ -220,7 +220,7 @@ describe('kid preview and OCR helpers', () => {
 
     const varGuide = ocrBankGuide({ format: 'dato_faktura', length: null, modulus: 'mod10' });
     expect(varGuide.hint).toContain('10, 11 og 12');
-    expect(varGuide.hint).not.toContain('—');
+    expect(varGuide.hint).not.toContain('\u2014');
     expect(varGuide.warning).toBeNull();
 
     const yearSpec = ocrBankFormSpec({ format: 'aar_faktura', length: 10, modulus: 'mod10' });
@@ -231,7 +231,7 @@ describe('kid preview and OCR helpers', () => {
     const fixed10Guide = ocrBankGuide({ format: 'dato_faktura', length: 10, modulus: 'mod10' });
     expect(fixed10Guide.hint).toContain('KID 1 lengde = 10');
     expect(fixed10Guide.warning).toContain('1–9');
-    expect(fixed10Guide.warning).not.toContain('—');
+    expect(fixed10Guide.warning).not.toContain('\u2014');
   });
 
   it('detects existing OCR KID length and modulus from pasted old KIDs', () => {
@@ -245,7 +245,7 @@ describe('kid preview and OCR helpers', () => {
     expect(res8.suggested).toEqual({ format: 'unik', length: 8, modulus: 'mod10' });
     expect(res8.summary).toContain('8 siffer');
     expect(res8.summary).toContain('Modulus 10');
-    expect(res8.summary).not.toContain('—');
+    expect(res8.summary).not.toContain('\u2014');
 
     // Short 7-digit MOD11 KID switches format from unik (min 8) to faktura (min 4).
     const base7 = '100421';

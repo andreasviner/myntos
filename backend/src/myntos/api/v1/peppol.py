@@ -30,8 +30,6 @@ import binascii
 import hmac
 import json
 import logging
-import re
-from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
@@ -44,12 +42,11 @@ from myntos.api.deps import (
     CurrentCompany,
     CurrentUser,
     DbSession,
-    Storage,
     key_post,
     key_send,
     key_write,
 )
-from myntos.api.files import file_response
+from myntos.api.v1.peppol_incoming import router as _incoming_router
 from myntos.api.v1.peppol_schemas import (
     BookIncomingRequest,
     EhfMonthlyUsageResponse,
@@ -64,34 +61,26 @@ from myntos.api.v1.peppol_schemas import (
     PeppolStandingResponse,
     RecipientResponse,
     SetReceivingRequest,
+    SettleTransmissionRequest,
     SyncResponse,
     TransmissionResponse,
 )
 from myntos.api.v1.saft_innlesing import get_import_sessions
-from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.domain.faktura.models import DocumentType
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.identity.errors import NotForAgentKeysError, NotForIntegrationKeysError
-from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.test_company import require_non_test_company
-from myntos.domain.leverandor import service as leverandor_service
-from myntos.domain.peppol import incoming_pdf, ubl_reader
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.errors import (
     AccessPointRefusedError,
     AccessPointUnavailableError,
-    IncomingInvoiceNotFoundError,
     PeppolNotAvailableError,
     ReceivingConflictError,
     RecipientNotOnPeppolError,
     SendUncertainError,
 )
 from myntos.domain.peppol.models import (
-    IncomingDocumentType,
-    IncomingStatus,
-    PeppolIncomingDocument,
     PeppolRegistration,
     PeppolTransmission,
     TransmissionStatus,
@@ -102,7 +91,6 @@ from myntos.integrations import ademico, peppol_smp, peppol_sync
 router = APIRouter(tags=["e-faktura"])
 
 _UNAVAILABLE = "fikk ikke kontakt med tilgangspunktet for e-faktura. Prøv igjen om litt"
-_SAFE_XML_FILENAME = re.compile(r"[^A-Za-z0-9æøåÆØÅ._-]+")
 
 SyncSessions = Annotated[async_sessionmaker[AsyncSession], Depends(get_import_sessions)]
 
@@ -122,6 +110,7 @@ __all__ = [
     "PeppolStandingResponse",
     "RecipientResponse",
     "SetReceivingRequest",
+    "SettleTransmissionRequest",
     "SyncResponse",
     "TransmissionResponse",
     "router",
@@ -131,6 +120,7 @@ __all__ = [
 
 def transmission_response(transmission: PeppolTransmission) -> TransmissionResponse:
     return TransmissionResponse(
+        id=transmission.id,
         status=transmission.status,
         recipient=transmission.recipient,
         sent_at=transmission.sent_at,
@@ -162,145 +152,6 @@ def _standing_fields(standing: peppol_service.Standing) -> dict[str, bool]:
         "can_send": standing.can_send,
         "can_receive": standing.can_receive,
     }
-
-
-def _incoming_summary(
-    doc: PeppolIncomingDocument,
-    *,
-    vat_registered: bool,
-    has_orgnr: bool = False,
-    supplier_by_orgnr: dict[str, int],
-    supplier_invoice_by_voucher: dict[int, int] | None = None,
-    attachment_count: int | None = None,
-) -> IncomingInvoiceSummaryResponse:
-    resolved_attachment_count = (
-        attachment_count
-        if attachment_count is not None
-        else len(ubl_reader.extract_embedded_attachments(doc.ehf_xml))
-    )
-    return IncomingInvoiceSummaryResponse(
-        id=doc.id,
-        document_type=doc.document_type,
-        invoice_number=doc.invoice_number,
-        issue_date=doc.issue_date,
-        due_date=doc.due_date,
-        currency=doc.currency,
-        net_amount=doc.net_amount,
-        vat_amount=doc.vat_amount,
-        gross_amount=doc.gross_amount,
-        seller_name=doc.seller_name,
-        seller_orgnr=doc.seller_orgnr,
-        seller_peppol_id=doc.seller_peppol_id,
-        payment_reference=doc.payment_reference,
-        seller_bank_account=doc.seller_bank_account,
-        status=doc.status,
-        voucher_id=doc.voucher_id,
-        supplier_invoice_id=(
-            (supplier_invoice_by_voucher or {}).get(doc.voucher_id)
-            if doc.voucher_id is not None
-            else None
-        ),
-        has_embedded_pdf=doc.has_embedded_pdf,
-        attachment_count=resolved_attachment_count,
-        received_at=doc.received_at,
-        booked_at=doc.booked_at,
-        dismissed_at=doc.dismissed_at,
-        suggested_tax_code=ubl_reader.suggest_input_tax_code(
-            doc.tax_subtotals_json, vat_registered=vat_registered, has_orgnr=has_orgnr
-        ),
-        suggested_party_id=(supplier_by_orgnr.get(doc.seller_orgnr) if doc.seller_orgnr else None),
-    )
-
-
-def _incoming_detail(
-    doc: PeppolIncomingDocument,
-    *,
-    vat_registered: bool,
-    has_orgnr: bool = False,
-    supplier_by_orgnr: dict[str, int],
-    supplier_invoice_by_voucher: dict[int, int] | None = None,
-) -> IncomingInvoiceDetailResponse:
-    embedded_attachments = ubl_reader.extract_embedded_attachments(doc.ehf_xml)
-    extras = ubl_reader.extract_document_extras(doc.ehf_xml)
-    summary = _incoming_summary(
-        doc,
-        vat_registered=vat_registered,
-        has_orgnr=has_orgnr,
-        supplier_by_orgnr=supplier_by_orgnr,
-        supplier_invoice_by_voucher=supplier_invoice_by_voucher,
-        attachment_count=len(embedded_attachments),
-    )
-    try:
-        raw_lines = json.loads(doc.lines_json)
-    except ValueError:
-        logger.exception("Corrupted lines_json on incoming EHF %s", doc.id)
-        raw_lines = []
-    try:
-        raw_subtotals = json.loads(doc.tax_subtotals_json)
-    except ValueError:
-        logger.exception("Corrupted tax_subtotals_json on incoming EHF %s", doc.id)
-        raw_subtotals = []
-    lines = [
-        IncomingLineResponse(
-            line_id=str(item.get("line_id") or ""),
-            description=str(item.get("description") or ""),
-            quantity=str(item.get("quantity") or "0"),
-            unit_code=str(item.get("unit_code") or "EA"),
-            unit_price=str(item["unit_price"]) if item.get("unit_price") is not None else None,
-            net_amount=str(item.get("net_amount") or "0.00"),
-            vat_category=(
-                str(item["vat_category"]) if item.get("vat_category") is not None else None
-            ),
-            vat_percent=str(item["vat_percent"]) if item.get("vat_percent") is not None else None,
-        )
-        for item in raw_lines
-        if isinstance(item, dict)
-    ]
-    subtotals = [
-        IncomingTaxSubtotalResponse(
-            taxable_amount=str(item.get("taxable_amount") or "0.00"),
-            tax_amount=str(item.get("tax_amount") or "0.00"),
-            category=str(item["category"]) if item.get("category") is not None else None,
-            percent=str(item["percent"]) if item.get("percent") is not None else None,
-        )
-        for item in raw_subtotals
-        if isinstance(item, dict)
-    ]
-    allowances_charges = [
-        IncomingAllowanceChargeResponse(
-            is_charge=ac.is_charge,
-            amount=format(ac.amount, "f"),
-            reason=ac.reason,
-            vat_category=ac.vat_category,
-            vat_percent=format(ac.vat_percent, "f") if ac.vat_percent is not None else None,
-        )
-        for ac in extras.allowances_charges
-    ]
-    attachments = [
-        IncomingAttachmentResponse(
-            index=att.index,
-            doc_id=att.doc_id,
-            filename=att.filename,
-            content_type=att.mime_type,
-            size_bytes=att.size_bytes,
-            description=att.description,
-            is_invoice_pdf=att.is_invoice_pdf,
-        )
-        for att in embedded_attachments
-    ]
-    return IncomingInvoiceDetailResponse(
-        **summary.model_dump(),
-        buyer_reference=doc.buyer_reference,
-        order_reference=doc.order_reference,
-        note=doc.note,
-        ehf_sha256=doc.ehf_sha256,
-        credited_invoice_number=extras.credited_invoice_number,
-        delivery_date=extras.delivery_date,
-        allowances_charges=allowances_charges,
-        attachments=attachments,
-        lines=lines,
-        tax_subtotals=subtotals,
-    )
 
 
 async def _ensure_remote_entity(
@@ -592,64 +443,108 @@ async def send_faktura(
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     require_company_orgnr(context.company, feature="Sending av e-faktura over Peppol (EHF)")
     _require_access_point()
-    sendable = await peppol_service.prepare_send(
-        db, company=context.company, document_pk=document_id
-    )
-    peppol_service.require_verified(sendable.registration)
-    await peppol_service.require_ehf_monthly_quota(db, company_id=context.company.id)
+    company_id = context.company.id
     # The owner's line for integrations was invoices, not credit notes: a
     # server that may make and send invoices has no business sending a credit
     # note somebody else made, which cannot be called back either.
-    if (
-        context.agent_key is not None
-        and context.agent_key.is_integration
-        and sendable.document.document_type is DocumentType.KREDITNOTA
-    ):
-        raise NotForIntegrationKeysError(
-            "en integrasjonsnøkkel sender bare fakturaer, ikke kreditnotaer. En person må sende "
-            "kreditnotaen selv, innlogget i Myntos."
-        )
+    forbid_credit_note = bool(context.agent_key is not None and context.agent_key.is_integration)
+    reserved = await peppol_service.reserve_send(
+        db,
+        company=context.company,
+        document_pk=document_id,
+        forbid_credit_note=forbid_credit_note,
+    )
+    # Commit the reservation before uploading to Ademico (up to 90s) so the
+    # database connection and SalesDocument row lock are released back to the
+    # pool while uq_peppol_transmission_live blocks concurrent duplicate sends.
+    await db.commit()
 
-    kind = "kreditnota" if sendable.document.document_type is DocumentType.KREDITNOTA else "faktura"
-    filename = f"{kind}-{sendable.document.document_number or sendable.document.id}.xml"
+    kind = "kreditnota" if reserved.document_type is DocumentType.KREDITNOTA else "faktura"
+    filename = f"{kind}-{reserved.document_number or reserved.document_id}.xml"
 
     try:
-        sent = await ademico.send(xml=sendable.xml, filename=filename)
+        sent = await ademico.send(xml=reserved.xml, filename=filename)
     except ademico.RecipientUnreachableError as error:
+        await peppol_service.discard_reserved_send(
+            db, company_id=company_id, transmission_id=reserved.transmission_id
+        )
+        await db.commit()
         raise RecipientNotOnPeppolError(
             "kunden kan ikke motta e-faktura (EHF), så ingenting ble sendt. "
             "Send PDF-en til kunden selv"
         ) from error
     except (ademico.AdemicoRefusedError, ademico.ParticipantConflictError) as error:
-        raise _refused("fakturaen", error) from error
+        refused_err = _refused("fakturaen", error)
+        await peppol_service.fail_reserved_send(
+            db,
+            company_id=company_id,
+            transmission_id=reserved.transmission_id,
+            failure_category="access_point_refused",
+            failure_message=str(refused_err),
+        )
+        await db.commit()
+        raise refused_err from error
     except ademico.SendTimedOutError as error:
-        raise SendUncertainError(
-            "tilgangspunktet svarte ikke i tide, så vi vet ikke om fakturaen gikk. "
-            "Spør kunden om de har fått den før du sender den igjen"
-        ) from error
+        uncertain_msg = (
+            "Sendingen fikk et usikkert svar fra tilgangspunktet, så vi vet ikke om fakturaen "
+            "kom frem. Spør kunden om fakturaen har kommet frem før du sender på nytt."
+        )
+        await peppol_service.mark_reserved_send_uncertain(
+            db,
+            company_id=company_id,
+            transmission_id=reserved.transmission_id,
+            document_id=reserved.document_id,
+            failure_category="send_uncertain",
+            failure_message=uncertain_msg,
+        )
+        await ext.record_peppol_ehf_usage(db, company_id=company_id)
+        await db.commit()
+        raise SendUncertainError(uncertain_msg) from error
     except ademico.AdemicoError as error:
+        await peppol_service.fail_reserved_send(
+            db,
+            company_id=company_id,
+            transmission_id=reserved.transmission_id,
+            failure_category="transport",
+            failure_message=_UNAVAILABLE,
+        )
+        await db.commit()
         raise AccessPointUnavailableError(_UNAVAILABLE) from error
+    except Exception:
+        uncertain_msg = (
+            "Sendingen fikk et usikkert svar på grunn av en uventet feil under overføring. "
+            "Spør kunden om fakturaen har kommet frem før du sender på nytt."
+        )
+        await peppol_service.mark_reserved_send_uncertain(
+            db,
+            company_id=company_id,
+            transmission_id=reserved.transmission_id,
+            document_id=reserved.document_id,
+            failure_category="send_uncertain",
+            failure_message=uncertain_msg,
+        )
+        await db.commit()
+        raise
 
-    transmission = await peppol_service.record_transmission(
+    transmission = await peppol_service.complete_reserved_send(
         db,
-        company=context.company,
-        document=sendable.document,
+        company_id=company_id,
+        transmission_id=reserved.transmission_id,
         remote_document_id=sent.id,
-        recipient=ademico.peppol_address(sendable.buyer_orgnr),
         status=TransmissionStatus(sent.delivery.status),
         failure_category=sent.delivery.failure_category,
         failure_message=sent.delivery.failure_message,
     )
     if transmission.status != TransmissionStatus.FAILED:
-        await ext.record_peppol_ehf_usage(db, company_id=context.company.id)
+        await ext.record_peppol_ehf_usage(db, company_id=company_id)
     await webhook_service.schedule_event(
         db,
         request,
         background,
-        company_id=context.company.id,
+        company_id=company_id,
         event_type="faktura.sendt",
         resource_type="sales_document",
-        resource_id=sendable.document.id,
+        resource_id=reserved.document_id,
     )
     return transmission_response(transmission)
 
@@ -678,7 +573,11 @@ async def faktura_transmission(
     latest = await peppol_service.latest_transmission(
         db, company=context.company, document_pk=document_id
     )
-    if latest.status == TransmissionStatus.PENDING and ademico.is_configured():
+    if (
+        latest.status == TransmissionStatus.PENDING
+        and not peppol_service.is_uncertain_transmission(latest)
+        and ademico.is_configured()
+    ):
         try:
             delivery = await ademico.delivery(latest.remote_document_id)
         except ademico.AdemicoError as error:
@@ -704,6 +603,49 @@ async def faktura_transmission(
             failure_message=delivery.failure_message,
         )
     return transmission_response(latest)
+
+
+@router.post(
+    "/companies/{company_id}/peppol/sendinger/{transmission_id}/avklar",
+    openapi_extra=key_post("avklare usikker EHF-sending"),
+)
+async def settle_peppol_transmission(
+    transmission_id: int,
+    payload: SettleTransmissionRequest,
+    context: CurrentCompany,
+    db: DbSession,
+) -> TransmissionResponse:
+    """Resolve an uncertain outgoing EHF transmission once confirmed with the customer.
+
+    When an EHF upload to the Peppol access point times out, drops mid-response,
+    or receives HTTP 502/503/504, Myntos keeps the transmission in ``pending``
+    with ``failure_category`` set to ``send_uncertain``, ``send_timeout``, or
+    ``send_in_progress`` and blocks blind retries so the customer is never
+    billed twice. Automatic background Peppol sweeps skip uncertain rows so
+    their warning is never overwritten.
+
+    After asking the customer whether the e-invoice arrived, call this route
+    with ``outcome`` set to:
+    - ``"delivered"`` if the customer received it (marks the send delivered and
+      clears the warning), or
+    - ``"failed"`` if the customer did not receive it (marks the send failed
+      with an optional ``note`` and unlocks ``POST …/faktura/{id}/send`` for a
+      clean retry).
+
+    Requires ``ledger:write`` (agent keys need ``post``). Refusals: 404
+    ``transmission_not_found`` when the id does not belong to this company;
+    409 ``transmission_not_uncertain`` when the transmission is already settled
+    or is not an uncertain pending send.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    settled = await peppol_service.settle_uncertain_transmission(
+        db,
+        company=context.company,
+        transmission_id=transmission_id,
+        outcome=payload.outcome,
+        note=payload.note,
+    )
+    return transmission_response(settled)
 
 
 # --- Ademico's webhook --------------------------------------------------------------
@@ -807,7 +749,7 @@ async def sync_peppol(context: CurrentCompany, sessions: SyncSessions) -> SyncRe
     """Check the access point now for delivery updates and incoming EHF invoices.
 
     Ademico tells Myntos about each received invoice and each delivery as it
-    happens, and Myntos also checks by itself every 15 minutes, so this is
+    happens, and Myntos also checks by itself every 30 minutes, so this is
     rarely needed. Call it when a user or agent expects a supplier invoice that
     has not appeared, or wants to be sure the inbox is complete before booking.
     Stores nothing that was not already delivered to Ademico, and never posts
@@ -831,306 +773,4 @@ async def sync_peppol(context: CurrentCompany, sessions: SyncSessions) -> SyncRe
     )
 
 
-@router.get("/companies/{company_id}/peppol/innkommende", openapi_extra=KEY_READ)
-async def list_incoming_ehf(
-    context: CurrentCompany,
-    db: DbSession,
-    status_filter: Annotated[IncomingStatus | None, Query(alias="status")] = None,
-    sok: Annotated[str | None, Query(max_length=200)] = None,
-    fra: Annotated[date | None, Query()] = None,
-    til: Annotated[date | None, Query()] = None,
-    limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
-) -> list[IncomingInvoiceSummaryResponse]:
-    """List EHF supplier invoices and credit notes received over Peppol for this company.
-
-    Ordered newest first. Pass ``status=ny`` for unbooked invoices waiting in
-    the inbox, ``status=bokfort`` for booked ones, or ``status=avvist`` for
-    dismissed ones. Optionally filter by case-insensitive substring ``sok``
-    (supplier name, orgnr, invoice number, KID/payment reference, or note) and
-    date range ``fra``..``til`` (inclusive, ``YYYY-MM-DD``, matched on
-    ``issue_date`` or ``received_at``). Each row includes ``suggested_tax_code``
-    (read from the EHF's VAT breakdown) and ``suggested_party_id`` (matching an
-    existing supplier by orgnr). Amounts are decimal strings, never floats.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    items = await peppol_service.list_incoming(
-        db,
-        company=context.company,
-        status=status_filter,
-        sok=sok,
-        fra=fra,
-        til=til,
-        limit=limit,
-        offset=offset,
-    )
-    suppliers = await peppol_service.match_supplier_parties(
-        db,
-        company=context.company,
-        orgnrs=[doc.seller_orgnr for doc in items if doc.seller_orgnr],
-    )
-    ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
-        db,
-        company=context.company,
-        voucher_pks=[doc.voucher_id for doc in items if doc.voucher_id is not None],
-    )
-    today = utc_now().date()
-    has_orgnr = context.company.orgnr is not None
-    return [
-        _incoming_summary(
-            doc,
-            vat_registered=vatstatus.registered_on(context.company, doc.issue_date or today),
-            has_orgnr=has_orgnr,
-            supplier_by_orgnr=suppliers,
-            supplier_invoice_by_voucher=ap_links,
-        )
-        for doc in items
-    ]
-
-
-@router.get("/companies/{company_id}/peppol/innkommende/{incoming_id}", openapi_extra=KEY_READ)
-async def get_incoming_ehf(
-    incoming_id: int, context: CurrentCompany, db: DbSession
-) -> IncomingInvoiceDetailResponse:
-    """Read one received EHF invoice or credit note in full, with lines and VAT breakdown.
-
-    Includes the supplier's orgnr, bank account, KID (``payment_reference``),
-    every line item, each VAT subtotal, and ``ehf_sha256`` (the digest of the
-    frozen received XML). 404 ``incoming_invoice_not_found`` if the id does not
-    belong to this company.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    doc = await peppol_service.get_incoming(db, company=context.company, incoming_id=incoming_id)
-    suppliers = await peppol_service.match_supplier_parties(
-        db,
-        company=context.company,
-        orgnrs=[doc.seller_orgnr] if doc.seller_orgnr else [],
-    )
-    ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
-        db,
-        company=context.company,
-        voucher_pks=[doc.voucher_id] if doc.voucher_id is not None else [],
-    )
-    return _incoming_detail(
-        doc,
-        vat_registered=vatstatus.registered_on(context.company, doc.issue_date or utc_now().date()),
-        has_orgnr=context.company.orgnr is not None,
-        supplier_by_orgnr=suppliers,
-        supplier_invoice_by_voucher=ap_links,
-    )
-
-
-@router.get("/companies/{company_id}/peppol/innkommende/{incoming_id}/ehf", openapi_extra=KEY_READ)
-async def download_incoming_ehf_xml(
-    incoming_id: int, context: CurrentCompany, db: DbSession
-) -> Response:
-    """Download the original received EHF UBL XML file exactly as it arrived over Peppol."""
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    doc = await peppol_service.get_incoming(db, company=context.company, incoming_id=incoming_id)
-    kind = (
-        "ehf-kreditnota" if doc.document_type is IncomingDocumentType.KREDITNOTA else "ehf-faktura"
-    )
-    stem = _SAFE_XML_FILENAME.sub("-", doc.invoice_number.strip()).strip("-")[:60] or str(doc.id)
-    return file_response(
-        doc.ehf_xml.encode("utf-8"),
-        media_type="application/xml; charset=utf-8",
-        filename=f"{kind}-{stem}.xml",
-        disposition="attachment",
-        fallback=f"{kind}-{doc.id}.xml",
-    )
-
-
-@router.get("/companies/{company_id}/peppol/innkommende/{incoming_id}/pdf", openapi_extra=KEY_READ)
-async def download_incoming_ehf_pdf(
-    incoming_id: int, context: CurrentCompany, db: DbSession
-) -> Response:
-    """Download a readable PDF of a received EHF invoice or credit note.
-
-    Returns the supplier's own embedded PDF when the EHF carried one
-    (``has_embedded_pdf: true``), or a clean A4 summary rendered by Myntos
-    directly from the frozen UBL XML.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    doc = await peppol_service.get_incoming(db, company=context.company, incoming_id=incoming_id)
-    pdf_bytes, filename = incoming_pdf.pdf_for(doc)
-    return file_response(
-        pdf_bytes,
-        media_type="application/pdf",
-        filename=filename,
-        disposition="attachment",
-        fallback=f"ehf-{doc.id}.pdf",
-    )
-
-
-@router.get(
-    "/companies/{company_id}/peppol/innkommende/{incoming_id}/vedlegg/{index}",
-    openapi_extra=KEY_READ,
-)
-async def download_incoming_ehf_attachment(
-    incoming_id: int, index: int, context: CurrentCompany, db: DbSession
-) -> Response:
-    """Download one embedded attachment (PDF, image, CSV, XLSX or ODS) from a received EHF.
-
-    ``index`` is the zero-based position reported in ``attachments`` on
-    ``GET …/peppol/innkommende/{incoming_id}``. Bytes are decoded and validated
-    against magic headers/container rules directly from the frozen UBL XML.
-    Returns 404 ``incoming_invoice_not_found`` when the incoming EHF does not
-    belong to this company or ``index`` is out of range.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    doc = await peppol_service.get_incoming(db, company=context.company, incoming_id=incoming_id)
-    attachments = ubl_reader.extract_embedded_attachments(doc.ehf_xml)
-    if index < 0 or index >= len(attachments):
-        raise IncomingInvoiceNotFoundError("finner ikke vedlegget på denne e-fakturaen")
-    att = attachments[index]
-    return file_response(
-        att.content,
-        media_type=att.mime_type,
-        filename=att.filename,
-        disposition="attachment",
-        fallback=f"ehf-{doc.id}-vedlegg-{index}",
-    )
-
-
-@router.post(
-    "/companies/{company_id}/peppol/innkommende/{incoming_id}/bokfor",
-    status_code=status.HTTP_201_CREATED,
-    openapi_extra=key_post("bokføre en innkommende e-faktura"),
-)
-async def book_incoming_ehf(
-    incoming_id: int,
-    payload: BookIncomingRequest,
-    context: CurrentCompany,
-    user: CurrentUser,
-    db: DbSession,
-    storage: Storage,
-) -> IncomingInvoiceDetailResponse:
-    """Book a received EHF invoice or credit note into the ledger as a posted voucher.
-
-    Posts an immutable double-entry voucher: either already paid against
-    1920/1900 (default, same rules as ``POST …/cashflow``), or when
-    ``as_supplier_invoice=true`` as an unpaid supplier invoice (or credit note)
-    onto 2400 Leverandørgjeld in journal ``KJOP`` with due date, KID and
-    supplier bank account pre-filled from the EHF. Supply either ``type_code``
-    (a cash-flow category from ``GET …/cashflow/types``) or ``account_number``
-    alone to book directly against any active, non-locked cost or balance
-    account in the company's kontoplan (for example ``"6600"`` or ``"1700"``).
-    Automatically files the readable PDF (the supplier's embedded PDF or
-    Myntos's rendered summary) into the append-only bilag archive attached to
-    that voucher, and marks the incoming EHF ``bokfort`` with its
-    ``voucher_id`` (and ``supplier_invoice_id`` when booked onto 2400).
-
-    Irreversible once posted (needs ``post`` scope for keys; may answer 202
-    ``approval_pending``). For NOK invoices, ``gross_amount`` may be omitted to
-    use the invoice's own total; for foreign-currency invoices, supply the NOK
-    amount paid. Refuses 409 ``incoming_invoice_already_booked``, 409
-    ``incoming_invoice_dismissed``, 404 ``account_not_found``, 409
-    ``inactive_account``, 422 ``invalid_account_number``, 422
-    ``incoming_invoice_invalid``, or any ledger/VAT refusal from booking (e.g.
-    ``closed_financial_year``, ``tax_code_not_allowed``).
-    """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    if context.agent_key is not None and (payload.supplier_bank_account or "").strip():
-        raise NotForAgentKeysError(
-            "en API-nøkkel kan ikke overstyre leverandørens bankkontonummer fra EHF-fakturaen "
-            "(regel 5). Utelat supplier_bank_account for å bruke kontonummeret i EHF-filen."
-        )
-    doc, _ = await peppol_service.book_incoming(
-        db,
-        storage,
-        company=context.company,
-        incoming_id=incoming_id,
-        type_code=payload.type_code,
-        occurred_on=payload.occurred_on,
-        gross_amount=payload.gross_amount,
-        description=payload.description,
-        tax_code=payload.tax_code,
-        payment_method=payload.payment_method,
-        party_id=payload.party_id,
-        create_supplier=payload.create_supplier,
-        account_number=payload.account_number,
-        dimension_value_ids=payload.dimension_value_ids,
-        as_supplier_invoice=payload.as_supplier_invoice,
-        due_date=payload.due_date,
-        payment_reference=payload.payment_reference,
-        supplier_bank_account=payload.supplier_bank_account,
-        exchange_rate=payload.exchange_rate,
-        exchange_rate_date=payload.exchange_rate_date,
-        created_by_user_id=user.id,
-        created_via_agent_key_id=context.agent_key.id if context.agent_key is not None else None,
-    )
-    suppliers = await peppol_service.match_supplier_parties(
-        db,
-        company=context.company,
-        orgnrs=[doc.seller_orgnr] if doc.seller_orgnr else [],
-    )
-    ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
-        db,
-        company=context.company,
-        voucher_pks=[doc.voucher_id] if doc.voucher_id is not None else [],
-    )
-    return _incoming_detail(
-        doc,
-        vat_registered=vatstatus.registered_on(context.company, doc.issue_date or utc_now().date()),
-        has_orgnr=context.company.orgnr is not None,
-        supplier_by_orgnr=suppliers,
-        supplier_invoice_by_voucher=ap_links,
-    )
-
-
-@router.post(
-    "/companies/{company_id}/peppol/innkommende/{incoming_id}/avvis",
-    openapi_extra=key_write("avvise en innkommende e-faktura"),
-)
-async def dismiss_incoming_ehf(
-    incoming_id: int, context: CurrentCompany, db: DbSession
-) -> IncomingInvoiceDetailResponse:
-    """Dismiss an unbooked incoming EHF (for example already booked manually or sent in error).
-
-    Moves the document out of the active ``ny`` inbox to ``avvist``. Nothing is
-    deleted (bokføringsloven § 13 keeps received documentation), and a dismissed
-    EHF can be returned to ``ny`` with ``POST …/gjenapne``. Refuses 409
-    ``incoming_invoice_already_booked`` when already booked.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    doc = await peppol_service.dismiss_incoming(
-        db, company=context.company, incoming_id=incoming_id
-    )
-    suppliers = await peppol_service.match_supplier_parties(
-        db,
-        company=context.company,
-        orgnrs=[doc.seller_orgnr] if doc.seller_orgnr else [],
-    )
-    return _incoming_detail(
-        doc,
-        vat_registered=vatstatus.registered_on(context.company, doc.issue_date or utc_now().date()),
-        has_orgnr=context.company.orgnr is not None,
-        supplier_by_orgnr=suppliers,
-    )
-
-
-@router.post(
-    "/companies/{company_id}/peppol/innkommende/{incoming_id}/gjenapne",
-    openapi_extra=key_write("åpne en avvist e-faktura på nytt"),
-)
-async def reopen_incoming_ehf(
-    incoming_id: int, context: CurrentCompany, db: DbSession
-) -> IncomingInvoiceDetailResponse:
-    """Move a dismissed incoming EHF back to ``ny`` so it can be booked.
-
-    Refuses 409 ``incoming_invoice_already_booked`` when the document is
-    already booked.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    doc = await peppol_service.reopen_incoming(db, company=context.company, incoming_id=incoming_id)
-    suppliers = await peppol_service.match_supplier_parties(
-        db,
-        company=context.company,
-        orgnrs=[doc.seller_orgnr] if doc.seller_orgnr else [],
-    )
-    return _incoming_detail(
-        doc,
-        vat_registered=vatstatus.registered_on(context.company, doc.issue_date or utc_now().date()),
-        has_orgnr=context.company.orgnr is not None,
-        supplier_by_orgnr=suppliers,
-    )
+router.include_router(_incoming_router)

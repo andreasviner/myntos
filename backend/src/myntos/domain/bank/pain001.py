@@ -38,6 +38,21 @@ from myntos.domain.bank.errors import (
     PaymentBatchStateError,
     SelfApprovalForbiddenError,
 )
+from myntos.domain.bank.pain001_guards import (
+    EXPORTED_OR_SENT_BATCH_STATUSES,
+    INACTIVE_PSD2_PAYMENT_STATUSES,
+    OPEN_BATCH_STATUSES,
+    ActivePayrollRecipient,
+    OutgoingPaymentConflict,
+    active_payroll_recipients_for_run,
+    batch_was_exported_as_pain001,
+    find_batch_active_psd2_instructions,
+    find_outgoing_payroll_payment,
+    find_outgoing_supplier_invoice_payment,
+    normalize_payment_account_key,
+    payroll_recipient_matches,
+    raise_batch_conflict,
+)
 from myntos.domain.bank.pain001_xml import (
     PAIN001_NAMESPACE,
     ParsedPain002Report,
@@ -73,22 +88,34 @@ from myntos.domain.lonn.errors import PayrollRunNotFoundError
 from myntos.domain.lonn.models import PayrollRun, PayrollRunLine, PayrollRunStatus
 
 __all__ = [
+    "EXPORTED_OR_SENT_BATCH_STATUSES",
+    "INACTIVE_PSD2_PAYMENT_STATUSES",
     "MAX_BATCH_ITEMS",
+    "OPEN_BATCH_STATUSES",
     "PAIN001_NAMESPACE",
     "SKATTEETATEN_FORSKUDDSTREKK_ACCOUNT",
     "SKATTEETATEN_NAME",
+    "ActivePayrollRecipient",
     "ManualPaymentInput",
+    "OutgoingPaymentConflict",
     "ParsedPain002Report",
     "ParsedPain002TxStatus",
     "SupplierItemInput",
+    "active_payroll_recipients_for_run",
     "apply_pain002_status_report",
     "approve_payment_batch",
+    "batch_was_exported_as_pain001",
     "build_pain001_xml",
     "create_payment_batch",
     "export_payment_batch_pain001",
+    "find_batch_active_psd2_instructions",
+    "find_outgoing_payroll_payment",
+    "find_outgoing_supplier_invoice_payment",
     "get_payment_batch",
     "list_payment_batches",
+    "normalize_payment_account_key",
     "parse_pain002",
+    "payroll_recipient_matches",
     "validate_creditor_account",
 ]
 
@@ -217,9 +244,16 @@ async def create_payment_batch(
         )
     validate_bank_account(source_account.account)
 
-    # Combine supplier_invoice_ids + explicit supplier_items (deduplicated, preserving order).
-    supplier_inputs: list[SupplierItemInput] = list(supplier_items)
-    seen_supp_ids = {s.supplier_invoice_id for s in supplier_inputs}
+    # Combine supplier_invoice_ids + explicit supplier_items, rejecting duplicate invoices.
+    supplier_inputs: list[SupplierItemInput] = []
+    seen_supp_ids: set[int] = set()
+    for s_in in supplier_items:
+        if s_in.supplier_invoice_id in seen_supp_ids:
+            raise InvalidPaymentBatchError(
+                "samme leverandørfaktura kan ikke legges inn flere ganger i samme betalingsbunt"
+            )
+        supplier_inputs.append(s_in)
+        seen_supp_ids.add(s_in.supplier_invoice_id)
     for inv_id in supplier_invoice_ids:
         if inv_id not in seen_supp_ids:
             supplier_inputs.append(SupplierItemInput(supplier_invoice_id=inv_id))
@@ -232,6 +266,15 @@ async def create_payment_batch(
     # 1. Open supplier invoices (2400)
     if supplier_inputs:
         source_kinds.add(PaymentBatchKind.LEVERANDOR.value)
+        await db.execute(
+            select(SupplierInvoice.id)
+            .where(
+                SupplierInvoice.company_id == company.id,
+                SupplierInvoice.id.in_(sorted(seen_supp_ids)),
+            )
+            .order_by(SupplierInvoice.id.asc())
+            .with_for_update()
+        )
         loaded_invoices: list[SupplierInvoice] = []
         for s_in in supplier_inputs:
             inv = await leverandor_service.get_supplier_invoice(
@@ -249,9 +292,6 @@ async def create_payment_batch(
                     f"leverandørfaktura {inv.invoice_number} er en kreditnota og kan ikke "
                     "remitteres"
                 )
-            from myntos.domain.attestering import service as attestering_service
-
-            await attestering_service.assert_supplier_invoice_approved_for_payment(db, company, inv)
             st = settlements[inv.id]
             if st.reversed_by_voucher_id is not None:
                 raise InvalidPaymentBatchError(
@@ -279,7 +319,24 @@ async def create_payment_batch(
                 )
             country = _clean_country(s_in.creditor_country or inv.party.country)
             norm_acct, _ = validate_creditor_account(raw_acct, country=country)
+            from myntos.domain.attestering import service as attestering_service
+
+            await attestering_service.assert_supplier_invoice_approved_for_payment(
+                db, company, inv, payment_account=norm_acct
+            )
             bic_val = _clean_bic(s_in.creditor_bic)
+            # Run duplicate cross-channel and open-batch guard after field validation
+            # so malformed input (e.g. bad BIC/account) still yields 422.
+            conflict = await find_outgoing_supplier_invoice_payment(
+                db,
+                company_id=company.id,
+                supplier_invoice_id=inv.id,
+                include_open_batches=True,
+                invoice_total=inv.gross_amount,
+                requested_amount=pay_amount,
+            )
+            if conflict is not None:
+                raise_batch_conflict(conflict, subject_nb=f"leverandørfaktura {inv.invoice_number}")
             kid_val: str | None = None
             remit: str | None = None
             explicit_remit = (s_in.remittance_info or "").strip()
@@ -328,6 +385,7 @@ async def create_payment_batch(
                 PayrollRun.company_id == company.id,
             )
             .options(selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employee))
+            .with_for_update()
         )
         if run is None:
             raise PayrollRunNotFoundError("finner ikke lønnskjøringen")
@@ -335,6 +393,8 @@ async def create_payment_batch(
             raise PaymentBatchStateError(
                 "lønnskjøringen må være bokført før utbetaling kan legges i remitteringsbunt"
             )
+        salary_accounts: list[str] = []
+        salary_employee_ids: list[int] = []
         for line in run.lines:
             if line.net_pay <= ZERO:
                 continue
@@ -345,6 +405,9 @@ async def create_payment_batch(
                     "for lønnsutbetaling"
                 )
             norm_emp_acct, _ = validate_creditor_account(emp_acct, country="NO")
+            salary_accounts.append(norm_emp_acct)
+            if line.employee_id is not None:
+                salary_employee_ids.append(line.employee_id)
             built_items.append(
                 PaymentBatchItem(
                     company_id=company.id,
@@ -365,8 +428,33 @@ async def create_payment_batch(
                     status=PaymentItemStatus.VENTER.value,
                 )
             )
+        if salary_accounts or salary_employee_ids:
+            sal_conflict = await find_outgoing_payroll_payment(
+                db,
+                company_id=company.id,
+                payroll_run_id=run.id,
+                purpose_code="SALA",
+                recipient_accounts=salary_accounts,
+                recipient_employee_ids=salary_employee_ids,
+                include_open_batches=True,
+            )
+            if sal_conflict is not None:
+                raise_batch_conflict(
+                    sal_conflict, subject_nb="lønnsutbetalingen for denne lønnskjøringen"
+                )
         if include_forskuddstrekk and run.total_forskuddstrekk > ZERO:
             cleaned_tax_kid = _clean_kid(forskuddstrekk_kid)
+            tax_conflict = await find_outgoing_payroll_payment(
+                db,
+                company_id=company.id,
+                payroll_run_id=run.id,
+                purpose_code="TAXS",
+                include_open_batches=True,
+            )
+            if tax_conflict is not None:
+                raise_batch_conflict(
+                    tax_conflict, subject_nb="forskuddstrekk for denne lønnskjøringen"
+                )
             built_items.append(
                 PaymentBatchItem(
                     company_id=company.id,
@@ -553,6 +641,7 @@ async def approve_payment_batch(
         from myntos.domain.leverandor.models import SupplierInvoice
         from myntos.domain.leverandor.service import SupplierPaymentState
 
+        locked_invs: dict[int, SupplierInvoice] = {}
         for inv_id in dict.fromkeys(
             item.supplier_invoice_id for item in supplier_items if item.supplier_invoice_id
         ):
@@ -573,7 +662,29 @@ async def approve_payment_batch(
                     f"leverandørfaktura {inv.invoice_number} er allerede betalt eller reversert "
                     "og kan ikke godkjennes for remittering"
                 )
-            await attestering_service.assert_supplier_invoice_approved_for_payment(db, company, inv)
+            locked_invs[inv_id] = inv
+        for item in supplier_items:
+            if item.supplier_invoice_id is not None:
+                inv = locked_invs[item.supplier_invoice_id]
+                await attestering_service.assert_supplier_invoice_approved_for_payment(
+                    db,
+                    company,
+                    inv,
+                    payment_account=item.creditor_account,
+                )
+                conflict = await find_outgoing_supplier_invoice_payment(
+                    db,
+                    company_id=company.id,
+                    supplier_invoice_id=inv.id,
+                    include_open_batches=False,
+                    exclude_batch_id=batch.id,
+                    invoice_total=inv.gross_amount,
+                    requested_amount=item.amount,
+                )
+                if conflict is not None:
+                    raise_batch_conflict(
+                        conflict, subject_nb=f"leverandørfaktura {inv.invoice_number}"
+                    )
     payroll_ids = list(
         dict.fromkeys(item.payroll_run_id for item in batch.items if item.payroll_run_id)
     )
@@ -590,6 +701,40 @@ async def approve_payment_batch(
                 raise PaymentBatchStateError(
                     "en lønnskjøring i betalingsbunten er reversert eller ikke bokført lenger"
                 )
+            run_items = [item for item in batch.items if item.payroll_run_id == run_id]
+            sal_items = [
+                item for item in run_items if item.item_kind == PaymentItemKind.NETTOLONN.value
+            ]
+            if sal_items:
+                sal_conflict = await find_outgoing_payroll_payment(
+                    db,
+                    company_id=company.id,
+                    payroll_run_id=run_id,
+                    purpose_code="SALA",
+                    recipient_accounts=[it.creditor_account for it in sal_items],
+                    recipient_employee_ids=[
+                        it.employee_id for it in sal_items if it.employee_id is not None
+                    ],
+                    include_open_batches=False,
+                    exclude_batch_id=batch.id,
+                )
+                if sal_conflict is not None:
+                    raise_batch_conflict(
+                        sal_conflict, subject_nb="lønnsutbetalingen for denne lønnskjøringen"
+                    )
+            if any(item.item_kind == PaymentItemKind.FORSKUDDSTREKK.value for item in run_items):
+                tax_conflict = await find_outgoing_payroll_payment(
+                    db,
+                    company_id=company.id,
+                    payroll_run_id=run_id,
+                    purpose_code="TAXS",
+                    include_open_batches=False,
+                    exclude_batch_id=batch.id,
+                )
+                if tax_conflict is not None:
+                    raise_batch_conflict(
+                        tax_conflict, subject_nb="forskuddstrekk for denne lønnskjøringen"
+                    )
     now = utc_now()
     batch.approved_by_user_id = approver_user_id
     batch.approved_at = now
@@ -605,9 +750,15 @@ async def export_payment_batch_pain001(
     batch_id: int,
     user_id: int | None,
     mark_exported: bool = True,
+    confirm_channel_switch: bool = False,
 ) -> tuple[PaymentBatch, bytes]:
-    """Generate ISO 20022 ``pain.001.001.03`` XML for an approved payment batch."""
-    if mark_exported:
+    """Generate ISO 20022 ``pain.001.001.03`` XML for an approved payment batch.
+
+    Refuses exporting a batch that has already been sent via PSD2 (or whose
+    underlying invoices/payroll are already on their way out via PSD2 or another
+    exported batch) unless ``confirm_channel_switch=True`` is explicitly passed.
+    """
+    if mark_exported or confirm_channel_switch:
         await db.execute(
             select(PaymentBatch.id)
             .where(PaymentBatch.id == batch_id, PaymentBatch.company_id == company.id)
@@ -624,15 +775,87 @@ async def export_payment_batch_pain001(
             "betalingsbunten er avvist av banken og kan ikke eksporteres på nytt"
         )
 
+    active_psd2 = await find_batch_active_psd2_instructions(
+        db, company_id=company.id, batch_id=batch.id
+    )
+    sent_via_psd2_only = (
+        batch.status == PaymentBatchStatus.SENDT.value and not batch_was_exported_as_pain001(batch)
+    )
+    if (active_psd2 or sent_via_psd2_only) and not confirm_channel_switch:
+        raise PaymentBatchStateError(
+            "betalingsbunten er allerede sendt til banken via PSD2. Bekreft kanalbytte "
+            "(confirm_channel_switch=true) hvis du likevel vil laste ned en pain.001-fil."
+        )
+
+    if batch.status == PaymentBatchStatus.GODKJENT.value and not confirm_channel_switch:
+        inv_ids = sorted(
+            {item.supplier_invoice_id for item in batch.items if item.supplier_invoice_id}
+        )
+        inv_map: dict[int, SupplierInvoice] = {}
+        if inv_ids:
+            inv_rows = await db.scalars(
+                select(SupplierInvoice).where(
+                    SupplierInvoice.company_id == company.id,
+                    SupplierInvoice.id.in_(inv_ids),
+                )
+            )
+            inv_map = {row.id: row for row in inv_rows}
+        for item in batch.items:
+            if item.supplier_invoice_id is not None:
+                inv = inv_map.get(item.supplier_invoice_id)
+                conflict = await find_outgoing_supplier_invoice_payment(
+                    db,
+                    company_id=company.id,
+                    supplier_invoice_id=item.supplier_invoice_id,
+                    include_open_batches=False,
+                    exclude_batch_id=batch.id,
+                    invoice_total=inv.gross_amount if inv is not None else None,
+                    requested_amount=item.amount,
+                )
+                if conflict is not None:
+                    inv_label = (
+                        inv.invoice_number if inv is not None else str(item.supplier_invoice_id)
+                    )
+                    raise_batch_conflict(conflict, subject_nb=f"leverandørfaktura {inv_label}")
+            if item.payroll_run_id is not None:
+                purpose = (
+                    "TAXS" if item.item_kind == PaymentItemKind.FORSKUDDSTREKK.value else "SALA"
+                )
+                p_conflict = await find_outgoing_payroll_payment(
+                    db,
+                    company_id=company.id,
+                    payroll_run_id=item.payroll_run_id,
+                    purpose_code=purpose,
+                    creditor_account=item.creditor_account if purpose == "SALA" else None,
+                    recipient_employee_ids=(
+                        [item.employee_id]
+                        if purpose == "SALA" and item.employee_id is not None
+                        else ()
+                    ),
+                    include_open_batches=False,
+                    exclude_batch_id=batch.id,
+                )
+                if p_conflict is not None:
+                    subject = (
+                        "forskuddstrekk for denne lønnskjøringen"
+                        if purpose == "TAXS"
+                        else "lønnsutbetalingen for denne lønnskjøringen"
+                    )
+                    raise_batch_conflict(p_conflict, subject_nb=subject)
+
     xml_bytes = build_pain001_xml(
         batch=batch,
         company=company,
         source_account=batch.source_bank_account,
         items=batch.items,
     )
-    if batch.status == PaymentBatchStatus.GODKJENT.value and mark_exported:
+    if mark_exported and (
+        batch.status == PaymentBatchStatus.GODKJENT.value
+        or (confirm_channel_switch and batch.exported_at is None)
+    ):
         batch.pain001_sha256 = hashlib.sha256(xml_bytes).hexdigest()
-        batch.status = PaymentBatchStatus.EKSPORTERT.value
+        if batch.status == PaymentBatchStatus.GODKJENT.value:
+            batch.status = PaymentBatchStatus.EKSPORTERT.value
         batch.exported_at = utc_now()
         batch.exported_by_user_id = user_id
         await db.flush()

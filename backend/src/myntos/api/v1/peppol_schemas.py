@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from myntos.domain.ledger.service import PaymentMethod
+from myntos.api.v1.cashflow.schemas import CompositeLineRequest
+from myntos.domain.ledger.service import MAX_COMPOSITE_PARTS, PaymentMethod
 from myntos.domain.peppol.models import (
     IncomingDocumentType,
     IncomingStatus,
@@ -73,14 +75,22 @@ class RecipientResponse(BaseModel):
 
 
 class TransmissionResponse(BaseModel):
+    id: int
     status: TransmissionStatus
     # The Peppol address it went to: ``0192:`` and the customer's orgnr.
     recipient: str
     sent_at: datetime
     status_checked_at: datetime | None
-    # Set only when ``status`` is ``failed``.
+    # Set when ``status`` is ``failed`` or when an uncertain send awaits manual settlement.
     failure_category: str | None
     failure_message: str | None
+
+
+class SettleTransmissionRequest(BaseModel):
+    """Manual resolution for an uncertain Peppol transmission after confirming with the customer."""
+
+    outcome: Literal["delivered", "failed"]
+    note: str | None = Field(default=None, max_length=500)
 
 
 class SyncResponse(BaseModel):
@@ -134,6 +144,8 @@ class IncomingInvoiceSummaryResponse(BaseModel):
     net_amount: Decimal
     vat_amount: Decimal
     gross_amount: Decimal
+    prepaid_amount: Decimal = Decimal("0.00")
+    payable_amount: Decimal | None = None
     seller_name: str
     seller_orgnr: str | None
     seller_peppol_id: str
@@ -149,6 +161,9 @@ class IncomingInvoiceSummaryResponse(BaseModel):
     dismissed_at: datetime | None
     # Proposed Norwegian SAF-T input VAT code read from the EHF's VAT breakdown.
     suggested_tax_code: str
+    # True when the EHF carries 2+ VAT subtotals with distinct rates (requires
+    # multi-line booking or explicit VAT amount when deducting input VAT).
+    has_mixed_vat: bool = False
     # Existing supplier Party.id in this company matching seller_orgnr, if any.
     suggested_party_id: int | None
 
@@ -196,6 +211,12 @@ class BookIncomingRequest(BaseModel):
     # ``type_code``) or as a same-type override alongside ``type_code``.
     account_number: str | None = Field(default=None, max_length=32)
     dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    # Optional project (time_project.id) shortcut; resolves and merges the
+    # project's unified SAF-T PROSJEKT dimension value automatically.
+    project_id: int | None = None
+    # Additional unhandled (status="ny") Innboks documents to archive onto the
+    # same posted voucher in one atomic transaction (at most 10).
+    extra_mail_ids: list[int] = Field(default_factory=list, max_length=10)
     # Book onto 2400 Leverandørgjeld as an unpaid supplier invoice instead of a
     # paid cash-flow entry against 1920/1900. Due date, KID and bank account
     # default to what the EHF carries.
@@ -208,9 +229,32 @@ class BookIncomingRequest(BaseModel):
     # currency. Omit to fetch Norges Bank's official midkurs automatically.
     exchange_rate: Decimal | None = Field(default=None, gt=0)
     exchange_rate_date: date | None = None
+    # Optional multi-line breakdown for mixed-VAT or multi-account EHF invoices
+    # (2-40 lines). When supplied, ``type_code``, ``account_number``, and
+    # ``gross_amount`` at the top level may be omitted.
+    lines: list[CompositeLineRequest] | None = Field(
+        default=None, min_length=2, max_length=MAX_COMPOSITE_PARTS
+    )
+    # Optional explicit input VAT amount for single-line cash-flow bookings when
+    # only part of the gross amount carries deductible VAT.
+    vat_amount: Decimal | None = Field(default=None, ge=0)
+    # Explicit duplicate confirmation when booking onto 2400 if the same
+    # (supplier, invoice_number) already exists as an active supplier invoice.
+    allow_duplicate: bool = False
 
     @model_validator(mode="after")
     def _require_type_or_account(self) -> BookIncomingRequest:
+        if self.lines is not None:
+            if self.vat_amount is not None:
+                raise ValueError(
+                    "oppgi enten linjer (lines) eller eksplisitt mva-beløp (vat_amount), ikke begge"
+                )
+            return self
+        if self.as_supplier_invoice and self.vat_amount is not None:
+            raise ValueError(
+                "eksplisitt mva-beløp (vat_amount) brukes bare ved kontantstrømbokføring, "
+                "ikke leverandørfaktura på konto 2400. Bruk linjer (lines) for blandet mva"
+            )
         has_type = bool(self.type_code and self.type_code.strip())
         has_account = bool(self.account_number and self.account_number.strip())
         if not has_type and not has_account:

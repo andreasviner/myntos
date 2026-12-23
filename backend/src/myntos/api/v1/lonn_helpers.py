@@ -7,9 +7,11 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from pydantic import BaseModel
+from sqlalchemy import inspect as sa_inspect
 
 from myntos.api.deps import CurrentCompany, DbSession
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
+from myntos.core.error_messages_en import localize_list
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.lonn import aga, pii, service
 from myntos.domain.lonn.errors import InvalidPayrollDataError
@@ -18,12 +20,14 @@ from myntos.domain.lonn.models import (
     Employment,
     PayrollRun,
     PayrollRunLine,
+    PayrollRunStatus,
     PayrollSettings,
 )
 from myntos.integrations.altinn import systemregister
 
 from .lonn_schemas import (
     EmployeeResponse,
+    EmployeeTaxCardResponse,
     EmploymentResponse,
     LinkedTravelClaimResponse,
     PayrollDraftLineOverrideRequest,
@@ -239,6 +243,8 @@ def _employment_response(row: Employment) -> EmploymentResponse:
 
 
 def _employee_response(emp: Employee) -> EmployeeResponse:
+    state = sa_inspect(emp, raiseerr=False)
+    loaded_cards = list(emp.tax_cards) if state is None or "tax_cards" not in state.unloaded else []
     return EmployeeResponse(
         id=emp.id,
         user_id=emp.user_id,
@@ -265,6 +271,19 @@ def _employee_response(emp: Employee) -> EmployeeResponse:
         extra_tax_min_percent=emp.extra_tax_min_percent,
         is_active=emp.is_active,
         employments=[_employment_response(e) for e in emp.employments],
+        tax_cards=[
+            EmployeeTaxCardResponse(
+                year=tc.year,
+                skattekort_type=tc.skattekort_type,
+                skattekort_tabell=tc.skattekort_tabell,
+                skattekort_prosent=tc.skattekort_prosent,
+                skattekort_frikort_belop=tc.skattekort_frikort_belop,
+                skattekort_frikort_brukt=tc.skattekort_frikort_brukt,
+                skattekort_source=tc.skattekort_source,
+                skattekort_fetched_at=tc.skattekort_fetched_at,
+            )
+            for tc in sorted(loaded_cards, key=lambda c: c.year)
+        ],
     )
 
 
@@ -284,7 +303,13 @@ def _linked_claim_response(item: service.LinkedTravelClaimInfo) -> LinkedTravelC
     )
 
 
-def _run_line_response(line: PayrollRunLine) -> PayrollRunLineResponse:
+def _run_line_response(line: PayrollRunLine, *, is_draft: bool = False) -> PayrollRunLineResponse:
+    needs_hp_year = (
+        is_draft
+        and line.holiday_pay_payout > Decimal("0.00")
+        and line.holiday_pay_prior_year_part is None
+        and line.holiday_pay_same_year_part is None
+    )
     return PayrollRunLineResponse(
         id=line.id,
         employee_id=line.employee_id,
@@ -299,6 +324,9 @@ def _run_line_response(line: PayrollRunLine) -> PayrollRunLineResponse:
         other_taxable=line.other_taxable,
         vacation_deduction=line.vacation_deduction,
         holiday_pay_payout=line.holiday_pay_payout,
+        holiday_pay_prior_year_part=line.holiday_pay_prior_year_part,
+        holiday_pay_same_year_part=line.holiday_pay_same_year_part,
+        requires_holiday_pay_year_choice=needs_hp_year,
         travel_tax_free=line.travel_tax_free,
         travel_taxable=line.travel_taxable,
         net_deduction=line.net_deduction,
@@ -396,6 +424,17 @@ def _run_response(
     travel_claims: list[service.LinkedTravelClaimInfo] | None = None,
     payment_status: service.PayrollRunPaymentStatus | None = None,
 ) -> PayrollRunResponse:
+    is_draft = run.status == PayrollRunStatus.UTKAST.value
+    line_responses = [_run_line_response(ln, is_draft=is_draft) for ln in run.lines]
+    warnings = list(service.negative_net_pay_warnings(run.lines))
+    for ln_resp in line_responses:
+        if ln_resp.requires_holiday_pay_year_choice:
+            warnings.append(
+                f"{ln_resp.employee_name} får utbetalt {ln_resp.holiday_pay_payout:.2f} kr i "
+                f"feriepenger uten registrert opptjening fra {run.year - 1} i Myntos. Oppgi "
+                f'holiday_pay_earning_year ("prior" for {run.year - 1} trekkfritt, eller '
+                f'"current" for {run.year} skattepliktig) før bokføring.'
+            )
     return PayrollRunResponse(
         id=run.id,
         year=run.year,
@@ -432,9 +471,13 @@ def _run_response(
         created_at=run.created_at,
         posted_at=run.posted_at,
         reversed_at=run.reversed_at,
-        lines=[_run_line_response(ln) for ln in run.lines],
+        lines=line_responses,
         travel_claims=[_linked_claim_response(c) for c in (travel_claims or [])],
         payment_status=_payment_status_response(payment_status),
+        warnings=localize_list(warnings),
+        holiday_pay_year_required=any(
+            ln_resp.requires_holiday_pay_year_choice for ln_resp in line_responses
+        ),
     )
 
 
@@ -449,10 +492,20 @@ async def _settings_response(
         if skattekort_avail
         else None
     )
+    today = oslo_today()
     display_aga_year = max(
         aga.SUPPORTED_AGA_YEARS[0],
         min(utc_now().year, aga.SUPPORTED_AGA_YEARS[-1]),
     )
+    catchup_warnings = await service.age_59_feriepenger_catchup_warnings(
+        db, company_context.company, year=today.year
+    )
+    if today.month <= 6:
+        catchup_warnings.extend(
+            await service.age_59_feriepenger_catchup_warnings(
+                db, company_context.company, year=today.year - 1
+            )
+        )
     return PayrollSettingsResponse(
         company_id=company_context.company.id,
         underenhet_orgnr=row.underenhet_orgnr,
@@ -471,6 +524,7 @@ async def _settings_response(
         pii_configured=pii.is_pii_encryption_configured(),
         skattekort_available=skattekort_avail,
         systembruker_skattekort_klar=skattekort_avail and sysuser is not None,
+        feriepenger_catchup_warnings=localize_list(catchup_warnings),
         updated_at=row.updated_at,
     )
 
@@ -523,6 +577,13 @@ def _to_overrides(items: list[PayrollLineOverrideRequest]) -> list[service.LineO
             holiday_pay_payout=_parse_optional_decimal(
                 item.holiday_pay_payout, error_message=_AMOUNT_ERROR
             ),
+            holiday_pay_earning_year=item.holiday_pay_earning_year,
+            holiday_pay_prior_year_part=_parse_optional_decimal(
+                item.holiday_pay_prior_year_part, error_message=_AMOUNT_ERROR
+            ),
+            holiday_pay_same_year_part=_parse_optional_decimal(
+                item.holiday_pay_same_year_part, error_message=_AMOUNT_ERROR
+            ),
             extra_tax_amount=_parse_extra_tax_override_field(
                 item, "extra_tax_amount", error_message=_EXTRA_TAX_AMOUNT_ERROR
             ),
@@ -549,6 +610,13 @@ def _to_draft_override_patches(
             ),
             holiday_pay_payout=_parse_optional_decimal(
                 item.holiday_pay_payout, error_message=_AMOUNT_ERROR
+            ),
+            holiday_pay_earning_year=item.holiday_pay_earning_year,
+            holiday_pay_prior_year_part=_parse_optional_decimal(
+                item.holiday_pay_prior_year_part, error_message=_AMOUNT_ERROR
+            ),
+            holiday_pay_same_year_part=_parse_optional_decimal(
+                item.holiday_pay_same_year_part, error_message=_AMOUNT_ERROR
             ),
             extra_tax_amount=_parse_extra_tax_override_field(
                 item, "extra_tax_amount", error_message=_EXTRA_TAX_AMOUNT_ERROR

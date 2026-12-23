@@ -1,0 +1,474 @@
+/* --------------------------------------------------------------------------
+   Første skjermbilde på den offentlige forsiden: heroen, skiven Mynt står på,
+   og overgangen til «Det Myntos gjør».
+
+   Alt er avgrenset til `[data-home-section='public']` eller til den utloggede
+   forsiden, akkurat som i home-public.css. Tegningen kommer fra
+   lib/home_hero_art.ts, og bevegelsen styres av lib/home_hero.ts.
+   ----------------------------------------------------------------------- */
+
+/* Helt rent papir bak heroen. Skiven er den eneste flaten i bildet, og den skal
+   ha en skarp kant, ikke en glød. */
+html[data-auth='ut'][data-home-transparent-header='true'] body {
+  background: var(--bg);
+}
+
+/* Store skjermer. Enheten er 1rem til og med 1920 px bredde og vokser så med
+   skjermen, slik at heroen fyller like mye av bildet på 2560 px. Topplinje,
+   innhold og bunnlinje deler kolonne og må vokse sammen, ellers står ikke
+   logoen over overskriften. */
+html[data-auth='ut'][data-home-transparent-header='true'] {
+  --home-unit: max(1rem, min(100vw / 120, 100svh / 60, 1.75rem));
+}
+
+html[data-auth='ut'][data-home-transparent-header='true']
+  :is(.site-header-inner, .page-wide, .site-footer-inner) {
+  max-width: calc(86.25 * var(--home-unit));
+}
+
+[data-home-section='public'] {
+  --hero-unit: var(--home-unit, 1rem);
+  --hero-topbar: 4.375rem;
+  /* Så mye av neste seksjon som med vilje synes nederst i første skjermbilde. */
+  --hero-peek: 6rem;
+  --hero-step: 1.5rem;
+  --hero-disc: max(15rem, min(35 * var(--hero-unit), 37vw, calc(100svh - 14.5rem)));
+}
+
+[data-home-section='public'] .hero-wrap {
+  display: grid;
+  align-items: center;
+  min-height: min(calc(100svh - var(--hero-topbar) - var(--hero-peek)), 66 * var(--hero-unit));
+}
+
+html[data-auth='inn'][data-home-view='public'] [data-home-section='public'] .hero-wrap {
+  min-height: auto;
+}
+
+[data-home-section='public'] .hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: clamp(1.5rem, 3vw, 3rem);
+  padding-block: 1.5rem;
+}
+
+/* --- Tekst og handlinger ------------------------------------------------ */
+[data-home-section='public'] .hero-title {
+  margin: 0;
+  font-size: clamp(2.75rem, 6vw, 5.4 * var(--hero-unit));
+  font-weight: 800;
+  line-height: 1.03;
+  letter-spacing: -0.034em;
+  color: var(--fg-strong);
+}
+
+/* Engelsk trenger tre linjer. På lave skjermer må de være litt mindre for at
+   heroen fortsatt skal få plass over neste seksjon. */
+html[data-lang='en'] [data-home-section='public'] .hero-title {
+  font-size: clamp(2.75rem, min(6vw, 9svh), 5.4 * var(--hero-unit));
+}
+
+[data-home-section='public'] .hero-accent {
+  color: var(--accent);
+}
+
+[data-home-section='public'] .hero-lead {
+  margin: calc(1.6 * var(--hero-unit)) 0 0;
+  /* Akkurat bredt nok til at alle fire oppgavene står på samme linje. */
+  max-width: 29.8em;
+  font-size: clamp(1.08rem, 0.8rem + 0.55vw, 1.3 * var(--hero-unit));
+  line-height: 1.52;
+  color: var(--muted);
+}
+
+/* De fire oppgavene. Hvileformen er sterk skrift; animasjonen starter dempet og
+   er klokken Mynt følger, se lib/home_hero.ts. `--hero-at` står på hver oppgave og
+   regnes ut fra hvor lang tid han bruker (lib/mynt_acts.ts). */
+[data-home-section='public'] .hero-job {
+  color: var(--fg-strong);
+  font-weight: 500;
+  white-space: nowrap;
+  animation: hero-job-read 1600ms ease-out var(--hero-at) backwards;
+}
+
+@keyframes hero-job-read {
+  from {
+    color: var(--muted);
+  }
+  30% {
+    color: var(--fg-strong);
+  }
+}
+
+[data-home-section='public'] .hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: calc(2.1 * var(--hero-unit));
+}
+
+[data-home-section='public'] .hero-actions .btn {
+  min-height: calc(3.25 * var(--hero-unit));
+  padding-inline: calc(1.75 * var(--hero-unit));
+  font-size: calc(1.06 * var(--hero-unit));
+}
+
+[data-home-section='public'] .hero-subnote {
+  margin: calc(1.05 * var(--hero-unit)) 0 0;
+  font-size: calc(0.95 * var(--hero-unit));
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+[data-home-section='public'] .hero-subnote a {
+  color: var(--accent);
+  font-weight: 560;
+  text-decoration: none;
+  text-underline-offset: 0.2rem;
+}
+
+[data-home-section='public'] .hero-subnote a:hover {
+  text-decoration: underline;
+}
+
+/* KI-lenken er et tillegg, ikke en overskrift: samme pille som før, men uten
+   skygge og med merkene i samme blekk som teksten. */
+[data-home-section='public'] .hero-ai-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.75rem;
+  margin-top: calc(2.1 * var(--hero-unit));
+  padding: 0.3rem 1rem 0.3rem 0.42rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--fg);
+  font-size: calc(0.9 * var(--hero-unit));
+  font-weight: 540;
+  line-height: 1.25;
+  text-decoration: none;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+[data-home-section='public'] .hero-ai-pill:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+
+[data-home-section='public'] .hero-ai-icons {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+[data-home-section='public'] .hero-ai-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--fg-strong);
+}
+
+[data-home-section='public'] .hero-ai-circle + .hero-ai-circle {
+  margin-left: -0.4rem;
+}
+
+/* --- Skiven og Mynt ------------------------------------------------------ */
+[data-home-section='public'] .hero-stage {
+  position: relative;
+  width: var(--hero-disc);
+  aspect-ratio: 1;
+  /* Papirflyet går lenger ut enn skiven. På smalere skjermer enn 1440 px må det
+     få litt luft for ikke å bli kuttet av skjermkanten. */
+  margin-right: clamp(0rem, calc(18rem - 20vw), 1rem);
+  /* Skyggen faller på skiven, ikke på papiret, og får farge av den. */
+  --mascot-shadow: color-mix(in srgb, var(--accent-line) 62%, var(--accent-soft));
+}
+
+:root[data-theme='dark'] [data-home-section='public'] .hero-stage {
+  --mascot-shadow: color-mix(in srgb, var(--bg) 62%, var(--accent-soft));
+}
+
+[data-home-section='public'] .hero-disc,
+[data-home-section='public'] .hero-mynt {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+[data-home-section='public'] .hero-disc-face {
+  fill: var(--accent-soft);
+}
+
+[data-home-section='public'] .hero-disc-ticks {
+  stroke: color-mix(in srgb, var(--accent) 42%, var(--accent-soft));
+  transform-origin: 50% 50%;
+}
+
+/* Tegningen er beskåret til kvadratet rundt skiven. Hånden, papirflyet og
+   konfettien skal ut over kanten. */
+[data-home-section='public'] .hero-mynt > svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* --- Overgangen til neste seksjon ---------------------------------------- */
+[data-home-section='public'] #funksjoner {
+  margin-top: 0;
+  padding-top: var(--hero-step);
+  border-top: 1px solid var(--border);
+}
+
+/* Lenken står ved overskriften, så den flytende tilbakemeldingsknappen til
+   høyre aldri dekker den i første skjermbilde. Raden er så høy som resten av
+   det som synes, så kortene begynner rett under skjermkanten. */
+[data-home-section='public'] #funksjoner .section-head-row {
+  justify-content: flex-start;
+  align-items: baseline;
+  align-content: flex-start;
+  min-height: calc(var(--hero-peek) - var(--hero-step));
+  margin-bottom: 0;
+}
+
+/* --- Trykkflater: telefon, og alle større skjermer man peker på med fingeren */
+@media (max-width: 45rem), (pointer: coarse) {
+  /* 44 px høy, uten å skyve på linjene den står i. */
+  [data-home-section='public'] .hero-subnote a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    margin-block: -0.65rem;
+  }
+
+  [data-home-section='public'] .section-more {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+  }
+}
+
+/* --- Nettbrett og mobil: Mynt øverst, teksten under ---------------------- */
+@media (max-width: 52rem) {
+  [data-home-section='public'] {
+    --hero-topbar: 4.125rem;
+    --hero-disc: clamp(9rem, calc(100svh - 45.5rem), 27rem);
+  }
+
+  [data-home-section='public'] .hero {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 2rem;
+  }
+
+  [data-home-section='public'] .hero-stage {
+    order: -1;
+    justify-self: center;
+    margin-right: 0;
+  }
+
+  [data-home-section='public'] .hero-title,
+  html[data-lang='en'] [data-home-section='public'] .hero-title {
+    font-size: 5.4rem;
+  }
+}
+
+@media (max-width: 45rem) {
+  /* Skiven er 9rem på vanlige telefoner, mindre på de laveste og større på de
+     høyeste. Høyden hentes bare fra svh: en regel med max-height ville slått ut
+     når nettleserens linjer glir bort, og da hopper siden midt i en rulling. */
+  [data-home-section='public'] {
+    --hero-peek: 5.6rem;
+    --hero-step: 1.1rem;
+    --hero-disc: clamp(6.5rem, max(min(9rem, 100svh - 28rem), 100svh - 40.4rem), 17rem);
+  }
+
+  [data-home-section='public'] .hero {
+    row-gap: 1.1rem;
+    padding-block: 0.5rem 1rem;
+  }
+
+  /* «Norsk regnskap.» er litt over 8 ganger så bred som skriftstørrelsen, så dette fyller
+     bredden mellom margene på alle telefoner. */
+  [data-home-section='public'] .hero-title,
+  html[data-lang='en'] [data-home-section='public'] .hero-title {
+    font-size: calc((100vw - 2.5rem) / 8.2);
+  }
+
+  [data-home-section='public'] .hero-lead {
+    margin-top: 0.9rem;
+    font-size: 1.03rem;
+    line-height: 1.5;
+  }
+
+  /* Linjene er korte her, og hele fraser ville gitt en hakkete høyrekant. */
+  [data-home-section='public'] .hero-job {
+    white-space: normal;
+  }
+
+  [data-home-section='public'] .hero-actions {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.6rem;
+    margin-top: 1.25rem;
+  }
+
+  [data-home-section='public'] .hero-actions .btn {
+    min-height: 3rem;
+  }
+
+  [data-home-section='public'] .hero-subnote {
+    margin-top: 0.7rem;
+  }
+
+  /* Her står lenken på egen linje, med pillen rett under. */
+  [data-home-section='public'] .hero-subnote a {
+    margin-block: -0.55rem 0;
+  }
+
+  /* To korte linjer ved siden av merkene. Da er pillen smal nok til å gå klar av
+     tilbakemeldingsknappen på alle telefoner. */
+  [data-home-section='public'] .hero-ai-pill {
+    margin-top: 0.25rem;
+    font-size: 0.875rem;
+  }
+
+  [data-home-section='public'] .hero-ai-pill-label {
+    max-width: 11em;
+    text-wrap: balance;
+  }
+
+  [data-home-section='public'] #funksjoner .section-head-row {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 0;
+    margin-bottom: 0.5rem;
+  }
+
+  /* Bare ikonet på telefon, og bare på denne siden. Navnet står fortsatt i
+     knappen for skjermlesere. Mens første skjermbilde synes, venter knappen
+     under skjermkanten, for på lave telefoner ville den dekket «Se funksjonene».
+     Den kommer fram når heroen er rullet forbi (lib/home_public.ts), og straks
+     noen når den med tastaturet. */
+  html[data-auth='ut'][data-home-transparent-header='true'] .feedback-fab {
+    right: 0.75rem;
+    bottom: 0.75rem;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  html[data-auth='ut'][data-home-transparent-header='true']:not([data-home-past-hero])
+    .feedback-fab:not(:focus-visible) {
+    transform: translateY(8rem);
+  }
+
+  html[data-auth='ut'][data-home-transparent-header='true'] .feedback-fab-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* Uten skript vet ingen når heroen er rullet forbi. Da står knappen fast nederst
+   på siden i stedet for å flyte. */
+@media (max-width: 45rem) and (scripting: none) {
+  html[data-auth='ut'][data-home-transparent-header='true'] .feedback-fab {
+    position: static;
+    align-self: flex-end;
+    margin: -3.75rem 0.75rem 1rem;
+    transform: none !important;
+  }
+}
+
+/* De smaleste telefonene (320 px): mindre skive, så «Se funksjonene» slutter
+   over tilbakemeldingsknappen. Engelsk har en linje mer og trenger litt til. */
+@media (max-width: 21rem) {
+  [data-home-section='public'] {
+    --hero-disc: clamp(5rem, 100svh - 28rem, 7.5rem);
+  }
+
+  html[data-lang='en'] [data-home-section='public'] {
+    --hero-disc: clamp(5rem, 100svh - 28rem, 6rem);
+  }
+}
+
+/* --- Telefon på tvers ----------------------------------------------------- */
+@media (max-height: 30rem) and (orientation: landscape) {
+  [data-home-section='public'] {
+    --hero-disc: min(15rem, calc(100svh - 7rem));
+  }
+
+  [data-home-section='public'] .hero {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    padding-top: 0.5rem;
+  }
+
+  [data-home-section='public'] .hero-stage {
+    order: 0;
+  }
+
+  [data-home-section='public'] .hero-title,
+  html[data-lang='en'] [data-home-section='public'] .hero-title {
+    font-size: 2.6rem;
+  }
+
+  [data-home-section='public'] .hero-lead {
+    margin-top: 0.9rem;
+  }
+
+  [data-home-section='public'] .hero-actions {
+    flex-direction: row;
+    margin-top: 1.25rem;
+  }
+}
+
+/* En liten telefon på tvers er både smal og lav, og en større blir like lav når
+   nettleseren viser linjene sine. Alt i kolonnen strammes inn, så «Kom i gang
+   gratis» står helt over skjermkanten. */
+@media (max-height: 26rem) and (max-width: 52rem) and (orientation: landscape),
+  (max-height: 22rem) and (orientation: landscape) {
+  [data-home-section='public'] {
+    --hero-disc: 11rem;
+  }
+
+  [data-home-section='public'] .hero-title,
+  html[data-lang='en'] [data-home-section='public'] .hero-title {
+    font-size: 2.1rem;
+  }
+
+  [data-home-section='public'] .hero-lead {
+    margin-top: 0.6rem;
+    font-size: 1rem;
+    line-height: 1.45;
+  }
+
+  [data-home-section='public'] .hero-actions {
+    margin-top: 0.9rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-auth='ut'][data-home-transparent-header='true'] .feedback-fab {
+    transition: none;
+  }
+
+  [data-home-section='public'] .hero-job {
+    animation: none;
+  }
+}

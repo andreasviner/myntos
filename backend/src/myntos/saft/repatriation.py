@@ -26,6 +26,7 @@ docs/integrations/saf-t.md):
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import tempfile
@@ -224,8 +225,11 @@ async def build_complete_export(
                     created_at=moment,
                 )
                 # Always include a human-readable Excel workbook for every financial year.
-                xlsx_bytes = xlsx_export.build_workbook(snapshot.audit)
-                add_bytes(f"regnskap_{year}.xlsx", xlsx_bytes, section="excel")
+                # snapshot.audit is a pure frozen dataclass tree (zero ORM objects).
+                xlsx_bytes = await asyncio.to_thread(xlsx_export.build_workbook, snapshot.audit)
+                await asyncio.to_thread(
+                    add_bytes, f"regnskap_{year}.xlsx", xlsx_bytes, section="excel"
+                )
 
                 if year < saft_export.FIRST_EXPORTABLE_YEAR:
                     note = (
@@ -267,9 +271,13 @@ async def build_complete_export(
                         f"forklart i saft/{year}/feil.txt."
                     )
                 elif company.orgnr is not None:
-                    xml_bytes = saft_export.build_xml(snapshot.audit, version)
+                    xml_bytes = await asyncio.to_thread(
+                        saft_export.build_xml, snapshot.audit, version
+                    )
                     xml_name = saft_export.filename(company.orgnr, moment)
-                    add_bytes(f"saft/{year}/{xml_name}", xml_bytes, section="saft")
+                    await asyncio.to_thread(
+                        add_bytes, f"saft/{year}/{xml_name}", xml_bytes, section="saft"
+                    )
 
             # 2. Archived bilag attachments (bilag_attachment) + manual voucher explanations.
             attachments = list(
@@ -307,7 +315,7 @@ async def build_complete_export(
                     label=f"bilag {voucher_no} (id {attachment.id})",
                 )
                 if content is not None:
-                    add_bytes(target, content, section="bilag")
+                    await asyncio.to_thread(add_bytes, target, content, section="bilag")
                 elif missing_note is not None:
                     add_bytes(
                         f"{target}.mangler.txt",

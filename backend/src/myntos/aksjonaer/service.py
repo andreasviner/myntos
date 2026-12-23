@@ -7,7 +7,6 @@ remote failure records a ``feilet`` filing row before returning 502.
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -32,8 +31,6 @@ from myntos.aksjonaer.codes import (
 )
 from myntos.aksjonaer.compute import has_opening_balance
 from myntos.aksjonaer.errors import (
-    AksjonaerDocumentNotFoundError,
-    AksjonaerFilingNotFoundError,
     DuplicateShareClassError,
     InvalidAksjonaerDataError,
     ShareClassInUseError,
@@ -42,9 +39,38 @@ from myntos.aksjonaer.errors import (
     ShareholderInUseError,
     ShareholderNotFoundError,
 )
+from myntos.aksjonaer.filings_store import (
+    STALE_INFLIGHT_TIMEOUT as STALE_INFLIGHT_TIMEOUT,
+)
+from myntos.aksjonaer.filings_store import (
+    create_filing as create_filing,
+)
+from myntos.aksjonaer.filings_store import (
+    get_filing as get_filing,
+)
+from myntos.aksjonaer.filings_store import (
+    get_filing_document as get_filing_document,
+)
+from myntos.aksjonaer.filings_store import (
+    latest_confirmed_filing as latest_confirmed_filing,
+)
+from myntos.aksjonaer.filings_store import (
+    latest_filing_contact as latest_filing_contact,
+)
+from myntos.aksjonaer.filings_store import (
+    latest_inflight_filing as latest_inflight_filing,
+)
+from myntos.aksjonaer.filings_store import (
+    list_filings as list_filings,
+)
+from myntos.aksjonaer.filings_store import (
+    lock_share_class as lock_share_class,
+)
+from myntos.aksjonaer.filings_store import (
+    store_filing_document as store_filing_document,
+)
 from myntos.aksjonaer.models import (
     AksjonaerFiling,
-    AksjonaerFilingDocument,
     ShareClass,
     ShareEvent,
     ShareEventLine,
@@ -52,10 +78,8 @@ from myntos.aksjonaer.models import (
     ShareOpeningHolding,
 )
 from myntos.aksjonaer.xmlwriter import ParsedPrefill
-from myntos.core.clock import utc_now
 from myntos.domain.laan.models import DividendDecision, DividendStatus
 from myntos.domain.ledger.models import Account, Company, Journal, Transaction, TransactionLine
-from myntos.storage.base import DocumentStorage
 
 # Account 2000 (Aksjekapital) in Norwegian NS 4102 charts.
 _SHARE_CAPITAL_ACCOUNT = "2000"
@@ -752,37 +776,6 @@ async def ledger_share_capital_for_year(
     return balance.quantize(Decimal("0.01"))
 
 
-async def list_filings(
-    db: AsyncSession, company: Company, *, year: int | None = None
-) -> list[AksjonaerFiling]:
-    stmt = (
-        select(AksjonaerFiling)
-        .where(AksjonaerFiling.company_id == company.id)
-        .options(selectinload(AksjonaerFiling.documents))
-        .order_by(AksjonaerFiling.submitted_at.desc(), AksjonaerFiling.id.desc())
-    )
-    if year is not None:
-        stmt = stmt.where(AksjonaerFiling.year == year)
-    return list(await db.scalars(stmt))
-
-
-async def latest_filing_contact(
-    db: AsyncSession, company: Company
-) -> tuple[str | None, str | None]:
-    """Return ``(contact_email, contact_name)`` from the company's most recent filing, if any."""
-    row = (
-        await db.execute(
-            select(AksjonaerFiling.contact_email, AksjonaerFiling.contact_name)
-            .where(AksjonaerFiling.company_id == company.id)
-            .order_by(AksjonaerFiling.submitted_at.desc(), AksjonaerFiling.id.desc())
-            .limit(1)
-        )
-    ).first()
-    if row is None:
-        return None, None
-    return row[0], row[1]
-
-
 async def list_booked_dividends_for_year(
     db: AsyncSession, company: Company, year: int
 ) -> list[DividendDecision]:
@@ -810,96 +803,14 @@ async def list_booked_dividends_for_year(
     return list(rows)
 
 
-async def get_filing(db: AsyncSession, company: Company, filing_id: int) -> AksjonaerFiling:
-    row = await db.scalar(
-        select(AksjonaerFiling)
-        .where(AksjonaerFiling.id == filing_id, AksjonaerFiling.company_id == company.id)
-        .options(selectinload(AksjonaerFiling.documents))
-    )
-    if row is None:
-        raise AksjonaerFilingNotFoundError("finner ikke innsendingen av aksjonærregisteroppgaven")
-    return row
+def last_day(company: Company, year: int) -> date:
+    """The income year's last day for RF-1086: 31 December, or a wound-up company's last day."""
+    wound_up = company.wound_up_on
+    if wound_up is not None and wound_up.year == year:
+        return wound_up
+    return date(year, 12, 31)
 
 
-async def create_filing(
-    db: AsyncSession,
-    *,
-    company: Company,
-    share_class_id: int,
-    share_class_code: str,
-    year: int,
-    status: str,
-    hovedskjema_xml: str,
-    underskjema_count: int,
-    content_hash: str,
-    idempotency_key: str,
-    contact_email: str | None,
-    contact_name: str | None,
-    findings: list[dict[str, Any]],
-    submitted_by_user_id: int | None,
-) -> AksjonaerFiling:
-    filing = AksjonaerFiling(
-        company_id=company.id,
-        share_class_id=share_class_id,
-        share_class_code=share_class_code,
-        year=year,
-        status=status,
-        hovedskjema_xml=hovedskjema_xml,
-        underskjema_count=underskjema_count,
-        content_hash=content_hash,
-        idempotency_key=idempotency_key,
-        contact_email=contact_email,
-        contact_name=contact_name,
-        findings=findings,
-        submitted_by_user_id=submitted_by_user_id,
-        submitted_at=utc_now(),
-    )
-    db.add(filing)
-    await db.flush()
-    return await get_filing(db, company, filing.id)
-
-
-async def store_filing_document(
-    db: AsyncSession,
-    *,
-    company: Company,
-    filing: AksjonaerFiling,
-    storage: DocumentStorage,
-    document_type: str,
-    filename: str,
-    content_type: str,
-    content: bytes,
-    external_document_id: str | None = None,
-) -> AksjonaerFilingDocument:
-    """Archive one submitted XML or Skatteetaten document into append-only storage."""
-    if filing.company_id != company.id:
-        raise AksjonaerFilingNotFoundError("finner ikke innsendingen for aksjonærregisteroppgaven")
-    key = await storage.save(content=content, filename=filename, content_type=content_type)
-    doc = AksjonaerFilingDocument(
-        filing=filing,
-        document_type=document_type,
-        external_document_id=external_document_id,
-        filename=filename,
-        content_type=content_type,
-        byte_size=len(content),
-        sha256=hashlib.sha256(content).hexdigest(),
-        storage_key=key,
-        fetched_at=utc_now(),
-    )
-    db.add(doc)
-    await db.flush()
-    return doc
-
-
-async def get_filing_document(
-    db: AsyncSession,
-    *,
-    company: Company,
-    filing_id: int,
-    document_type: str,
-) -> AksjonaerFilingDocument:
-    filing = await get_filing(db, company, filing_id)
-    for doc in filing.documents:
-        if doc.document_type == document_type:
-            return doc
-    raise AksjonaerDocumentNotFoundError("finner ikke dokumentet på denne innsendingen")
+def is_year_over(company: Company, year: int, today: date) -> bool:
+    """Whether ``year`` has ended so Aksjonærregisteroppgaven (RF-1086) may be submitted."""
+    return today > last_day(company, year)

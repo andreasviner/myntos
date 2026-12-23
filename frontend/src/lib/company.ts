@@ -37,6 +37,7 @@ import {
   renderCompanyAvatar,
   writeCachedCompanyLogo,
 } from './companylogo';
+import { syncFavoritesForCompany } from './favorites';
 import { orgnummer } from './format';
 import { watchCompanyHeaderBadges } from './header_badges';
 import { PUBLIC_HOME_HREF, isPublicHomeRequest } from './homeview';
@@ -235,6 +236,7 @@ export function bootstrapHeaderCompany(): void {
       // what the next page load paints and lays itself out from.
       rememberChrome(session, companies.length);
       mountChromeCompanyMenu(companies, current, session);
+      syncFavoritesForCompany(current, companies);
       syncActiveCompanyLogo(current);
       mountApprovalsLink(current);
       mountIncomingBadge(current);

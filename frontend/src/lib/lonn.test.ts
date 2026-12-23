@@ -134,6 +134,10 @@ describe('payroll display helpers', () => {
         hours_per_week: '37.5',
         occupation_code: '1120105',
         arbeidsforhold_id: null,
+        salary_type: 'fastloenn',
+        remuneration_type: 'fastloenn',
+        end_date: null,
+        end_reason: null,
       },
     });
 
@@ -145,6 +149,9 @@ describe('payroll display helpers', () => {
         hoursPerWeek: '37.50',
         occupationCode: '1120105',
         arbeidsforholdId: 'AF-1',
+        salaryType: 'timeloenn',
+        endDate: '2026-11-30',
+        endReason: 'arbeidstakerHarSagtOppSelv',
       }),
     ).toEqual({
       ok: true,
@@ -155,6 +162,10 @@ describe('payroll display helpers', () => {
         hours_per_week: '37.50',
         occupation_code: '1120105',
         arbeidsforhold_id: 'AF-1',
+        salary_type: 'timeloenn',
+        remuneration_type: 'timeloenn',
+        end_date: '2026-11-30',
+        end_reason: 'arbeidstakerHarSagtOppSelv',
       },
     });
 
@@ -169,7 +180,7 @@ describe('payroll display helpers', () => {
     expect(emptySalary.ok).toBe(false);
     if (!emptySalary.ok) expect(emptySalary.error).toContain('månedslønn');
 
-    const suffixSalary = validateEmploymentDraft({
+    const krSalary = validateEmploymentDraft({
       startDate: '2026-01-01',
       monthlySalary: '55 000 kr',
       ftePercent: '100.00',
@@ -177,8 +188,31 @@ describe('payroll display helpers', () => {
       occupationCode: '1120105',
       arbeidsforholdId: '',
     });
-    expect(suffixSalary.ok).toBe(false);
-    if (!suffixSalary.ok) expect(suffixSalary.error).toContain('månedslønn');
+    expect(krSalary.ok).toBe(true);
+    if (krSalary.ok) expect(krSalary.payload.monthly_salary).toBe('55000');
+
+    const invalidSalary = validateEmploymentDraft({
+      startDate: '2026-01-01',
+      monthlySalary: '55 000 eur',
+      ftePercent: '100.00',
+      hoursPerWeek: '37.50',
+      occupationCode: '1120105',
+      arbeidsforholdId: '',
+    });
+    expect(invalidSalary.ok).toBe(false);
+    if (!invalidSalary.ok) expect(invalidSalary.error).toContain('månedslønn');
+
+    const endBeforeStart = validateEmploymentDraft({
+      startDate: '2026-06-01',
+      monthlySalary: '55000',
+      ftePercent: '100',
+      hoursPerWeek: '37.50',
+      occupationCode: '1120105',
+      arbeidsforholdId: '',
+      endDate: '2026-05-01',
+    });
+    expect(endBeforeStart.ok).toBe(false);
+    if (!endBeforeStart.ok) expect(endBeforeStart.error).toContain('Sluttdato');
 
     const badFte = validateEmploymentDraft({
       startDate: '2026-01-01',

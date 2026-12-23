@@ -20,7 +20,7 @@ const schema = [
   {
     '@type': 'ItemList',
     '@id': 'https://myntos.no/kalkulator/#list',
-    name: 'Gratis norske regnskapskalkulatorer (2026)',
+    name: 'Gratis norske regnskapskalkulatorer (2026–2027)',
     itemListElement: kalkulatorer.map((k, index) => ({
       '@type': 'ListItem',
       position: index + 1,
@@ -32,8 +32,8 @@ const schema = [
 ---
 
 <BaseLayout
-  title="Gratis regnskapskalkulatorer (2026): mva, lønn og skatt | Myntos"
-  description="Gratis norske regnskapskalkulatorer for 2026: mva, arbeidsgiveravgift, kjøregodtgjørelse, lønn vs. utbytte, ENK eller AS og timepris."
+  title="Gratis regnskapskalkulatorer (2026–2027): mva, lønn og skatt | Myntos"
+  description="Gratis norske regnskapskalkulatorer for 2026 og 2027: mva, arbeidsgiveravgift, kjøregodtgjørelse, lønn vs. utbytte, ENK eller AS og timepris."
   width="wide"
   schema={schema}
   dateModified={SJEKKET}
@@ -47,12 +47,12 @@ const schema = [
 
   <div class="head page-banner">
     <div class="page-banner-copy">
-      <p class="pill">Oppdatert med 2026-satser ({sjekketNorsk})</p>
+      <p class="pill">Oppdatert med 2026- og 2027-satser ({sjekketNorsk})</p>
       <h1>Gratis regnskapskalkulatorer for norske bedrifter</h1>
       <p class="lead">
         Beregn mva, arbeidsgiveravgift, kjøregodtgjørelse, lønn mot utbytte, ENK eller AS og
-        timepris rett i nettleseren. Alle kalkulatorene bruker norske 2026-satser, krever ingen
-        innlogging og sender ingen tall til noen server.
+        timepris rett i nettleseren. Alle kalkulatorene støtter norske 2026- og 2027-satser, krever
+        ingen innlogging og sender ingen tall til noen server.
       </p>
     </div>
     <div class="page-banner-art">

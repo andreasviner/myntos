@@ -704,12 +704,13 @@ import '../styles/aarsregnskap.css';
     formatBoardMembersText,
     formatWholeKr,
     isAarsregnskapStatusFinal,
-    parseBoardMembersText,
     parseWholeKrInput,
     submissionReadinessText,
     yearFromHash,
   } from '../lib/aarsregnskap';
+  import { readAarsregnskapDraftPayload } from '../lib/aarsregnskap_form';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { createRequestSequence } from '../lib/async_guards';
   import { el, setStatus, show } from '../lib/dom';
   import {
     forgetErrand,
@@ -1770,27 +1771,20 @@ import '../styles/aarsregnskap.css';
     }
   }
 
+  const refreshSeq = createRequestSequence();
   async function refresh(options?: { skipAutoPoll?: boolean }): Promise<void> {
+    const ticket = refreshSeq.next();
     const data = await getAarsregnskap(company.id, year);
+    if (!refreshSeq.isCurrent(ticket)) return;
     render(data, options);
   }
 
-  draftForm.addEventListener('input', () => {
-    if (mayWrite()) setDirty(true);
-  });
-  draftForm.addEventListener('change', () => {
-    if (mayWrite()) setDirty(true);
-  });
-
-  dirtySaveBtn.addEventListener('click', () => {
-    draftForm.requestSubmit();
-  });
-
+  draftForm.addEventListener('input', () => { if (mayWrite()) setDirty(true); });
+  draftForm.addEventListener('change', () => { if (mayWrite()) setDirty(true); });
+  dirtySaveBtn.addEventListener('click', () => draftForm.requestSubmit());
   window.addEventListener('beforeunload', (event) => {
     stopStatusPolling();
-    if (isDirty && !redirectingToIdPorten) {
-      event.preventDefault();
-    }
+    if (isDirty && !redirectingToIdPorten) event.preventDefault();
   });
   window.addEventListener('pagehide', stopStatusPolling);
 
@@ -2048,49 +2042,7 @@ import '../styles/aarsregnskap.css';
     dirtySaveBtn.disabled = true;
     setStatus(draftStatus, t('Lagrer utkast og noter …', 'Saving draft and notes …'), 'ok');
 
-    const dividendRaw = el<HTMLInputElement>('#d-dividend').value.trim().replace(',', '.') || '0';
-    void saveAarsregnskapDraft(company.id, {
-      aar: year,
-      small_company: el<HTMLInputElement>('#d-small').checked,
-      is_parent: el<HTMLInputElement>('#d-parent').checked,
-      winding_up_accounts: el<HTMLInputElement>('#d-winding').checked,
-      auditor_elected_out: el<HTMLInputElement>('#d-no-audit').checked,
-      prepared_by_external_accountant: el<HTMLInputElement>('#d-ext-prep').checked,
-      external_accountant_assistance: el<HTMLInputElement>('#d-ext-assist').checked,
-      approval_date: el<HTMLInputElement>('#d-approval-date').value || null,
-      confirming_representative: el<HTMLInputElement>('#d-rep').value.trim() || null,
-      contact_email: el<HTMLInputElement>('#d-email').value.trim() || null,
-      dividend_proposed: dividendRaw,
-      board_meeting_date: el<HTMLInputElement>('#d-board-date').value || null,
-      board_place: el<HTMLInputElement>('#d-board-place').value.trim() || null,
-      board_members: parseBoardMembersText(el<HTMLTextAreaElement>('#d-board-members').value),
-      general_meeting_date: el<HTMLInputElement>('#d-gm-date').value || null,
-      general_meeting_place: el<HTMLInputElement>('#d-gm-place').value.trim() || null,
-      general_meeting_chair: el<HTMLInputElement>('#d-gm-chair').value.trim() || null,
-      general_meeting_cosigner: el<HTMLInputElement>('#d-gm-cosigner').value.trim() || null,
-      notes: {
-        regnskapsprinsipper: el<HTMLTextAreaElement>('#n-prinsipper').value,
-        usikkerhet_fortsatt_drift: el<HTMLInputElement>('#n-usikker-drift').checked,
-        usikkerhet_fortsatt_drift_tekst: el<HTMLTextAreaElement>('#n-usikker-tekst').value,
-        antall_aarsverk: el<HTMLInputElement>('#n-aarsverk').value.trim().replace(',', '.') || '0',
-        har_otp_plikt: el<HTMLInputElement>('#n-otp-plikt').checked,
-        lonnskostnad_fritekst: el<HTMLTextAreaElement>('#n-lonn-tekst').value,
-        aksjekapital_tekst: el<HTMLTextAreaElement>('#n-aksje-tekst').value,
-        anleggsmidler_fritekst: el<HTMLTextAreaElement>('#n-anlegg-tekst').value,
-        skatt_tekst: el<HTMLTextAreaElement>('#n-skatt-tekst').value,
-        bundne_bankinnskudd: Number(el<HTMLInputElement>('#n-bundne').value || 0),
-        gjeld_over_fem_aar: Number(el<HTMLInputElement>('#n-gjeld-5').value || 0),
-        pantstillelser_gjeld: Number(el<HTMLInputElement>('#n-pant-gjeld').value || 0),
-        pantsatte_eiendeler_verdi: Number(el<HTMLInputElement>('#n-pant-verdi').value || 0),
-        garantiforpliktelser: Number(el<HTMLInputElement>('#n-garantier').value || 0),
-        laan_til_styret: Number(el<HTMLInputElement>('#n-laan-styret').value || 0),
-        laan_til_daglig_leder: Number(el<HTMLInputElement>('#n-laan-dl').value || 0),
-        gjeld_fritekst: el<HTMLTextAreaElement>('#n-gjeld-tekst').value,
-        laan_fritekst: el<HTMLTextAreaElement>('#n-laan-tekst').value,
-        ytterligere_opplysninger: el<HTMLTextAreaElement>('#n-ytterligere').value,
-        egendefinerte_noter: collectCustomNotes(),
-      },
-    })
+    void saveAarsregnskapDraft(company.id, readAarsregnskapDraftPayload(year, collectCustomNotes()))
       .then((updated) => {
         render(updated);
         setStatus(

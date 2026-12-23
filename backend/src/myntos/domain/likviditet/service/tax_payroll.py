@@ -32,15 +32,59 @@ from myntos.domain.likviditet.service.types import (
     _next_month,
     _to_decimal,
 )
-from myntos.domain.lonn import aga, skattetrekk
+from myntos.domain.lonn import aga, feriepenger, skattetrekk
 from myntos.domain.lonn import service as lonn_service
-from myntos.domain.lonn.models import PayrollRun, PayrollRunStatus
+from myntos.domain.lonn.models import Employee, PayrollRun, PayrollRunStatus
+from myntos.domain.lonn.service._preview_rules import (
+    _loaded_tax_cards,
+    resolve_default_base_salary_for_employments,
+)
 from myntos.domain.lonn.skattetrekk import SkattekortType, TaxCardInput
 from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva import service as mva_service
 from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.mva.models import FilingStatus, MvaFiling
 from myntos.domain.mva.periods import termin_for
+
+
+def _forecast_tax_card_for_year(emp: Employee, *, year: int, prev_gross: Decimal) -> TaxCardInput:
+    """Resolve the best tax card for ``year`` in a multi-year liquidity forecast.
+
+    Prefers the exact ``EmployeeTaxCard`` row for ``year`` so registering next
+    year's card in December never distorts December's projection (and vice
+    versa). When no card exists yet for a future forecast year, falls back to
+    the most recent prior-year card (resetting ``frikort_brukt`` to 0 for a new
+    tax year) rather than distorting forecasts with a 50 % missing-card jump.
+    """
+    cards = _loaded_tax_cards(emp)
+    if cards:
+        by_year = {c.year: c for c in cards}
+        chosen = by_year.get(year)
+        if chosen is None:
+            prior_years = [yr for yr in by_year if yr < year]
+            fallback_year = max(prior_years) if prior_years else min(by_year)
+            chosen = by_year[fallback_year]
+        base_frikort_used = chosen.skattekort_frikort_brukt if chosen.year == year else ZERO
+        return TaxCardInput(
+            skattekort_type=SkattekortType(chosen.skattekort_type),
+            tabellnummer=chosen.skattekort_tabell,
+            prosent=chosen.skattekort_prosent,
+            frikort_belop=chosen.skattekort_frikort_belop,
+            frikort_brukt=base_frikort_used + prev_gross,
+        )
+
+    base_frikort_used = (
+        emp.skattekort_frikort_brukt
+        if (emp.skattekort_year is None or emp.skattekort_year == year)
+        else ZERO
+    )
+    return TaxCardInput(
+        skattekort_type=SkattekortType(emp.skattekort_type),
+        tabellnummer=emp.skattekort_tabell,
+        prosent=emp.skattekort_prosent,
+        frikort_belop=emp.skattekort_frikort_belop,
+        frikort_brukt=base_frikort_used + prev_gross,
+    )
 
 
 async def _mva_events(
@@ -236,12 +280,29 @@ async def _mva_events(
     return upcoming, overdue
 
 
+def _resolve_forecast_rates_year(year: int, supported_years: tuple[int, ...]) -> tuple[int, bool]:
+    """Clamp ``year`` to ``supported_years`` for forward projections, flagging fallbacks.
+
+    Statutory payroll runs strictly refuse unsupported years (never silently
+    reusing another year's rates), whereas a multi-month liquidity forecast
+    starting in 2027 naturally looks into 2028 before Stortinget enacts 2028
+    tax/AGA tables. Falling back to the latest known year keeps the forecast
+    operational while surfacing ``provisional=True`` and an explicit warning.
+    """
+    if year > supported_years[-1]:
+        return supported_years[-1], True
+    if year < supported_years[0]:
+        return supported_years[0], True
+    return year, False
+
+
 async def _payroll_events(
     db: AsyncSession,
     company: Company,
     *,
     as_of: date,
     horizon_end: date,
+    provisional_years: set[int] | None = None,
 ) -> tuple[list[CashForecastEvent], list[CashForecastEvent]]:
     """Collect posted unpaid payroll liabilities and project upcoming payroll runs."""
     upcoming: list[CashForecastEvent] = []
@@ -474,9 +535,11 @@ async def _payroll_events(
     settings_row = await lonn_service.get_settings_for_company(db, company)
     ytd_cache: dict[int, tuple[dict[int, dict[str, Decimal]], Decimal]] = {}
     running_emp_gross: dict[tuple[int, int], Decimal] = {}
+    running_emp_otp_basis: dict[tuple[int, int], Decimal] = {}
     running_aga_basis: dict[int, Decimal] = {}
 
     projected_aga: dict[tuple[date, str], Decimal] = defaultdict(lambda: ZERO)
+    projected_aga_provisional: dict[tuple[date, str], bool] = defaultdict(bool)
     yr, mo = as_of.year, as_of.month
     while date(yr, mo, 1) <= horizon_end:
         if (yr, mo) not in covered_months:
@@ -490,54 +553,76 @@ async def _payroll_events(
                     running_aga_basis[yr] = ytd_aga_basis
                     for emp_id, vals in ytd_by_emp.items():
                         running_emp_gross[(yr, emp_id)] = vals.get("gross", ZERO)
+                        running_emp_otp_basis[(yr, emp_id)] = vals.get(
+                            "otp_basis", vals.get("gross", ZERO)
+                        )
 
                 period_start = date(yr, mo, 1)
                 period_end = date(yr, mo, calendar.monthrange(yr, mo)[1])
 
+                tax_year, tax_provisional = _resolve_forecast_rates_year(
+                    yr, skattetrekk.SUPPORTED_TAX_YEARS
+                )
+                aga_year, aga_provisional = _resolve_forecast_rates_year(
+                    yr, aga.SUPPORTED_AGA_YEARS
+                )
+                g_year, g_provisional = _resolve_forecast_rates_year(
+                    yr, feriepenger.SUPPORTED_GRUNNBELOP_YEARS
+                )
+                rates_provisional = tax_provisional or aga_provisional or g_provisional
+
                 month_net = ZERO
                 month_tax = ZERO
                 month_aga = ZERO
+                month_had_gross = False
 
                 for emp in employees:
-                    employment = lonn_service._active_employment_for_period(
+                    active_employments = lonn_service._active_employments_for_period(
                         emp.employments, period_start, period_end
                     )
-                    if employment is None or employment.monthly_salary <= ZERO:
-                        continue
-                    gross = quantize_money(employment.monthly_salary)
-                    prev_gross = running_emp_gross.get((yr, emp.id), ZERO)
-                    card_input = TaxCardInput(
-                        skattekort_type=SkattekortType(emp.skattekort_type),
-                        tabellnummer=emp.skattekort_tabell,
-                        prosent=emp.skattekort_prosent,
-                        frikort_belop=emp.skattekort_frikort_belop,
-                        frikort_brukt=emp.skattekort_frikort_brukt + prev_gross,
+                    gross, _ = resolve_default_base_salary_for_employments(
+                        emp, active_employments, period_start=period_start, period_end=period_end
                     )
+                    if gross <= ZERO:
+                        continue
+                    month_had_gross = True
+                    prev_gross = running_emp_gross.get((yr, emp.id), ZERO)
+                    card_input = _forecast_tax_card_for_year(emp, year=yr, prev_gross=prev_gross)
                     withholding = skattetrekk.compute_withholding(
                         regular_gross=gross,
                         extra_taxable=ZERO,
                         holiday_pay_payout=ZERO,
                         card=card_input,
-                        year=yr,
+                        year=tax_year,
                         halv_skatt=False,
                     )
                     tax_amt = quantize_money(withholding.amount)
                     net_amt = quantize_money(gross - tax_amt)
-                    otp_amt = quantize_money(gross * settings_row.otp_rate)
+                    prev_otp_basis = running_emp_otp_basis.get((yr, emp.id), ZERO)
+                    remaining_otp = max(
+                        ZERO, quantize_money(feriepenger.twelve_g_cap(g_year) - prev_otp_basis)
+                    )
+                    otp_basis = min(gross, remaining_otp)
+                    otp_amt = quantize_money(otp_basis * settings_row.otp_rate)
                     aga_basis = gross + otp_amt
                     aga_calc = aga.compute_aga(
                         aga_basis,
                         zone=settings_row.aga_zone,
-                        year=yr,
+                        year=aga_year,
                         beregningsregel=settings_row.aga_beregningsregel,
                         ytd_zone_1a_basis=running_aga_basis.get(yr, ZERO),
                     )
                     running_aga_basis[yr] = running_aga_basis.get(yr, ZERO) + aga_basis
                     running_emp_gross[(yr, emp.id)] = prev_gross + gross
+                    running_emp_otp_basis[(yr, emp.id)] = prev_otp_basis + otp_basis
 
                     month_net += net_amt
                     month_tax += tax_amt
                     month_aga += quantize_money(aga_calc.amount)
+
+                month_provisional = month_had_gross and rates_provisional
+                if month_provisional and provisional_years is not None:
+                    provisional_years.add(yr)
 
                 month_name = _MONTH_NAMES_NB[mo - 1].lower()
                 period_key = f"{yr:04d}-{mo:02d}"
@@ -554,6 +639,7 @@ async def _payroll_events(
                             is_projected=True,
                             is_overdue=False,
                             source_route="/lonn/",
+                            is_provisional=month_provisional,
                         )
                     )
                 ft_due = aga.forskuddstrekk_due_date(payday)
@@ -570,11 +656,15 @@ async def _payroll_events(
                             is_projected=True,
                             is_overdue=False,
                             source_route="/lonn/",
+                            is_provisional=month_provisional,
                         )
                     )
                 aga_due = aga.bimonthly_aga_due_date(yr, mo)
                 if month_aga > ZERO and aga_due <= horizon_end:
-                    projected_aga[(aga_due, _aga_term_label(yr, mo))] += month_aga
+                    key = (aga_due, _aga_term_label(yr, mo))
+                    projected_aga[key] += month_aga
+                    if month_provisional:
+                        projected_aga_provisional[key] = True
 
         yr, mo = _next_month(yr, mo)
 
@@ -592,6 +682,7 @@ async def _payroll_events(
                     is_projected=True,
                     is_overdue=False,
                     source_route="/lonn/",
+                    is_provisional=projected_aga_provisional.get((aga_due, term_label), False),
                 )
             )
 

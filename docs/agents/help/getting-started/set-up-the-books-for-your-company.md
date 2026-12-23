@@ -50,19 +50,22 @@ client the same way, and each company's books are separate.
    for a Norwegian business, «Privatperson (uten org.nr.)» for a private
    individual without an organisation number (for example invoicing annual ground
    leases / grunnleie, festeavgift, private rent, or occasional non-commercial
-   billing without VAT), or «Testforetak» for a blank practice company
+   billing without VAT), or «Testforetak» for a practice test company
    (`https://myntos.no/nytt-selskap/?modus=test`).
-   - **Test company («Testforetak»)**: creates a blank practice set of books
+   - **Test company («Testforetak»)**: creates an isolated practice set of books
      with an auto-generated Norwegian example name (press «Nytt forslag» for
      another suggestion, or type your own), `AS` or `ENK`, VAT toggle (default
-     on), full NS 4102 chart of accounts, VAT codes, and a synthetic bank
-     account (`1234.56.78903`). Press «Opprett testforetak» to create it in one
-     step. Issued invoices get no statutory invoice number (marked
-     `TESTFAKTURA` / `TEST INVOICE` with watermark), all external sends and
-     government filings (Altinn, Skatteetaten, EHF, email, share links, live
-     PSD2 bank sync, webhooks, invitations) are disabled, and the test company
-     can be deleted immediately at any time with no five-year retention lock
-     (up to 3 test companies per account).
+     on), full NS 4102 chart of accounts, VAT codes, a synthetic bank
+     account (`1234.56.78903`), and the optional «Fyll inn eksempeltall
+     (kunder, bilag og fakturautkast)» checkbox (checked by default to
+     pre-fill sample customers, a supplier, products, vouchers, and editable
+     invoice drafts; uncheck to start completely blank). Press «Opprett
+     testforetak» to create it in one step. Issued invoices get no statutory
+     invoice number (marked `TESTFAKTURA` / `TEST INVOICE` with watermark),
+     all external sends and government filings (Altinn, Skatteetaten, EHF,
+     email, share links, live PSD2 bank sync, webhooks, invitations) are
+     disabled, and the test company can be deleted immediately at any time with
+     no five-year retention lock (up to 3 test companies per account).
    - **Private individual («Privatperson (uten org.nr.)»)**: fill in «Fullt navn»
      and «Gateadresse» (plus optional «Postnummer» and «Poststed») and press
      «Neste». VAT, Foretaksregisteret, EHF/Peppol, and government filings are

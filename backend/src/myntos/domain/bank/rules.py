@@ -612,9 +612,12 @@ def _has_stronger_match(
     ehf_suggestions: Mapping[int, Sequence[matching.IncomingEhfSuggestion]] | None = None,
     mail_suggestions: Mapping[int, Sequence[matching.IncomingMailSuggestion]] | None = None,
     transfer_line_ids: set[int] | frozenset[int] | None = None,
+    subledger_line_ids: set[int] | frozenset[int] | None = None,
 ) -> bool:
-    """True when a voucher, open invoice, transfer, or Mottatt match outranks bank rules."""
+    """True when a voucher, open invoice, IB subledger, transfer, or Mottatt outranks rules."""
     if transfer_line_ids and line.id in transfer_line_ids:
+        return True
+    if subledger_line_ids and line.id in subledger_line_ids:
         return True
     if voucher_suggestions.get(line.id):
         return True
@@ -642,6 +645,7 @@ async def suggest_rules(
     ehf_suggestions: Mapping[int, Sequence[matching.IncomingEhfSuggestion]] | None = None,
     mail_suggestions: Mapping[int, Sequence[matching.IncomingMailSuggestion]] | None = None,
     transfer_line_ids: set[int] | frozenset[int] | None = None,
+    subledger_line_ids: set[int] | frozenset[int] | None = None,
 ) -> dict[int, RuleSuggestion]:
     """Evaluate active rules for unmatched lines with no existing voucher/invoice/Mottatt match."""
     eligible = [
@@ -656,6 +660,7 @@ async def suggest_rules(
             ehf_suggestions=ehf_suggestions,
             mail_suggestions=mail_suggestions,
             transfer_line_ids=transfer_line_ids,
+            subledger_line_ids=subledger_line_ids,
         )
     ]
     if not eligible:
@@ -744,6 +749,9 @@ async def apply_rule_to_line(
     )
     await bank_service._link(
         db, line, transaction, kind=bank_service.MATCH_CREATED, user_id=created_by_user_id
+    )
+    await bank_service._mark_matching_psd2_instruction_settled(
+        db, company=company, line=line, transaction=transaction
     )
     return line, chosen_rule, transaction
 

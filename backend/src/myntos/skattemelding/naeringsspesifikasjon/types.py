@@ -27,10 +27,28 @@ FORDELT_ID = "fordeltBeregnetNaeringsinntekt"
 # finding that came back.
 FORDELT_TOLERANCE = Decimal("1000")
 
-# Above both, an AS is not «små foretak» (regnskapsloven § 1-6: two of three,
-# and the third, 50 årsverk, is not in the books).
-SMALL_COMPANY_REVENUE = Decimal("70000000")
-SMALL_COMPANY_BALANCE = Decimal("35000000")
+# Above both, an AS is not «små foretak» (regnskapsloven § 1-5 from FY 2024,
+# retained under the 1 Jan 2027 § 1-5 simplification: two of three criteria,
+# where the third, 50 årsverk, is not in the books; pre-2024 used § 1-6 limits
+# of 70M sales / 35M assets / 50 årsverk).
+SMALL_COMPANY_REVENUE = Decimal("168000000")
+SMALL_COMPANY_BALANCE = Decimal("84000000")
+SMALL_COMPANY_EMPLOYEES = 50
+SMALL_COMPANY_REVENUE_PRE_2024 = Decimal("70000000")
+SMALL_COMPANY_BALANCE_PRE_2024 = Decimal("35000000")
+
+
+def small_company_thresholds(year: int) -> tuple[Decimal, Decimal, int, str]:
+    """Return ``(revenue_limit, balance_limit, employee_limit, law_section)`` for ``year``."""
+    if year >= 2024:
+        return (SMALL_COMPANY_REVENUE, SMALL_COMPANY_BALANCE, SMALL_COMPANY_EMPLOYEES, "§ 1-5")
+    return (
+        SMALL_COMPANY_REVENUE_PRE_2024,
+        SMALL_COMPANY_BALANCE_PRE_2024,
+        SMALL_COMPANY_EMPLOYEES,
+        "§ 1-6",
+    )
+
 
 # Above 20 million kroner in total assets, an ENK has full regnskapsplikt
 # (regnskapsloven § 1-2 første ledd nr. 11; the other trigger, > 20 årsverk,

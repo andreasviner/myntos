@@ -2,13 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import {
   calculateEmployerCost,
+  calculateEnkTax,
   calculateEnkTax2026,
   calculateEnkVsAs,
   calculateHourlyRate,
   calculateMileage,
   calculateMva,
+  calculatePersonalSalaryTax,
   calculatePersonalSalaryTax2026,
   calculateSalaryVsDividend,
+  defaultCalcYear,
 } from './kalkulator';
 
 describe('calculateMva', () => {
@@ -115,6 +118,25 @@ describe('calculateMileage', () => {
     });
     expect(res.exceedsEnkCap).toBe(true);
   });
+
+  it('applies 2027 Statens sats (5.71 kr/km -> 3.50 tax-free + 2.21 taxable)', () => {
+    expect(defaultCalcYear(new Date('2026-12-23T12:00:00Z'))).toBe(2026);
+    expect(defaultCalcYear(new Date('2027-01-01T12:00:00Z'))).toBe(2027);
+
+    const res = calculateMileage({
+      km: 100,
+      scheme: 'statens',
+      passengers: 0,
+      trailer: false,
+      offRoad: false,
+      year: 2027,
+    });
+    expect(res.ratePerKm).toBe(5.71);
+    expect(res.taxFreePerKm).toBe(3.5);
+    expect(res.total).toBe(571);
+    expect(res.taxFree).toBe(350);
+    expect(res.taxable).toBe(221);
+  });
 });
 
 describe('calculateSalaryVsDividend', () => {
@@ -136,6 +158,12 @@ describe('calculateSalaryVsDividend', () => {
     expect(res.allDividendEffectiveTaxPercent).toBe(51.5);
     // At 1 MNOK in zone 1, salary up to ~725k + dividend outperforms 100% dividend
     expect(res.mixNet).toBeGreaterThan(res.allDividendNet);
+  });
+
+  it('computes lower nominal personal salary tax in 2027 due to 7.5% trygdeavgift and higher brackets', () => {
+    expect(calculatePersonalSalaryTax(700_000, 2027)).toBeLessThan(
+      calculatePersonalSalaryTax(700_000, 2026),
+    );
   });
 });
 
@@ -173,5 +201,12 @@ describe('calculateEnkVsAs', () => {
     expect(res.asRetainedTax).toBe(176_000);
     expect(res.asRetainedAfterTax).toBe(624_000);
     expect(res.asNet).toBeGreaterThan(450_000);
+  });
+
+  it('computes 2027 ENK tax with 10.7% trygdeavgift and higher personfradrag/brackets', () => {
+    expect(calculateEnkTax(800_000, 2027)).toBeLessThan(calculateEnkTax(800_000, 2026));
+    const res2026 = calculateEnkVsAs({ annualProfit: 800_000, agaZone: '1', year: 2026 });
+    const res2027 = calculateEnkVsAs({ annualProfit: 800_000, agaZone: '1', year: 2027 });
+    expect(res2027.enkNet).toBeGreaterThan(res2026.enkNet);
   });
 });

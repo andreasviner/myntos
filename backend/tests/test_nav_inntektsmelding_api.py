@@ -322,7 +322,7 @@ def test_forespoersler_draft_ainntekt_submit_poll_and_omsorgspenger(
                         "soekerFnr": FNR_YOUNG,
                         "status": "UNDER_BEHANDLING",
                         "ytelseType": "FORELDREPENGER",
-                        "startdato": f"{THIS_YEAR}-05-01",
+                        "startdato": f"{THIS_YEAR}-03-01",
                     }
                 ],
             )
@@ -345,7 +345,7 @@ def test_forespoersler_draft_ainntekt_submit_poll_and_omsorgspenger(
                         "status": "UNDER_BEHANDLING",
                         "ytelseType": "OPPLÆRINGSPENGER",
                         "etterspurtePerioder": [
-                            {"fom": f"{THIS_YEAR}-06-01", "tom": f"{THIS_YEAR}-06-04"}
+                            {"fom": f"{THIS_YEAR}-03-10", "tom": f"{THIS_YEAR}-03-13"}
                         ],
                     }
                 ],
@@ -485,7 +485,7 @@ def test_forespoersler_draft_ainntekt_submit_poll_and_omsorgspenger(
         json={
             "employee_id": emp_id,
             "ytelse": "omsorgspenger",
-            "first_absence_day": f"{THIS_YEAR}-06-10",
+            "first_absence_day": f"{THIS_YEAR}-03-20",
             "contact_phone": "40000000",
         },
     )
@@ -498,7 +498,7 @@ def test_forespoersler_draft_ainntekt_submit_poll_and_omsorgspenger(
             "omsorgspenger_info": {
                 "har_utbetalt_pliktige_dager": True,
                 "fravaer_hele_dagen_perioder": [
-                    {"fom": f"{THIS_YEAR}-06-10", "tom": f"{THIS_YEAR}-06-12"}
+                    {"fom": f"{THIS_YEAR}-03-20", "tom": f"{THIS_YEAR}-03-22"}
                 ],
             }
         },

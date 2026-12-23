@@ -306,7 +306,7 @@ def test_farm_tax_card_api_guards_bounds_and_carry_forward(client: TestClient) -
         f"/api/v1/companies/{cid}/landbruk/skattekort",
         json={
             "aar": 2025,
-            "driftsenhet": "Reime Gard",
+            "driftsenhet": "Nordgård ENK",
             "kommunenummer": "1119",
             "jordbrukskonto_aktiv": True,
             "jordbruk_inngaaende_saldo": "0.00",
@@ -324,7 +324,7 @@ def test_farm_tax_card_api_guards_bounds_and_carry_forward(client: TestClient) -
     assert saved_2025.status_code == 200, saved_2025.text
     body = saved_2025.json()
     assert body["saved"] is True
-    assert body["driftsenhet"] == "Reime Gard"
+    assert body["driftsenhet"] == "Nordgård ENK"
     assert body["jordbrukskonto"]["utgaaende_saldo"] == "60000.00"
     assert body["toemmerkonto"]["utgaaende_saldo"] == "80000.00"
     assert body["jordbruksfradrag"]["totalt_fradrag"] == "192396.00"
@@ -347,7 +347,7 @@ def test_farm_tax_card_api_guards_bounds_and_carry_forward(client: TestClient) -
         f"/api/v1/companies/{cid}/landbruk/skattekort",
         json={
             "aar": 2026,
-            "driftsenhet": "Reime Gard",
+            "driftsenhet": "Nordgård ENK",
             "kommunenummer": "1119",
             "jordbrukskonto_aktiv": True,
             "jordbruk_inngaaende_saldo": "60000.00",

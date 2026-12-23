@@ -5,7 +5,7 @@ description = "Myntos backend: Norwegian accounting with Skatteetaten integratio
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Elastic-2.0"
-authors = [{ name = "Andreas Lindeman", email = "andreas@lindemantechnologies.no" }]
+authors = [{ name = "Lindeman Technologies AS", email = "kontakt@myntos.no" }]
 dependencies = [
     # Keep upper bounds aligned with optional plugins and CI supply-chain tests.
     "fastapi>=0.115,<0.140",

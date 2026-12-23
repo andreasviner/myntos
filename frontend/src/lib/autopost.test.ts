@@ -11,6 +11,7 @@ import {
   decisionLabel,
   extractActionPreviewRows,
   filterAuditEntries,
+  manualLineDirectionHint,
   normaliseMoneyInput,
   parseActionHashId,
   percentToConfidenceDecimal,
@@ -389,6 +390,55 @@ describe('autopost helpers', () => {
         (globalThis as { window?: unknown }).window = prevWindow;
       }
     }
+  });
+
+  it('shows account names and subtle direction hints on manual voucher cards', () => {
+    expect(manualLineDirectionHint('1920', true)).toBe('Inn på bank');
+    expect(manualLineDirectionHint('1920', false)).toBe('Ut fra bank');
+    expect(manualLineDirectionHint('1900', true)).toBe('Inn i kasse');
+    expect(manualLineDirectionHint('2400', true)).toBe('Reduserer gjeld');
+    expect(manualLineDirectionHint('2400', false)).toBe('Øker gjeld');
+    expect(manualLineDirectionHint('6810', true)).toBe('Øker kostnad');
+    expect(manualLineDirectionHint('6810', false)).toBe('Reduserer kostnad');
+    expect(manualLineDirectionHint('3000', false)).toBe('Øker inntekt');
+
+    const proposal: ChatActionProposal = {
+      action_id: 21,
+      action_type: 'utkast_manuelt_bilag',
+      title: 'Forslag til manuelt bilag: Betaling til leverandør',
+      summary: 'Balansert manuelt bilag per 2026-12-21 på 335,00 kr (2 linjer).',
+      requires_confirmation: true,
+      preview_total: '335.00',
+      warnings: [],
+      payload: {
+        occurred_on: '2026-12-21',
+        description: 'Betaling til leverandør',
+        lines: [
+          {
+            account_number: '1920',
+            account_description: 'Bankinnskudd',
+            debit: '335.00',
+            credit: '0.00',
+          },
+          {
+            account_number: '2400',
+            account_description: 'Leverandørgjeld',
+            debit: '0.00',
+            credit: '335.00',
+          },
+        ],
+      },
+      executed: false,
+      result_kind: null,
+      result_id: null,
+      result_label: null,
+      result_url: null,
+    };
+    const rows = extractActionPreviewRows(proposal);
+    expect(rows[1]?.label).toBe('1920 Bankinnskudd');
+    expect(rows[1]?.detail).toBe('Inn på bank');
+    expect(rows[2]?.label).toBe('2400 Leverandørgjeld');
+    expect(rows[2]?.detail).toBe('Øker gjeld');
   });
 
   it('parses KI chat action deep-link hashes strictly', () => {

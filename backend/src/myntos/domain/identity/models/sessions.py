@@ -114,6 +114,13 @@ class UserSession(Base):
     # they are deleted with the account.
     user_agent: Mapped[str | None] = mapped_column(String(255))
     ip_address: Mapped[str | None] = mapped_column(String(45))  # fits IPv6
+    # How this session was authenticated (e.g. "password", "password_totp",
+    # "passkey", "bankid", "google", "microsoft", "apple") and when strong
+    # multi-factor authentication was verified for this session. Mandatory
+    # company 2FA checks require ``mfa_verified_at`` rather than merely checking
+    # whether the user owns a passkey/TOTP device.
+    auth_method: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    mfa_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     user: Mapped[User] = relationship(back_populates="sessions")
 

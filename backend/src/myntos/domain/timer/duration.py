@@ -5,7 +5,7 @@ alongside the 2-decimal ``hours`` column so non-terminating durations such as
 ``1:20`` (80 minutes = 4 800 s = 4/3 h) never suffer 2-decimal truncation drift
 across reports, summaries, payroll, or draft invoices.
 
-Every calculation uses ``int`` and :class:`decimal.Decimal` — never ``float``.
+Every calculation uses ``int`` and :class:`decimal.Decimal`; never ``float``.
 """
 
 from __future__ import annotations

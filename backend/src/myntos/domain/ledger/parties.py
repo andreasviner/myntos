@@ -160,9 +160,11 @@ async def create_party(
     default_buyer_reference: str | None = None,
     default_order_reference: str | None = None,
     reference_required: bool = False,
+    is_business: bool | None = None,
 ) -> Party:
     """Register a customer or a supplier."""
     balance_account = await _balance_account(db, company, party_type)
+    validated_orgnr = validate_orgnr(orgnr) if orgnr else None
     party = Party(
         company_id=company.id,
         party_type=party_type,
@@ -170,7 +172,7 @@ async def create_party(
         name=name.strip(),
         # Optional, but checked when given: a wrong orgnr on a supplier is
         # wrong on every bilag that ever references them.
-        orgnr=validate_orgnr(orgnr) if orgnr else None,
+        orgnr=validated_orgnr,
         address_line=_clean_optional_text(address_line),
         postal_code=_clean_optional_text(postal_code),
         city=_clean_optional_text(city),
@@ -179,6 +181,7 @@ async def create_party(
         default_buyer_reference=_clean_optional_text(default_buyer_reference),
         default_order_reference=_clean_optional_text(default_order_reference),
         reference_required=reference_required,
+        is_business=True if validated_orgnr else is_business,
         balance_account_id=balance_account.id,
     )
     db.add(party)
@@ -208,6 +211,8 @@ async def update_party(
     default_order_reference: str | None = None,
     update_default_order_reference: bool = False,
     reference_required: bool | None = None,
+    is_business: bool | None = None,
+    update_is_business: bool = False,
 ) -> Party:
     """Correct a party's details.
 
@@ -231,5 +236,9 @@ async def update_party(
         party.default_order_reference = _clean_optional_text(default_order_reference)
     if reference_required is not None:
         party.reference_required = reference_required
+    if party.orgnr:
+        party.is_business = True
+    elif update_is_business:
+        party.is_business = is_business
     await db.flush()
     return party

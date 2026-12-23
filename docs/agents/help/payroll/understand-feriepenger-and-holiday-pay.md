@@ -68,8 +68,9 @@ next year's June settlement in sync.
 
 ## Good to know
 
-- Feriepenger earned in the **previous** calendar year is paid out without withholding tax (trekkfritt) in the holiday year. Feriepenger paid out in the **same** calendar year it was earned (for example when an employee resigns mid-year) is subject to ordinary withholding tax.
-- Employer social security (AGA) is payable when feriepenger is actually paid out, at which point Myntos reverses the accrued AGA from `2780` and posts payable AGA to `2770`.
+- Feriepenger earned in the **previous** calendar year is paid out without withholding tax (trekkfritt) in the holiday year. Feriepenger paid out in the **same** calendar year it was earned (for example when an employee resigns mid-year, including during a June run) is subject to ordinary withholding tax and reported as taxable (`trekkpliktig`) in A-melding.
+- If your company moved to Myntos without prior-year payroll runs in Myntos and you pay out holiday pay outside June (or in June for an employee leaving the same year), Myntos asks you to confirm whether the payout was earned last year (tax-free) or this year (taxable) before posting so withholding tax and next year's holiday-pay balance are never guessed wrong.
+- Employer social security (AGA) is payable when feriepenger is actually paid out (both in June and on offboarding payouts in other months), at which point Myntos reverses the accrued AGA from `2780` and posts payable AGA to `2770`.
 
 ## Related
 

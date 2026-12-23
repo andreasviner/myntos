@@ -1060,7 +1060,9 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
     type QuantityUnit,
   } from '../lib/api_skatt_ekstra';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { createRequestSequence, refreshAfterWrite } from '../lib/async_guards';
   import { el, setStatus, show } from '../lib/dom';
+  import { normalizeNorwegianDecimal } from '../lib/number_parse';
   import { companyFileSlug, companyOrgnrLabel, formatDecimalDisplay, formatDecimalInput, isoDate, kroner, todayIso } from '../lib/format';
   import { safeExternalHttpsUrl } from '../lib/links';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
@@ -1548,12 +1550,7 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
               btn.textContent = 'Bokfører …';
               try {
                 const res = await bookCustomsDeclaration(company.id, item.id);
-                setStatus(
-                  tableStatus,
-                  `Deklarasjon ${item.declaration_number} bokført som bilag ${res.voucher_no}.`,
-                  'ok',
-                );
-                await loadCustoms();
+                await refreshAfterWrite(loadCustoms, tableStatus, `Deklarasjon ${item.declaration_number} bokført som bilag ${res.voucher_no}.`);
               } catch (err) {
                 setStatus(tableStatus, errorMessage(err, 'Kunne ikke bokføre tolldeklarasjonen.'));
                 btn.disabled = false;
@@ -1601,14 +1598,9 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
         mva_code: String(fd.get('mva_code') ?? '81') as CustomsMvaCode,
         freight_duty_nok: freight,
       });
-      setStatus(
-        statusNode,
-        `Tolldeklarasjon ${created.declaration_number} registrert (mva ${kroner(created.vat_amount_nok)}).`,
-        'ok',
-      );
       form.reset();
       el<HTMLInputElement>('#toll-date').value = todayIso();
-      await loadCustoms();
+      await refreshAfterWrite(loadCustoms, statusNode, `Tolldeklarasjon ${created.declaration_number} registrert (mva ${kroner(created.vat_amount_nok)}).`);
     } catch (err) {
       setStatus(statusNode, errorMessage(err, 'Kunne ikke registrere tolldeklarasjonen.'));
     } finally {
@@ -1720,7 +1712,7 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
       occurred_on: String(fd.get('occurred_on') ?? todayIso()),
       gross_amount: gross,
       vat_rate_percent: String(fd.get('vat_rate_percent') ?? '25'),
-      deductible_percent: pctRaw.trim().replace(',', '.'),
+      deductible_percent: normalizeNorwegianDecimal(pctRaw, { decimals: 2, allowThousandsDot: false }),
       cost_account_number: String(fd.get('cost_account_number') ?? '6300').trim(),
       contra_account_number: String(fd.get('contra_account_number') ?? '1920').trim(),
       description: String(fd.get('description') ?? '').trim() || 'Forholdsmessig mva-fradrag',
@@ -2061,10 +2053,9 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
     btn.disabled = true;
     try {
       const booked = await bookFishingSettlement(company.id, lastFishingPayload);
-      setStatus(statusNode, `Fiskerioppgjør bokført som bilag ${booked.voucher_no}.`, 'ok');
       lastFishingPayload = null;
       show(el('#fiskeri-review-card'), false);
-      await loadQuantities();
+      await refreshAfterWrite(loadQuantities, statusNode, `Fiskerioppgjør bokført som bilag ${booked.voucher_no}.`);
     } catch (err) {
       setStatus(statusNode, errorMessage(err, 'Kunne ikke bokføre fiskerioppgjøret.'));
     } finally {
@@ -2147,9 +2138,8 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
         unit: String(fd.get('unit') ?? 'kg') as QuantityUnit,
         item_label: String(fd.get('item_label') ?? '').trim(),
       });
-      setStatus(statusNode, 'Mengde registrert på bilaget.', 'ok');
       form.reset();
-      await loadQuantities();
+      await refreshAfterWrite(loadQuantities, statusNode, 'Mengde registrert på bilaget.');
     } catch (err) {
       setStatus(statusNode, errorMessage(err, 'Kunne ikke registrere mengden.'));
     } finally {
@@ -2157,14 +2147,18 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
     }
   });
 
+  const yearSeq = createRequestSequence();
   async function refreshAll(): Promise<void> {
-    el('#year').textContent = String(year);
-    populateAltinnYearSelect(year);
+    const ticket = yearSeq.next();
+    const targetYear = year;
+    el('#year').textContent = String(targetYear);
+    populateAltinnYearSelect(targetYear);
     const writable = mayWrite();
     show(el('#toll-write-cards'), writable);
     show(el('#scope-form'), writable);
     show(el('#qty-form'), writable);
     await Promise.all([loadCustoms(), loadKompensasjon(), loadOssVoec(), loadAssetScopeSummary(), loadQuantities()]);
+    if (!yearSeq.isCurrent(ticket)) return;
   }
 
   el('#year-prev').addEventListener('click', () => {

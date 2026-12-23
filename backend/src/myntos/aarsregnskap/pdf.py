@@ -390,9 +390,10 @@ def render_styreprotokoll_pdf(company: Company, computed: ComputedAarsregnskap) 
             "selskapets eiendeler, gjeld, finansielle stilling og resultat."
         )
     if draft.small_company:
+        section_ref = "§ 1-5" if computed.year >= 2024 else "§ 1-6"
         doc.paragraph(
-            "Selskapet er et lite foretak etter regnskapsloven § 1-6 og er unntatt fra kravet "
-            "om årsberetning."
+            f"Selskapet er et lite foretak etter regnskapsloven {section_ref} og er unntatt "
+            "fra kravet om årsberetning."
         )
 
     doc.heading("4. Forslag til disponering av årsresultat")

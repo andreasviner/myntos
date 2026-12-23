@@ -3,18 +3,18 @@
 All routes live under ``/api/v1/account/notifications/*`` and are strictly for
 signed-in human sessions (never callable by AI agent keys):
 
-- ``GET /api/v1/account/notifications/preferences`` — read master switch,
+- ``GET /api/v1/account/notifications/preferences``: read master switch,
   per-category switches, iOS Time-Sensitive toggle, and muted companies.
-- ``PATCH /api/v1/account/notifications/preferences`` — update switches and
+- ``PATCH /api/v1/account/notifications/preferences``: update switches and
   per-company mutes (validated strictly against the caller's memberships).
-- ``GET /api/v1/account/notifications/devices`` — list registered push devices
+- ``GET /api/v1/account/notifications/devices``: list registered push devices
   without ever returning raw push tokens.
-- ``PUT /api/v1/account/notifications/devices`` — upsert the current phone's
+- ``PUT /api/v1/account/notifications/devices``: upsert the current phone's
   push token(s) cleanly on launch or OS token rotation (works for BankID
   accounts too, unlike biometric key enrollment).
-- ``DELETE /api/v1/account/notifications/devices/{installation_id}`` — remove
+- ``DELETE /api/v1/account/notifications/devices/{installation_id}``: remove
   a device registration on sign-out.
-- ``POST /api/v1/account/notifications/test`` — send a single test push to the
+- ``POST /api/v1/account/notifications/test``: send a single test push to the
   caller's registered devices so the user can confirm OS notification setup.
 """
 

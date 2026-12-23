@@ -585,6 +585,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type WeeklyRoster,
   } from '../lib/api_erp';
   import { normaliseAmount } from '../lib/amount';
+  import { normalizeNorwegianDecimal } from '../lib/number_parse';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import {
@@ -1100,14 +1101,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     event.preventDefault();
     setStatus(allocStatus, '');
     const data = new FormData(allocForm);
-    const hours = String(data.get('allocated_hours') ?? '').trim().replace(',', '.');
-    void upsertResourceAllocation(company.id, {
-      employee_id: Number(data.get('employee_id')),
-      project_id: Number(data.get('project_id')),
-      week_start: String(data.get('week_start') ?? currentMonday),
-      allocated_hours: hours,
-      notes: String(data.get('notes') ?? '').trim() || null,
-    })
+    const hours = normalizeNorwegianDecimal(String(data.get('allocated_hours') ?? ''), { decimals: 2, allowThousandsDot: false });
+    void upsertResourceAllocation(company.id, { employee_id: Number(data.get('employee_id')), project_id: Number(data.get('project_id')), week_start: String(data.get('week_start') ?? currentMonday), allocated_hours: hours, notes: String(data.get('notes') ?? '').trim() || null })
       .then(async () => {
         allocForm.reset();
         setStatus(allocStatus, 'Ressursallokering er lagret.', 'ok');

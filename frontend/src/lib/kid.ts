@@ -9,6 +9,7 @@
  */
 
 import type { OcrKidFormat, OcrKidModulus } from './api';
+import { osloToday } from './format';
 import { t } from './i18n';
 
 export const KID_DATE_LENGTH = 8;
@@ -233,8 +234,9 @@ export function buildKidPreview(documentNumber: string, opts: KidPreviewOptions 
       : null;
 
   const digitsOnly = documentNumber.replace(/\D+/g, '').replace(/^0+/, '') || '0';
-  const cleanDate = (opts.issueDate || new Date().toISOString().slice(0, 10)).replace(/\D+/g, '');
-  const fallbackDate = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const todayIso = osloToday();
+  const cleanDate = (opts.issueDate || todayIso).replace(/\D+/g, '');
+  const fallbackDate = todayIso.replace(/-/g, '');
   const datePrefix = cleanDate.length >= KID_DATE_LENGTH ? cleanDate.slice(0, KID_DATE_LENGTH) : fallbackDate;
 
   if (format === 'unik') {

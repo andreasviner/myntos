@@ -37,7 +37,10 @@ from myntos.domain.lager.service.purchase_orders import (
     update_purchase_order,
     update_purchase_order_status,
 )
-from myntos.domain.lager.service.stocktake import perform_stocktake
+from myntos.domain.lager.service.stocktake import (
+    perform_stocktake,
+    reverse_stocktake_voucher,
+)
 from myntos.domain.lager.service.types import (
     INVENTORY_ASSET_ACCOUNT,
     INVENTORY_ASSET_DESCRIPTION,
@@ -57,13 +60,18 @@ from myntos.domain.lager.service.types import (
     StocktakeItemInput,
     StocktakeLineResult,
     StocktakeResult,
+    StocktakeReversalResult,
     ValuationResult,
     _check_money,
     _check_qty,
     _clean_text,
     _UnsetType,
 )
-from myntos.domain.lager.service.valuation import compute_stock_valuation, get_stock_overview
+from myntos.domain.lager.service.valuation import (
+    compute_stock_valuation,
+    get_stock_overview,
+    valuation_from_movements,
+)
 from myntos.domain.lager.service.warehouses import (
     _ensure_inventory_account,
     _ensure_lager_journal,
@@ -98,6 +106,7 @@ __all__ = [
     "StocktakeItemInput",
     "StocktakeLineResult",
     "StocktakeResult",
+    "StocktakeReversalResult",
     "ValuationResult",
     "_UnsetType",
     "_build_po_lines",
@@ -127,9 +136,11 @@ __all__ = [
     "perform_stocktake",
     "receive_purchase_order",
     "record_movement",
+    "reverse_stocktake_voucher",
     "transfer_stock",
     "update_purchase_order",
     "update_purchase_order_status",
     "update_warehouse",
     "upsert_item_settings",
+    "valuation_from_movements",
 ]

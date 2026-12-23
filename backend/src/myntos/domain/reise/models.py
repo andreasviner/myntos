@@ -39,6 +39,14 @@ from myntos.domain.ledger.models import MONEY
 from myntos.domain.reise.rates import RateScheme
 
 KM_TYPE = Numeric(12, 2)
+ODOMETER_TYPE = Numeric(12, 1)
+
+
+class TrackingSource(enum.StrEnum):
+    """How distance/trip coordinates were recorded on a mileage line."""
+
+    MANUAL = "manual"
+    GPS = "gps"
 
 
 class ClaimType(enum.StrEnum):
@@ -180,7 +188,28 @@ class TravelClaimItem(Base):
         CheckConstraint("taxable_amount >= 0", name="non_negative_taxable"),
         CheckConstraint("foreign_amount IS NULL OR foreign_amount > 0", name="positive_fx_amt"),
         CheckConstraint("exchange_rate IS NULL OR exchange_rate > 0", name="positive_fx_rate"),
+        CheckConstraint(
+            "started_at IS NULL OR ended_at IS NULL OR ended_at >= started_at",
+            name="trip_time_order",
+        ),
+        CheckConstraint(
+            "odometer_start IS NULL OR odometer_start >= 0",
+            name="odo_start_nn",
+        ),
+        CheckConstraint(
+            "odometer_end IS NULL OR odometer_end >= 0",
+            name="odo_end_nn",
+        ),
+        CheckConstraint(
+            "odometer_start IS NULL OR odometer_end IS NULL OR odometer_end >= odometer_start",
+            name="odo_order",
+        ),
+        CheckConstraint(
+            "tracking_source IN ('manual', 'gps')",
+            name="tracking_src",
+        ),
         Index("ix_travel_item_company_date", "company_id", "occurred_on"),
+        Index("ix_travel_item_project", "project_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -202,6 +231,20 @@ class TravelClaimItem(Base):
     to_place: Mapped[str | None] = mapped_column(String(255), nullable=True)
     vehicle_reg: Mapped[str | None] = mapped_column(String(32), nullable=True)
     km: Mapped[Decimal | None] = mapped_column(KM_TYPE, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    odometer_start: Mapped[Decimal | None] = mapped_column(ODOMETER_TYPE, nullable=True)
+    odometer_end: Mapped[Decimal | None] = mapped_column(ODOMETER_TYPE, nullable=True)
+    tracking_source: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=TrackingSource.MANUAL.value,
+        server_default=TrackingSource.MANUAL.value,
+    )
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("time_project.id", ondelete="SET NULL", name="fk_travel_item_project"),
+        nullable=True,
+    )
     passengers: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     trailer: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     off_road: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

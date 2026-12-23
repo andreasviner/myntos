@@ -14,7 +14,9 @@ import hashlib
 import hmac
 import json
 import re
+import time
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -62,6 +64,7 @@ _OAUTH_INTERNAL_CRED_KEYS: frozenset[str] = frozenset(
         "access_token",
         "refresh_token",
         "api_key",
+        "expires_at",
     }
 )
 
@@ -126,6 +129,71 @@ class ConnectionTestResult:
     details: dict[str, Any] = field(default_factory=dict)
 
 
+class ConnectorEventBatch(list[CanonicalCommerceEvent]):
+    """Canonical event list carrying pagination and sync-cursor safety metadata.
+
+    Subclasses ``list`` so existing callers and tests treating ``fetch_events``
+    output as ``list[CanonicalCommerceEvent]`` remain 100% compatible, while
+    :func:`~myntos.domain.koblinger.sync.sync_connection` can inspect:
+
+    - ``truncated``: True when an adapter hit a pagination cap or incomplete
+      fetch; ``sync_cursor`` MUST NOT advance when True.
+    - ``cursor_until``: Optional finalized high-water date when only a prefix
+      of ``[since, until]`` completed (e.g. Vipps ``tryLater: true`` on an open
+      date or chunking a > 31-day window).
+    - ``advance_cursor``: Set False when no date in the window finalized at all
+      (for example when ``since`` itself returned ``tryLater: true``).
+    """
+
+    def __init__(
+        self,
+        events: Iterable[CanonicalCommerceEvent] = (),
+        *,
+        truncated: bool = False,
+        cursor_until: date | None = None,
+        advance_cursor: bool = True,
+    ) -> None:
+        super().__init__(events)
+        self.truncated = truncated
+        self.cursor_until = cursor_until
+        self.advance_cursor = advance_cursor
+
+
+def compute_expires_at(expires_in: Any) -> str | None:
+    """Convert an OAuth ``expires_in`` seconds value to an ASCII Unix timestamp string."""
+    if expires_in is None or isinstance(expires_in, bool):
+        return None
+    try:
+        seconds = int(Decimal(str(expires_in).strip()))
+    except (ValueError, ArithmeticError):
+        return None
+    if seconds <= 0:
+        return None
+    return str(int(time.time()) + seconds)
+
+
+def oauth_token_expires_soon(credentials: dict[str, Any], *, buffer_seconds: int = 120) -> bool:
+    """Return True when stored OAuth ``expires_at`` is already expired or within buffer."""
+    raw = credentials.get("expires_at")
+    if raw is None or isinstance(raw, bool):
+        return False
+    text = str(raw).strip()
+    if not text:
+        return False
+    try:
+        if text.isascii() and text.isdigit():
+            expiry_ts = int(text)
+        else:
+            iso = text[:-1] + "+00:00" if text.endswith("Z") else text
+            dt = datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=UTC)
+            expiry_ts = int(dt.timestamp())
+    except ValueError:
+        return False
+    return int(time.time()) >= (expiry_ts - buffer_seconds)
+
+
 def require_non_empty(mapping: dict[str, Any], key: str, *, label: str) -> str:
     """Extract a required trimmed string field or raise :class:`InvalidConnectorConfigError`."""
     raw = mapping.get(key)
@@ -181,6 +249,33 @@ def oslo_date_range_to_utc(since: date, until: date) -> tuple[datetime, datetime
     return start_oslo.astimezone(UTC), end_oslo.astimezone(UTC)
 
 
+async def fetch_bounded_response(
+    http_client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    provider_name: str,
+    max_bytes: int = _MAX_CONNECTOR_RESPONSE_BYTES,
+    **kwargs: Any,
+) -> tuple[int, bytes, httpx.Headers]:
+    """Perform an outbound request returning ``(status_code, body_bytes, headers)``."""
+    try:
+        async with http_client.stream(method, url, **kwargs) as resp:
+            if 300 <= resp.status_code < 400:
+                raise ConnectorSyncError(
+                    f"{provider_name} svarte med omdirigering (HTTP {resp.status_code}). "
+                    "Bruk den endelige HTTPS-adressen uten videresending"
+                )
+            body = await read_bounded_response(resp, max_bytes=max_bytes)
+            return resp.status_code, body, resp.headers
+    except ResponseTooLargeError as err:
+        raise ConnectorSyncError(
+            f"svaret fra {provider_name} er større enn tillatt grense"
+        ) from err
+    except InvalidWebhookUrlError as err:
+        raise ConnectorSyncError(f"blokkerte usikker adresse hos {provider_name}: {err}") from err
+
+
 async def fetch_bounded_bytes(
     http_client: httpx.AsyncClient,
     method: str,
@@ -191,21 +286,15 @@ async def fetch_bounded_bytes(
     **kwargs: Any,
 ) -> tuple[int, bytes]:
     """Perform an outbound request with a strict response byte ceiling and 3xx rejection."""
-    try:
-        async with http_client.stream(method, url, **kwargs) as resp:
-            if 300 <= resp.status_code < 400:
-                raise ConnectorSyncError(
-                    f"{provider_name} svarte med omdirigering (HTTP {resp.status_code}). "
-                    "Bruk den endelige HTTPS-adressen uten videresending"
-                )
-            body = await read_bounded_response(resp, max_bytes=max_bytes)
-            return resp.status_code, body
-    except ResponseTooLargeError as err:
-        raise ConnectorSyncError(
-            f"svaret fra {provider_name} er større enn tillatt grense"
-        ) from err
-    except InvalidWebhookUrlError as err:
-        raise ConnectorSyncError(f"blokkerte usikker adresse hos {provider_name}: {err}") from err
+    status_code, body, _ = await fetch_bounded_response(
+        http_client,
+        method,
+        url,
+        provider_name=provider_name,
+        max_bytes=max_bytes,
+        **kwargs,
+    )
+    return status_code, body
 
 
 def _reject_json_constant(constant: str) -> Any:
@@ -244,17 +333,26 @@ def to_oslo_date(raw_iso_or_ts: str | int | float | Decimal) -> date:
 
 
 def verify_hmac_sha256_hex(raw_body: bytes, secret: str, signature_hex: str) -> bool:
-    """Constant-time verification of a lowercase/uppercase hex HMAC-SHA256 digest."""
-    expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
-    cleaned = signature_hex.strip().removeprefix("sha256=").strip().lower()
+    """Constant-time verification of a lowercase/uppercase hex HMAC-SHA256 digest.
+
+    Compares UTF-8 bytes rather than ``str`` so non-ASCII junk in inbound
+    webhook headers returns ``False`` cleanly instead of raising ``TypeError``.
+    """
+    expected = (
+        hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest().encode("ascii")
+    )
+    cleaned = signature_hex.strip().removeprefix("sha256=").strip().lower().encode("utf-8")
     return hmac.compare_digest(expected, cleaned)
 
 
 def verify_hmac_sha256_base64(raw_body: bytes, secret: str, signature_b64: str) -> bool:
-    """Constant-time verification of a base64-encoded HMAC-SHA256 digest (Shopify/Woo)."""
+    """Constant-time verification of a base64-encoded HMAC-SHA256 digest (Shopify/Woo).
+
+    Compares bytes so non-ASCII webhook headers return ``False`` cleanly.
+    """
     digest = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).digest()
-    expected = base64.b64encode(digest).decode("ascii")
-    return hmac.compare_digest(expected, signature_b64.strip())
+    expected = base64.b64encode(digest)
+    return hmac.compare_digest(expected, signature_b64.strip().encode("utf-8"))
 
 
 def compute_vat_pct(net_or_subtotal: Decimal, tax_amount: Decimal) -> Decimal:
@@ -272,11 +370,39 @@ class BaseConnectorAdapter(ABC):
     """Abstract base class implemented by every third-party connector adapter."""
 
     manifest: ConnectorManifest
+    supports_oauth_refresh: bool = False
 
     def oauth_configured(self, settings: Settings) -> bool:
         """Whether optional platform OAuth app credentials are configured in settings."""
         del settings
         return False
+
+    def can_refresh_oauth(
+        self,
+        *,
+        credentials: dict[str, Any],
+        settings: Settings,
+    ) -> bool:
+        """Whether stored OAuth credentials can be renewed via ``refresh_oauth_token``."""
+        return bool(
+            self.supports_oauth_refresh
+            and str(credentials.get("refresh_token") or "").strip()
+            and self.oauth_configured(settings)
+        )
+
+    async def refresh_oauth_token(
+        self,
+        *,
+        settings: Settings,
+        credentials: dict[str, Any],
+        config: dict[str, Any],
+        http_client: httpx.AsyncClient,
+    ) -> dict[str, Any]:
+        """Exchange a stored OAuth ``refresh_token`` for rotated access credentials."""
+        del settings, credentials, config, http_client
+        raise ConnectorOAuthNotConfiguredError(
+            f"OAuth-fornyelse er ikke støttet for {self.manifest.name}"
+        )
 
     def validate_inputs(
         self,

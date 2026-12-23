@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date
+from decimal import Decimal
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.avstemming import skatt_booking
@@ -31,7 +33,8 @@ from myntos.domain.ledger.chart import (
     VAT_SETTLEMENT_ACCOUNT,
     WITHHOLDING_TAX_ACCOUNT,
 )
-from myntos.domain.ledger.models import Company, PartyType
+from myntos.domain.ledger.models import Company, CompanyBankAccount, PartyType
+from myntos.domain.ledger.posting import ORE, ZERO
 
 
 async def build_reconciliation(
@@ -48,12 +51,28 @@ async def build_reconciliation(
     now_date = today or statutory.today_in_norway()
     cutoff = _resolve_cutoff(year, as_of, now_date)
 
+    bank_account_rows = list(
+        await db.scalars(
+            select(CompanyBankAccount)
+            .where(CompanyBankAccount.company_id == company.id)
+            .order_by(CompanyBankAccount.is_primary.desc(), CompanyBankAccount.id.asc())
+        )
+    )
+    extra_bank_gl = sorted(
+        {
+            row.effective_ledger_account
+            for row in bank_account_rows
+            if row.effective_ledger_account != BANK_ACCOUNT
+        }
+    )
+    bank_gl_accounts = (BANK_ACCOUNT, *extra_bank_gl)
+
     cum = await _cumulative_balances(
         db,
         company,
         as_of=cutoff,
         account_numbers=(
-            BANK_ACCOUNT,
+            *bank_gl_accounts,
             OUTPUT_VAT_ACCOUNT,
             INPUT_VAT_ACCOUNT,
             "2711",
@@ -71,7 +90,10 @@ async def build_reconciliation(
         account_numbers=(SALARY_EXPENSE_ACCOUNT,),
     )
 
-    gl_1920 = _dr_minus_cr(cum, BANK_ACCOUNT)
+    gl_bank_by_account: dict[str, Decimal] = {
+        acc: _dr_minus_cr(cum, acc) for acc in bank_gl_accounts
+    }
+    gl_bank_total = sum(gl_bank_by_account.values(), start=ZERO).quantize(ORE)
     bal_2700 = _cr_minus_dr(cum, OUTPUT_VAT_ACCOUNT)
     bal_2710 = _dr_minus_cr(cum, INPUT_VAT_ACCOUNT)
     bal_2711 = _dr_minus_cr(cum, "2711")
@@ -86,8 +108,9 @@ async def build_reconciliation(
         company,
         as_of=cutoff,
         today=now_date,
-        gl_1920=gl_1920,
+        gl_1920=gl_bank_total,
         include_psd2=include_psd2,
+        gl_bank_by_account=gl_bank_by_account,
     )
     customer_check, customer_sub = await _check_subledger(
         db, company, party_type=PartyType.KUNDE, year=year, as_of=cutoff

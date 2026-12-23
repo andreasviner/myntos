@@ -662,7 +662,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { formatDecimalInput, formatPriceInput, isoDate, kroner, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import { consumeKiHandoff } from '../lib/kirouter';
-  import { PRODUCT_UNITS } from '../lib/produkter';
+  import { isVatActiveOn } from '../lib/oppgjor';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
     QUOTE_KIND_LABELS,
@@ -674,11 +674,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     canEditQuote,
     computeQuoteTotals,
     filterQuotes,
+    mapTilbudPrefillLines,
     productToQuoteLine,
     toQuoteLinePayload,
     type DocumentDiscountMode,
     type EditableQuoteLine,
   } from '../lib/tilbud';
+  import { buildQuoteLineRow } from '../lib/tilbud_line_row';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const formStatus = el<HTMLParagraphElement>('#form-status');
@@ -739,8 +741,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return canInCompany(company, 'ledger:write');
   }
 
+  function quoteVatActive(): boolean {
+    return isVatActiveOn(company, issueDateInput.value || todayIso());
+  }
+
   function defaultTaxCode(): string {
-    return company.vat_registered ? '3' : '0';
+    return quoteVatActive() ? '3' : '0';
   }
 
   function formControl(name: string): HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement {
@@ -851,123 +857,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function renderLinesEditor(): void {
     linesBody.replaceChildren();
+    const vatActive = quoteVatActive();
     editableLines.forEach((line, index) => {
-      const tr = document.createElement('tr');
-
-      const descTd = document.createElement('td');
-      const descInput = document.createElement('input');
-      descInput.type = 'text';
-      descInput.className = 'line-desc';
-      descInput.maxLength = 500;
-      descInput.placeholder = 'Vare eller tjeneste';
-      descInput.value = line.description;
-      descInput.addEventListener('input', () => {
-        line.description = descInput.value;
+      const tr = buildQuoteLineRow({
+        line,
+        index,
+        canRemove: editableLines.length > 1,
+        taxOptions: catalogue.tax_options,
+        vatActive,
+        onChange: recalculateLiveTotals,
+        onRemove: () => {
+          editableLines.splice(index, 1);
+          if (editableLines.length === 0) editableLines.push(blankLine());
+          renderLinesEditor();
+        },
       });
-      descTd.append(descInput);
-
-      const qtyTd = document.createElement('td');
-      qtyTd.className = 'num';
-      const qtyInput = document.createElement('input');
-      qtyInput.type = 'text';
-      qtyInput.inputMode = 'decimal';
-      qtyInput.className = 'line-qty';
-      qtyInput.value = line.quantity;
-      qtyInput.addEventListener('input', () => {
-        line.quantity = qtyInput.value;
-        recalculateLiveTotals();
-      });
-      qtyTd.append(qtyInput);
-
-      const unitTd = document.createElement('td');
-      const unitSelect = document.createElement('select');
-      unitSelect.className = 'line-unit';
-      for (const unitOpt of PRODUCT_UNITS) {
-        const opt = document.createElement('option');
-        opt.value = unitOpt.value;
-        opt.textContent = unitOpt.value;
-        unitSelect.append(opt);
-      }
-      if (!PRODUCT_UNITS.some((u) => u.value === line.unit)) {
-        const customOpt = document.createElement('option');
-        customOpt.value = line.unit;
-        customOpt.textContent = line.unit;
-        unitSelect.append(customOpt);
-      }
-      unitSelect.value = line.unit;
-      unitSelect.addEventListener('change', () => {
-        line.unit = unitSelect.value;
-      });
-      unitTd.append(unitSelect);
-
-      const priceTd = document.createElement('td');
-      priceTd.className = 'num';
-      const priceInput = document.createElement('input');
-      priceInput.type = 'text';
-      priceInput.inputMode = 'decimal';
-      priceInput.className = 'line-price';
-      priceInput.placeholder = '0,00';
-      priceInput.value = line.unit_price;
-      priceInput.addEventListener('input', () => {
-        line.unit_price = priceInput.value;
-        recalculateLiveTotals();
-      });
-      priceTd.append(priceInput);
-
-      const discTd = document.createElement('td');
-      discTd.className = 'num';
-      const discInput = document.createElement('input');
-      discInput.type = 'text';
-      discInput.inputMode = 'decimal';
-      discInput.className = 'line-disc';
-      discInput.placeholder = '0';
-      discInput.value = line.discount_percent;
-      discInput.addEventListener('input', () => {
-        line.discount_percent = discInput.value;
-        recalculateLiveTotals();
-      });
-      discTd.append(discInput);
-
-      const taxTd = document.createElement('td');
-      const taxSelect = document.createElement('select');
-      taxSelect.className = 'line-tax';
-      for (const option of catalogue.tax_options) {
-        const opt = document.createElement('option');
-        opt.value = option.tax_code;
-        opt.textContent = `${option.tax_code}: ${Number(option.rate_percent)} %`;
-        opt.title = option.label;
-        taxSelect.append(opt);
-      }
-      taxSelect.value = line.tax_code;
-      taxSelect.addEventListener('change', () => {
-        line.tax_code = taxSelect.value;
-        const matched = catalogue.tax_options.find((o) => o.tax_code === taxSelect.value);
-        if (matched) {
-          line.income_account_number = matched.income_account;
-        }
-        recalculateLiveTotals();
-      });
-      taxTd.append(taxSelect);
-
-      const netTd = document.createElement('td');
-      netTd.className = 'num line-net';
-      netTd.setAttribute('data-line-net', String(index));
-      netTd.textContent = kroner('0.00');
-
-      const rmTd = document.createElement('td');
-      const rmBtn = document.createElement('button');
-      rmBtn.type = 'button';
-      rmBtn.className = 'btn-link';
-      rmBtn.textContent = 'Fjern';
-      rmBtn.disabled = editableLines.length === 1;
-      rmBtn.addEventListener('click', () => {
-        editableLines.splice(index, 1);
-        if (editableLines.length === 0) editableLines.push(blankLine());
-        renderLinesEditor();
-      });
-      rmTd.append(rmBtn);
-
-      tr.append(descTd, qtyTd, unitTd, priceTd, discTd, taxTd, netTd, rmTd);
       linesBody.append(tr);
     });
     recalculateLiveTotals();
@@ -1035,23 +939,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
 
     if (prefill.lines.length > 0) {
-      editableLines = prefill.lines.map((line) => {
-        const matchedTax =
-          catalogue.tax_options.find((opt) => opt.tax_code === line.tax_code) ??
-          catalogue.tax_options.find((opt) => opt.tax_code === defaultTaxCode()) ??
-          catalogue.tax_options[0];
-        const unit = PRODUCT_UNITS.find((u) => u.ece === line.unit_code)?.value ?? 'stk';
-        return {
-          product_id: null,
-          description: line.description,
-          quantity: formatDecimalInput(line.quantity),
-          unit,
-          unit_price: formatPriceInput(line.unit_price),
-          discount_percent: '0',
-          tax_code: matchedTax?.tax_code ?? defaultTaxCode(),
-          income_account_number: matchedTax?.income_account ?? '3000',
-        };
-      });
+      editableLines = mapTilbudPrefillLines(
+        prefill.lines,
+        catalogue.tax_options,
+        quoteVatActive(),
+      );
       renderLinesEditor();
     }
 
@@ -1436,6 +1328,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   partySelect.addEventListener('change', syncBuyerVisibility);
   kindSelect.addEventListener('change', syncKindVisibility);
+  issueDateInput.addEventListener('change', renderLinesEditor);
   docDiscountMode.addEventListener('change', syncDiscountVisibility);
   docDiscountValueInput.addEventListener('input', recalculateLiveTotals);
   pdfPreviewClose.addEventListener('click', closePdfPreview);
@@ -1455,18 +1348,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (!selectedId) return;
     const product = activeProducts.find((item) => item.id === selectedId);
     if (product) {
-      const nextLine = { ...productToQuoteLine(product), unit_price: formatPriceInput(product.unit_price) };
-      // Erstatt første tomme linje slik at brukeren ikke blir sittende med en blindlinje øverst.
+      const nextLine = productToQuoteLine(product, quoteVatActive());
       const onlyEmptyLine =
         editableLines.length === 1 &&
         editableLines[0] !== undefined &&
         editableLines[0].description.trim() === '' &&
         editableLines[0].unit_price.trim() === '';
-      if (onlyEmptyLine) {
-        editableLines[0] = nextLine;
-      } else {
-        editableLines.push(nextLine);
-      }
+      if (onlyEmptyLine) editableLines[0] = nextLine;
+      else editableLines.push(nextLine);
       renderLinesEditor();
     }
     productPicker.value = '';
@@ -1495,7 +1384,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (converted === null) {
         setStatus(
           formStatus,
-          `Sjekk linje ${i + 1}: fyll inn beskrivelse, gyldig antall over 0, pris og rabatt.`,
+          t(
+            `Sjekk linje ${i + 1}: fyll inn beskrivelse, gyldig antall over 0, pris, rabatt og mva-kode.`,
+            `Check line ${i + 1}: enter description, valid quantity above 0, price, discount, and VAT code.`,
+          ),
         );
         return;
       }

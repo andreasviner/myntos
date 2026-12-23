@@ -27,14 +27,17 @@ Dates, from Prop. 62 LS and the departmental transitional rules:
 | 2027-01-01 | **Sending** e-invoices to bokføringspliktige buyers becomes mandatory |
 | 2030-01-01 | **Receiving** e-invoices becomes mandatory, and all bokføring must be done in an electronic system |
 
-Exemptions were signalled during the hearing for very small entities (turnover
-below ~50 000 kroner without bookkeeping or VAT obligations) and possibly for
-businesses already on other electronic formats. **The exemption list is not
-settled**; do not implement one from this document.
-
-Consumers (B2C) are outside the requirement entirely. That is why
-`SalesDocument.buyer_is_business` is asked rather than inferred: a missing orgnr
-is evidence of nothing.
+**Adopted 29 September 2026 (`bokføringsforskriften § 1-2`, implementing Lov
+19. juni 2026 nr. 39):** the `< 50 000 kr` turnover exemption for entities
+that are neither VAT-registered nor accounting-obligated (*ikke
+regnskapspliktige*) applies **only when the invoicing system they use lacks
+built-in electronic invoicing**. Because Myntos has built-in EHF / Peppol BIS
+Billing 3.0 invoicing, Myntos users are not covered by that exemption and still
+issue EHF on domestic B2B sales. Consumers (B2C), foreign buyers, private
+sellers without bookkeeping obligation, and buyers not yet registered in ELMA
+during the 2027–2029 receiving transition remain outside the mandate. That is
+why `SalesDocument.buyer_is_business` is asked rather than inferred: a missing
+orgnr is evidence of nothing.
 
 ## § 5-1-1: what a salgsdokument must contain
 
@@ -574,16 +577,19 @@ transaction:
 
 ## Known gaps
 
-- **External customer readiness for Ademico PROD** ([peppol.md](peppol.md),
-  «Before the first external customer»): first send and webhook receive succeeded
-  in PROD, pending signed DPA and customer notice.
-- **The KID-avtale is not modelled** (above), so the generated KID may not match
-  the format the seller's bank agreed. A seller in that position types their own.
 - **Document-level charges (surcharges)** are not modelled; line-level discounts
   (0 to 100 %) and document-level discounts (percentage or fixed NOK ex VAT) are
   supported and Schematron-validated.
 - **A buyer without a Norwegian orgnr cannot be addressed in Peppol** (above).
   Foreign buyers need their own Peppol participant id (another EAS scheme) on
   the party before their EHF can validate or be sent.
-- **Exemption thresholds from the 2026 law are not implemented**, because they
-  are not settled.
+- *(Resolved 2026-11-25)* **Ademico PROD DPA:** Annex 2 Data Processing
+  Agreement was countersigned 2026-11-25 and Ademico Software is listed as a
+  subprocessor on `/personvern/` and `/databehandleravtale/` ([peppol.md](peppol.md)).
+- *(Resolved)* **Per-account KID-avtale:** `ocr_enabled`, `ocr_kid_format`,
+  `ocr_kid_length`, and `ocr_kid_modulus` are modelled per bank account (see
+  «Per-account OCR opt-in & KID format» above).
+- *(Settled 2026-09-29)* **Exemption thresholds (`bokføringsforskriften § 1-2`):**
+  the `< 50 000 kr` non-VAT, non-accounting-obligated exemption applies only
+  when the seller's invoicing system lacks built-in e-invoicing; because Myntos
+  ships built-in EHF, no turnover-threshold exemption applies to Myntos users.

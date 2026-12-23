@@ -299,6 +299,7 @@ export const createCompany = (payload: {
   orgnr?: string | null;
   is_private?: boolean;
   is_test?: boolean;
+  seed_sample_data?: boolean;
   name?: string | null;
   first_financial_year?: number;
   address_line?: string | null;

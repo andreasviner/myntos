@@ -112,7 +112,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <div class="two-col subgrid" id="stock-write-forms" hidden>
           <form class="subform" id="settings-form">
             <h3>Lagerinnstillinger per produkt</h3>
-            <p class="status" id="settings-status" hidden></p>
+            <p class="status" id="settings-status" role="status" aria-live="polite" hidden></p>
             <div class="field-row">
               <label class="field">
                 <span>Produkt</span>
@@ -151,7 +151,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
           <form class="subform" id="movement-form">
             <h3>Registrer bevegelse eller overføring</h3>
-            <p class="status" id="movement-status" hidden></p>
+            <p class="status" id="movement-status" role="status" aria-live="polite" hidden></p>
             <div class="field-row">
               <label class="field">
                 <span>Type</span>
@@ -210,7 +210,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <div class="split-narrow">
           <form class="subform" id="warehouse-form" hidden>
             <h3>Nytt lagersted</h3>
-            <p class="status" id="warehouse-status" hidden></p>
+            <p class="status" id="warehouse-status" role="status" aria-live="polite" hidden></p>
             <div class="field-row">
               <label class="field">
                 <span>Kode</span>
@@ -269,7 +269,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         <form class="subform" id="po-form" hidden>
           <h3>Ny innkjøpsordre</h3>
-          <p class="status" id="po-status" hidden></p>
+          <p class="status" id="po-status" role="status" aria-live="polite" hidden></p>
           <div class="field-row-3">
             <label class="field">
               <span>Leverandør</span>
@@ -313,7 +313,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <h3 id="receipt-title">Registrer varemottak</h3>
             <button class="btn btn-ghost btn-small" type="button" id="receipt-cancel">Avbryt</button>
           </div>
-          <p class="status" id="receipt-status" hidden></p>
+          <p class="status" id="receipt-status" role="status" aria-live="polite" hidden></p>
           <form id="receipt-form">
             <div class="field-row-3">
               <label class="field">
@@ -370,7 +370,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
 
         <form id="stocktake-form" hidden>
-          <p class="status" id="stocktake-status" hidden></p>
+          <p class="status" id="stocktake-status" role="status" aria-live="polite" hidden></p>
           <div class="field-row-3">
             <label class="field">
               <span>Lagersted</span>
@@ -648,14 +648,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     updatePurchaseOrderStatus,
     updateWarehouse,
     upsertStockSettings,
-    type MovementKind,
     type PurchaseOrder,
     type StockOverview,
-    type ValuationMethod,
     type Warehouse,
   } from '../lib/api_erp';
-  import { normaliseAmount } from '../lib/amount';
+  import {
+    parsePurchaseOrderLines,
+    parseReceiptLines,
+    parseStockMovementForm,
+    parseStockSettingsForm,
+    parseStocktakeItems,
+  } from '../lib/lager_forms';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { refreshAfterWrite, refreshSafely, refreshFailedNotice } from '../lib/async_guards';
   import { el, setStatus, show } from '../lib/dom';
   import {
     PO_STATUS_LABELS,
@@ -857,7 +862,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           defBtn.textContent = 'Sett standard';
           defBtn.addEventListener('click', () => {
             void updateWarehouse(company.id, wh.id, { is_default: true })
-              .then(() => refreshAll())
+              .then(() => refreshSafely(refreshAll, () => setStatus(pageStatus, refreshFailedNotice(), 'ok')))
               .catch((err: unknown) =>
                 setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke oppdatere.'),
               );
@@ -874,7 +879,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           )
             return;
           void deleteWarehouse(company.id, wh.id)
-            .then(() => refreshAll())
+            .then(() => refreshSafely(refreshAll, () => setStatus(pageStatus, refreshFailedNotice(), 'ok')))
             .catch((err: unknown) =>
               setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke slette.'),
             );
@@ -988,7 +993,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           sendBtn.textContent = 'Marker sendt';
           sendBtn.addEventListener('click', () => {
             void updatePurchaseOrderStatus(company.id, po.id, 'sendt')
-              .then(() => refreshAll())
+              .then(() => refreshSafely(refreshAll, () => setStatus(pageStatus, refreshFailedNotice(), 'ok')))
               .catch((err: unknown) =>
                 setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke oppdatere status.'),
               );
@@ -1019,7 +1024,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             )
               return;
             void updatePurchaseOrderStatus(company.id, po.id, 'kansellert')
-              .then(() => refreshAll())
+              .then(() => refreshSafely(refreshAll, () => setStatus(pageStatus, refreshFailedNotice(), 'ok')))
               .catch((err: unknown) =>
                 setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke kansellere.'),
               );
@@ -1188,8 +1193,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     })
       .then(async (saved) => {
         warehouseForm.reset();
-        setStatus(warehouseStatus, `Lagerstedet ${saved.name} (${saved.code}) er opprettet.`, 'ok');
-        await refreshAll();
+        await refreshAfterWrite(refreshAll, warehouseStatus, `Lagerstedet ${saved.name} (${saved.code}) er opprettet.`);
       })
       .catch((err: unknown) =>
         setStatus(warehouseStatus, err instanceof ApiError ? err.message : 'Kunne ikke opprette lagersted.'),
@@ -1199,20 +1203,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   settingsForm.addEventListener('submit', (event) => {
     event.preventDefault();
     setStatus(settingsStatus, '');
-    const data = new FormData(settingsForm);
-    const productId = Number(data.get('product_id'));
-    const reorder = String(data.get('reorder_point') ?? '0').trim().replace(',', '.');
-    void upsertStockSettings(company.id, productId, {
-      track_stock: data.get('track_stock') === 'on',
-      valuation_method: String(data.get('valuation_method') ?? 'vektet_snitt') as ValuationMethod,
-      reorder_point: reorder || '0',
-      sku_location: String(data.get('sku_location') ?? '').trim() || null,
-      barcode: String(data.get('barcode') ?? '').trim() || null,
-    })
-      .then(async () => {
-        setStatus(settingsStatus, 'Lagerinnstillinger er lagret.', 'ok');
-        await refreshOverviewOnly();
-      })
+    const parsed = parseStockSettingsForm(new FormData(settingsForm));
+    if (!parsed.ok) {
+      setStatus(settingsStatus, parsed.error);
+      return;
+    }
+    void upsertStockSettings(company.id, parsed.value.productId, parsed.value.payload)
+      .then(() => refreshAfterWrite(refreshOverviewOnly, settingsStatus, 'Lagerinnstillinger er lagret.'))
       .catch((err: unknown) =>
         setStatus(settingsStatus, err instanceof ApiError ? err.message : 'Kunne ikke lagre innstillinger.'),
       );
@@ -1221,52 +1218,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   movementForm.addEventListener('submit', (event) => {
     event.preventDefault();
     setStatus(movementStatus, '');
-    const data = new FormData(movementForm);
-    const kind = String(data.get('movement_kind') ?? 'mottak') as MovementKind;
-    const whId = Number(data.get('warehouse_id'));
-    const productId = Number(data.get('product_id'));
-    const rawQty = String(data.get('quantity') ?? '').trim().replace(',', '.');
-    const movedOn = String(data.get('moved_on') ?? todayIso());
-    const ref = String(data.get('reference') ?? '').trim() || null;
-
-    if (kind === 'overforing') {
-      const toWhId = Number(data.get('to_warehouse_id'));
-      void transferStock(company.id, {
-        from_warehouse_id: whId,
-        to_warehouse_id: toWhId,
-        product_id: productId,
-        quantity: rawQty,
-        moved_on: movedOn,
-        reference: ref,
-      })
-        .then(async () => {
-          setStatus(movementStatus, 'Overføring mellom lagersteder er registrert.', 'ok');
-          await refreshOverviewOnly();
-        })
+    const parsed = parseStockMovementForm(new FormData(movementForm), todayIso());
+    if (!parsed.ok) {
+      setStatus(movementStatus, parsed.error);
+      return;
+    }
+    if (parsed.value.isTransfer) {
+      void transferStock(company.id, parsed.value.payload)
+        .then(() => refreshAfterWrite(refreshOverviewOnly, movementStatus, 'Overføring mellom lagersteder er registrert.'))
         .catch((err: unknown) =>
           setStatus(movementStatus, err instanceof ApiError ? err.message : 'Kunne ikke overføre varer.'),
         );
       return;
     }
-
-    const parsedCost = normaliseAmount(String(data.get('unit_cost') ?? '0')) ?? '0.00';
-    let signedQty = rawQty;
-    if ((kind === 'uttak' || kind === 'salg') && !rawQty.startsWith('-')) {
-      signedQty = `-${rawQty}`;
-    }
-    void createStockMovement(company.id, {
-      warehouse_id: whId,
-      product_id: productId,
-      movement_kind: kind,
-      quantity_delta: signedQty,
-      unit_cost: parsedCost,
-      moved_on: movedOn,
-      reference: ref,
-    })
-      .then(async () => {
-        setStatus(movementStatus, 'Lagerbevegelse er registrert.', 'ok');
-        await refreshOverviewOnly();
-      })
+    void createStockMovement(company.id, parsed.value.payload)
+      .then(() => refreshAfterWrite(refreshOverviewOnly, movementStatus, 'Lagerbevegelse er registrert.'))
       .catch((err: unknown) =>
         setStatus(movementStatus, err instanceof ApiError ? err.message : 'Kunne ikke registrere bevegelse.'),
       );
@@ -1283,36 +1249,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setStatus(poStatus, '');
     const data = new FormData(poForm);
     const lineEls = Array.from(poLinesHost.querySelectorAll<HTMLElement>('.line-row'));
-    const lines = lineEls.map((row) => {
-      const prodVal = row.querySelector<HTMLSelectElement>('[data-role="product"]')?.value ?? '';
-      const desc = row.querySelector<HTMLInputElement>('[data-role="description"]')?.value.trim() ?? '';
-      const qty = (row.querySelector<HTMLInputElement>('[data-role="qty"]')?.value ?? '1')
-        .trim()
-        .replace(',', '.');
-      const rawPrice = row.querySelector<HTMLInputElement>('[data-role="price"]')?.value ?? '0';
-      return {
-        product_id: prodVal ? Number(prodVal) : null,
-        description: desc,
-        ordered_qty: qty,
-        unit_price: normaliseAmount(rawPrice) ?? '0.00',
-        tax_code: '1',
-      };
-    });
+    const parsedLines = parsePurchaseOrderLines(
+      lineEls.map((row) => ({
+        productVal: row.querySelector<HTMLSelectElement>('[data-role="product"]')?.value ?? '',
+        description: row.querySelector<HTMLInputElement>('[data-role="description"]')?.value ?? '',
+        qtyRaw: row.querySelector<HTMLInputElement>('[data-role="qty"]')?.value ?? '1',
+        priceRaw: row.querySelector<HTMLInputElement>('[data-role="price"]')?.value ?? '0',
+      })),
+    );
+    if (!parsedLines.ok) {
+      setStatus(poStatus, parsedLines.error);
+      return;
+    }
     void createPurchaseOrder(company.id, {
       supplier_id: Number(data.get('supplier_id')),
       warehouse_id: Number(data.get('warehouse_id')),
       order_date: String(data.get('order_date') ?? todayIso()),
       expected_date: String(data.get('expected_date') ?? '').trim() || null,
       notes: String(data.get('notes') ?? '').trim() || null,
-      lines,
+      lines: parsedLines.value,
     })
       .then(async (created) => {
         poForm.reset();
         el<HTMLInputElement>('#po-date').value = todayIso();
         poLinesHost.replaceChildren();
         addPoLineRow();
-        setStatus(poStatus, `Innkjøpsordre IO-${created.po_number} er opprettet.`, 'ok');
-        await refreshAll();
+        await refreshAfterWrite(refreshAll, poStatus, `Innkjøpsordre IO-${created.po_number} er opprettet.`);
       })
       .catch((err: unknown) =>
         setStatus(poStatus, err instanceof ApiError ? err.message : 'Kunne ikke opprette innkjøpsordre.'),
@@ -1325,36 +1287,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setStatus(receiptStatus, '');
     const data = new FormData(receiptForm);
     const rows = Array.from(receiptLinesHost.querySelectorAll<HTMLElement>('.line-row'));
-    const recLines = rows
-      .map((row) => {
-        const lineId = Number(row.dataset.lineId);
-        const qty = (row.querySelector<HTMLInputElement>('[data-role="qty"]')?.value ?? '')
-          .trim()
-          .replace(',', '.');
-        const rawCost = row.querySelector<HTMLInputElement>('[data-role="cost"]')?.value ?? '';
-        return {
-          line_id: lineId,
-          receive_qty: qty,
-          unit_cost: rawCost.trim() ? normaliseAmount(rawCost) : null,
-        };
-      })
-      .filter((ln) => Number(ln.receive_qty) > 0);
+    const parsedRec = parseReceiptLines(
+      rows.map((row) => ({
+        lineId: Number(row.dataset.lineId),
+        qtyRaw: row.querySelector<HTMLInputElement>('[data-role="qty"]')?.value ?? '',
+        costRaw: row.querySelector<HTMLInputElement>('[data-role="cost"]')?.value ?? '',
+      })),
+    );
+    if (!parsedRec.ok) {
+      setStatus(receiptStatus, parsedRec.error);
+      return;
+    }
 
     void receivePurchaseOrder(company.id, receivingPo.id, {
       received_on: String(data.get('received_on') ?? todayIso()),
       reference: String(data.get('reference') ?? '').trim() || null,
       batch_number: String(data.get('batch_number') ?? '').trim() || null,
-      lines: recLines,
+      lines: parsedRec.value,
     })
       .then(async (res) => {
         receivingPo = null;
         show(receiptCard, false);
-        setStatus(
-          pageStatus,
-          `Varemottak registrert på IO-${res.purchase_order.po_number} (${res.movements.length} lagerbevegelser).`,
-          'ok',
-        );
-        await refreshAll();
+        await refreshAfterWrite(refreshAll, pageStatus, `Varemottak registrert på IO-${res.purchase_order.po_number} (${res.movements.length} lagerbevegelser).`);
       })
       .catch((err: unknown) =>
         setStatus(receiptStatus, err instanceof ApiError ? err.message : 'Kunne ikke registrere varemottak.'),
@@ -1380,25 +1334,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setStatus(stocktakeStatus, '');
     const data = new FormData(stocktakeForm);
     const rows = Array.from(stLinesHost.querySelectorAll<HTMLElement>('.line-row'));
-    const items = rows.map((row) => {
-      const productId = Number(row.querySelector<HTMLSelectElement>('[data-role="product"]')?.value);
-      const qty = (row.querySelector<HTMLInputElement>('[data-role="qty"]')?.value ?? '0')
-        .trim()
-        .replace(',', '.');
-      const rawCost = row.querySelector<HTMLInputElement>('[data-role="cost"]')?.value ?? '';
-      return {
-        product_id: productId,
-        counted_qty: qty,
-        unit_cost_override: rawCost.trim() ? normaliseAmount(rawCost) : null,
-      };
-    });
+    const parsedItems = parseStocktakeItems(
+      rows.map((row) => ({
+        productId: Number(row.querySelector<HTMLSelectElement>('[data-role="product"]')?.value),
+        qtyRaw: row.querySelector<HTMLInputElement>('[data-role="qty"]')?.value ?? '0',
+        costRaw: row.querySelector<HTMLInputElement>('[data-role="cost"]')?.value ?? '',
+      })),
+    );
+    if (!parsedItems.ok) {
+      setStatus(stocktakeStatus, parsedItems.error);
+      return;
+    }
 
     void runStocktake(company.id, {
       warehouse_id: Number(data.get('warehouse_id')),
       counted_on: String(data.get('counted_on') ?? todayIso()),
       reference: String(data.get('reference') ?? '').trim() || null,
       post_to_ledger: data.get('post_to_ledger') === 'on',
-      items,
+      items: parsedItems.value,
     })
       .then(async (res) => {
         const voucherNote = res.posted_to_ledger
@@ -1428,8 +1381,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           tbody.append(tr);
         }
         show(el('#stocktake-result'), true);
-        setStatus(stocktakeStatus, 'Varetellingen er fullført.', 'ok');
-        await refreshOverviewOnly();
+        await refreshAfterWrite(refreshOverviewOnly, stocktakeStatus, 'Varetellingen er fullført.');
       })
       .catch((err: unknown) =>
         setStatus(stocktakeStatus, err instanceof ApiError ? err.message : 'Kunne ikke fullføre varetelling.'),

@@ -15,6 +15,7 @@ import {
   type IncomingMailSummary,
   type InvoiceSuggestion,
   type Party,
+  type User,
 } from '../api';
 import { el, show } from '../dom';
 import { kontonummer, kroner } from '../format';
@@ -95,6 +96,8 @@ export interface BankPageContext {
   statementsMoreBtn: HTMLButtonElement;
 
   company: Company;
+  user: User | null;
+  directAccountMode: boolean;
   catalogue: CompanyCatalogue | null;
   catalogueByDate: Map<string, Promise<CompanyCatalogue>>;
   parties: Party[];
@@ -153,6 +156,8 @@ export function createBankPageContext(): BankPageContext {
     statementsMoreBtn: el<HTMLButtonElement>('#statements-more-btn'),
 
     company: undefined as unknown as Company,
+    user: null,
+    directAccountMode: false,
     catalogue: null,
     catalogueByDate: new Map<string, Promise<CompanyCatalogue>>(),
     parties: [],

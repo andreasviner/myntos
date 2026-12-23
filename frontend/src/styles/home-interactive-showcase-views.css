@@ -1,0 +1,694 @@
+/* --------------------------------------------------------------------------
+   Scene-komponenter inne i «Se Myntos i bruk.» (KI, Kvitteringer, MVA,
+   Faktura, Skattemelding og Lønn). Alle klasser er `his-*`-prefikset.
+   ----------------------------------------------------------------------- */
+
+.his-stage-wrap {
+  max-width: 50rem;
+  margin: 0 auto;
+}
+
+.his-stage-wrap--chat {
+  max-width: 45rem;
+}
+
+.his-stage-wrap--compact {
+  max-width: 34rem;
+}
+
+.his-stage-wrap--faktura {
+  max-width: 41rem;
+}
+
+.his-stage-wrap--faktura .his-compact-card {
+  max-width: 34rem;
+  margin: 0 auto;
+}
+
+.his-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.25rem 1.35rem;
+  box-shadow: var(--shadow);
+}
+
+.his-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.his-card-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.06rem;
+  font-weight: 720;
+  letter-spacing: -0.015em;
+  color: var(--fg-strong);
+}
+
+.his-card-hint {
+  margin: 0.16rem 0 0;
+  font-size: 0.83rem;
+  color: var(--muted);
+}
+
+/* --- Knapper og merker inne i forhåndsvisningen ------------------------- */
+.his-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.42rem;
+  padding: 0.56rem 1.05rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  font-family: inherit;
+  font-size: 0.87rem;
+  font-weight: 620;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 120ms ease;
+}
+
+.his-btn.is-demo-pressed {
+  transform: scale(0.97);
+}
+
+.his-btn-primary {
+  background: var(--accent-fill);
+  color: var(--accent-fill-fg);
+}
+
+.his-btn-ghost {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--fg-strong);
+}
+
+.his-btn-soft {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.his-btn-small {
+  padding: 0.4rem 0.78rem;
+  font-size: 0.81rem;
+}
+
+.his-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.16rem 0.56rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.76rem;
+  font-weight: 620;
+  white-space: nowrap;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.his-badge[data-tone='ok'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.his-badge[data-tone='warn'] {
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+  color: var(--gold-ink);
+}
+
+.his-num {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.his-table-scroll {
+  overflow-x: auto;
+}
+
+table.his-data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+table.his-data th {
+  padding: 0.5rem 0.55rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  text-align: left;
+  white-space: nowrap;
+}
+
+table.his-data th.his-num {
+  text-align: right;
+}
+
+table.his-data td {
+  padding: 0.68rem 0.55rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+table.his-data tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.his-line-input {
+  width: 100%;
+  padding: 0.42rem 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--fg-strong);
+  font-family: var(--font-numeric);
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+:root[data-theme='dark'] .his-line-input {
+  background: var(--bg);
+}
+
+.his-line-input.is-demo-focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.his-line-num-input {
+  width: 4.9rem;
+  text-align: right;
+}
+
+/* --- KiInput + KiLevelPicker -------------------------------------------- */
+.his-ki-input-box {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.his-ki-input-box.is-demo-focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.his-ki-input-box textarea {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  resize: none;
+  padding: 0.52rem 0.85rem 0.34rem;
+  min-height: 2.25rem;
+  font-family: inherit;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  color: var(--fg-strong);
+}
+
+.his-ki-input-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.7rem;
+  padding: 0.34rem 0.55rem 0.4rem;
+  border-top: 1px solid var(--border);
+}
+
+.his-ki-input-attach {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.28rem 0.52rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.his-ki-input-attach svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.his-ki-level {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.his-ki-level-title {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.his-ki-level-options {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+:root[data-theme='dark'] .his-ki-level-options {
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+.his-ki-level-opt {
+  padding: 0.2rem 0.62rem;
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.his-ki-level-opt + .his-ki-level-opt {
+  border-left: 1px solid var(--border);
+}
+
+.his-ki-level-opt.is-selected {
+  background: var(--accent-fill);
+  color: var(--accent-fill-fg);
+}
+
+.his-ki-input-actions {
+  margin-left: auto;
+}
+
+/* --- Scene 1: /ki/ ------------------------------------------------------ */
+.his-chat-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.68rem;
+}
+
+.his-chat-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  min-height: 15.5rem;
+  max-height: 24.85rem;
+  overflow-y: auto;
+  padding-right: 0.2rem;
+  scroll-behavior: smooth;
+}
+
+.his-chat-welcome {
+  margin: auto 0;
+  text-align: center;
+  padding: 1.6rem 1rem;
+}
+
+.his-chat-welcome-pill {
+  display: inline-block;
+  margin: 0 0 0.5rem;
+  padding: 0.2rem 0.65rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.his-chat-welcome h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.24rem;
+  font-weight: 760;
+  color: var(--fg-strong);
+}
+
+.his-chat-welcome p {
+  margin: 0.35rem auto 0;
+  max-width: 38ch;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.his-chat-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  animation: his-fade-rise 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.his-chat-msg--user {
+  align-items: flex-end;
+}
+
+.his-chat-bubble {
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 0.52rem 0.88rem;
+  max-width: min(32rem, 90%);
+  font-size: 0.9rem;
+  line-height: 1.44;
+  color: var(--fg-strong);
+}
+
+.his-think {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.42rem 0.75rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+  animation: his-fade-rise 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.his-think[data-active='false'] {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-weight: 550;
+}
+
+.his-think-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: his-step-pulse 1.3s ease-in-out infinite;
+}
+
+.his-think[data-active='false'] .his-think-dot {
+  animation: none;
+  opacity: 0.65;
+}
+
+@keyframes his-step-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.82);
+  }
+}
+
+/* --- Scene 2, 3, 5, 6 (Kvitteringer, MVA, Skattemelding, Lønn) ---------- */
+.his-mode-switch {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.his-mode-switch-btn {
+  padding: 0.34rem 0.78rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.his-mode-switch-btn + .his-mode-switch-btn {
+  border-left: 1px solid var(--border);
+}
+
+.his-mode-switch-btn[aria-pressed='true'] {
+  background: var(--accent-fill);
+  color: var(--accent-fill-fg);
+}
+
+.his-dropzone {
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  padding: 0.35rem;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+.his-dropzone[data-drag='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.his-dropzone-cta {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.22rem;
+  padding: 2rem 1.2rem;
+  border-radius: var(--radius-small);
+}
+
+.his-dropzone-icon {
+  width: 1.7rem;
+  height: 1.7rem;
+  color: var(--accent);
+  margin-bottom: 0.2rem;
+}
+
+.his-dropzone-cta strong {
+  font-size: 0.94rem;
+  color: var(--fg-strong);
+}
+
+.his-dropzone-hint {
+  font-size: 0.83rem;
+  color: var(--muted);
+  max-width: 34ch;
+}
+
+.his-dropzone-picked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  font-size: 0.86rem;
+}
+
+.his-posted-receipt {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  padding: 0.9rem 1.05rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+  background: var(--accent-soft);
+  animation: his-fade-rise 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.his-posted-receipt-icon {
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+}
+
+.his-posted-receipt-title {
+  margin: 0;
+  font-weight: 700;
+  font-size: 0.94rem;
+  color: var(--fg-strong);
+}
+
+.his-posted-receipt-meta {
+  margin: 0.16rem 0 0;
+  font-size: 0.84rem;
+  color: var(--fg);
+}
+
+.his-skatt-totals {
+  margin: 0 0 1.05rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.his-skatt-totals-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.52rem 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9rem;
+}
+
+.his-skatt-totals-row dt {
+  color: var(--muted);
+}
+
+.his-skatt-totals-row dd {
+  margin: 0;
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+
+.his-skatt-totals-row--grand {
+  border-bottom: 0;
+  padding-top: 0.72rem;
+  font-size: 1rem;
+}
+
+.his-skatt-totals-row--grand dt {
+  font-weight: 700;
+  color: var(--fg-strong);
+}
+
+.his-skatt-totals-row--grand dd {
+  font-weight: 760;
+  color: var(--accent);
+}
+
+.his-mva-totals {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  justify-content: end;
+  gap: 0.25rem 1.6rem;
+  margin: 0.95rem 0 1.05rem;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.his-mva-totals dt {
+  color: var(--muted);
+}
+
+.his-mva-totals dd {
+  margin: 0;
+  text-align: right;
+  font-family: var(--font-numeric);
+}
+
+.his-mva-totals .his-grand {
+  font-weight: 700;
+  font-size: 1.02rem;
+  color: var(--fg-strong);
+}
+
+.his-reconciliation-card {
+  padding: 0.82rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  margin-bottom: 1rem;
+}
+
+.his-reconciliation-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+}
+
+.his-reconciliation-head h4 {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 680;
+  color: var(--fg-strong);
+}
+
+.his-reconciliation-ok {
+  margin: 0.35rem 0 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--positive);
+}
+
+.his-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.his-lonn-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem 0.85rem;
+  margin: 1rem 0;
+}
+
+.his-lonn-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+  padding: 0.6rem 0.78rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.his-lonn-stat-label {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.his-lonn-stat-value {
+  font-family: var(--font-numeric);
+  font-size: 0.98rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-strong);
+}
+
+.his-lonn-stat-value--accent {
+  color: var(--accent);
+}
+
+@media (max-width: 44rem) {
+  .his-card {
+    padding: 1.05rem;
+  }
+
+  .his-lonn-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .his-ki-level-title {
+    display: none;
+  }
+}

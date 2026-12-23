@@ -9,7 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Respons
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from myntos.api.deps import NO_KEY_NEEDED, CurrentUser, DbSession, OutgoingMail
+from myntos.api.deps import NO_KEY_NEEDED, CurrentSession, CurrentUser, DbSession, OutgoingMail
 from myntos.api.errors import error_code
 from myntos.auth import agent_keys, oauth_mcp, rate_limit
 from myntos.auth.oauth_mcp import (
@@ -268,6 +268,7 @@ async def oauth_authorize(
     request: Request,
     payload: OAuthAuthorizeRequest,
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
 ) -> OAuthAuthorizeResponse:
     """Confirm human consent on ``/oauth-godkjenn/`` and mint a 5-minute OAuth 2.1 auth code.
@@ -291,6 +292,7 @@ async def oauth_authorize(
         approval_scopes=payload.approval_scopes,
         code_challenge=payload.code_challenge,
         code_challenge_method=payload.code_challenge_method,
+        session=session,
     )
     # Commit before returning so an immediate POST /oauth/token always sees the auth code.
     await db.commit()
@@ -469,7 +471,7 @@ async def oauth_token(
             status_code=400,
             oauth_error="invalid_grant",
             code=error_code(type(exc)),
-            detail=str(exc),
+            detail=agent_keys.REUSED_REFRESH_ERROR_DETAIL,
         )
     except (InvalidAuthCodeError, InvalidPkceVerifierError, InvalidGrantError) as exc:
         msg = (

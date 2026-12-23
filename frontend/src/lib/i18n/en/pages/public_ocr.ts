@@ -3,8 +3,10 @@
  */
 
 import type { TranslationBundle } from '../../types';
+import { PUBLIC_SHARED_EXACT } from "./public_shared";
 
 const EXACT: Record<string, string> = {
+  ...PUBLIC_SHARED_EXACT,
   'Slik setter du opp OCR-avtale (KID) i banken | Myntos':
     'How to set up an OCR (KID) agreement with your bank | Myntos',
   'OCR-avtale og KID': 'OCR agreement and KID',

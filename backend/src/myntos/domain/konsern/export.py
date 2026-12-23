@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 
+from myntos.core.formatting import format_decimal as _fmt_dec
 from myntos.domain.faktura.pdf import _kroner, truncate
 from myntos.domain.konsern.service import (
     ConsolidatedLine,
@@ -65,7 +66,7 @@ def render_consolidated_pdf(
         doc.page.text(mx_name, doc.y, truncate(m.company_name, 8, 182), size=8)
         doc.page.text(mx_org, doc.y, m.orgnr or "-", size=8)
         doc.page.text(mx_role, doc.y, "Morselskap" if m.role == "mor" else "Datterselskap", size=8)
-        doc.page.right(mx_own, doc.y, f"{m.ownership_percent} %", size=8)
+        doc.page.right(mx_own, doc.y, f"{_fmt_dec(m.ownership_percent)} %", size=8)
         doc.page.right(mx_rev, doc.y, _kroner(m.driftsinntekter), size=8)
         doc.page.right(mx_res, doc.y, _kroner(m.arsresultat), size=8)
         doc.page.right(mx_eq, doc.y, _kroner(m.sum_egenkapital), size=8)

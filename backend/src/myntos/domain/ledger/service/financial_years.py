@@ -123,11 +123,16 @@ async def ensure_financial_year(
             f"selskapet er oppløst, og regnskapet sluttet {wound_up:%d.%m.%Y}; "
             "det går ikke an å føre etter det"
         )
-    existing = await db.scalar(
-        select(FinancialYear).where(
-            FinancialYear.company_id == company.id, FinancialYear.year == year
-        )
+    stmt = select(FinancialYear).where(
+        FinancialYear.company_id == company.id, FinancialYear.year == year
     )
+    if on is not None:
+        # Acquire FOR SHARE (no-op on SQLite) whenever a voucher is about to be
+        # posted into this year so concurrent close_year (FOR UPDATE) waits for
+        # in-flight voucher postings to commit before computing the closing plan,
+        # and new postings wait until close_year commits and see closed_at set.
+        stmt = stmt.with_for_update(read=True).execution_options(populate_existing=True)
+    existing = await db.scalar(stmt)
     if existing is not None:
         if existing.closed_at is not None:
             raise ClosedFinancialYearError(f"regnskapsåret {year} er avsluttet")

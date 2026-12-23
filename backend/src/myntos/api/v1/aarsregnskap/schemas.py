@@ -6,7 +6,59 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from myntos.core.amount_parse import parse_optional_decimal, parse_optional_int
+
+INT_NOTE_AMOUNT_KEYS: frozenset[str] = frozenset(
+    {
+        "egne_aksjer_antall",
+        "bundne_bankinnskudd",
+        "gjeld_over_fem_aar",
+        "pantstillelser_gjeld",
+        "pantsatte_eiendeler_verdi",
+        "garantiforpliktelser",
+        "laan_til_styret",
+        "laan_til_daglig_leder",
+        "sikkerhet_styret",
+        "sikkerhet_daglig_leder",
+    }
+)
+DECIMAL_NOTE_AMOUNT_KEYS: frozenset[str] = frozenset(
+    {
+        "antall_aarsverk",
+        "laan_rentesats_styret",
+        "laan_rentesats_daglig_leder",
+    }
+)
+
+
+def validate_aarsregnskap_note_amounts(notes: dict[str, Any]) -> dict[str, Any]:
+    """Validate and normalize numeric fields in ``notes`` via the shared strict parser."""
+    normalized = dict(notes)
+    for key in INT_NOTE_AMOUNT_KEYS:
+        if key not in normalized:
+            continue
+        raw_val = normalized[key]
+        if raw_val is None or (isinstance(raw_val, str) and not raw_val.strip()):
+            continue
+        try:
+            normalized[key] = parse_optional_int(raw_val)
+        except ValueError as err:
+            raise ValueError(f"ugyldig beløp for {key}: {raw_val!r}") from err
+    for key in DECIMAL_NOTE_AMOUNT_KEYS:
+        if key not in normalized:
+            continue
+        raw_val = normalized[key]
+        if raw_val is None or (isinstance(raw_val, str) and not raw_val.strip()):
+            continue
+        try:
+            parsed = parse_optional_decimal(raw_val)
+        except ValueError as err:
+            raise ValueError(f"ugyldig tall for {key}: {raw_val!r}") from err
+        normalized[key] = str(parsed) if parsed is not None else None
+    return normalized
+
 
 # --- Response schemas -------------------------------------------------------
 
@@ -261,6 +313,13 @@ class SaveDraftPayload(BaseModel):
     prior_year_overrides: dict[str, int | None] | None = None
     account_mapping: dict[str, str | None] | None = None
     notes: dict[str, Any] | None = None
+
+    @field_validator("notes", mode="after")
+    @classmethod
+    def _validate_notes_amounts(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        return validate_aarsregnskap_note_amounts(value)
 
 
 class FetchBrregPayload(BaseModel):

@@ -7,6 +7,7 @@ import {
   formatThreadTime,
   parseBlocks,
   parseInline,
+  renderMarkdown,
   safeInternalMarkdownHref,
 } from './kichat';
 
@@ -203,5 +204,51 @@ describe('kichat markdown parser', () => {
 
     const noPeriod: Chart = { ...chart, dataset: { name: 'kostnader_per_maned', params: {} } };
     expect(chartPeriodLabel(noPeriod)).toBeNull();
+  });
+
+  it('renders only validated site-relative anchor hrefs and keeps unsafe URLs literal in DOM output', () => {
+    interface FakeNode {
+      tag?: string;
+      text?: string;
+      className?: string;
+      href?: string;
+      textContent?: string;
+      children: FakeNode[];
+      append: (...nodes: FakeNode[]) => void;
+    }
+    const makeNode = (tag?: string): FakeNode => {
+      const node: FakeNode = {
+        tag,
+        children: [],
+        append(...nodes: FakeNode[]) {
+          this.children.push(...nodes);
+        },
+      };
+      return node;
+    };
+    const origDocument = globalThis.document;
+    globalThis.document = {
+      createDocumentFragment: () => makeNode('#fragment'),
+      createElement: (tag: string) => makeNode(tag),
+      createTextNode: (text: string) => ({ text, children: [], append: () => {} }),
+    } as unknown as Document;
+
+    try {
+      const frag = renderMarkdown(
+        'Se [Frister](https://myntos.no/frister/?aar=2026#mva) og [xss](javascript:alert(1)) og [ekstern](https://evil.example/a).',
+      ) as unknown as FakeNode;
+      const anchors: FakeNode[] = [];
+      const walk = (node: FakeNode): void => {
+        if (node.tag === 'a') anchors.push(node);
+        for (const child of node.children) walk(child);
+      };
+      walk(frag);
+      expect(anchors).toHaveLength(1);
+      expect(anchors[0]?.href).toBe('/frister/?aar=2026#mva');
+      expect(anchors[0]?.textContent).toBe('Frister');
+      expect(anchors[0]?.className).toBe('chat-inline-link');
+    } finally {
+      globalThis.document = origDocument;
+    }
   });
 });

@@ -31,7 +31,7 @@ follows.
 
 ## Development setup
 
-Prerequisites: Python ≥ 3.12, [uv](https://docs.astral.sh/uv/), Node ≥ 22,
+Prerequisites: Python ≥ 3.12, [uv](https://docs.astral.sh/uv/), Node ≥ 22.23.4,
 [pnpm](https://pnpm.io). See [README.md](README.md#getting-started) for the
 full quickstart.
 

@@ -18,9 +18,12 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+from dataclasses import dataclass
 from datetime import date
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.auth.idporten.vault import derive_domain_fernet_key
 from myntos.core.config import Settings, get_settings
@@ -32,17 +35,10 @@ _HMAC_DOMAIN = b"myntos-payroll-fnr-hmac-v1"
 _FALLBACK_KDF_INFO = b"myntos-payroll-pii-fernet-v1"
 
 
-def _raw_key(settings: Settings | None = None) -> bytes:
-    cfg = settings or get_settings()
-    key = cfg.payroll_pii_encryption_key.strip() or cfg.government_token_key.strip()
-    if not key:
-        raise PayrollPiiNotAvailableError(
-            "krypteringsnøkkel for lønn (PAYROLL_PII_ENCRYPTION_KEY) er ikke konfigurert i "
-            "denne installasjonen"
-        )
+def _validate_fernet_key(raw_str: str) -> bytes:
+    """Validate that ``raw_str`` is a valid 32-byte urlsafe-base64 Fernet key."""
     try:
-        key_bytes = key.encode("ascii")
-        # Validate that the key is a genuine 32-byte urlsafe-base64 Fernet key.
+        key_bytes = raw_str.encode("ascii")
         Fernet(key_bytes)
     except (ValueError, TypeError, UnicodeEncodeError) as err:
         raise PayrollPiiNotAvailableError(
@@ -51,11 +47,51 @@ def _raw_key(settings: Settings | None = None) -> bytes:
     return key_bytes
 
 
-def _cipher(settings: Settings | None = None) -> Fernet | MultiFernet:
+def _raw_key(settings: Settings | None = None) -> bytes:
+    cfg = settings or get_settings()
+    key = cfg.payroll_pii_encryption_key.strip() or cfg.government_token_key.strip()
+    if not key:
+        raise PayrollPiiNotAvailableError(
+            "krypteringsnøkkel for lønn (PAYROLL_PII_ENCRYPTION_KEY) er ikke konfigurert i "
+            "denne installasjonen"
+        )
+    return _validate_fernet_key(key)
+
+
+def _fallback_gov_key_or_none(cfg: Settings) -> bytes | None:
+    """Return validated ``GOVERNMENT_TOKEN_KEY`` bytes when usable as a legacy fallback."""
+    gov = cfg.government_token_key.strip()
+    if not gov:
+        return None
+    try:
+        return _validate_fernet_key(gov)
+    except PayrollPiiNotAvailableError:
+        return None
+
+
+def _primary_fernet(settings: Settings | None = None) -> Fernet:
+    """Return the active primary Fernet cipher used for all new encryptions."""
     cfg = settings or get_settings()
     raw = _raw_key(cfg)
     if cfg.payroll_pii_encryption_key.strip():
         return Fernet(raw)
+    derived = derive_domain_fernet_key(raw, info=_FALLBACK_KDF_INFO)
+    return Fernet(derived)
+
+
+def _cipher(settings: Settings | None = None) -> Fernet | MultiFernet:
+    cfg = settings or get_settings()
+    raw = _raw_key(cfg)
+    if cfg.payroll_pii_encryption_key.strip():
+        primary = Fernet(raw)
+        # Keep GOVERNMENT_TOKEN_KEY (HKDF-derived + raw) as read-only decrypt fallbacks so
+        # enabling PAYROLL_PII_ENCRYPTION_KEY on an existing installation never makes
+        # previously encrypted fødselsnumre unreadable before reencrypt_employee_pii(db) runs.
+        gov_raw = _fallback_gov_key_or_none(cfg)
+        if gov_raw is not None and gov_raw != raw:
+            gov_derived = derive_domain_fernet_key(gov_raw, info=_FALLBACK_KDF_INFO)
+            return MultiFernet([primary, Fernet(gov_derived), Fernet(gov_raw)])
+        return primary
     # Domain-separated HKDF subkey for new writes; keep legacy raw fallback for decrypting old rows.
     derived = derive_domain_fernet_key(raw, info=_FALLBACK_KDF_INFO)
     return MultiFernet([Fernet(derived), Fernet(raw)])
@@ -154,8 +190,98 @@ def open_fnr(blob: bytes, *, settings: Settings | None = None) -> str:
         ) from err
 
 
-def fnr_hmac(company_id: int, fnr: str, *, settings: Settings | None = None) -> str:
-    """Keyed per-company HMAC-SHA256 digest for duplicate detection without plaintext indexing."""
-    subkey = hashlib.sha256(_HMAC_DOMAIN + _raw_key(settings)).digest()
+def _hmac_for_raw_key(company_id: int, fnr: str, raw_key: bytes) -> str:
+    subkey = hashlib.sha256(_HMAC_DOMAIN + raw_key).digest()
     msg = f"{company_id}:{fnr}".encode("ascii")
     return hmac.new(subkey, msg, hashlib.sha256).hexdigest()
+
+
+def fnr_hmac(company_id: int, fnr: str, *, settings: Settings | None = None) -> str:
+    """Keyed per-company HMAC-SHA256 digest for duplicate detection without plaintext indexing."""
+    return _hmac_for_raw_key(company_id, fnr, _raw_key(settings))
+
+
+def fnr_hmac_candidates(
+    company_id: int, fnr: str, *, settings: Settings | None = None
+) -> tuple[str, ...]:
+    """Return active + legacy fallback HMAC digests so duplicate checks survive key migration."""
+    cfg = settings or get_settings()
+    primary_raw = _raw_key(cfg)
+    primary_digest = _hmac_for_raw_key(company_id, fnr, primary_raw)
+    if cfg.payroll_pii_encryption_key.strip():
+        gov_raw = _fallback_gov_key_or_none(cfg)
+        if gov_raw is not None and gov_raw != primary_raw:
+            return (primary_digest, _hmac_for_raw_key(company_id, fnr, gov_raw))
+    return (primary_digest,)
+
+
+@dataclass
+class EmployeePiiReencryptSummary:
+    """Counts produced by :func:`reencrypt_employee_pii` without ever exposing PII."""
+
+    scanned: int = 0
+    already_current: int = 0
+    reencrypted: int = 0
+
+
+def needs_fnr_reencrypt(
+    blob: bytes,
+    *,
+    company_id: int | None = None,
+    stored_hmac: str | None = None,
+    settings: Settings | None = None,
+) -> bool:
+    """Whether ``blob`` (or ``stored_hmac``) needs re-encryption under the primary PII key."""
+    cfg = settings or get_settings()
+    primary = _primary_fernet(cfg)
+    try:
+        plain = primary.decrypt(blob).decode("ascii")
+    except (InvalidToken, UnicodeDecodeError):
+        return True
+    if company_id is not None and stored_hmac is not None:
+        return stored_hmac != fnr_hmac(company_id, plain, settings=cfg)
+    return False
+
+
+async def reencrypt_employee_pii(
+    db: AsyncSession,
+    *,
+    settings: Settings | None = None,
+    apply: bool = True,
+) -> EmployeePiiReencryptSummary:
+    """Re-encrypt legacy employee ``fnr_encrypted`` and ``fnr_hmac`` rows under the primary key.
+
+    Decrypts each employee's stored fødselsnummer through the fallback-aware
+    :func:`open_fnr` cipher and, when the ciphertext or HMAC was produced with
+    an older fallback key (e.g. ``GOVERNMENT_TOKEN_KEY`` prior to setting
+    ``PAYROLL_PII_ENCRYPTION_KEY``), re-seals both ``fnr_encrypted`` and
+    ``fnr_hmac`` under the active primary key. Never logs plaintext PII.
+    """
+    from myntos.domain.lonn.models import Employee
+
+    cfg = settings or get_settings()
+    # Fail fast with 503 if no valid primary encryption key is configured.
+    _primary_fernet(cfg)
+
+    rows = list(await db.scalars(select(Employee).order_by(Employee.id)))
+    summary = EmployeePiiReencryptSummary()
+    for emp in rows:
+        summary.scanned += 1
+        if not needs_fnr_reencrypt(
+            emp.fnr_encrypted,
+            company_id=emp.company_id,
+            stored_hmac=emp.fnr_hmac,
+            settings=cfg,
+        ):
+            summary.already_current += 1
+            continue
+        plain_fnr = open_fnr(emp.fnr_encrypted, settings=cfg)
+        new_blob = seal_fnr(plain_fnr, settings=cfg)
+        new_hmac = fnr_hmac(emp.company_id, plain_fnr, settings=cfg)
+        if apply:
+            emp.fnr_encrypted = new_blob
+            emp.fnr_hmac = new_hmac
+        summary.reencrypted += 1
+    if apply and summary.reencrypted > 0:
+        await db.flush()
+    return summary

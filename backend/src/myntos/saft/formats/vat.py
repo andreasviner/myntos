@@ -53,11 +53,11 @@ _PERCENT_RE = re.compile(r"^(\d+(?:[.,]\d+)?)\s*%$")
 _DECIMAL_ZERO_CODE_RE = re.compile(r"^0*(\d{1,2})[.,]0+$")
 _PREFIXED_CODE_RE = re.compile(r"^(?:mva|kode|vat)[\s:-]*0*(\d{1,2})$", re.IGNORECASE)
 _SPESIFIKASJON_RE = re.compile(
-    r"^(uttak|tap|just|tilb)[-_]\s*0*(\d{1,2})(?:\s*(?:[-\u2013\u2014:/(].*|\s+.*))?$",
+    r"^(uttak|tap|just|tilb)[-_]\s*0*(\d{1,2})(?:[-\u2013\u2014:/(\s].*)?$",
     re.IGNORECASE,
 )
 _LEADING_CODE_WITH_DESC_RE = re.compile(
-    r"^(?:(?:mva|kode|vat)[\s:-]*)?0*(\d{1,2})(?:\s*[-\u2013\u2014:/(]\s*|\s+)(.+)$",
+    r"^(?:(?:mva|kode|vat)[\s:-]*)?0*(\d{1,2})(?:\s*[-\u2013\u2014:/(]\s*|\s+)(\S.*)$",
     re.IGNORECASE,
 )
 _HAS_LETTER_OR_PCT_RE = re.compile(r"[A-Za-zæøåÆØÅ%]")

@@ -372,7 +372,7 @@ def test_sweep_unplanned_ehf_respects_editable_hours_and_planned_payment_suppres
                     assert res24.supplier_due_notifications_sent == 1
                     assert sent[-1].event_type == "supplier_due_24h"
                     assert sent[-1].time_sensitive is False
-                    assert "—" not in sent[-1].title and "—" not in sent[-1].body
+                    assert "\u2014" not in sent[-1].title and "\u2014" not in sent[-1].body
 
                     # Repeat sweep deduplicates
                     res24_dup = await planned.sweep_unplanned_bills(

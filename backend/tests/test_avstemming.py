@@ -1325,3 +1325,156 @@ def test_revisor_and_viewer_permissions_on_avstemming_and_registerkontroll(
         )
         assert forbid_so.status_code == 403
         assert forbid_so.json()["code"] == "permission_denied"
+
+
+def _camt_single_credit(
+    account: str, opening: str, credit: str, closing: str, stmt_id: str
+) -> bytes:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt>'
+        f"<GrpHdr><MsgId>{stmt_id}</MsgId><CreDtTm>{YEAR}-04-01T06:00:00+02:00</CreDtTm></GrpHdr>"
+        f"<Stmt><Id>{stmt_id}</Id><CreDtTm>{YEAR}-04-01T06:00:00+02:00</CreDtTm>"
+        f"<FrToDt><FrDtTm>{YEAR}-03-01T00:00:00+01:00</FrDtTm>"
+        f"<ToDtTm>{YEAR}-03-31T23:59:59+02:00</ToDtTm></FrToDt>"
+        f"<Acct><Id><Othr><Id>{account}</Id></Othr></Id><Ccy>NOK</Ccy></Acct>"
+        f"<Bal><Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp>"
+        f'<Amt Ccy="NOK">{opening}</Amt><CdtDbtInd>CRDT</CdtDbtInd>'
+        f"<Dt><Dt>{YEAR}-03-01</Dt></Dt></Bal>"
+        f"<Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp>"
+        f'<Amt Ccy="NOK">{closing}</Amt><CdtDbtInd>CRDT</CdtDbtInd>'
+        f"<Dt><Dt>{YEAR}-03-31</Dt></Dt></Bal>"
+        f'<Ntry><NtryRef>1</NtryRef><Amt Ccy="NOK">{credit}</Amt><CdtDbtInd>CRDT</CdtDbtInd>'
+        f"<Sts>BOOK</Sts><BookgDt><Dt>{YEAR}-03-10</Dt></BookgDt>"
+        f"<ValDt><Dt>{YEAR}-03-10</Dt></ValDt><AcctSvcrRef>SPARE-1921-001</AcctSvcrRef>"
+        "<BkTxCd><Domn><Cd>PMNT</Cd><Fmly><Cd>RCDT</Cd>"
+        "<SubFmlyCd>DMCT</SubFmlyCd></Fmly></Domn></BkTxCd>"
+        "<NtryDtls><TxDtls><RmtInf><Ustrd>Rente 1921</Ustrd></RmtInf></TxDtls></NtryDtls>"
+        "</Ntry></Stmt></BkToCstmrStmt></Document>"
+    ).encode()
+
+
+def test_reconciliation_bank_multi_account_1920_and_1921_balanced_and_discrepancies(
+    client: TestClient,
+) -> None:
+    """Reconciliation totals 1920 + 1921 cleanly and catches per-account/offsetting diffs."""
+    cid = int(_create_company(client, vat_registered=False)["id"])
+    second_acct = "98765432103"
+
+    ba_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/bankkontoer",
+        json={"account": second_acct, "label": "Sparekonto"},
+    )
+    assert ba_resp.status_code == 201, ba_resp.text
+    second_ba_id = next(
+        row["id"] for row in ba_resp.json()["bank_accounts"] if row["account"] == second_acct
+    )
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/kontoplan",
+            params={"aar": YEAR},
+            json={"number": "1921", "description": "Sparekonto bank"},
+        ).status_code
+        == 201
+    )
+    assert (
+        write(
+            client,
+            "PATCH",
+            f"/api/v1/companies/{cid}/betalinger/bankkonto/{second_ba_id}/hovedbokskonto",
+            json={"ledger_account_number": "1921"},
+        ).status_code
+        == 200
+    )
+
+    ib = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/inngaende-balanse",
+        json={
+            "year": YEAR,
+            "lines": [
+                {"account_number": "1920", "debit": "10000.00", "credit": "0.00"},
+                {"account_number": "1921", "debit": "5000.00", "credit": "0.00"},
+                {"account_number": "2000", "debit": "0.00", "credit": "15000.00"},
+            ],
+        },
+    )
+    assert ib.status_code == 201, ib.text
+
+    camt_1921 = _camt_single_credit(second_acct, "5000.00", "1000.00", "6000.00", "2026-03-1921")
+    for fname, payload in (("mars-1920.xml", CAMT_MARCH), ("mars-1921.xml", camt_1921)):
+        resp = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/bank/kontoutskrifter",
+            files={"file": (fname, payload, "application/xml")},
+        )
+        assert resp.status_code == 201, resp.text
+
+    lines = client.get(f"/api/v1/companies/{cid}/bank/linjer", params={"status": "uavstemt"}).json()
+    assert len(lines) == 4
+    for line in lines:
+        type_code = "salg_hoy_sats" if line["direction"] == "inn" else "kontorrekvisita"
+        post = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/bank/linjer/{line['id']}/bilag",
+            json={"type_code": type_code, "description": line["remittance"] or "Bankpost"},
+        )
+        assert post.status_code == 201, post.text
+
+    def _bank_check() -> dict[str, Any]:
+        rec = client.get(
+            f"/api/v1/companies/{cid}/avstemming",
+            params={"aar": YEAR, "dato": f"{YEAR}-03-31"},
+        ).json()
+        return _check_by_code(rec, "bank")
+
+    bank_ok = _bank_check()
+    assert bank_ok["status"] == "avstemt", bank_ok
+    assert bank_ok["accounts"] == ["1920", "1921"]
+    assert (bank_ok["gl_balance"], bank_ok["reference_balance"], bank_ok["difference"]) == (
+        "27201.00",
+        "27201.00",
+        "0.00",
+    )
+
+    # +500.00 discrepancy on 1921 alone -> avvik flagging 1921.
+    _post_manual(
+        client,
+        cid,
+        entry_date=f"{YEAR}-03-30",
+        description="Ekstra føring på 1921",
+        reason="Test av avvik på 1921",
+        lines=[
+            {"account_number": "1921", "debit": "500.00", "credit": "0.00"},
+            {"account_number": "2000", "debit": "0.00", "credit": "500.00"},
+        ],
+    )
+    bank_1921 = _bank_check()
+    assert bank_1921["status"] == "avvik"
+    assert bank_1921["difference"] == "500.00"
+    assert any("1921" in issue for issue in bank_1921["issues"])
+
+    # Offsetting -500.00 on 1920 -> net total diff is 0.00, yet per-account diff flags both!
+    _post_manual(
+        client,
+        cid,
+        entry_date=f"{YEAR}-03-30",
+        description="Motregnende feilføring på 1920",
+        reason="Test av motregnende avvik",
+        lines=[
+            {"account_number": "2000", "debit": "500.00", "credit": "0.00"},
+            {"account_number": "1920", "debit": "0.00", "credit": "500.00"},
+        ],
+    )
+    bank_offset = _bank_check()
+    assert bank_offset["status"] == "avvik", bank_offset
+    assert bank_offset["difference"] == "0.00"
+    assert any("1920" in issue for issue in bank_offset["issues"])
+    assert any("1921" in issue for issue in bank_offset["issues"])

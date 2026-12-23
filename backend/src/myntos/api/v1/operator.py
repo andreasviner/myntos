@@ -144,6 +144,8 @@ def _parse_watcher_iso(raw: Any) -> datetime | None:
 
 def _load_watcher_state() -> dict[str, Any] | None:
     raw_path = os.environ.get("ERROR_WATCHER_STATE_FILE", "").strip()
+    if not raw_path:
+        raw_path = (get_settings().error_watcher_state_file or "").strip()
     path = Path(raw_path) if raw_path else _default_watcher_state_path()
     if path is None or not path.is_file():
         return None
@@ -599,6 +601,7 @@ async def create_status_incident(
         started_at=payload.started_at,
     )
     await db.commit()
+    status_service.invalidate_public_status_cache()
     return _incident_to_view(created)
 
 
@@ -622,6 +625,7 @@ async def update_status_incident(
         affected_components=payload.affected_components,
     )
     await db.commit()
+    status_service.invalidate_public_status_cache()
     return _incident_to_view(updated)
 
 
@@ -633,3 +637,4 @@ async def delete_status_incident(incident_id: int, db: DbSession) -> None:
     """
     await status_service.delete_incident(db, incident_id)
     await db.commit()
+    status_service.invalidate_public_status_cache()

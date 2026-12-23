@@ -29,7 +29,11 @@ from myntos.core.formatting import format_kroner as _fmt_kr
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, truncate
 from myntos.domain.ledger.posting import ZERO, quantize_money
-from myntos.domain.lonn.feriepenger import six_g_cap_on
+from myntos.domain.lonn.feriepenger import (
+    grunnbelop_on,
+    is_grunnbelop_provisional_on,
+    six_g_cap_on,
+)
 
 INNTEKTSMELDING_NAMESPACE = "http://seres.no/xsd/NAV/Inntektsmelding_M/20181211"
 RIGHT_X = PAGE_WIDTH - MARGIN
@@ -62,6 +66,31 @@ _STATUS_LABEL_NB: dict[str, str] = {
     "godkjent_nav": "GODKJENT AV NAV",
     "avvist_nav": "AVVIST AV NAV",
 }
+
+
+def provisional_6g_warning(on: date, *, capped_above_6g: bool = False) -> str | None:
+    """Return a Norwegian warning when ``six_g_cap_on(on)`` uses a provisional 1G rate.
+
+    1G is regulated on 1 May each year (trygdeoppgjøret). Until the new rate is
+    enacted and added to ``GRUNNBELOP_SCHEDULE``, dates in the provisional period
+    reuse the previous 1 May rate, so 6G-capped NAV refund calculations may be
+    too low and must be flagged explicitly.
+    """
+    if not is_grunnbelop_provisional_on(on):
+        return None
+    one_g = grunnbelop_on(on)
+    six_g_monthly = quantize_money(six_g_cap_on(on) / Decimal("12"))
+    if capped_above_6g:
+        return (
+            f"Foreløpig 6G-grense ({_fmt_kr(six_g_monthly)} kr/mnd basert på 1G = "
+            f"{_fmt_kr(one_g)} kr): inntekten er avkortet mot foreløpig grunnbeløp fra "
+            f"1. mai {on.year}; refusjonskravet kan være for lavt frem til ny G-sats er oppdatert."
+        )
+    return (
+        f"Foreløpig 6G-grense ({_fmt_kr(six_g_monthly)} kr/mnd basert på 1G = "
+        f"{_fmt_kr(one_g)} kr): grunnbeløpet fra 1. mai {on.year} er ikke oppdatert ennå. "
+        "Kontroller beløpet når ny G-sats er fastsatt."
+    )
 
 
 @dataclass(frozen=True)
@@ -102,6 +131,17 @@ class InntektsmeldingRenderData:
     @property
     def monthly_6g_cap(self) -> Decimal:
         return quantize_money(six_g_cap_on(self.first_absence_day) / Decimal("12"))
+
+    @property
+    def monthly_6g_cap_provisional(self) -> bool:
+        return is_grunnbelop_provisional_on(self.first_absence_day)
+
+    @property
+    def monthly_6g_cap_warning(self) -> str | None:
+        return provisional_6g_warning(
+            self.first_absence_day,
+            capped_above_6g=self.effective_monthly_income > self.monthly_6g_cap,
+        )
 
 
 def _sub(parent: ET.Element, tag: str, text: str | None = None) -> ET.Element:
@@ -345,6 +385,8 @@ def render_inntektsmelding_pdf(data: InntektsmeldingRenderData) -> bytes:
         f"{_fmt_date(data.first_absence_day)}, folketrygdloven § 8-10). Arbeidsgiver skal "
         "likevel innrapportere faktisk avtalt/beregnet månedsinntekt."
     )
+    if data.monthly_6g_cap_warning:
+        cap_note = f"{cap_note} {data.monthly_6g_cap_warning}"
     y -= 4
     for line in _wrap_text(cap_note, max_chars=92):
         page.text(MARGIN, y, line, size=8)

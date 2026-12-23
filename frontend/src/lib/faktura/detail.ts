@@ -282,8 +282,12 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
       noTranslate: true,
     });
   }
-  if (item.project_reference) {
-    appendDetailRow(buyerBox, t('Prosjekt', 'Project'), item.project_reference, {
+  const projectDisplay =
+    item.project_code && item.project_name
+      ? `${item.project_code} – ${item.project_name}`
+      : (item.project_reference ?? null);
+  if (projectDisplay) {
+    appendDetailRow(buyerBox, t('Prosjekt', 'Project'), projectDisplay, {
       noTranslate: true,
     });
   }

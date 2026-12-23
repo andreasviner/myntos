@@ -49,6 +49,8 @@ export interface SupplierInvoice {
   supplier_bank_account: string | null;
   currency: string;
   gross_amount: string;
+  prepaid_amount?: string;
+  payable_amount?: string;
   is_credit_note: boolean;
   description: string;
   voucher_id: number;

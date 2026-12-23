@@ -10,10 +10,10 @@ category.
 
 Why it exists: on 2026-10-12 a farmer told the owner that Tripletex supports
 farming badly, and the owner asked for Myntos to have everything a farm needs,
-on the condition that Myntos stays a program for everyone. The same day Roald at
-Reime Gard (an ENK) offered the farm as a pilot, to be run beside its current
-system with its accountant checking the books and the year-end. The mapping he
-asked for, law against wish, is [below](#what-a-farm-needs-and-where-myntos-stands).
+on the condition that Myntos stays a program for everyone. The same day a pilot
+farm (an ENK) offered to run Myntos beside its current
+system with its accountant checking the books and the year-end. The mapping the
+farmer asked for, law against wish, is [below](#what-a-farm-needs-and-where-myntos-stands).
 
 Research behind this file, all from 2026-10-12: Skatteetaten's handbooks
 (Skatte-ABC 2025/26, Merverdiavgiftshåndboken), Lovdata, NIBIO's Landbrukets
@@ -343,7 +343,7 @@ changes, and NIBIO's uttak accounts 3161-3164 and 3166, so the add-on has 69.
 
 ## What a farm needs and where Myntos stands
 
-Roald's list from Reime Gard, with the competitors' answer beside it. **Law**
+The pilot farm's list, with the competitors' answer beside it. **Law**
 means the farm cannot do without it; **wish** means it can, with more work.
 
 | Area | Law or wish | Myntos 2026-10-12 | Missing |

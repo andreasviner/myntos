@@ -10,6 +10,7 @@ containing zero internal company secrets, user identifiers, or unrelated records
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -200,6 +201,7 @@ class PublicDocumentView:
     first_viewed_at: datetime | None
     last_viewed_at: datetime | None
     extra_attachments: tuple[PublicExtraAttachment, ...]
+    content_fingerprint: str | None = None
 
 
 def portal_url_for_token(raw_token: str) -> str:
@@ -582,6 +584,7 @@ async def _build_public_view(
         ),
         last_viewed_at=(as_utc(link.last_viewed_at) if link.last_viewed_at is not None else None),
         extra_attachments=(),
+        content_fingerprint=tilbud_service.quote_content_fingerprint(quote),
     )
 
 
@@ -672,11 +675,15 @@ async def respond_to_public_quote(
     action: str,
     signer_name: str,
     comment: str | None = None,
+    expected_fingerprint: str | None = None,
 ) -> PublicDocumentView:
     """Customer accepts (``aksepter``) or declines (``avslå`` / ``avsla``) a shared quote.
 
     Updates :attr:`Quote.status` and the share link decision audit fields in one
-    atomic database transaction.
+    atomic database transaction. When ``expected_fingerprint`` is provided on
+    acceptance, verifies it against the quote's current SHA-256 content
+    fingerprint while holding ``FOR UPDATE`` on the quote row and raises 409
+    :class:`QuoteResponseNotAllowedError` if the quote changed after loading.
     """
     link = await _resolve_active_link(db, raw_token)
     if link.document_kind is not ShareDocumentKind.TILBUD or link.quote_id is None:
@@ -717,8 +724,21 @@ async def respond_to_public_quote(
 
     now = utc_now()
     if normalised_action == "aksepter":
+        current_fp = tilbud_service.quote_content_fingerprint(quote)
+        supplied_fp = (expected_fingerprint or "").strip().lower()
+        if not supplied_fp:
+            raise QuoteResponseNotAllowedError(
+                "tilbudet må bekreftes med gyldig kontrollsum (expected_fingerprint). "
+                "Last inn tilbudet på nytt før du aksepterer"
+            )
+        if not hmac.compare_digest(supplied_fp, current_fp):
+            raise QuoteResponseNotAllowedError(
+                "tilbudet ble endret etter at du åpnet det. Last inn siden på nytt og kontroller "
+                "innholdet før du aksepterer"
+            )
         quote.status = QuoteStatus.AKSEPTERT
         quote.accepted_at = now
+        quote.accepted_fingerprint = current_fp
         quote.declined_at = None
         link.accepted_by_name = clean_name
         link.accepted_at = now
@@ -727,6 +747,7 @@ async def respond_to_public_quote(
         quote.status = QuoteStatus.AVSLATT
         quote.declined_at = now
         quote.accepted_at = None
+        quote.accepted_fingerprint = None
         link.accepted_by_name = clean_name
         link.accepted_at = None
         link.declined_reason = clean_comment

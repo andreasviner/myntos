@@ -31,6 +31,8 @@ import {
   navForespoerselStatusMeta,
   navReadyServiceLabels,
   normaliseDecimalInput,
+  parseAbsenceNumericFields,
+  parseInntektsmeldingNumericFields,
   summarizeFravaerKpis,
   ytelseLabel,
   ytelseToNavApiFamily,
@@ -263,6 +265,36 @@ describe('fravaer pure helpers', () => {
     });
 
     expect(normaliseDecimalInput(' 52 500,50 ')).toBe('52500.50');
+    expect(normaliseDecimalInput('45.000')).toBe('45000');
+    expect(normaliseDecimalInput('12 500 kr')).toBe('12500');
+    expect(normaliseDecimalInput('abc')).toBeNull();
     expect(normaliseDecimalInput('')).toBeNull();
+
+    expect(parseAbsenceNumericFields({ degreeRaw: '', workdaysRaw: '' })).toEqual({
+      ok: true,
+      degree_percent: '100.00',
+      workdays: null,
+    });
+    expect(parseAbsenceNumericFields({ degreeRaw: 'abc', workdaysRaw: '' }).ok).toBe(false);
+    expect(parseAbsenceNumericFields({ degreeRaw: '50', workdaysRaw: 'feil' }).ok).toBe(false);
+    expect(
+      parseInntektsmeldingNumericFields({
+        overrideIncomeRaw: '55.000 kr',
+        refundAmtRaw: '40 000,50',
+        natDroppedRaw: '',
+      }),
+    ).toEqual({
+      ok: true,
+      overridden_monthly_income: '55000',
+      refund_amount_monthly: '40000.50',
+      naturalytelser_dropped_monthly: '0.00',
+    });
+    expect(
+      parseInntektsmeldingNumericFields({
+        overrideIncomeRaw: 'abc',
+        refundAmtRaw: '',
+        natDroppedRaw: '0',
+      }).ok,
+    ).toBe(false);
   });
 });

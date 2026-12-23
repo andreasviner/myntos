@@ -133,7 +133,7 @@ explicit sender visibility and policy controls on mail invoices:
      tags trusted vs. unknown senders clearly, shows warnings on unverified or
      mismatched mail, and presents a prominent one-click **Bekreft avsender for
      fremtiden** callout for admins on any unknown sender.
-   - `kun_godkjente`: strict allowlist mode for binary attachments — rejects
+   - `kun_godkjente`: strict allowlist mode for binary attachments: rejects
      PDF/image attachments from anyone other than verified company members and
      the explicit allowlist that pass positive domain-aligned authentication.
      Attachment-less HTML/plain-text emails from unconfirmed/unknown senders
@@ -310,7 +310,7 @@ mandatory purchase-documentation details** (`bokføringsloven § 10`,
   (`sum` / `vederlag`), currency, and due date (`forfallsdato`) for credit
   invoices.
 - **VAT specification (`§ 5-1-1 nr. 6`, `§ 5-1-5`, `merverdiavgiftsloven § 15-10`):**
-  Required to deduct Norwegian input VAT — VAT rates and amounts specified per
+  Required to deduct Norwegian input VAT; VAT rates and amounts specified per
   rate (and in NOK if invoiced in foreign currency) plus seller's
   `org.nr. + MVA`.
 - **Cross-border & import exceptions:**

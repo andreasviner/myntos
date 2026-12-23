@@ -561,7 +561,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listFinancialYears,
     type BudgetGroupMeta,
     type Company,
-    type VarianceFigure,
   } from '../lib/api';
   import {
     budgetCsvUrlV2,
@@ -585,7 +584,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     computeDraftTotals,
     editableValue,
     emptyDraftRow,
-    formatPercent,
     formatSignedKroner,
     fromOre,
     isPositiveDraftRow,
@@ -594,11 +592,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     sumDecimals,
     toDraftRows,
     toOre,
-    varianceTone,
     yearOptions,
     type DraftBudgetRow,
   } from '../lib/budsjett';
-  import { renderChart } from '../lib/charts';
+  import {
+    isBudgetScopeLoaded,
+    makeLoadedBudgetScope,
+    type LoadedBudgetScope,
+  } from '../lib/budsjett_state';
+  import {
+    kindLabel,
+    renderBudgetComparisonView,
+    sideHeadings,
+    tableCell,
+    varianceClass,
+  } from '../lib/budsjett_view';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, kroner } from '../lib/format';
@@ -631,6 +639,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let selectedThroughMonth = Math.min(12, Math.max(1, new Date().getMonth() + 1));
   let hasSavedBudget = false;
   let draftRows: DraftBudgetRow[] = [];
+  let loadedScope: LoadedBudgetScope | null = null;
+  let loadSeq = 0;
 
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
 
@@ -642,48 +652,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     };
   }
 
-  function kindLabel(kind: BudgetKind): string {
-    if (kind === 'balanse') return 'Balanse';
-    if (kind === 'likviditet') return 'Likviditet';
-    return 'Resultat';
+  function isCurrentScopeLoaded(): boolean {
+    return isBudgetScopeLoaded(loadedScope, selectedYear, currentScope());
   }
 
-  function sideHeadings(kind: BudgetKind): {
-    side1: string;
-    side2: string;
-    sum1: string;
-    sum2: string;
-    net: string;
-    colYear: string;
-  } {
-    if (kind === 'balanse') {
-      return {
-        side1: 'Eiendeler (1000–1999)',
-        side2: 'Egenkapital og gjeld (2000–2999)',
-        sum1: 'Sum eiendeler',
-        sum2: 'Sum egenkapital og gjeld',
-        net: 'Differanse (eiendeler − EK/gjeld)',
-        colYear: 'Utgående 31.12',
-      };
+  function syncEditorAvailability(): void {
+    const loaded = isCurrentScopeLoaded();
+    const canEdit = mayWrite() && loaded;
+    nameInput.disabled = !canEdit;
+    notesInput.disabled = !canEdit;
+    el<HTMLButtonElement>('#save-budget').disabled = !canEdit;
+    el<HTMLButtonElement>('#copy-prior').disabled = !canEdit;
+    el<HTMLButtonElement>('#delete-budget').disabled = !canEdit;
+    el<HTMLButtonElement>('#add-group-btn').disabled = !canEdit;
+    if (!loaded) {
+      el<HTMLButtonElement>('#add-account-btn').disabled = true;
     }
-    if (kind === 'likviditet') {
-      return {
-        side1: 'Innbetalinger og finansieringstilgang',
-        side2: 'Utbetalinger og kapitalbinding',
-        sum1: 'Sum innbetalinger / tilgang',
-        sum2: 'Sum utbetalinger / binding',
-        net: 'Netto likviditetsendring',
-        colYear: 'Årsbeløp',
-      };
-    }
-    return {
-      side1: 'Inntekter',
-      side2: 'Kostnader',
-      sum1: 'Sum inntekter',
-      sum2: 'Sum kostnader',
-      net: 'Resultat',
-      colYear: 'Årsbeløp',
-    };
+  }
+
+  function markScopeUnloaded(): void {
+    loadedScope = null;
+    hasSavedBudget = false;
+    draftRows = [];
+    nameInput.value = '';
+    notesInput.value = '';
+    el('#income-rows').replaceChildren();
+    el('#cost-rows').replaceChildren();
+    show(el('#editor-tables'), false);
+    show(el('#editor-empty'), false);
+    show(el('#comparison-section'), false);
+    show(el('#export-box'), false);
+    show(el('#delete-budget'), false);
+    syncEditorAvailability();
   }
 
   // Fyll månedsvelgeren for hittil-i-år-sammenligning (januar-desember).
@@ -1057,141 +1057,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#income-rows').replaceChildren(...side1Rows.map(renderEditorRow));
     el('#cost-rows').replaceChildren(...side2Rows.map(renderEditorRow));
     refreshEditorTotals();
+    syncEditorAvailability();
   }
 
   // --- Budsjett mot regnskap & scenariosammenligning ---------------------------------
 
-  function varianceClass(fig: VarianceFigure): string {
-    const tone = varianceTone(fig);
-    if (tone === 'ok') return 'num var-ok';
-    if (tone === 'warn') return 'num var-warn';
-    return 'num';
-  }
-
-  function cell(text: string, className?: string): HTMLTableCellElement {
-    const td = document.createElement('td');
-    if (className !== undefined) td.className = className;
-    td.textContent = text;
-    return td;
-  }
-
-  function buildKpiTile(title: string, ytd: VarianceFigure, full: VarianceFigure): HTMLElement {
-    const tile = document.createElement('div');
-    tile.className = 'kpi-tile';
-
-    const h3 = document.createElement('h3');
-    h3.textContent = title;
-
-    const main = document.createElement('p');
-    main.className = 'kpi-main';
-    main.textContent = kroner(ytd.regnskap);
-
-    const avvik = document.createElement('p');
-    const tone = varianceTone(ytd);
-    avvik.className =
-      tone === 'ok' ? 'kpi-sub var-ok' : tone === 'warn' ? 'kpi-sub var-warn' : 'kpi-sub';
-    avvik.textContent = `Avvik hittil: ${formatSignedKroner(ytd.avvik_kr)} (${formatPercent(ytd.avvik_prosent)})`;
-
-    const sub = document.createElement('p');
-    sub.className = 'kpi-sub';
-    sub.textContent = `Budsjett hittil: ${kroner(ytd.budsjett)} · Årsbudsjett: ${kroner(full.budsjett)}`;
-
-    tile.append(h3, main, avvik, sub);
-    return tile;
-  }
-
   function renderComparison(comp: BudgetComparisonResponseV2): void {
-    const heads = sideHeadings(comp.budget_kind);
-    selectedThroughMonth = comp.tom_maned;
-    tomManedSelect.value = String(comp.tom_maned);
+    renderBudgetComparisonView(comp, tomManedSelect, (month) => {
+      selectedThroughMonth = month;
+    });
     updateExportLinks();
-
-    const monthName = MONTH_LONG_NB[comp.tom_maned - 1]?.toLowerCase() ?? '';
-    const dimPart = comp.dimension_label ? ` · ${comp.dimension_label}` : '';
-    el('#comparison-hint').textContent =
-      `${comp.scenario} (${kindLabel(comp.budget_kind)}${dimPart}) – tall hittil i år gjelder januar til og med ${monthName} ${comp.year}.`;
-
-    el('#kpi-grid').replaceChildren(
-      buildKpiTile(heads.side1, comp.hittil.inntekter, comp.ar.inntekter),
-      buildKpiTile(heads.side2, comp.hittil.kostnader, comp.ar.kostnader),
-      buildKpiTile(heads.net, comp.hittil.resultat, comp.ar.resultat),
-    );
-
-    const chartsGrid = el('#charts-grid');
-    chartsGrid.replaceChildren(
-      ...comp.diagrammer.map((chart) => {
-        const box = document.createElement('div');
-        box.className = 'budget-chart-card';
-        box.append(renderChart(chart));
-        return box;
-      }),
-    );
-
-    const tbody = el<HTMLTableSectionElement>('#variance-rows');
-    tbody.replaceChildren();
-
-    const appendVarianceRow = (
-      label: string,
-      hittil: VarianceFigure,
-      ar: VarianceFigure,
-      rowClass: string,
-    ): void => {
-      const tr = document.createElement('tr');
-      tr.className = rowClass;
-      tr.append(
-        cell(label),
-        cell(kroner(hittil.budsjett), 'num'),
-        cell(kroner(hittil.regnskap), 'num'),
-        cell(formatSignedKroner(hittil.avvik_kr), varianceClass(hittil)),
-        cell(formatPercent(hittil.avvik_prosent), varianceClass(hittil)),
-        cell(kroner(ar.budsjett), 'num'),
-        cell(kroner(ar.regnskap), 'num'),
-      );
-      tbody.append(tr);
-    };
-
-    const side1Groups = comp.grupper.filter((g) =>
-      isPositiveDraftRow(
-        { side: g.side as 'inntekt' | 'kostnad' | 'eiendel' | 'gjeld_ek', group_key: g.key },
-        comp.budget_kind,
-      ),
-    );
-    const side2Groups = comp.grupper.filter(
-      (g) =>
-        !isPositiveDraftRow(
-          { side: g.side as 'inntekt' | 'kostnad' | 'eiendel' | 'gjeld_ek', group_key: g.key },
-          comp.budget_kind,
-        ),
-    );
-
-    for (const grp of side1Groups) {
-      appendVarianceRow(grp.label, grp.hittil, grp.ar, 'group-row');
-      for (const acc of grp.kontoer) {
-        appendVarianceRow(
-          `${acc.account_number} ${acc.description}`,
-          acc.hittil,
-          acc.ar,
-          'account-row',
-        );
-      }
-    }
-    appendVarianceRow(heads.sum1, comp.hittil.inntekter, comp.ar.inntekter, 'side-total');
-
-    for (const grp of side2Groups) {
-      appendVarianceRow(grp.label, grp.hittil, grp.ar, 'group-row');
-      for (const acc of grp.kontoer) {
-        appendVarianceRow(
-          `${acc.account_number} ${acc.description}`,
-          acc.hittil,
-          acc.ar,
-          'account-row',
-        );
-      }
-    }
-    appendVarianceRow(heads.sum2, comp.hittil.kostnader, comp.ar.kostnader, 'side-total');
-    appendVarianceRow(heads.net, comp.hittil.resultat, comp.ar.resultat, 'side-total');
-
-    show(el('#comparison-section'), true);
   }
 
   async function refreshScenariosTable(): Promise<void> {
@@ -1221,13 +1096,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           openTd.append(btn);
 
           tr.append(
-            cell(s.scenario),
-            cell(kindLabel(s.budget_kind)),
-            cell(s.dimension_label ?? 'Hele selskapet'),
-            cell(kroner(s.total_inntekter), 'num'),
-            cell(kroner(s.total_kostnader), 'num'),
-            cell(kroner(s.total_resultat), 'num'),
-            cell(
+            tableCell(s.scenario),
+            tableCell(kindLabel(s.budget_kind)),
+            tableCell(s.dimension_label ?? 'Hele selskapet'),
+            tableCell(kroner(s.total_inntekter), 'num'),
+            tableCell(kroner(s.total_kostnader), 'num'),
+            tableCell(kroner(s.total_resultat), 'num'),
+            tableCell(
               formatSignedKroner(s.hittil.resultat.avvik_kr),
               varianceClass(s.hittil.resultat),
             ),
@@ -1252,29 +1127,39 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function loadSelectedYear(): Promise<void> {
+    const seq = ++loadSeq;
+    const targetYear = selectedYear;
+    const scope = currentScope();
+    // Immediately clear any previously loaded year's grid and disable Save so a
+    // slow or failed load can never write last year's figures into the new year.
+    markScopeUnloaded();
     setStatus(pageStatus, '');
     setStatus(editorStatus, '');
-    const scope = currentScope();
     try {
-      const budget: BudgetResponseV2 = await getBudgetV2(company.id, selectedYear, scope);
+      const budget: BudgetResponseV2 = await getBudgetV2(company.id, targetYear, scope);
+      if (seq !== loadSeq) return;
+      loadedScope = makeLoadedBudgetScope(targetYear, scope);
       hasSavedBudget = true;
       nameInput.value = budget.name;
       notesInput.value = budget.notes ?? '';
       draftRows = toDraftRows(budget.rows);
       renderEditor();
 
-      const cutoff = selectedYear < overview.current_year ? 12 : selectedThroughMonth;
-      const comparison = await getBudgetComparisonV2(company.id, selectedYear, cutoff, scope);
+      const cutoff = targetYear < overview.current_year ? 12 : selectedThroughMonth;
+      const comparison = await getBudgetComparisonV2(company.id, targetYear, cutoff, scope);
+      if (seq !== loadSeq) return;
       renderComparison(comparison);
       renderSavedYears();
       await refreshScenariosTable();
     } catch (error: unknown) {
+      if (seq !== loadSeq) return;
       if (error instanceof ApiError && error.status === 404) {
+        loadedScope = makeLoadedBudgetScope(targetYear, scope);
         hasSavedBudget = false;
         nameInput.value =
-          selectedScenario === DEFAULT_SCENARIO && selectedKind === 'resultat'
-            ? `Budsjett ${selectedYear}`
-            : `${selectedScenario} ${selectedYear}`;
+          scope.scenario === DEFAULT_SCENARIO && scope.budget_kind === 'resultat'
+            ? `Budsjett ${targetYear}`
+            : `${scope.scenario} ${targetYear}`;
         notesInput.value = '';
         draftRows = [];
         show(el('#comparison-section'), false);
@@ -1284,9 +1169,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         await refreshScenariosTable();
         return;
       }
+      // Keep the editor unloaded and Save disabled until a load succeeds.
+      markScopeUnloaded();
       setStatus(
         pageStatus,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet budsjettet.',
+        error instanceof ApiError
+          ? error.message
+          : t('Vi fikk ikke hentet budsjettet.', 'Could not load the budget.'),
       );
     }
   }
@@ -1374,6 +1263,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#copy-prior').addEventListener('click', () => {
+    if (!isCurrentScopeLoaded()) {
+      setStatus(
+        pageStatus,
+        t(
+          'Budsjettet for valgt år er ikke lastet inn ennå. Last inn på nytt før du kopierer.',
+          'The budget for the selected year has not loaded yet. Reload before copying.',
+        ),
+      );
+      return;
+    }
     const pct = normaliseAmount(copyPctInput.value, 2);
     if (pct === null) {
       setStatus(pageStatus, 'Justering i prosent må være et tall, for eksempel 5 eller -10.');
@@ -1422,10 +1321,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#save-budget').addEventListener('click', () => {
+    if (!isCurrentScopeLoaded()) {
+      setStatus(
+        editorStatus,
+        t(
+          'Budsjettet for valgt år er ikke lastet inn ennå. Last inn på nytt før du lagrer.',
+          'The budget for the selected year has not loaded yet. Reload before saving.',
+        ),
+      );
+      return;
+    }
     const btn = el<HTMLButtonElement>('#save-budget');
     btn.disabled = true;
     setStatus(editorStatus, '');
 
+    const targetYear = selectedYear;
+    const targetScope = currentScope();
     const lines = draftRows.map((row) => {
       const maneder: Record<number, string> = {};
       for (let m = 0; m < 12; m++) {
@@ -1434,18 +1345,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return { account_number: row.account_number, maneder };
     });
 
-    upsertBudgetV2(company.id, selectedYear, {
-      scenario: selectedScenario,
-      budget_kind: selectedKind,
-      dimension_value_id: selectedDimensionId,
-      name: nameInput.value.trim() || `${selectedScenario} ${selectedYear}`,
+    upsertBudgetV2(company.id, targetYear, {
+      scenario: targetScope.scenario,
+      budget_kind: targetScope.budget_kind,
+      dimension_value_id: targetScope.dimension_value_id,
+      name: nameInput.value.trim() || `${targetScope.scenario} ${targetYear}`,
       notes: notesInput.value.trim() || null,
       lines,
     })
       .then(async () => {
         await refreshOverview();
         await loadSelectedYear();
-        setStatus(editorStatus, `Budsjettet for ${selectedYear} (${selectedScenario}) er lagret.`, 'ok');
+        setStatus(
+          editorStatus,
+          `Budsjettet for ${targetYear} (${targetScope.scenario}) er lagret.`,
+          'ok',
+        );
       })
       .catch((error: unknown) => {
         setStatus(
@@ -1454,11 +1369,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         );
       })
       .finally(() => {
-        btn.disabled = false;
+        syncEditorAvailability();
       });
   });
 
   el('#delete-budget').addEventListener('click', () => {
+    if (!isCurrentScopeLoaded()) return;
     if (
       !window.confirm(
         t(

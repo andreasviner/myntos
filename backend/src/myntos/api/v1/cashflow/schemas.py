@@ -83,6 +83,10 @@ class CompanyCatalogueResponse(CatalogueResponse):
     # Active accounts a category may be moved to, beside its own: the ones a
     # person added, and the seeded ones not locked to a purpose.
     accounts: list[CatalogueAccountResponse]
+    #: Additional standard NS 4102 accounts (e.g. 8079 Annen finansinntekt) not
+    #: yet activated in this company's chart of accounts, eligible for on-demand
+    #: activation when chosen directly under Bank or Mottatt.
+    standard_accounts: list[CatalogueAccountResponse] = []
     #: The add-ons these books have (``landbruk``), whose categories are in
     #: ``types``. Empty for most companies.
     segments: list[str] = []
@@ -298,6 +302,9 @@ class CreateCashFlowRequest(BaseModel):
     # dimensions, and one that does still has entries that belong to none.
     # Nine is a ceiling on a list nobody needs more than three of.
     dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    # Optional project (time_project.id) shortcut; merges the project's unified
+    # SAF-T PROSJEKT dimension value automatically.
+    project_id: int | None = None
 
 
 class CompositeLineRequest(BaseModel):
@@ -315,6 +322,7 @@ class CompositeLineRequest(BaseModel):
     # Per line, because one settlement is several driftsgrener: the milk to
     # the milk production, the feed deducted from it perhaps to the sheep.
     dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    project_id: int | None = None
 
 
 class CreateCompositeRequest(BaseModel):

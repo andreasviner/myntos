@@ -39,8 +39,9 @@ from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.arsoppgjor.findings import Finding
 from myntos.domain.identity.models import User
 from myntos.integrations import brreg as brreg_client
-from myntos.integrations.aarsregnskap import AarsregnskapClient
+from myntos.integrations.aarsregnskap import AarsregnskapClient, AarsregnskapClientError
 from myntos.integrations.altinn import systemregister
+from myntos.integrations.altinn.instances import AltinnInstanceError
 from myntos.integrations.altinn.tokens import (
     AltinnToken,
     MachineTokenSource,
@@ -431,6 +432,42 @@ def _require_app_url() -> str:
             "(ALTINN_AARSREGNSKAP_APP_URL mangler)."
         )
     return app_url
+
+
+_UNCERTAIN_SIGN_DETAIL = (
+    "Svaret fra Altinn gikk tapt under signering. Årsregnskapet kan likevel være signert og "
+    "innsendt i Altinn. Oppdater status eller kontroller Altinn før du eventuelt forsøker å "
+    "signere på nytt."
+)
+
+
+def _is_uncertain_signing_error(err: BaseException) -> bool:
+    """Whether a signing failure leaves Altinn's signature state uncertain (timeout/5xx/drop)."""
+    if isinstance(err, (AarsregnskapClientError, AltinnInstanceError)):
+        if err.status_code is not None:
+            return err.status_code >= 500 or err.status_code < 400
+        if err.uncertain:
+            return True
+        text = str(err).lower()
+        if "failed (4" in text:
+            return False
+        if any(
+            marker in text
+            for marker in (
+                "could not reach",
+                "timeout",
+                "timed out",
+                "connection",
+                "502",
+                "503",
+                "504",
+                "500",
+                "did not answer with json",
+                "unexpected json",
+            )
+        ):
+            return True
+    return False
 
 
 def _require_ready_and_confirmed(

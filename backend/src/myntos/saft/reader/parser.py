@@ -335,7 +335,7 @@ def _amount(element: ET.Element | None, name: str) -> Decimal:
             f"beløpet {raw} i {name} har brøkdeler av et øre",
             field=name,
         )
-    return quantized
+    return ZERO if quantized == ZERO else quantized
 
 
 def _balance(element: ET.Element | None, when: str) -> Decimal:
@@ -543,7 +543,7 @@ def _line_analysis(element: ET.Element) -> tuple[SourceAnalysis, ...]:
             SourceAnalysis(
                 analysis_type=analysis_type,
                 analysis_id=analysis_id,
-                amount=_amount(side, "Amount") if side is not None else None,
+                amount=abs(_amount(side, "Amount")) if side is not None else None,
             )
         )
     return tuple(found)
@@ -577,17 +577,26 @@ def _tax(element: ET.Element, side_is_debit: bool) -> SourceTax:
         # 1.10 had one TaxAmount and no side; it is on the line's.
         amount = _amount(_child(element, "TaxAmount"), "Amount")
         debit_tax, credit_tax = (amount, ZERO) if side_is_debit else (ZERO, amount)
+    # Real Norwegian SAF-T exports (Tripletex, Fiken, Visma, PowerOffice)
+    # regularly write negative tax amounts on reversals/corrections. Normalize
+    # negative debit tax to positive credit tax (and vice versa) and keep
+    # TaxBase unsigned so downstream ledger posting and MVA reporting stay valid.
+    net_tax = debit_tax - credit_tax
+    if net_tax >= ZERO:
+        debit_tax, credit_tax = net_tax, ZERO
+    else:
+        debit_tax, credit_tax = ZERO, -net_tax
     return SourceTax(
         code=_text(element, "TaxCode") or "",
         percentage=_decimal(_text(element, "TaxPercentage"), "mva-satsen", field="TaxPercentage")
         or ZERO,
-        base=_amount(element, "TaxBase"),
+        base=abs(_amount(element, "TaxBase")),
         debit_tax=debit_tax,
         credit_tax=credit_tax,
     )
 
 
-def _line(element: ET.Element, voucher: str, on: date) -> SourceLine:
+def _line(element: ET.Element, voucher: str, on: date) -> tuple[SourceLine, Decimal]:
     account_id = _text(element, "AccountID")
     if account_id is None:
         _fail_auditfile(
@@ -597,8 +606,14 @@ def _line(element: ET.Element, voucher: str, on: date) -> SourceLine:
         )
     debit_side = _child(element, "DebitAmount")
     credit_side = _child(element, "CreditAmount")
-    amount = _amount(debit_side, "Amount") - _amount(credit_side, "Amount")
-    side = debit_side if debit_side is not None else credit_side
+    raw_debit = _amount(debit_side, "Amount")
+    raw_credit = _amount(credit_side, "Amount")
+    # Negative DebitAmount becomes negative (credit) and negative CreditAmount
+    # becomes positive (debit) via debit - credit, matching SourceLine's signed
+    # debit-positive convention while returning raw_debit for TotalDebit checks.
+    amount = raw_debit - raw_credit
+    side_is_debit = debit_side is not None and (raw_debit != ZERO or credit_side is None)
+    side: ET.Element | None = debit_side if side_is_debit else credit_side
     customer = _text(element, "CustomerID")
     supplier = _text(element, "SupplierID")
     party_kind: PartyKind | None = (
@@ -607,33 +622,36 @@ def _line(element: ET.Element, voucher: str, on: date) -> SourceLine:
     value_date = _text(element, "ValueDate")
     currency = _text(side, "CurrencyCode")
     foreign = currency is not None and currency.upper() != "NOK"
-    return SourceLine(
-        record_id=_text(element, "RecordID") or "",
-        account_id=account_id,
-        description=_text(element, "Description") or "",
-        amount=amount,
-        on=(
-            _date(value_date, f"datoen på en linje på bilag {voucher}", field="ValueDate")
-            if value_date
-            else on
+    return (
+        SourceLine(
+            record_id=_text(element, "RecordID") or "",
+            account_id=account_id,
+            description=_text(element, "Description") or "",
+            amount=amount,
+            on=(
+                _date(value_date, f"datoen på en linje på bilag {voucher}", field="ValueDate")
+                if value_date
+                else on
+            ),
+            party_kind=party_kind,
+            party_id=customer if customer is not None else supplier,
+            taxes=tuple(_tax(tax, side_is_debit) for tax in _children(element, "TaxInformation")),
+            currency_code=currency.upper() if foreign and currency is not None else None,
+            currency_amount=_amount(side, "CurrencyAmount") if foreign else None,
+            exchange_rate=(
+                _decimal(_text(side, "ExchangeRate"), "valutakursen", field="ExchangeRate")
+                if foreign
+                else None
+            ),
+            analysis=_line_analysis(element),
         ),
-        party_kind=party_kind,
-        party_id=customer if customer is not None else supplier,
-        taxes=tuple(
-            _tax(tax, debit_side is not None) for tax in _children(element, "TaxInformation")
-        ),
-        currency_code=currency.upper() if foreign and currency is not None else None,
-        currency_amount=_amount(side, "CurrencyAmount") if foreign else None,
-        exchange_rate=(
-            _decimal(_text(side, "ExchangeRate"), "valutakursen", field="ExchangeRate")
-            if foreign
-            else None
-        ),
-        analysis=_line_analysis(element),
+        raw_debit,
     )
 
 
-def _voucher(element: ET.Element, *, journal_id: str | None = None) -> SourceTransaction:
+def _voucher(
+    element: ET.Element, *, journal_id: str | None = None
+) -> tuple[SourceTransaction, Decimal]:
     transaction_id = _text(element, "TransactionID")
     if transaction_id is None:
         _fail_auditfile(
@@ -648,19 +666,24 @@ def _voucher(element: ET.Element, *, journal_id: str | None = None) -> SourceTra
     )
     posted = _text(element, "GLPostingDate")
     year = _text(element, "PeriodYear")
-    return SourceTransaction(
-        transaction_id=transaction_id,
-        period_year=int(year) if year is not None and year.isdigit() else None,
-        on=on,
-        posted_on=(
-            _date(posted, f"føringsdatoen på bilag {transaction_id}", field="GLPostingDate")
-            if posted
-            else None
+    parsed_lines = [_line(line, transaction_id, on) for line in _children(element, "Line")]
+    raw_debit_total = sum((raw_debit for _, raw_debit in parsed_lines), ZERO)
+    return (
+        SourceTransaction(
+            transaction_id=transaction_id,
+            period_year=int(year) if year is not None and year.isdigit() else None,
+            on=on,
+            posted_on=(
+                _date(posted, f"føringsdatoen på bilag {transaction_id}", field="GLPostingDate")
+                if posted
+                else None
+            ),
+            description=_text(element, "Description") or "",
+            voucher_type=_text(element, "VoucherType") or _text(element, "TransactionType"),
+            lines=tuple(src_line for src_line, _ in parsed_lines),
+            journal_id=journal_id,
         ),
-        description=_text(element, "Description") or "",
-        voucher_type=_text(element, "VoucherType") or _text(element, "TransactionType"),
-        lines=tuple(_line(line, transaction_id, on) for line in _children(element, "Line")),
-        journal_id=journal_id,
+        raw_debit_total,
     )
 
 
@@ -748,11 +771,13 @@ def read_entries_xml(stream: Readable) -> SaftEntries:
     """
     transactions: list[SourceTransaction] = []
     lines = 0
+    raw_debit = ZERO
 
     def take(element: ET.Element, journal_id: str | None) -> None:
-        nonlocal lines
-        voucher = _voucher(element, journal_id=journal_id)
+        nonlocal lines, raw_debit
+        voucher, voucher_raw_debit = _voucher(element, journal_id=journal_id)
         lines += len(voucher.lines)
+        raw_debit += voucher_raw_debit
         if lines > MAX_LINES:
             logger.error(
                 "SAF-T import rejected: single file exceeded MAX_LINES (limit=%d)",
@@ -781,7 +806,11 @@ def read_entries_xml(stream: Readable) -> SaftEntries:
         (line.amount for voucher in transactions for line in voucher.lines if line.amount > 0),
         ZERO,
     )
-    if stated_debit is not None and stated_debit != debit:
+    # When SAF-T lines carry negative DebitAmount/CreditAmount (common on
+    # reversals from Tripletex, Fiken, Visma, and PowerOffice), exporters write
+    # TotalDebit either as the raw sum of DebitAmount elements or as the
+    # normalized positive-debit sum. Accept either while still refusing truncated files.
+    if stated_debit is not None and stated_debit not in {debit, raw_debit}:
         _fail_auditfile(
             "total_debit_mismatch",
             f"filen sier at bilagene har {stated_debit} i debet, men linjene summerer til {debit}. "

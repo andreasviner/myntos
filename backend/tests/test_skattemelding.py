@@ -462,20 +462,25 @@ def test_other_changes_in_equity_are_named_and_said() -> None:
 
 
 def test_a_large_company_follows_the_general_rules() -> None:
-    big = Decimal("80000000")
+    # From FY 2024 (regnskapsloven § 1-5), small-company limits are 168M sales / 84M balance.
+    big_rev = Decimal("170000000")
+    big_bal = Decimal("90000000")
     nsp = build(
         _with(
             sample_grunnlag(2025),
-            AccountFigures("3001", "Salg", "salgsinntekt", "3000", Decimal("0"), -big),
-            AccountFigures("4301", "Varer", "varekostnad", "4005", Decimal("0"), big),
+            AccountFigures("3001", "Salg", "salgsinntekt", "3000", Decimal("0"), -big_rev),
+            AccountFigures("4301", "Varer", "varekostnad", "4005", Decimal("0"), big_rev),
             AccountFigures(
-                "1501", "Fordringer", "balanseverdiForOmloepsmiddel", "1500", Decimal("0"), big
+                "1501", "Fordringer", "balanseverdiForOmloepsmiddel", "1500", Decimal("0"), big_bal
             ),
-            AccountFigures("2401", "Leverandører", "kortsiktigGjeld", "2400", Decimal("0"), -big),
+            AccountFigures(
+                "2401", "Leverandører", "kortsiktigGjeld", "2400", Decimal("0"), -big_bal
+            ),
         )
     )
     assert nsp.rules == GENERAL_RULES
     assert "ikke_sma_foretak" in _codes(nsp, Severity.MERKNAD)
+    assert any("§ 1-5" in f.message for f in nsp.findings if f.code == "ikke_sma_foretak")
 
 
 def _saldo(depreciation: Decimal, basis: Decimal = Decimal("100000")) -> SaldoYear:
@@ -1018,7 +1023,12 @@ def test_enk_builds_ingen_regnskapsplikt_and_validates_for_each_year(year: int) 
     pi, pi_findings = personlig.compute_personinntekt(
         nsp, accounts=grunnlag.accounts, answers=answers
     )
-    assert pi_findings == []
+    if year == 2026:
+        assert [f.code for f in pi_findings] == ["skjermingsrente_foreloepig"]
+        assert pi.skjermingsrente_foreloepig is True
+    else:
+        assert pi_findings == []
+        assert pi.skjermingsrente_foreloepig is False
     assert pi.sum_foer_gjeld == Decimal("140000.00")
     assert pi.sum_etter_gjeld == Decimal("100000.00")
     assert pi.skjermingsrente == Decimal("4.6")

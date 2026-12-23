@@ -1,0 +1,302 @@
+---
+/**
+ * Ekstern MCP-server (`/api/v1/mcp`) på `/utvikler/#ekstern-mcp`.
+ *
+ * Sammenfoldet som standard når brukeren besøker `/utvikler/` generelt, og
+ * automatisk åpnet ved direkte lenke til `/utvikler/#ekstern-mcp`.
+ * Begge grå boksene i OAuth- og Bearer-fanen deler samme `.mcp-pane`-ramme
+ * med lik høyde.
+ */
+---
+
+<section class="card dev-card mcp-card" id="ekstern-mcp" aria-labelledby="mcp-tittel">
+  <div class="section-head section-head--compact">
+    <div class="section-head-copy">
+      <div class="title-row">
+        <h2 id="mcp-tittel">Ekstern MCP-server (<code>/api/v1/mcp</code>)</h2>
+        <span class="badge" id="mcp-status-badge" data-tone="on">OAuth 2.1 · MCP</span>
+      </div>
+      <p class="card-hint">
+        Koble ChatGPT, Claude, Gemini, Claude Code eller Cursor direkte til dette selskapet. Hvert
+        kall er låst til ett selskap og følger alle godkjenningsregler.
+      </p>
+    </div>
+    <div class="section-actions">
+      <button
+        type="button"
+        class="btn btn-ghost btn-small"
+        id="mcp-collapse-btn"
+        aria-controls="mcp-body"
+        hidden
+      >
+        Skjul oppsett
+      </button>
+      <a class="btn btn-ghost btn-small" href="/organisasjon/?focus=ki-invite#tilgang">
+        Inviter en KI uten MCP →
+      </a>
+    </div>
+  </div>
+
+  {/* Kompakt tilstand som standard på /utvikler/ uten hash. */}
+  <div class="dev-collapsed" id="mcp-collapsed">
+    <p class="card-hint" id="mcp-collapsed-summary">
+      Endepunkt: <code id="mcp-collapsed-url">https://api.myntos.no/api/v1/mcp</code> · Fungerer
+      rett i ChatGPT, Claude, Gemini og Cursor med OAuth 2.1, eller med manuell Bearer-nøkkel.
+    </p>
+    <div class="inline-actions">
+      <button type="button" class="btn btn-ghost btn-small" id="mcp-collapsed-copy">
+        Kopier MCP-lenke
+      </button>
+      <button
+        type="button"
+        class="btn btn-primary btn-small"
+        id="mcp-expand-btn"
+        aria-expanded="false"
+        aria-controls="mcp-body"
+      >
+        Åpne MCP-oppsett
+      </button>
+    </div>
+  </div>
+
+  <p class="status" id="mcp-status" role="status" hidden></p>
+
+  <div class="mcp-body" id="mcp-body" hidden>
+    {/* Vises bare når API-/KI-tilgang er slått av for det aktive selskapet. */}
+    <div class="notice-box notice-box--warn" id="mcp-api-off-notice" hidden>
+      <div class="mcp-api-off-copy">
+        <p>
+          <strong>API- og MCP-tilgang er slått av for dette selskapet.</strong>
+          <span id="mcp-api-off-nonadmin">
+            Be en eier eller administrator slå den på under
+            <a href="/organisasjon/?focus=ki-invite#tilgang">Innstillinger for selskapet → Tilgang</a>.
+          </span>
+          <span id="mcp-api-off-admin" hidden>
+            Slå på tilgangen her for å bruke MCP eller generere nøkler (selskapet velger selv
+            ekstern KI-modell og har personvernansvaret).
+          </span>
+        </p>
+        <div class="mcp-inline-enable" id="mcp-inline-enable" hidden>
+          <label class="check-row">
+            <input type="checkbox" id="mcp-enable-confirm" />
+            <span>
+              Jeg forstår at ekstern KI selv bestemmer hvor data sendes, og vil slå på API- og
+              MCP-tilgang.
+            </span>
+          </label>
+          <button type="button" class="btn btn-soft btn-small" id="mcp-enable-btn" disabled>
+            Slå på API- og MCP-tilgang
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="mcp-tabs" role="tablist" aria-label="Velg metode for MCP-tilkobling">
+      <button
+        type="button"
+        class="mcp-tab"
+        role="tab"
+        id="mcp-tab-oauth"
+        aria-selected="true"
+        aria-controls="mcp-panel-oauth"
+        data-mcp-tab="oauth"
+      >
+        OAuth 2.1 (anbefalt)
+      </button>
+      <button
+        type="button"
+        class="mcp-tab"
+        role="tab"
+        id="mcp-tab-bearer"
+        aria-selected="false"
+        aria-controls="mcp-panel-bearer"
+        data-mcp-tab="bearer"
+      >
+        Manuell nøkkel (Bearer)
+      </button>
+    </div>
+
+    {/* Fane 1: Automatisk OAuth 2.1 (enklest, ingen nøkkel utløper). */}
+    <div class="mcp-panel" id="mcp-panel-oauth" role="tabpanel" aria-labelledby="mcp-tab-oauth">
+      <div class="mcp-split-grid">
+        <div class="mcp-pane">
+          <div class="mcp-pane-head">
+            <p class="mcp-sublabel">MCP-serveradresse</p>
+          </div>
+          <div class="mcp-endpoint-bar">
+            <code class="mcp-endpoint-code" id="mcp-endpoint-url">
+              https://api.myntos.no/api/v1/mcp
+            </code>
+            <button type="button" class="btn btn-primary btn-small" id="copy-mcp-url">
+              Kopier MCP-lenke
+            </button>
+          </div>
+          <ol class="mcp-steps">
+            <li>Lim inn lenken i ChatGPT, Claude, Gemini, Claude Code eller Cursor.</li>
+            <li>Logg inn på Myntos og velg hvilket selskap tilkoblingen skal gjelde for.</li>
+            <li>Klienten fornyer nøkler automatisk i bakgrunnen uten manuell nøkkel.</li>
+          </ol>
+        </div>
+
+        <div class="mcp-pane">
+          <div class="mcp-pane-head">
+            <p class="mcp-sublabel">JSON-oppsett for Cursor / Claude Code (OAuth)</p>
+            <button type="button" class="btn btn-ghost btn-small" id="copy-mcp-oauth-snippet">
+              Kopier JSON
+            </button>
+          </div>
+          <pre class="mcp-code"><code id="mcp-oauth-snippet-code"></code></pre>
+        </div>
+      </div>
+    </div>
+
+    {/* Fane 2: Manuell Bearer-nøkkel med direkte nøkkelgenerering og ferdig utfylt oppsett. */}
+    <div
+      class="mcp-panel"
+      id="mcp-panel-bearer"
+      role="tabpanel"
+      aria-labelledby="mcp-tab-bearer"
+      hidden
+    >
+      <div class="mcp-split-grid">
+        <form class="mcp-pane mcp-keygen-box" id="mcp-keygen-form" novalidate>
+          <div class="mcp-pane-head">
+            <p class="mcp-sublabel">Lag nøkkel for MCP-klient</p>
+          </div>
+          <p class="field-hint">
+            For verktøy som krever en fast <code>Authorization: Bearer</code>-header i JSON.
+            Nøkkelen fylles rett inn i oppsettet til høyre.
+          </p>
+
+          <div class="mcp-keygen-fields">
+            <label class="field">
+              <span>Navn på nøkkel</span>
+              <input
+                type="text"
+                id="mcp-key-name"
+                name="name"
+                maxlength="64"
+                value="MCP-klient"
+                placeholder="F.eks. Cursor MCP eller Claude Desktop"
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="field">
+              <span>Hva nøkkelen får gjøre</span>
+              <select id="mcp-key-access" name="access">
+                <option value="read">Bare lese (anbefalt for rask start)</option>
+                <option value="write_ask">Lese og forberede utkast (spør meg først)</option>
+                <option value="write_self">Lese og forberede utkast selv</option>
+              </select>
+            </label>
+          </div>
+
+          <p class="field-hint" id="mcp-keygen-role-note" hidden>
+            Rollen din i selskapet tillater ikke å opprette API-nøkler.
+          </p>
+
+          <div class="inline-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="mcp-generate-btn">
+              Lag nøkkel og fyll inn
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="mcp-refresh-btn" hidden>
+              Forny (+15 min)
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="mcp-clear-btn" hidden>
+              Tøm nøkkel
+            </button>
+          </div>
+
+          <div class="mcp-live-meta" id="mcp-live-meta" hidden>
+            <span class="badge" data-tone="on" id="mcp-live-badge">Nøkkel fylt inn · 15 min</span>
+            <span class="field-hint">
+              Tilgangsnøkkelen vises bare mens fanen er åpen. Bruk fanen OAuth 2.1 for fast
+              tilkobling uten utløp.
+            </span>
+          </div>
+        </form>
+
+        <div class="mcp-pane">
+          <div class="mcp-pane-head">
+            <p class="mcp-sublabel" id="mcp-bearer-snippet-label">JSON-oppsett (Bearer-nøkkel)</p>
+            <div class="inline-actions">
+              <button
+                type="button"
+                class="btn btn-ghost btn-small"
+                id="copy-mcp-token-only"
+                hidden
+              >
+                Kopier kun nøkkel
+              </button>
+              <button type="button" class="btn btn-ghost btn-small" id="copy-mcp-snippet">
+                Kopier MCP-oppsett
+              </button>
+            </div>
+          </div>
+          <pre class="mcp-code"><code id="mcp-snippet-code"></code></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="mcp-footer-bar">
+      <details class="mcp-tools-details">
+        <summary>Tilgjengelige MCP-verktøy (14 regnskapsverktøy + 8 ansattverktøy)</summary>
+        <div class="mcp-tools-body">
+          <p class="field-hint">
+            <strong>Regnskap:</strong> <code>get_agent_permissions</code>,
+            <code>get_company_overview</code>, <code>list_vouchers</code>,
+            <code>get_resultat_balanse</code>, <code>list_invoices</code>,
+            <code>list_purchases</code>, <code>get_vat_summary</code>, <code>list_deadlines</code>,
+            <code>search_kontohjelp</code>, <code>list_projects</code>,
+            <code>get_project_report</code>, <code>get_dimension_report</code>,
+            <code>create_invoice_draft</code>, <code>upload_to_mottak</code>.
+          </p>
+          <p class="field-hint">
+            <strong>Ansatt og timer:</strong> <code>list_my_projects</code>,
+            <code>get_my_week</code>, <code>log_my_hours</code>, <code>start_my_clock</code>,
+            <code>stop_my_clock</code>, <code>get_my_shifts</code>,
+            <code>get_my_vacation_balance</code>, <code>list_my_payslips</code>.
+          </p>
+        </div>
+      </details>
+      <p class="mcp-alt-link">
+        Bruker du en agent eller et skript uten MCP?
+        <a href="/organisasjon/?focus=ki-invite#tilgang">
+          Inviter en KI (REST API og engangsnøkkel) →
+        </a>
+      </p>
+    </div>
+  </div>
+</section>
+
+{/* Personvernadvarsel før generering av manuell nøkkel, identisk med Tilgang og OAuth. */}
+<dialog class="dev-dialog" id="mcp-warning-dialog" aria-labelledby="mcp-warning-title">
+  <div class="dev-dialog-head">
+    <h2 id="mcp-warning-title">Viktig om personvern for eksterne KI-modeller</h2>
+    <button type="button" class="dev-dialog-close" id="mcp-warning-close" aria-label="Lukk">
+      ×
+    </button>
+  </div>
+  <div class="dev-warning-box">
+    <p>
+      De fleste KI-selskaper lagrer og trener på data du deler med dem, noe som kan gjøre
+      opplysningene til offentlig kunnskap.
+    </p>
+    <p>
+      Våre egne innebygde KI-modeller lagrer eller trener aldri på dataene dine, men vi kan ikke
+      love det samme for eksterne modeller du inviterer selv. Bruk skjer på eget ansvar.
+    </p>
+  </div>
+  <div class="inline-actions">
+    <button type="button" class="btn btn-primary btn-small" data-mcp-warning-close>
+      Greit, avbryt
+    </button>
+    <button type="button" class="btn btn-soft btn-small" id="mcp-warning-continue">
+      Fortsett
+    </button>
+    <button type="button" class="btn btn-ghost btn-small" id="mcp-warning-skip">
+      Fortsett og ikke vis igjen
+    </button>
+  </div>
+</dialog>

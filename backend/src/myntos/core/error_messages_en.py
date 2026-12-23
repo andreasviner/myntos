@@ -16,6 +16,14 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from myntos.core._error_messages_domain_en import (
+    DOMAIN_EXTRA_EXACT_EN,
+    DOMAIN_EXTRA_PATTERNS_EN,
+)
+from myntos.core._error_messages_review_en import (
+    REVIEW_EXTRA_EXACT_EN,
+    REVIEW_EXTRA_PATTERNS_EN,
+)
 from myntos.core.findings_en import FINDINGS_EXACT_EN, FINDINGS_PATTERNS_EN
 from myntos.core.i18n import Language, current_language
 from myntos.core.i18n_audit import looks_like_untranslated_norwegian, report_untranslated_text
@@ -210,6 +218,22 @@ _EXACT_EN: dict[str, str] = {
     ),
     "oppgi enten kategori (type_code) eller kontonummer (account_number)": (
         "Provide either a category (type_code) or an account number (account_number)."
+    ),
+    "oppgi beløp (gross_amount) når du ikke sender linjer (lines)": (
+        "Provide an amount (gross_amount) when not sending composite lines."
+    ),
+    "oppgi kategori (type_code) eller linjer (lines)": (
+        "Provide a category (type_code) or composite lines (lines)."
+    ),
+    "oppgi enten linjer (lines) eller eksplisitt mva-beløp (vat_amount), ikke begge": (
+        "Provide either composite lines (lines) or an explicit VAT amount (vat_amount), not both."
+    ),
+    (
+        "eksplisitt mva-beløp (vat_amount) brukes bare ved kontantstrømbokføring, "
+        "ikke leverandørfaktura på konto 2400. Bruk linjer (lines) for blandet mva"
+    ): (
+        "Explicit VAT amount (vat_amount) is only supported for cash-flow bookings, not "
+        "supplier invoices on account 2400. Use composite lines (lines) for mixed VAT."
     ),
     "e-posten ligger allerede i søppelpost og slettes automatisk etter 30 dager": (
         "This email is already in Spam and will be deleted automatically after 30 days."
@@ -757,6 +781,18 @@ _EXACT_EN: dict[str, str] = {
     ),
     "a-meldingen mangler forsendelsesId og kan ikke oppdateres fra Skatteetaten": (
         "This A-melding has no submission ID and cannot be refreshed from Skatteetaten."
+    ),
+    "kan ikke generere A02 JSON uten organisasjonsnummer for opplysningspliktig": (
+        "Cannot generate A02 JSON without an organisation number for the reporting entity."
+    ),
+    "kan ikke generere A02 JSON uten virksomhetsnummer (underenhet)": (
+        "Cannot generate A02 JSON without a sub-entity organisation number."
+    ),
+    "kan ikke generere A02 JSON uten dekryptert fødselsnummer": (
+        "Cannot generate A02 JSON without a decrypted national ID number."
+    ),
+    "Skatteetaten returnerte ingen forsendelseId etter innsending av a-melding.": (
+        "Skatteetaten did not return a submission ID after submitting the A-melding."
     ),
     "Selskapet mangler godkjent Altinn-systembruker for «A-melding»": (
         "The company lacks an approved Altinn system user for A-melding."
@@ -3346,6 +3382,22 @@ _EXACT_EN: dict[str, str] = {
     ),
     "finner ikke lønnsarten i dette selskapet": "Pay code not found in this company.",
     "finner ikke reiseregningen i dette selskapet": "Travel claim not found in this company.",
+    "valgt prosjekt finnes ikke i dette selskapet": (
+        "The selected project does not exist in this company."
+    ),
+    "kilometerstand ved slutt kan ikke være lavere enn ved start": (
+        "Ending odometer reading cannot be lower than starting odometer reading."
+    ),
+    "sluttidspunkt for kjøreturen kan ikke være før starttidspunkt": (
+        "Trip end time cannot be earlier than trip start time."
+    ),
+    "ugyldig registreringskilde for kjøretur (bruk manual eller gps)": (
+        "Invalid trip tracking source (use manual or gps)."
+    ),
+    "ENK kjørebok inneholder bare kjørelinjer. Før bompenger som eget utlegg.": (
+        "Sole proprietorship (ENK) mileage logs contain mileage lines only. "
+        "Record tolls as a separate outlay."
+    ),
     "ENK kjørebok kan ikke tas med i lønnskjøring": (
         "Sole proprietorship (ENK) mileage logs cannot be included in a payroll run."
     ),
@@ -3366,12 +3418,36 @@ _EXACT_EN: dict[str, str] = {
     "NAV-refusjonskravet har ingen u-reverserte bilag å reversere": (
         "This NAV refund claim has no unreversed vouchers to reverse."
     ),
+    # Wave 1 exact translations (MVA, Aksjonærregisteroppgaven, ZTL, Firmakort, Shopify, Security)
+    (
+        "denne meldingen har allerede en Altinn-instans; kontroller status i Altinn og "
+        "kontroller meldingen på nytt hvis den ikke ble sendt"
+    ): (
+        "This VAT return already has an Altinn instance; check its status in Altinn and "
+        "revalidate the return if it was not submitted."
+    ),
+    **DOMAIN_EXTRA_EXACT_EN,
+    **REVIEW_EXTRA_EXACT_EN,
     **FINDINGS_EXACT_EN,
 }
 
 # Pattern-based translations that preserve dynamic values (numbers, emails, scopes, dates).
 _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
+    *DOMAIN_EXTRA_PATTERNS_EN,
+    *REVIEW_EXTRA_PATTERNS_EN,
     *FINDINGS_PATTERNS_EN,
+    (
+        re.compile(
+            r"^e-fakturaen har flere ulike mva-satser \((.+?)\) og kan ikke bokføres med "
+            r"én mva-kode \((.+?)\) uten å oppgi linjer \(lines\) eller eksplisitt "
+            r"mva-beløp \(vat_amount\)\. Del beløpet på én linje per mva-sats, eller bruk "
+            r"mva-kode 0 hvis ingen mva skal fradragsføres$"
+        ),
+        r"This e-invoice has multiple VAT rates (\1) and cannot be booked with a single VAT code "
+        r"(\2) without splitting across lines (lines) or supplying an explicit VAT amount "
+        r"(vat_amount). Split the total into one line per VAT rate, or use VAT code 0 if no "
+        r"input VAT should be deducted.",
+    ),
     (
         re.compile(r"^manglende påkrevd felt «(.+?)»$"),
         r"Missing required field '\1'.",
@@ -3472,7 +3548,7 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r'Pay code "\1" already exists in the company.',
     ),
     (
-        re.compile(r"^etterfakturering av mva krever utgående mva-kode (.+), ikke (.+)$"),
+        re.compile(r"^etterfakturering av mva krever utgående mva-kode ([0-9, ]+), ikke (.+)$"),
         r"Supplemental VAT invoicing requires output VAT code \1, not \2.",
     ),
     (
@@ -3512,7 +3588,9 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"You can post at most \1 lines in a single retroactive input VAT deduction.",
     ),
     (
-        re.compile(r"^tilbakegående avgiftsoppgjør bruker inngående mva-kode (.+), ikke (.+)$"),
+        re.compile(
+            r"^tilbakegående avgiftsoppgjør bruker inngående mva-kode ([0-9, ]+), ikke (.+)$"
+        ),
         r"Retroactive input VAT deduction uses input VAT code \1, not \2.",
     ),
     (
@@ -3813,7 +3891,7 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"Missing permission: \1.",
     ),
     (
-        re.compile(r"^Ugyldig organisasjonsnummer:?\s*(.*)$"),
+        re.compile(r"^Ugyldig organisasjonsnummer:?[ \t]*(\S.*|)$"),
         r"Invalid Norwegian organisation number (must be 9 digits passing mod-11 check): \1",
     ),
     (
@@ -5809,6 +5887,419 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(r"^Ugyldig .+ for bankoppslag\.?$"),
         r"Invalid identifier for bank lookup.",
     ),
+    # --- Wave 1 patterns: Payroll duplicate runs, holiday pay, tax cards, proration, leavers ---
+    (
+        re.compile(
+            r"^det finnes allerede en bokført lønnskjøring for (.+?)\. Bekreft med "
+            r"allow_duplicate=true hvis du vil opprette en ekstra kjøring eller korreksjon "
+            r"for samme måned\.$"
+        ),
+        r"A posted payroll run already exists for \1. Confirm with allow_duplicate=true "
+        r"if you want to create an extra or correction run for the same month.",
+    ),
+    (
+        re.compile(
+            r"^det finnes allerede et utkast til lønnskjøring for (.+?)\. Endre eller slett "
+            r"det eksisterende utkastet, eller bekreft med allow_duplicate=true for en ekstra "
+            r"kjøring\.$"
+        ),
+        r"A draft payroll run already exists for \1. Edit or delete the existing draft, "
+        r"or confirm with allow_duplicate=true to create an extra run.",
+    ),
+    (
+        re.compile(
+            r"^det finnes allerede en bokført ordinær lønnskjøring for (.+?) for (.+?)\. "
+            r"Bekreft med allow_duplicate=true hvis du vil bokføre fastlønn på nytt i samme "
+            r"måned\.$"
+        ),
+        r"A posted ordinary payroll run already exists for \1 for \2. Confirm with "
+        r"allow_duplicate=true if you want to post base salary again in the same month.",
+    ),
+    (
+        re.compile(
+            r"^feriepenger for (.+?) er allerede utbetalt i (\d{4}) \(([^)]+) kr\) og kan "
+            r"ikke utbetales på nytt\.$"
+        ),
+        r"Holiday pay for \1 has already been paid out in \2 (\3 NOK) and cannot be paid "
+        r"out again.",
+    ),
+    (
+        re.compile(
+            r"^feriepenger for (.+?) overstiger gjenstående utestående feriepenger "
+            r"\(([^ ]+) kr etter ([^ ]+) kr allerede utbetalt i (\d{4})\)\. Oppdater "
+            r"utkastet før bokføring\.$"
+        ),
+        r"Holiday pay for \1 exceeds the remaining unpaid holiday pay (\2 NOK after "
+        r"\3 NOK already paid out in \4). Update the draft before posting.",
+    ),
+    (
+        re.compile(
+            r"^Det finnes allerede en bokført lønnskjøring for (.+?)\. Kontroller at "
+            r"ordinær lønn ikke kjøres dobbelt, og bekreft med allow_duplicate=true hvis "
+            r"dette er en ekstra kjøring eller korreksjon\.$"
+        ),
+        r"A posted payroll run already exists for \1. Verify that ordinary salary is not "
+        r"run twice, and confirm with allow_duplicate=true if this is an extra or "
+        r"correction run.",
+    ),
+    (
+        re.compile(
+            r"^Det finnes allerede et utkast til lønnskjøring for (.+?)\. Oppdater "
+            r"eksisterende utkast i stedet for å opprette et nytt\.$"
+        ),
+        r"A draft payroll run already exists for \1. Update the existing draft instead "
+        r"of creating a new one.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) sluttet (\d{4}-\d{2}-\d{2}) og er ikke med i junikjøringen fordi det "
+            r"ikke er registrert utestående feriepenger fra (\d{4}) i Myntos\. Kontroller "
+            r"om vedkommende har feriepenger til gode som ikke ble utbetalt ved "
+            r"sluttoppgjør\.$"
+        ),
+        r"\1 left on \2 and is excluded from the June settlement because no unpaid holiday "
+        r"pay from \3 is recorded in Myntos. Verify whether they still have unpaid holiday "
+        r"pay that was not settled on termination.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) har avsluttet arbeidsforholdet, men er tatt med i feriepengeoppgjøret "
+            r"med utestående feriepenger fra (\d{4}) \(([^)]+) kr\)\.$"
+        ),
+        r"\1 has ended employment but is included in the holiday pay settlement with "
+        r"unpaid holiday pay from \2 (\3 NOK).",
+    ),
+    (
+        re.compile(
+            r"^(.+?) mangler skattekort for (\d{4}): fjorårets skattekort \((\d{4})\) "
+            r"brukes midlertidig i januar\. Hent eller oppdater skattekort for (\d{4}) "
+            r"før februar\.$"
+        ),
+        r"\1 has no tax card for \2: last year's tax card (\3) is used temporarily in "
+        r"January. Fetch or update the tax card for \4 before February.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) har kun frikort fra (\d{4}) og mangler skattekort for (\d{4}): "
+            r"fjorårets frikort kan ikke gjenbrukes, så det trekkes 50 % skatt "
+            r"\(skattebetalingsloven § 5-5\)\. Hent eller oppdater skattekort for (\d{4})\.$"
+        ),
+        r"\1 only has a tax-exemption card from \2 and has no tax card for \3: last year's "
+        r"exemption card cannot be reused, so 50% tax is withheld (Tax Payment Act § 5-5). "
+        r"Fetch or update the tax card for \4.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) har kildeskattkort fra (\d{4}) og mangler skattekort for (\d{4}): "
+            r"det trekkes 50 % skatt \(skattebetalingsloven § 5-5\)\. Hent eller oppdater "
+            r"skattekort for (\d{4})\.$"
+        ),
+        r"\1 has a PAYE (kildeskatt) card from \2 and has no tax card for \3: 50% tax is "
+        r"withheld (Tax Payment Act § 5-5). Fetch or update the tax card for \4.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) har skattekort for (\d{4}), ikke (\d{4}): det trekkes 50 % skatt "
+            r"\(skattebetalingsloven § 5-5\)\. Hent eller oppdater skattekort for (\d{4})\.$"
+        ),
+        r"\1 has a tax card for \2, not \3: 50% tax is withheld (Tax Payment Act § 5-5). "
+        r"Fetch or update the tax card for \4.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) var kun ansatt deler av måneden \((\d{4}-\d{2}-\d{2}) til "
+            r"(\d{4}-\d{2}-\d{2}), (\d+) av (\d+) kalenderdager\): fastlønnen er beregnet "
+            r"forholdsmessig til ([^ ]+) kr \(av ([^ ]+) kr\)\. Overstyr grunnlønnen "
+            r"dersom bedriften beregner delmåned etter arbeidsdager\.$"
+        ),
+        r"\1 was employed for part of the month (\2 to \3, \4 of \5 calendar days): "
+        r"base salary has been prorated to \6 NOK (of \7 NOK). Override base salary if "
+        r"the company prorates partial months by working days.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) startet midt i måneden \((\d{4}-\d{2}-\d{2}), (\d+) av (\d+) "
+            r"kalenderdager\): fastlønnen er beregnet forholdsmessig til ([^ ]+) kr "
+            r"\(av ([^ ]+) kr\)\. Overstyr grunnlønnen dersom bedriften beregner delmåned "
+            r"etter arbeidsdager\.$"
+        ),
+        r"\1 started mid-month (\2, \3 of \4 calendar days): base salary has been prorated "
+        r"to \5 NOK (of \6 NOK). Override base salary if the company prorates partial "
+        r"months by working days.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) sluttet midt i måneden \((\d{4}-\d{2}-\d{2}), (\d+) av (\d+) "
+            r"kalenderdager\): fastlønnen er beregnet forholdsmessig til ([^ ]+) kr "
+            r"\(av ([^ ]+) kr\)\. Overstyr grunnlønnen dersom bedriften beregner delmåned "
+            r"etter arbeidsdager\.$"
+        ),
+        r"\1 left mid-month (\2, \3 of \4 calendar days): base salary has been prorated "
+        r"to \5 NOK (of \6 NOK). Override base salary if the company prorates partial "
+        r"months by working days.",
+    ),
+    # --- Wave 1 patterns: MVA period lock & Aksjonærregisteroppgaven ---
+    (
+        re.compile(
+            r"^kan ikke endre terminlengde til «([^»]+)» for (\d{4}) fordi det allerede "
+            r"finnes sendte eller registrerte mva-meldinger med «([^»]+)» i dette året\. "
+            r"Endring av terminlengde gjelder først fra 1\. januar i neste kalenderår uten "
+            r"sendte terminer\.?$"
+        ),
+        r'Cannot change VAT reporting frequency to "\1" for \2 because filed or recorded '
+        r'VAT returns using "\3" already exist for this year. Frequency changes take effect '
+        r"from 1 January of the next calendar year with no filed returns.",
+    ),
+    (
+        re.compile(
+            r"^året (\d{4}) har allerede sendte mva-meldinger med «([^»]+)», så en melding "
+            r"med annen terminlengde kan ikke sendes for samme år\.?$"
+        ),
+        r'Year \1 already has filed VAT returns using "\2", so a return with a different '
+        r"reporting frequency cannot be submitted for the same year.",
+    ),
+    (
+        re.compile(
+            r"^Inntektsåret (\d{4}) er ikke avsluttet ennå\. Aksjonærregisteroppgaven kan "
+            r"sendes fra 1\. januar (\d{4}) \(eller tidligere dersom selskapet er avviklet "
+            r"i inntektsåret\)\.$"
+        ),
+        r"Income year \1 has not ended yet. The Shareholder Register return can be "
+        r"submitted from 1 January \2 (or earlier if the company was dissolved during the "
+        r"income year).",
+    ),
+    (
+        re.compile(
+            r"^Aksjonærregisteroppgaven for aksjeklasse ([^ ]+) og inntektsåret (\d{4}) er "
+            r"allerede sendt inn med de samme opplysningene\. Gjør først endringer i "
+            r"aksjeeierboken hvis du skal sende en endringsmelding\.$"
+        ),
+        r"The Shareholder Register return for share class \1 and income year \2 has "
+        r"already been submitted with identical details. Update the shareholder ledger "
+        r"first before submitting an amended return.",
+    ),
+    # --- Wave 1 patterns: Leverandør duplicate, Faktura credit/refund, Incoming EHF ---
+    (
+        re.compile(
+            r"^leverandørfaktura (.+?) fra (.+?) er allerede registrert \(bilag ([^)]+)\)\. "
+            r"Kontroller at den ikke føres dobbelt, eller bekreft duplikat for å registrere "
+            r"likevel\.?$"
+        ),
+        r"Supplier invoice \1 from \2 is already registered (voucher \3). Verify that it "
+        r"is not booked twice, or confirm duplicate to register anyway.",
+    ),
+    (
+        re.compile(
+            r"^leverandørfaktura (.+?) fra (.+?) er allerede registrert\. Kontroller at "
+            r"den ikke føres dobbelt, eller bekreft duplikat for å registrere likevel\.?$"
+        ),
+        r"Supplier invoice \1 from \2 is already registered. Verify that it is not booked "
+        r"twice, or confirm duplicate to register anyway.",
+    ),
+    (
+        re.compile(
+            r"^leverandørkreditnota (.+?) fra (.+?) er allerede registrert \(bilag ([^)]+)\)\. "
+            r"Kontroller at den ikke føres dobbelt, eller bekreft duplikat for å registrere "
+            r"likevel\.?$"
+        ),
+        r"Supplier credit note \1 from \2 is already registered (voucher \3). Verify that "
+        r"it is not booked twice, or confirm duplicate to register anyway.",
+    ),
+    (
+        re.compile(
+            r"^leverandørkreditnota (.+?) fra (.+?) er allerede registrert\. Kontroller at "
+            r"den ikke føres dobbelt, eller bekreft duplikat for å registrere likevel\.?$"
+        ),
+        r"Supplier credit note \1 from \2 is already registered. Verify that it is not "
+        r"booked twice, or confirm duplicate to register anyway.",
+    ),
+    (
+        re.compile(
+            r"^faktura (.+?) er tapsført \(bilag ([^)]+)\) og kan ikke krediteres\. "
+            r"Reverser tapsføringsbilaget først før du utsteder kreditnota, ellers blir "
+            r"kundefordring og mva tilbakeført to ganger \(merverdiavgiftsloven § 4-7\)\.?$"
+        ),
+        r"Invoice \1 has been written off as bad debt (voucher \2) and cannot be credited. "
+        r"Reverse the bad-debt write-off voucher first before issuing a credit note, "
+        r"otherwise the receivable and VAT would be reversed twice (Norwegian VAT Act § 4-7).",
+    ),
+    (
+        re.compile(
+            r"^faktura (.+?) er tapsført og kan ikke krediteres\. Reverser "
+            r"tapsføringsbilaget først før du utsteder kreditnota, ellers blir "
+            r"kundefordring og mva tilbakeført to ganger \(merverdiavgiftsloven § 4-7\)\.?$"
+        ),
+        r"Invoice \1 has been written off as bad debt and cannot be credited. Reverse the "
+        r"bad-debt write-off voucher first before issuing a credit note, otherwise the "
+        r"receivable and VAT would be reversed twice (Norwegian VAT Act § 4-7).",
+    ),
+    (
+        re.compile(
+            r"^faktura (.+?) er ikke betalt av kunden, så kreditnota (.+?) har intet "
+            r"innbetalt beløp å utbetale som refusjon\.?$"
+        ),
+        r"Invoice \1 has not been paid by the customer, so credit note \2 has no paid "
+        r"amount to refund.",
+    ),
+    (
+        re.compile(
+            r"^kunden har ikke betalt mer enn det som gjenstår på faktura ([^,\n]+), så "
+            r"kreditnota ([^\s\n]+) utligner kundefordringen og har intet beløp til utbetaling\.?$"
+        ),
+        r"The customer has not paid more than the remaining balance on invoice \1, so "
+        r"credit note \2 offsets the receivable and has no amount to refund.",
+    ),
+    (
+        re.compile(
+            r"^hele det innbetalte beløpet som kan refunderes på kreditnota (.+?), er "
+            r"allerede utbetalt\.?$"
+        ),
+        r"The entire refundable paid amount on credit note \1 has already been paid out.",
+    ),
+    (
+        re.compile(
+            r"^kategorien «([^»]+)» kan ikke brukes som kreditnota ved "
+            r"kontantstrømbokføring\. Velg en refusjonskategori \(for eksempel "
+            r"refusjon_annen_kostnad\) eller bokfør som leverandørkreditnota på konto 2400\.?$"
+        ),
+        r'Category "\1" cannot be used for a credit note in cash-flow booking. Choose a '
+        r"refund category (for example refusjon_annen_kostnad) or book it as a supplier "
+        r"credit note on account 2400.",
+    ),
+    # --- Wave 1 patterns: Oppgjør, ZTL payments/booking, Firmakort FX, Travel ---
+    (
+        re.compile(
+            r"^Oppgjøret (.+?) fra (.+?) er allerede bokført \(bilag ([^)]+)\)\. "
+            r"Reverser det eksisterende bilaget først dersom du vil bokføre oppgjøret "
+            r"på nytt\.$"
+        ),
+        r"Settlement \1 from \2 is already booked (voucher \3). Reverse the existing "
+        r"voucher first if you want to book this settlement again.",
+    ),
+    (
+        re.compile(
+            r"^Leverandørfaktura (.+?) er oppgitt flere ganger i samme "
+            r"betalingsforespørsel\.$"
+        ),
+        r"Supplier invoice \1 is listed more than once in the same payment request.",
+    ),
+    (
+        re.compile(
+            r"^Leverandørfaktura (.+?) har allerede en aktiv eller fullført bankbetaling "
+            r"\(status: ([^)]+)\)\. Avbryt eller bokfør den eksisterende betalingen før "
+            r"du oppretter en ny\.$"
+        ),
+        r"Supplier invoice \1 already has an active or completed bank payment (status: \2). "
+        r"Cancel or book the existing payment before creating a new one.",
+    ),
+    (
+        re.compile(r"^Betalingen er allerede bokført fra banklinjen \(bilag ([^)]+)\)\.$"),
+        r"This payment is already booked from the bank statement line (voucher \1).",
+    ),
+    (
+        re.compile(
+            r"^Mva-betalingen på ([^ ]+) kr er allerede bokført \(bilag ([^,]+), "
+            r"(\d{4}-\d{2}-\d{2})\)\. Kontroller Bankavstemming eller bilaget før du "
+            r"bokfører på nytt\.$"
+        ),
+        r"The VAT payment of \1 NOK is already booked (voucher \2, \3). Check Bank "
+        r"Reconciliation or the voucher before booking again.",
+    ),
+    (
+        re.compile(
+            r"^Forskuddstrekk på ([^ ]+) kr er allerede bokført \(bilag ([^,]+), "
+            r"(\d{4}-\d{2}-\d{2})\)\. Kontroller Bankavstemming eller bilaget før du "
+            r"bokfører på nytt\.$"
+        ),
+        r"Withholding tax of \1 NOK is already booked (voucher \2, \3). Check Bank "
+        r"Reconciliation or the voucher before booking again.",
+    ),
+    (
+        re.compile(
+            r"^Lønnsutbetaling på ([^ ]+) kr er allerede bokført \(bilag ([^,]+), "
+            r"(\d{4}-\d{2}-\d{2})\)\. Kontroller Bankavstemming eller bilaget før du "
+            r"bokfører på nytt\.$"
+        ),
+        r"Salary payout of \1 NOK is already booked (voucher \2, \3). Check Bank "
+        r"Reconciliation or the voucher before booking again.",
+    ),
+    (
+        re.compile(
+            r"^Forskuddstrekk for denne lønnskjøringen er allerede bokført \(blant annet "
+            r"bilag ([^,]+), (\d{4}-\d{2}-\d{2})\)\. Kontroller Bankavstemming før du "
+            r"bokfører på nytt\.$"
+        ),
+        r"Withholding tax for this payroll run is already booked (including voucher \1, \2). "
+        r"Check Bank Reconciliation before booking again.",
+    ),
+    (
+        re.compile(
+            r"^Lønnsutbetaling for denne lønnskjøringen er allerede bokført \(blant annet "
+            r"bilag ([^,]+), (\d{4}-\d{2}-\d{2})\)\. Kontroller Bankavstemming før du "
+            r"bokfører på nytt\.$"
+        ),
+        r"Salary payout for this payroll run is already booked (including voucher \1, \2). "
+        r"Check Bank Reconciliation before booking again.",
+    ),
+    (
+        re.compile(
+            r"^Utenlandsbetaling til (.+?) krever mottakerens fullstendige adresse "
+            r"\(([^)]+)\)\. Legg inn leverandørens eller mottakerens adresse før du "
+            r"sender betalingen\.$"
+        ),
+        r"Cross-border payment to \1 requires the recipient's full postal address (\2). "
+        r"Enter the supplier's or recipient's address before sending the payment.",
+    ),
+    (
+        re.compile(r"^Omregnet NOK-beløp på linje (\d+) ble 0,00 kr\.$"),
+        r"Converted NOK amount on line \1 rounded to 0.00 NOK.",
+    ),
+    (
+        re.compile(
+            r"^Kortutskriften inneholder beløp i ([A-Z]{3}) uten NOK-beløp \(linje (\d+)\), "
+            r"og valutakurs fra Norges Bank var ikke tilgjengelig for (\d{4}-\d{2}-\d{2})\. "
+            r"Last opp en utskrift med NOK-beløp eller oppgi valutakurs for å importere\.$"
+        ),
+        r"The card statement contains amounts in \1 without a NOK amount (line \2), and the "
+        r"Norges Bank exchange rate was unavailable for \3. Upload a statement with NOK "
+        r"amounts or provide an exchange rate to import.",
+    ),
+    (
+        re.compile(
+            r"^Korttransaksjonen er i ([A-Z]{3}) uten omregnet NOK-beløp og kan ikke "
+            r"bokføres 1:1 som norske kroner\. Oppgi belastet NOK-beløp \(nok_amount\) "
+            r"eller valutakurs \(exchange_rate\) før bokføring\.$"
+        ),
+        r"This card transaction is in \1 without a converted NOK amount and cannot be "
+        r"booked 1:1 as Norwegian kroner. Provide the billed NOK amount (nok_amount) or "
+        r"exchange rate (exchange_rate) before booking.",
+    ),
+    (
+        re.compile(
+            r"^Linje (\d+): ([^ ]+) ([A-Z]{3}) omregnet til ([^ ]+) NOK med oppgitt "
+            r"valutakurs ([^ ]+)\.$"
+        ),
+        r"Line \1: \2 \3 converted to \4 NOK using supplied exchange rate \5.",
+    ),
+    (
+        re.compile(
+            r"^Linje (\d+): ([^ ]+) ([A-Z]{3}) omregnet til ([^ ]+) NOK med Norges Banks "
+            r"midkurs ([^ ]+) \((\d{4}-\d{2}-\d{2})\)\. Kontroller mot faktisk belastet "
+            r"NOK-beløp på kortfakturaen\.$"
+        ),
+        r"Line \1: \2 \3 converted to \4 NOK using Norges Bank's reference rate \5 (\6). "
+        r"Verify against the actual NOK amount billed on the card statement.",
+    ),
+    (
+        re.compile(
+            r"^kravet har trekkpliktig del på ([^ ]+) kr og kan ikke utbetales direkte "
+            r"her uten forskuddstrekk, arbeidsgiveravgift og A-melding\. Koble kravet "
+            r"til en lønnskjøring under Lønn for å utbetale det\.?$"
+        ),
+        r"This claim includes a taxable portion of \1 NOK and cannot be paid out directly "
+        r"here without withholding tax, employer NIC, and A-melding reporting. Link the "
+        r"claim to a payroll run under Payroll to pay it out.",
+    ),
 )
 
 # Comprehensive English message catalog keyed by stable ``code`` from ``myntos.api.errors``.
@@ -5935,6 +6426,9 @@ _BY_CODE_EN: dict[str, str] = {
     # Peppol / EHF
     "peppol_not_available": "Peppol e-invoicing is not configured in this deployment.",
     "transmission_not_found": "EHF transmission not found.",
+    "transmission_not_uncertain": (
+        "Only uncertain EHF transmissions awaiting clarification can be settled manually."
+    ),
     "incoming_invoice_not_found": "Incoming EHF invoice not found.",
     "company_not_confirmed": (
         "Confirm company ownership with ID-porten / Altinn before activating this feature."
@@ -6687,6 +7181,10 @@ _BY_CODE_EN: dict[str, str] = {
     "purchase_order_not_found": "Purchase order not found.",
     "purchase_order_state": "This purchase order cannot perform that action in its current status.",
     "invalid_lager_data": "Invalid warehouse, stock, purchase order, or stocktake data.",
+    "stocktake_reconciliation_confirmation_required": (
+        "Posting this stocktake will adjust general ledger account 1460 beyond the counted "
+        "items. Confirm explicitly before reconciling account 1460 to the stock module."
+    ),
     "hr_profile_not_found": "HR employee profile not found.",
     "hr_contract_not_found": "Employment contract not found.",
     "hr_contract_state": (
@@ -6825,6 +7323,20 @@ _BY_CODE_EN: dict[str, str] = {
         "Encryption key for storing third-party connector credentials is not configured."
     ),
     "connector_limit_reached": "This company has reached the maximum number of connectors.",
+    "duplicate_supplier_invoice": (
+        "A supplier invoice or credit note with this number from this supplier is already "
+        "registered."
+    ),
+    "duplicate_settlement": (
+        "This payment settlement has already been booked for this provider and reference."
+    ),
+    "approval_target_changed": (
+        "The underlying record changed after this request was held for approval. "
+        "Reject it and submit a new request."
+    ),
+    "document_email_rate_limited": (
+        "Too many document emails have been sent recently. Wait a moment and try again."
+    ),
     "internal_error": "Something went wrong on our end.",
 }
 
@@ -6844,17 +7356,74 @@ def _lookup_exact(stripped: str) -> str | None:
     return _EXACT_EN_FOLDED.get(stripped.rstrip(".").casefold())
 
 
-_FILENAME_WRAPPER_RE = re.compile(r"^«([^»]+)»:\s+(.+)$")
-_NOTHING_POSTED_RE = re.compile(r"^Ingenting ble ført:\s+(.+)$")
-_NOTHING_ARCHIVED_RE = re.compile(r"^Ingenting ble lagt i bilagsarkivet:\s+(.+)$")
-_DOCS_STOPPED_POSTED_RE = re.compile(
-    r"^Regnskapet er ført, men ikke alle dokumentene i eksporten ble tatt vare på\.\s+"
-    r"(.+?)\s+Det som er tatt vare på, blir ikke lagt inn to ganger\.?$"
+_NOTHING_POSTED_PREFIX = "Ingenting ble ført:"
+_NOTHING_ARCHIVED_PREFIX = "Ingenting ble lagt i bilagsarkivet:"
+_DOCS_STOPPED_POSTED_PREFIX = (
+    "Regnskapet er ført, men ikke alle dokumentene i eksporten ble tatt vare på."
 )
-_DOCS_STOPPED_ONLY_RE = re.compile(
-    r"^Ikke alle dokumentene i eksporten ble tatt vare på\.\s+"
-    r"(.+?)\s+Det som er tatt vare på, blir ikke lagt inn to ganger\.?$"
+_DOCS_STOPPED_ONLY_PREFIX = "Ikke alle dokumentene i eksporten ble tatt vare på."
+_DOCS_STOPPED_SUFFIX = "Det som er tatt vare på, blir ikke lagt inn to ganger"
+
+
+def _split_filename_wrapper(text: str) -> tuple[str, str] | None:
+    """Parse ``«filename»: <inner>`` in linear time (avoids backtracking ReDoS on spaces)."""
+    if not text.startswith("«") or "\n" in text:
+        return None
+    close = text.find("»", 1)
+    if close <= 1 or not text.startswith("»:", close):
+        return None
+    rest = text[close + 2 :]
+    if not rest or not rest[0].isspace():
+        return None
+    inner = rest.strip()
+    return (text[1:close], inner) if inner else None
+
+
+def _unwrap_affix(text: str, prefix: str, suffix: str = "") -> str | None:
+    """Extract inner text between literal ``prefix`` and optional ``suffix`` in linear time."""
+    if "\n" in text or not text.startswith(prefix):
+        return None
+    rest = text[len(prefix) :]
+    if not rest or not rest[0].isspace():
+        return None
+    if suffix:
+        body = rest[:-1] if rest.endswith(".") else rest
+        if not body.endswith(suffix):
+            return None
+        before_suffix = body[: -len(suffix)]
+        if not before_suffix or not before_suffix[-1].isspace():
+            return None
+        inner = before_suffix.strip()
+    else:
+        inner = rest.strip()
+    return inner or None
+
+
+_MVA_PERIOD_LABEL_EN: tuple[tuple[str, str], ...] = (
+    ('"månedlig"', '"monthly"'),
+    ('"annenhver måned (vanlig)"', '"bimonthly (standard)"'),
+    ('"kvartalsvis (omvendt avgiftsplikt)"', '"quarterly (reverse charge)"'),
+    ('"årlig"', '"annual"'),
+    ('"tomånedlig"', '"bimonthly"'),
 )
+_ADDRESS_FIELD_EN: tuple[tuple[str, str], ...] = (
+    ("gateadresse", "street address"),
+    ("postnummer", "postal code"),
+    ("poststed", "city"),
+)
+
+
+def _translate_embedded_nb_terms(text: str) -> str:
+    """Translate closed-set Norwegian enum/field labels inside matched English templates."""
+    if text.startswith("Cross-border payment to "):
+        for nb_field, en_field in _ADDRESS_FIELD_EN:
+            text = text.replace(nb_field, en_field)
+    elif text.startswith("Cannot change VAT reporting frequency to ") or (
+        text.startswith("Year ") and " already has filed VAT returns using " in text
+    ):
+        for nb_label, en_label in _MVA_PERIOD_LABEL_EN:
+            text = text.replace(nb_label, en_label)
+    return text
 
 
 def _translate_known_en(stripped: str, *, _depth: int = 0) -> str | None:
@@ -6864,38 +7433,39 @@ def _translate_known_en(stripped: str, *, _depth: int = 0) -> str | None:
         return exact
     for pattern, replacement in _PATTERNS_EN:
         if pattern.match(stripped):
-            return pattern.sub(replacement, stripped)
+            return _translate_embedded_nb_terms(pattern.sub(replacement, stripped))
     if _depth >= 3:
         return None
-    if match := _FILENAME_WRAPPER_RE.match(stripped):
-        inner = match.group(2).strip()
+    if wrapped := _split_filename_wrapper(stripped):
+        filename, inner = wrapped
         translated = _translate_known_en(inner, _depth=_depth + 1)
         if translated is not None:
-            return f"'{match.group(1)}': {translated}"
+            return f"'{filename}': {translated}"
         if not looks_like_untranslated_norwegian(inner):
-            return f"'{match.group(1)}': {inner}"
+            return f"'{filename}': {inner}"
         return None
-    for wrapper_re, en_prefix, en_suffix in (
-        (_NOTHING_POSTED_RE, "Nothing was posted: ", ""),
-        (_NOTHING_ARCHIVED_RE, "Nothing was added to the voucher archive: ", ""),
+    for prefix, suffix, en_prefix, en_suffix in (
+        (_NOTHING_POSTED_PREFIX, "", "Nothing was posted: ", ""),
+        (_NOTHING_ARCHIVED_PREFIX, "", "Nothing was added to the voucher archive: ", ""),
         (
-            _DOCS_STOPPED_POSTED_RE,
+            _DOCS_STOPPED_POSTED_PREFIX,
+            _DOCS_STOPPED_SUFFIX,
             "The books are posted, but not all documents in the export were saved. ",
             " Documents already saved will not be added twice.",
         ),
         (
-            _DOCS_STOPPED_ONLY_RE,
+            _DOCS_STOPPED_ONLY_PREFIX,
+            _DOCS_STOPPED_SUFFIX,
             "Not all documents in the export were saved. ",
             " Documents already saved will not be added twice.",
         ),
     ):
-        if match := wrapper_re.match(stripped):
-            inner = match.group(1).strip()
-            translated = _translate_known_en(inner, _depth=_depth + 1)
+        if unwrapped := _unwrap_affix(stripped, prefix, suffix):
+            translated = _translate_known_en(unwrapped, _depth=_depth + 1)
             if translated is not None:
                 return f"{en_prefix}{translated}{en_suffix}"
-            if not looks_like_untranslated_norwegian(inner):
-                return f"{en_prefix}{inner}{en_suffix}"
+            if not looks_like_untranslated_norwegian(unwrapped):
+                return f"{en_prefix}{unwrapped}{en_suffix}"
             return None
     return None
 

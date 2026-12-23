@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.lager.errors import WarehouseNotFoundError
-from myntos.domain.lager.models import StockMovement, ValuationMethod
+from myntos.domain.lager.models import MovementKind, StockMovement, ValuationMethod
 from myntos.domain.lager.service.types import (
     QTY_STEP,
     QTY_ZERO,
@@ -24,26 +24,27 @@ from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.produkter.models import Product
 
 
-def compute_stock_valuation(
-    movements: Sequence[tuple[Decimal, Decimal]],
+def _compute_valuation_entries(
+    entries: Sequence[tuple[Decimal, Decimal, bool]],
     *,
     method: str,
     fallback_unit_cost: Decimal = ZERO,
 ) -> ValuationResult:
-    """Compute exact Decimal stock qty, unit cost, and NOK value from ordered movements.
+    """Compute valuation from ``(quantity_delta, unit_cost, explicit_zero_cost)`` entries.
 
-    ``movements`` must be ordered chronologically as ``(quantity_delta, unit_cost)``
-    pairs. Supports Norwegian regnskapsloven § 5-5 methods ``vektet_snitt`` and
-    ``fifo``.
+    When ``explicit_zero_cost`` is ``True``, a ``0.00`` unit cost is honored as
+    an intentional 0 kr valuation (such as a stocktake write-down to 0 kr or a
+    warehouse transfer of written-down stock) rather than falling back to a
+    historical unit cost or ``product.cost_price``.
     """
     if method == ValuationMethod.FIFO.value:
         layers: deque[list[Decimal]] = deque()
         on_hand = QTY_ZERO
         last_known_cost = fallback_unit_cost
-        for delta, raw_cost in movements:
+        for delta, raw_cost, explicit_zero in entries:
             if delta > QTY_ZERO:
-                effective_cost = raw_cost if raw_cost > ZERO else last_known_cost
-                if effective_cost > ZERO:
+                effective_cost = raw_cost if (raw_cost > ZERO or explicit_zero) else last_known_cost
+                if effective_cost > ZERO or explicit_zero:
                     last_known_cost = effective_cost
                 if on_hand < QTY_ZERO:
                     # Cover prior negative deficit before adding remaining positive layer.
@@ -62,7 +63,7 @@ def compute_stock_valuation(
                 on_hand += delta
                 while to_issue > QTY_ZERO and layers:
                     layer_qty, layer_cost = layers[0]
-                    last_known_cost = layer_cost if layer_cost > ZERO else last_known_cost
+                    last_known_cost = layer_cost
                     if layer_qty <= to_issue:
                         to_issue -= layer_qty
                         layers.popleft()
@@ -88,9 +89,9 @@ def compute_stock_valuation(
     on_hand = QTY_ZERO
     running_value = ZERO
     avg_cost = fallback_unit_cost
-    for delta, raw_cost in movements:
+    for delta, raw_cost, explicit_zero in entries:
         if delta > QTY_ZERO:
-            effective_cost = raw_cost if raw_cost > ZERO else avg_cost
+            effective_cost = raw_cost if (raw_cost > ZERO or explicit_zero) else avg_cost
             if on_hand < QTY_ZERO:
                 on_hand += delta
                 if on_hand > QTY_ZERO:
@@ -122,6 +123,69 @@ def compute_stock_valuation(
         on_hand_qty=on_hand.quantize(QTY_STEP, rounding=ROUND_HALF_UP),
         unit_cost=unit_cost,
         inventory_value_nok=value_nok,
+    )
+
+
+def compute_stock_valuation(
+    movements: Sequence[tuple[Decimal, Decimal]],
+    *,
+    method: str,
+    fallback_unit_cost: Decimal = ZERO,
+) -> ValuationResult:
+    """Compute exact Decimal stock qty, unit cost, and NOK value from ordered movements.
+
+    ``movements`` must be ordered chronologically as ``(quantity_delta, unit_cost)``
+    pairs. Supports Norwegian regnskapsloven § 5-5 methods ``vektet_snitt`` and
+    ``fifo``.
+    """
+    return _compute_valuation_entries(
+        [(delta, cost, False) for delta, cost in movements],
+        method=method,
+        fallback_unit_cost=fallback_unit_cost,
+    )
+
+
+def valuation_from_movements(
+    movs: Sequence[StockMovement],
+    *,
+    method: str,
+    fallback_unit_cost: Decimal = ZERO,
+) -> ValuationResult:
+    """Compute stock valuation from ORM movements, honoring 0 kr write-downs and transfers.
+
+    A stocktake ``unit_cost_override=0`` persists a paired ``telling`` out/in
+    reset (``-book_qty`` followed immediately by ``+counted_qty @ 0.00``), and
+    a warehouse transfer (``overforing``) always records the source warehouse's
+    computed unit cost (which may be ``0.00`` after a write-down). Both mark
+    their positive entry with ``explicit_zero_cost=True`` so neither live stock
+    overviews nor warehouse transfers resurrect the pre-write-down unit cost.
+    """
+    explicit_zero_indices: set[int] = set()
+    for idx, mov in enumerate(movs):
+        if (
+            mov.movement_kind == MovementKind.OVERFORING.value
+            and mov.quantity_delta > QTY_ZERO
+            and mov.unit_cost == ZERO
+        ):
+            explicit_zero_indices.add(idx)
+        if idx + 1 < len(movs):
+            next_m = movs[idx + 1]
+            if (
+                mov.movement_kind == MovementKind.TELLING.value
+                and next_m.movement_kind == MovementKind.TELLING.value
+                and mov.moved_on == next_m.moved_on
+                and mov.quantity_delta < QTY_ZERO
+                and next_m.quantity_delta > QTY_ZERO
+                and next_m.unit_cost == ZERO
+            ):
+                explicit_zero_indices.add(idx + 1)
+    return _compute_valuation_entries(
+        [
+            (m.quantity_delta, m.unit_cost, idx in explicit_zero_indices)
+            for idx, m in enumerate(movs)
+        ],
+        method=method,
+        fallback_unit_cost=fallback_unit_cost,
     )
 
 
@@ -190,8 +254,8 @@ async def get_stock_overview(
             else ValuationMethod.VEKTET_SNITT.value
         )
         reorder = prod_settings.reorder_point if prod_settings is not None else QTY_ZERO
-        val = compute_stock_valuation(
-            [(m.quantity_delta, m.unit_cost) for m in movs],
+        val = valuation_from_movements(
+            movs,
             method=method,
             fallback_unit_cost=prod.cost_price or ZERO,
         )

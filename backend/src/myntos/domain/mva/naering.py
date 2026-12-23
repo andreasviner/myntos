@@ -66,9 +66,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 
-from sqlalchemy import delete, select
+from sqlalchemy import ColumnElement, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.clock import oslo_today
 from myntos.domain.ledger.chart import INPUT_VAT_ACCOUNT, OUTPUT_VAT_ACCOUNT
 from myntos.domain.ledger.models import (
     Account,
@@ -439,6 +440,14 @@ async def set_second(
         second_accounts=frozenset(wanted),
     )
     await guard(db, company, before, after)
+    await guard_period_type(
+        db,
+        company,
+        new_period_type=parsed,
+        category=other_category(before.main.category),
+        is_split=True,
+        current_year=oslo_today().year,
+    )
 
     row = await db.scalar(select(MvaSecondNaering).where(MvaSecondNaering.company_id == company.id))
     if row is None:
@@ -486,6 +495,49 @@ async def remove_second(db: AsyncSession, company: Company) -> Naeringer:
     await db.execute(delete(MvaSecondNaering).where(MvaSecondNaering.company_id == company.id))
     await db.flush()
     return after
+
+
+async def guard_period_type(
+    db: AsyncSession,
+    company: Company,
+    *,
+    new_period_type: PeriodType,
+    category: Meldingskategori,
+    is_split: bool,
+    current_year: int,
+) -> None:
+    """Refuse changing ``period_type`` mid-year once a return has been filed in that year.
+
+    Under Norwegian MVA rules (skatteforvaltningsforskriften §§ 8-3-1 to 8-3-8),
+    a change of terminlengde applies from 1 January of a calendar year with no
+    filed returns. Switching from ``toMaaneder`` to ``aar`` after 1. termin is
+    already filed would hide the filed term and expose the whole year as an
+    unfiled annual return, inviting double reporting.
+    """
+    closing = [s.value for s in FilingStatus if s.closes_term]
+    where: list[ColumnElement[bool]] = [
+        MvaFiling.company_id == company.id,
+        MvaFiling.status.in_(closing),
+        MvaFiling.year >= current_year,
+        MvaFiling.period_type != new_period_type.value,
+    ]
+    if is_split:
+        where.append(MvaFiling.category == category.value)
+    conflict = await db.scalar(
+        select(MvaFiling).where(*where).order_by(MvaFiling.year.asc(), MvaFiling.id.desc()).limit(1)
+    )
+    if conflict is None:
+        return
+    try:
+        existing_label = parse_period_type(conflict.period_type).label.lower()
+    except UnknownPeriodError:
+        existing_label = conflict.period_type
+    raise FiledLinesWouldMoveError(
+        f"kan ikke endre terminlengde til «{new_period_type.label.lower()}» for {conflict.year} "
+        f"fordi det allerede finnes sendte eller registrerte mva-meldinger med «{existing_label}» "
+        "i dette året. Endring av terminlengde gjelder først fra 1. januar i neste kalenderår "
+        "uten sendte terminer"
+    )
 
 
 async def guard_main_category(db: AsyncSession, company: Company, category: str) -> None:

@@ -351,3 +351,5 @@ class SendAksjonaerBody(BaseModel):
     contact_role: str | None = Field(default=None, max_length=40)
     contact_phone: str | None = Field(default=None, max_length=30)
     bekreftet: bool
+    # Explicit retry flag to recover an interrupted unconfirmed in-flight send.
+    prov_paa_nytt: bool = False

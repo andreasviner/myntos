@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_RATES_2026,
+  DEFAULT_RATES_2027,
+  allowedOutlayTaxCodes,
   canApproveClaim,
   canAttachReceipt,
   canBookClaim,
@@ -11,11 +14,13 @@ import {
   claimStatusTone,
   claimTypeLabel,
   decimalToOre,
+  defaultRatesForYear,
   diettTypeLabel,
   estimateDiett,
   estimateKjoring,
   estimateNattillegg,
   estimateUtlegg,
+  foreignRatesProvisionalMessage,
   formatKm,
   itemKindLabel,
   kjorebokCapTone,
@@ -23,6 +28,7 @@ import {
   oreToDecimal,
   rateSchemeLabel,
   reiseVoucherUrl,
+  statensSchemeOptionLabel,
   sumSplits,
   wouldExceedEnkCap,
 } from './reise';
@@ -70,6 +76,57 @@ describe('2026 kilometergodtgjørelse estimator', () => {
   it('returns zero split for zero or invalid km', () => {
     expect(estimateKjoring({ km: '0', scheme: 'skatteetaten_trekkfri' }).gross).toBe('0.00');
     expect(estimateKjoring({ km: '', scheme: 'statens_sats' }).gross).toBe('0.00');
+  });
+});
+
+describe('2027 statutory travel rates (PM-2026-11)', () => {
+  it('selects confirmed 2026/2027 tables and marks 2028+ provisional', () => {
+    expect(defaultRatesForYear(2026)).toBe(DEFAULT_RATES_2026);
+    expect(defaultRatesForYear(2027)).toBe(DEFAULT_RATES_2027);
+    expect(defaultRatesForYear(2027).provisional).toBe(false);
+    expect(defaultRatesForYear(2028).provisional).toBe(true);
+    expect(statensSchemeOptionLabel('5.71')).toBe('Statens reiseregulativ (5,71 kr/km)');
+    expect(foreignRatesProvisionalMessage(2027)).toContain('2027');
+    expect(foreignRatesProvisionalMessage(2027)).toContain('foreløpige');
+  });
+
+  it('splits 2027 Statens reiseregulativ 5.71 kr/km into 3.50 tax-free + 2.21 taxable', () => {
+    const split = estimateKjoring(
+      { km: '100', scheme: 'statens_sats', passengers: 1 },
+      DEFAULT_RATES_2027,
+    );
+    expect(split.gross).toBe('671.00');
+    expect(split.taxFree).toBe('450.00');
+    expect(split.taxable).toBe('221.00');
+  });
+
+  it('calculates 2027 Statens diett rates (422 / 782 / 1080, hotel tax-free 712, hybel 110)', () => {
+    const dag612 = estimateDiett({ diettType: 'dag_6_12', scheme: 'statens_sats' }, DEFAULT_RATES_2027);
+    expect(dag612.gross).toBe('422.00');
+    expect(dag612.taxFree).toBe('200.00');
+    expect(dag612.taxable).toBe('222.00');
+
+    const dag12 = estimateDiett(
+      { diettType: 'dag_over_12', scheme: 'statens_sats' },
+      DEFAULT_RATES_2027,
+    );
+    expect(dag12.gross).toBe('782.00');
+    expect(dag12.taxFree).toBe('400.00');
+    expect(dag12.taxable).toBe('382.00');
+
+    const hotell = estimateDiett(
+      { diettType: 'over_hotell', scheme: 'statens_sats' },
+      DEFAULT_RATES_2027,
+    );
+    expect(hotell.gross).toBe('1080.00');
+    expect(hotell.taxFree).toBe('712.00');
+    expect(hotell.taxable).toBe('368.00');
+
+    const hybel = estimateDiett(
+      { diettType: 'over_hybel_med_kok', scheme: 'skatteetaten_trekkfri' },
+      DEFAULT_RATES_2027,
+    );
+    expect(hybel.gross).toBe('110.00');
   });
 });
 
@@ -223,5 +280,11 @@ describe('labels, workflow eligibility, and voucher links', () => {
 
   it('builds a /bilag/ URL filtered to the REISE journal and year', () => {
     expect(reiseVoucherUrl('2026-0007')).toBe('/bilag/?journal=REISE&sok=2026-0007&aar=2026');
+  });
+
+  it('restricts outlay VAT codes to code 0 when VAT is inactive or foreign currency is chosen', () => {
+    expect(allowedOutlayTaxCodes(false, false).map((c) => c.code)).toEqual(['0']);
+    expect(allowedOutlayTaxCodes(true, true).map((c) => c.code)).toEqual(['0']);
+    expect(allowedOutlayTaxCodes(true, false).map((c) => c.code)).toContain('1');
   });
 });

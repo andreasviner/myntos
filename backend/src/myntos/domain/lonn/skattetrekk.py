@@ -430,28 +430,48 @@ def compute_withholding(
     regular_gross: Decimal,
     extra_taxable: Decimal = ZERO,
     holiday_pay_payout: Decimal = ZERO,
+    taxable_holiday_pay: Decimal = ZERO,
     card: TaxCardInput,
     year: int = 2026,
     halv_skatt: bool = False,
+    prior_month_regular_gross: Decimal = ZERO,
+    prior_month_table_tax: Decimal = ZERO,
+    prior_month_table_tax_is_halved: bool = False,
 ) -> WithholdingResult:
     """Calculate forskuddstrekk for an employee in a monthly payroll run.
 
     Rules enforced:
-    - ``kildeskatt``: taxes EVERYTHING (regular + extra + holiday_pay_payout)
-      at the flat PAYE percentage; NEVER applies half-tax, NEVER tax-free June.
+    - ``holiday_pay_payout`` is holiday pay earned in a **prior** calendar year
+      (trekkfritt under ordinary tax cards per skattebetalingsloven § 5-7 (1) a;
+      taxable only under ``kildeskatt``).
+    - ``taxable_holiday_pay`` is holiday pay paid out in the **same** calendar
+      year it was earned (for example on termination / sluttoppgjør): per
+      Skatteetaten rules it is fully taxable (trekkpliktig) under ALL tax cards,
+      withheld via the percentage part of a ``tabellkort`` (biinntekt rate) so a
+      lump-sum settlement is not over-annualised by 12x in the monthly table.
+    - ``kildeskatt``: taxes EVERYTHING (regular + extra + taxable_holiday_pay +
+      holiday_pay_payout) at the flat PAYE percentage; NEVER applies half-tax,
+      NEVER tax-free June.
     - ``tabellkort``: applies table withholding to ``regular_gross`` and
       percentage withholding (``card.prosent`` if set, else 34 %) to
-      ``extra_taxable`` (bonuses/supplements); prior-year ``holiday_pay_payout``
-      is tax-free. Halved when ``halv_skatt=True``.
-    - ``prosentkort``: flat percentage on ``regular_gross + extra_taxable``;
-      prior-year ``holiday_pay_payout`` is tax-free. Halved when ``halv_skatt=True``.
+      ``extra_taxable + taxable_holiday_pay``; prior-year ``holiday_pay_payout``
+      is tax-free. Halved when ``halv_skatt=True``. When ``prior_month_regular_gross``
+      is positive (prior posted ``tabellkort`` run(s) from the same employer in
+      the same calendar month, per skattebetalingsforskriften § 5-10-2 and
+      § 5-10-3), table withholding is looked up on the combined monthly regular
+      gross minus ``prior_month_table_tax`` (floored at ``0.00``) so splitting a
+      month's pay across two runs never under-withholds progressive table tax.
+    - ``prosentkort``: flat percentage on
+      ``regular_gross + extra_taxable + taxable_holiday_pay``; prior-year
+      ``holiday_pay_payout`` is tax-free. Halved when ``halv_skatt=True``.
     - ``frikort``: 0 % up to remaining frikort limit on
-      ``regular_gross + extra_taxable``, 50 % on anything exceeding the limit.
-      Half-tax does not reduce the 50 % over-limit deduction.
-    - ``mangler``: 50 % statutory fallback on ``regular_gross + extra_taxable``.
+      ``regular_gross + extra_taxable + taxable_holiday_pay``, 50 % on anything
+      exceeding the limit. Half-tax does not reduce the 50 % over-limit deduction.
+    - ``mangler``: 50 % statutory fallback on
+      ``regular_gross + extra_taxable + taxable_holiday_pay``.
     """
     reg = max(ZERO, regular_gross)
-    ext = max(ZERO, extra_taxable)
+    ext = max(ZERO, extra_taxable) + max(ZERO, taxable_holiday_pay)
     hol = max(ZERO, holiday_pay_payout)
     wage_basis = reg + ext
 
@@ -515,14 +535,35 @@ def compute_withholding(
 
     # TABELLKORT
     tabell = card.tabellnummer or "8000"
-    table_tax = compute_tabelltrekk(reg, tabellnummer=tabell, year=year) if reg > ZERO else ZERO
+    prior_reg = max(ZERO, prior_month_regular_gross)
+    prior_tax = max(ZERO, prior_month_table_tax)
     bi_pct = card.prosent if card.prosent is not None else Decimal("34.00")
     extra_tax = round_whole_kr(ext * (bi_pct / HUNDRED)) if ext > ZERO else ZERO
-    combined = table_tax + extra_tax
     applied_half = False
-    if halv_skatt:
-        combined = round_whole_kr(combined / Decimal("2"))
-        applied_half = True
+    if reg > ZERO and prior_reg > ZERO:
+        # skattebetalingsforskriften § 5-10-2 and § 5-10-3: combine regular
+        # taxable wages across multiple posted runs in the same calendar month
+        # before table lookup, then subtract table tax already withheld.
+        combined_table_tax = compute_tabelltrekk(prior_reg + reg, tabellnummer=tabell, year=year)
+        if halv_skatt:
+            applied_half = True
+            if prior_month_table_tax_is_halved:
+                combined = max(
+                    ZERO,
+                    round_whole_kr((combined_table_tax + extra_tax) / Decimal("2")) - prior_tax,
+                )
+            else:
+                incremental_table = max(ZERO, combined_table_tax - prior_tax)
+                combined = round_whole_kr((incremental_table + extra_tax) / Decimal("2"))
+        else:
+            table_tax = max(ZERO, combined_table_tax - prior_tax)
+            combined = table_tax + extra_tax
+    else:
+        table_tax = compute_tabelltrekk(reg, tabellnummer=tabell, year=year) if reg > ZERO else ZERO
+        combined = table_tax + extra_tax
+        if halv_skatt:
+            combined = round_whole_kr(combined / Decimal("2"))
+            applied_half = True
     return WithholdingResult(
         amount=min(round_whole_kr(wage_basis), combined),
         taxable_basis=wage_basis,

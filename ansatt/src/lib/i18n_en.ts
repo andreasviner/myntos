@@ -91,8 +91,10 @@ export const EN_EXACT: TranslationDict = {
   'Logg ut': 'Sign out',
   'Du byttet selskap i en annen fane.': 'You switched company in another tab.',
   'Last siden på nytt': 'Reload page',
-  'Myntos Ansattportal · kun dine egne opplysninger, helt adskilt fra regnskapet · © 2026 Lindeman Technologies':
-    'Myntos Employee Portal · strictly your own data, completely separate from accounting · © 2026 Lindeman Technologies',
+  'Myntos Ansattportal · kun dine egne opplysninger, helt adskilt fra regnskapet · © 2026 Lindeman Technologies AS (org.nr. 938 193 045)':
+    'Myntos Employee Portal · strictly your own data, completely separate from accounting · © 2026 Lindeman Technologies AS (org. no. 938 193 045)',
+  'Myntos Ansattportal · kun dine egne opplysninger, helt adskilt fra regnskapet · © 2026–2027 Lindeman Technologies AS (org.nr. 938 193 045)':
+    'Myntos Employee Portal · strictly your own data, completely separate from accounting · © 2026–2027 Lindeman Technologies AS (org. no. 938 193 045)',
   'Gi tilbakemelding': 'Send feedback',
   'Konto & tilgang': 'Account & access',
   Personvern: 'Privacy',

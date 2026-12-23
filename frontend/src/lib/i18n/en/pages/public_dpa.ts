@@ -1,4 +1,6 @@
 import type { TranslationBundle, TranslationDict } from '../../types';
+import { PUBLIC_SHARED_EXACT } from "./public_shared";
+import { PUBLIC_SUBPROCESSORS_EXACT } from "./public_subprocessors";
 
 /**
  * English translations for /databehandleravtale/ (GDPR Art. 28 Data Processing
@@ -6,6 +8,8 @@ import type { TranslationBundle, TranslationDict } from '../../types';
  * to /personvern/ and /vilkar/.
  */
 const EXACT: TranslationDict = {
+  ...PUBLIC_SHARED_EXACT,
+  ...PUBLIC_SUBPROCESSORS_EXACT,
   // --- Shared sub-processor additions (used by /personvern/ and /databehandleravtale/) ---
   'Gigahost AS': 'Gigahost AS',
   'Drift av applikasjonsserveren (API) som behandler forespørsler i Myntos':
@@ -49,6 +53,26 @@ const EXACT: TranslationDict = {
     'for review by default. Even when automatic booking is enabled for unambiguous NOK settlements, bookkeeping and documentation responsibility (including retaining Z-reports from a cash register compliant with the Cash Register Systems Act and Bookkeeping Act § 13) always remains with the company.',
   'Tredjepartsnøkler, OAuth-tokens og webhook-hemmeligheter for tilkoblede nettbutikker, betalingsformidlere og kassasystemer krypteres på applikasjonsnivå med AES-256-GCM og slettes umiddelbart ved frakobling eller sletting av selskapet.':
     'Third-party API keys, OAuth tokens, and webhook secrets for connected webshops, payment gateways, and POS systems are encrypted at the application layer with AES-256-GCM and deleted immediately on disconnect or company deletion.',
+  '3f5. Mobilappen: kjørebok med GPS, biometri og deling':
+    '3f5. Mobile app: GPS mileage logbook, biometrics, and file sharing',
+  'Posisjon kun under aktiv kjøretur; rå GPS-spor lagres aldri på server':
+    'Location only during active trips; raw GPS tracks are never stored on servers',
+  'Når du bruker den valgfrie funksjonen': 'When you use the optional feature',
+  'GPS-kjøretur': 'GPS trip',
+  'i Myntos-appen på iOS eller Android, henter appen presis posisjon utelukkende mens en kjøretur er aktivt startet av deg (inkludert når skjermen er låst under turen, vist via låseskjermstatus og systemets posisjonsindikator). Appen ber aldri om bakgrunnstilgang til posisjon utenom aktive kjøreturer.':
+    'in the Myntos app on iOS or Android, the app accesses precise location exclusively while you have actively started a drive (including while your screen is locked during the trip, shown via the lock-screen status and system location indicator). The app never requests background location access outside active drives.',
+  'Rå GPS-koordinater og kjøreruter lagres aldri på Myntos sine servere og slettes fra enheten når turen stoppes. Kun start- og sluttkoordinatene slås opp direkte fra telefonen mot':
+    'Raw GPS coordinates and routes are never stored on Myntos servers and are removed from the device when the trip ends. Only the start and end coordinates are looked up directly from the phone against',
+  'Kartverkets åpne norske adresse-API': 'Kartverket\'s public Norwegian address API',
+  '(ws.geonorge.no, Norge) for å foreslå norsk gateadresse. Bare det sammendraget du selv bekrefter og lagrer (dato, fra- og til-adresse, antall kilometer, formål og eventuelt registreringsnummer) lagres i selskapets regnskap etter bokføringsloven § 13.':
+    '(ws.geonorge.no, Norway) to suggest a Norwegian street address. Only the summary that you review and save (date, start and end address, distance in kilometres, business purpose, and optional vehicle registration) is stored in the company\'s books under section 13 of the Norwegian Bookkeeping Act.',
+  '(, Norge) for å foreslå norsk gateadresse. Bare det sammendraget du selv bekrefter og lagrer (dato, fra- og til-adresse, antall kilometer, formål og eventuelt registreringsnummer) lagres i selskapets regnskap etter bokføringsloven § 13.':
+    '(, Norway) to suggest a Norwegian street address. Only the summary that you review and save (date, start and end address, distance in kilometres, business purpose, and optional vehicle registration) is stored in the company\'s books under section 13 of the Norwegian Bookkeeping Act.',
+  'ws.geonorge.no': 'ws.geonorge.no',
+  ', Norge) for å foreslå norsk gateadresse. Bare det sammendraget du selv bekrefter og lagrer (dato, fra- og til-adresse, antall kilometer, formål og eventuelt registreringsnummer) lagres i selskapets regnskap etter bokføringsloven § 13.':
+    ', Norway) to suggest a Norwegian street address. Only the summary that you review and save (date, start and end address, distance in kilometres, business purpose, and optional vehicle registration) is stored in the company\'s books under section 13 of the Norwegian Bookkeeping Act.',
+  'Biometrisk innlogging (Face ID, Touch ID eller Android-biometri) lagrer en privat nøkkel lokalt i enhetens sikre nøkkelring (Keychain eller Keystore); kun den offentlige nøkkelen registreres hos Myntos. Kamera, bildebibliotek, posisjon og deling av bilagsfiler fra andre apper brukes utelukkende til regnskapsfunksjonene du selv starter, aldri til annonsering eller sporing.':
+    'Biometric sign-in (Face ID, Touch ID, or Android Biometrics) stores a private key locally inside the device\'s secure Keychain or Keystore; only the public key is registered with Myntos. Camera, photo library, location, and receipt file sharing from other apps are used solely for the accounting features you initiate, never for advertising or tracking.',
   'Vilkårene for vår rolle som databehandler står i':
     'The terms governing our role as data processor are set out in the',
   'databehandleravtalen (GDPR art. 28)': 'data processing agreement (GDPR Art. 28)',

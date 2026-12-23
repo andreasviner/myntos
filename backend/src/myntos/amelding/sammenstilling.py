@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from myntos.amelding import sammenstilling_pdf
 from myntos.amelding.errors import InvalidAmeldingDataError
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.core.i18n import pick_language
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
@@ -171,7 +171,7 @@ async def render_sammenstilling_for_employee(
     pdf_bytes = sammenstilling_pdf.render_sammenstilling_pdf(
         sammenstilling_pdf.SammenstillingData(
             year=year,
-            generated_on=today or utc_now().date(),
+            generated_on=today or oslo_today(),
             company_name=company.name,
             company_orgnr=company.orgnr,
             company_address=", ".join(addr_parts) if addr_parts else None,

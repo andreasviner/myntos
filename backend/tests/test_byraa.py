@@ -11,13 +11,15 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
-from myntos.core.clock import oslo_today
+from myntos.core.clock import oslo_today, utc_now
 from myntos.domain.byraa import models as byraa_models  # noqa: F401 - register tables
 from tests.conftest import (
     TEST_ORIGIN,
     agent_header,
+    invite_to_company,
     register,
     write,
 )
@@ -173,12 +175,31 @@ def test_aml_kyc_lifecycle_and_status_computation(byraa_client: TestClient) -> N
     assert status4["status"] == "utlopt"
     assert status4["is_overdue"] is True
 
-    # Delete
-    d = write(byraa_client, "DELETE", f"/api/v1/companies/{company_id}/byraa/aml/{check_id}")
-    assert d.status_code == 204
-    assert (
-        byraa_client.get(f"/api/v1/companies/{company_id}/byraa/aml").json()["status"] == "mangler"
+    # Completed assessment is protected by hvitvaskingsloven § 30 (5-year retention)
+    d_blocked = write(
+        byraa_client, "DELETE", f"/api/v1/companies/{company_id}/byraa/aml/{check_id}"
     )
+    assert d_blocked.status_code == 422, d_blocked.text
+    assert d_blocked.json()["code"] == "invalid_byraa_data"
+    assert "hvitvaskingsloven" in d_blocked.json()["detail"]
+
+    # An incomplete draft remains deletable by owners/admins
+    draft = write(
+        byraa_client,
+        "POST",
+        f"/api/v1/companies/{company_id}/byraa/aml",
+        json={"risk_level": "lav", "identity_verified": True, "sanctions_screened": False},
+    )
+    assert draft.status_code == 201, draft.text
+    draft_id = draft.json()["id"]
+    d_draft = write(byraa_client, "DELETE", f"/api/v1/companies/{company_id}/byraa/aml/{draft_id}")
+    assert d_draft.status_code == 204
+    remaining_ids = [
+        row["id"]
+        for row in byraa_client.get(f"/api/v1/companies/{company_id}/byraa/aml").json()["checks"]
+    ]
+    assert check_id in remaining_ids
+    assert draft_id not in remaining_ids
 
 
 def test_engagement_letter_crud_and_grfs_pdf(byraa_client: TestClient) -> None:
@@ -501,3 +522,109 @@ def test_lonn_checklist_reflects_2026_direct_forskuddstrekk_payment(
     labels = [item["title"] for item in res.json()["items"]]
     assert not any("1950" in label or "Skattetrekkskonto" in label for label in labels)
     assert any("7694 05 24802" in label and "direkte betaling" in label for label in labels)
+
+
+def test_aml_permissions_restrict_to_owners_admins_and_enforce_5yr_retention(
+    byraa_client: TestClient,
+    database_url: str,
+) -> None:
+    """AML routes require organization:manage; completed checks cannot be deleted for 5 years."""
+    register(byraa_client, email="aml-owner@example.no")
+    company_id = setup_company(byraa_client)
+
+    completed = write(
+        byraa_client,
+        "POST",
+        f"/api/v1/companies/{company_id}/byraa/aml",
+        json={
+            "risk_level": "hoy",
+            "identity_verified": True,
+            "beneficial_owners_verified": True,
+            "pep_screened": True,
+            "pep_flagged": True,
+            "sanctions_screened": True,
+            "purpose_of_relationship": "Bokføring",
+            "assessment_notes": "Intern PEP-merknad kun for byråledelse",
+        },
+    )
+    assert completed.status_code == 201, completed.text
+    check_id = int(completed.json()["id"])
+
+    def _as_role(email: str, role: str) -> TestClient:
+        from myntos.api.deps import get_mailer
+
+        token = invite_to_company(byraa_client, company_id, email=email, role=role)
+        member_client = TestClient(byraa_client.app, base_url=TEST_ORIGIN)
+        register(member_client, email=email, full_name=f"Bruker {role}")
+        # Privileged roles (revisor/admin) require verified email before accepting.
+        outbox = byraa_client.app.dependency_overrides[get_mailer]()  # type: ignore[attr-defined]
+        marker = "/bekreft-epost/#token="
+        for mail in reversed(outbox.sent):
+            if email in mail.to and marker in mail.text:
+                vtok = mail.text.split(marker, maxsplit=1)[1].split()[0]
+                vresp = write(
+                    member_client, "POST", "/api/v1/auth/email/verify", json={"token": vtok}
+                )
+                assert vresp.status_code in (204, 400), vresp.text
+                break
+        acc = write(member_client, "POST", "/api/v1/auth/invitations/accept", json={"token": token})
+        assert acc.status_code == 200, acc.text
+        return member_client
+
+    # Member, viewer, and revisor client users must all receive 403 on every AML endpoint.
+    for role, email in (
+        ("member", "aml-member@example.no"),
+        ("viewer", "aml-viewer@example.no"),
+        ("revisor", "aml-revisor@example.no"),
+    ):
+        other = _as_role(email, role)
+
+        assert other.get(f"/api/v1/companies/{company_id}/byraa/aml").status_code == 403
+        assert (
+            write(
+                other,
+                "POST",
+                f"/api/v1/companies/{company_id}/byraa/aml",
+                json={"risk_level": "lav"},
+            ).status_code
+            == 403
+        )
+        assert (
+            write(
+                other,
+                "PATCH",
+                f"/api/v1/companies/{company_id}/byraa/aml/{check_id}",
+                json={"risk_level": "lav"},
+            ).status_code
+            == 403
+        )
+        assert (
+            write(
+                other, "DELETE", f"/api/v1/companies/{company_id}/byraa/aml/{check_id}"
+            ).status_code
+            == 403
+        )
+
+    # An admin (who holds organization:manage) can read and create AML assessments,
+    # and is still blocked from deleting the completed check under 5-year retention.
+    admin = _as_role("aml-admin@example.no", "admin")
+    assert admin.get(f"/api/v1/companies/{company_id}/byraa/aml").status_code == 200
+    blocked_del = write(admin, "DELETE", f"/api/v1/companies/{company_id}/byraa/aml/{check_id}")
+    assert blocked_del.status_code == 422
+    assert blocked_del.json()["code"] == "invalid_byraa_data"
+
+    # Once reviewed_at is older than 5 years, deletion succeeds under hvitvaskingsloven § 30.
+    engine = sa.create_engine(database_url.replace("sqlite+aiosqlite", "sqlite"))
+    try:
+        six_years_ago = utc_now() - timedelta(days=365 * 5 + 10)
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE byraa_aml_check SET reviewed_at = :ts WHERE id = :id"),
+                {"ts": six_years_ago, "id": check_id},
+            )
+    finally:
+        engine.dispose()
+
+    expired_del = write(admin, "DELETE", f"/api/v1/companies/{company_id}/byraa/aml/{check_id}")
+    assert expired_del.status_code == 204, expired_del.text
+    assert admin.get(f"/api/v1/companies/{company_id}/byraa/aml").json()["status"] == "mangler"

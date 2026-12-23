@@ -171,6 +171,7 @@ class PersoninntektResponse(BaseModel):
     andel_innehaver: Decimal
     beregnet_personinntekt: Decimal
     tilordnet_innehaver: Decimal
+    skjermingsrente_foreloepig: bool = False
 
 
 class AvvikResponse(BaseModel):
@@ -406,3 +407,6 @@ class SubmissionPayload(BaseModel):
     # The figure the person was shown and agreed to: compared exactly.
     skattemessig_resultat: Decimal
     bekreftet: bool
+    # Explicit replacement confirmation required when a return for the same year
+    # has already been sent/accepted by Skatteetaten.
+    erstatning: bool = False

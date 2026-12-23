@@ -15,7 +15,8 @@ import {
   type RegisterRow,
 } from '../corrections';
 import { el, setStatus, show } from '../dom';
-import { fillTaxSelect, narrowTaxSelect, reverseChargeHint } from '../taxcodes';
+import { fillTaxSelect, narrowTaxSelect, taxCodeHint } from '../taxcodes';
+import { createRegisterPageLoader } from './register_loader';
 import { createRegisterRowRenderer } from './register_rows';
 import type { KontantstromContext } from './state';
 
@@ -56,7 +57,7 @@ export function createRegister(ctx: KontantstromContext): RegisterController {
   const bulkVatStatus = el<HTMLParagraphElement>('#bulk-vat-status');
 
   function syncBulkVatHint(): void {
-    const hint = reverseChargeHint(bulkVatSelect.value);
+    const hint = taxCodeHint(bulkVatSelect.value);
     bulkVatHint.textContent = hint ?? '';
     show(bulkVatHint, hint !== null);
   }
@@ -279,25 +280,40 @@ export function createRegister(ctx: KontantstromContext): RegisterController {
     return filter;
   }
 
-  async function loadRegisterPage(append: boolean, freshId?: number): Promise<RegisterRow[]> {
-    const offset = append ? ctx.loadedRawEntries.length : 0;
-    const entries = await listCashFlow(ctx.company.id, currentRegisterFilter(offset));
-    ctx.hasMoreEntries = entries.length === REGISTER_PAGE_SIZE;
-    if (append) {
-      const seen = new Set(ctx.loadedRawEntries.map((item) => item.id));
-      ctx.loadedRawEntries = [
-        ...ctx.loadedRawEntries,
-        ...entries.filter((item) => !seen.has(item.id)),
-      ];
-    } else {
-      ctx.loadedRawEntries = entries;
-    }
-    if (!isRegisterFiltered() && ctx.loadedRawEntries.length > 0) {
-      ctx.companyHasAnyEntries = true;
-    }
-    const rows = foldCorrections(ctx.loadedRawEntries);
-    renderEntries(rows, freshId);
-    return rows;
+  const pageLoader = createRegisterPageLoader({
+    fetchEntries: (offset) => listCashFlow(ctx.company.id, currentRegisterFilter(offset)),
+    getLoadedEntries: () => ctx.loadedRawEntries,
+    onLoaded: (entries, append, freshId) => {
+      ctx.hasMoreEntries = entries.length === REGISTER_PAGE_SIZE;
+      if (append) {
+        const seen = new Set(ctx.loadedRawEntries.map((item) => item.id));
+        ctx.loadedRawEntries = [
+          ...ctx.loadedRawEntries,
+          ...entries.filter((item) => !seen.has(item.id)),
+        ];
+      } else {
+        ctx.loadedRawEntries = entries;
+      }
+      if (!isRegisterFiltered() && ctx.loadedRawEntries.length > 0) {
+        ctx.companyHasAnyEntries = true;
+      }
+      const rows = foldCorrections(ctx.loadedRawEntries);
+      renderEntries(rows, freshId);
+      return rows;
+    },
+    getCurrentRows: () => ctx.currentRows,
+    onError: (message) => setStatus(ctx.pageStatus, message),
+    onClearError: () => setStatus(ctx.pageStatus, ''),
+  });
+
+  function loadRegisterPage(append: boolean, freshId?: number): Promise<RegisterRow[]> {
+    if (!append) registerMoreBtn.disabled = false;
+    return pageLoader.load(append, { freshId, surfaceError: false });
+  }
+
+  function reloadRegisterFromFilter(append: boolean): Promise<RegisterRow[]> {
+    if (!append) registerMoreBtn.disabled = false;
+    return pageLoader.load(append, { surfaceError: true });
   }
 
   filterPeriod.addEventListener('change', () => {
@@ -312,19 +328,19 @@ export function createRegister(ctx: KontantstromContext): RegisterController {
     if (!isCustom) {
       filterFra.value = '';
       filterTil.value = '';
-      void loadRegisterPage(false).catch(() => undefined);
+      void reloadRegisterFromFilter(false);
     }
   });
 
   for (const select of [filterYear, filterDirection, filterParty]) {
     select.addEventListener('change', () => {
-      void loadRegisterPage(false).catch(() => undefined);
+      void reloadRegisterFromFilter(false);
     });
   }
 
   registerFiltersForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    void loadRegisterPage(false).catch(() => undefined);
+    void reloadRegisterFromFilter(false);
   });
 
   filterReset.addEventListener('click', () => {
@@ -336,16 +352,16 @@ export function createRegister(ctx: KontantstromContext): RegisterController {
     filterParty.value = '';
     filterSearch.value = '';
     show(filterCustomDates, false);
-    void loadRegisterPage(false).catch(() => undefined);
+    void reloadRegisterFromFilter(false);
   });
 
+  let appendSeq = 0;
   registerMoreBtn.addEventListener('click', () => {
+    const seq = ++appendSeq;
     registerMoreBtn.disabled = true;
-    void loadRegisterPage(true)
-      .catch(() => undefined)
-      .finally(() => {
-        registerMoreBtn.disabled = false;
-      });
+    void reloadRegisterFromFilter(true).finally(() => {
+      if (seq === appendSeq) registerMoreBtn.disabled = false;
+    });
   });
 
   function focusRegisterEntry(voucherId: number): boolean {

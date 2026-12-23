@@ -98,7 +98,7 @@ def _create_supplier_invoice(
         json={
             "party_id": party_id,
             "invoice_number": invoice_number,
-            "invoice_date": invoice_date or f"{THIS_YEAR}-03-10",
+            "invoice_date": invoice_date or today.isoformat(),
             "due_date": due_date or (today + timedelta(days=14)).isoformat(),
             "is_credit_note": is_credit_note,
             "lines": [{"type_code": "varekjop", "gross_amount": gross_amount, "tax_code": "1"}],

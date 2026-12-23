@@ -17,7 +17,7 @@ from fastapi import APIRouter, Query, Response, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, DbSession, key_write
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import dimensions, driftsgrener, landbruk
 from myntos.domain.ledger.dimensions import DimensionView, Figures, ResultRow
@@ -488,7 +488,7 @@ async def dimension_result(
     every key.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    year = aar or utc_now().year
+    year = aar or oslo_today().year
     found = await dimensions.result(
         db, company=context.company, dimension_pk=dimension_id, year=year
     )

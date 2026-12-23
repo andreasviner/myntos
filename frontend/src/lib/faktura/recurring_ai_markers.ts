@@ -5,6 +5,7 @@
 import type { RecurringDeliveryChannel } from '../api';
 import { show } from '../dom';
 import { t } from '../i18n';
+import { parseNorwegianNumber } from '../number_parse';
 import { openRecurringPart, type RecurringSetupPart } from './recurring_form';
 import { channelUsesEmail } from './recurring_helpers';
 import { getTargetRecurringLineDesc } from './recurring_lines';
@@ -48,10 +49,8 @@ export interface EvaluatedMissingItem {
 }
 
 function parsePositivePrice(raw: string): boolean {
-  const cleaned = raw.trim().replace(/\s+/g, '').replace(',', '.');
-  if (cleaned === '') return false;
-  const num = Number(cleaned);
-  return Number.isFinite(num) && num > 0;
+  const num = parseNorwegianNumber(raw, { decimals: 4 });
+  return num !== null && num > 0;
 }
 
 /** Pure evaluator computing all fields that are still missing or unconfirmed. */

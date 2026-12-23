@@ -334,6 +334,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type PlannedLine,
   } from '../lib/api';
   import { normaliseAmount } from '../lib/amount';
+  import { createRequestSequence, refreshAfterWrite } from '../lib/async_guards';
+  import { parseNorwegianAmount } from '../lib/number_parse';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
@@ -351,6 +353,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let years: FinancialYearStatus[] = [];
   let year = new Date().getFullYear() - 1;
   let plan: ClosingPlan | null = null;
+  let planLoading = false;
+  let planSnapshotKey = '';
+  const refreshSeq = createRequestSequence();
+
+  function currentInputKey(): string {
+    return JSON.stringify([
+      year,
+      taxInput.value.trim(),
+      tempDiffInput.value.trim(),
+      recognizeAssetInput.checked,
+    ]);
+  }
+
+  function syncCloseButtonState(): void {
+    const planMatches = plan !== null && plan.year === year && planSnapshotKey === currentInputKey();
+    closeButton.disabled =
+      planLoading || !(plan !== null && planMatches && plan.closable && confirm.checked);
+  }
 
   function cell(text: string, numeric = false): HTMLTableCellElement {
     const td = document.createElement('td');
@@ -390,9 +410,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function temporaryDifferences(): string | null | undefined {
     const raw = tempDiffInput.value.trim();
     if (raw === '') return undefined;
-    const cleaned = raw.replace(/[\s\u00a0\u202f]/g, '').replace(',', '.');
-    if (!/^[+-]?\d+(?:\.\d{1,2})?$/.test(cleaned)) return null;
-    return cleaned.startsWith('+') ? cleaned.slice(1) : cleaned;
+    return parseNorwegianAmount(raw, { decimals: 2 });
   }
 
   function renderLog(status: FinancialYearStatus | undefined): void {
@@ -464,7 +482,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#confirm-block'), !current.closed && mayClose);
     show(el('#no-permission'), !current.closed && !mayClose);
     closeButton.textContent = `Avslutt ${current.year}`;
-    closeButton.disabled = !(current.closable && confirm.checked);
+    syncCloseButtonState();
 
     // Gjenåpning gjelder bare det siste avsluttede året: et senere avsluttet år
     // bygger på dette. Backend håndhever det; her skjules knappen.
@@ -507,11 +525,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function refresh(): Promise<void> {
+    const ticket = refreshSeq.next();
+    const requestKey = currentInputKey();
+    const requestedYear = year;
+    planLoading = true;
+    syncCloseButtonState();
     el('#year').textContent = String(year);
     setStatus(planStatus, '');
     const status = years.find((y) => y.year === year);
     renderLog(status);
     if (status === undefined) {
+      planLoading = false;
+      plan = null;
+      planSnapshotKey = '';
+      syncCloseButtonState();
       show(el('#plan'), false);
       show(el('#reopen'), false);
       setStatus(pageStatus, `Selskapet har ikke noe regnskapsår ${year} i Myntos.`);
@@ -520,23 +547,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setStatus(pageStatus, '');
     const amount = tax();
     if (amount === null) {
+      planLoading = false;
+      plan = null;
+      planSnapshotKey = '';
+      syncCloseButtonState();
       setStatus(planStatus, 'Skattebeløpet kan ikke leses.');
       return;
     }
     const tempDiff = temporaryDifferences();
     if (tempDiff === null) {
+      planLoading = false;
+      plan = null;
+      planSnapshotKey = '';
+      syncCloseButtonState();
       setStatus(planStatus, 'Midlertidige forskjeller må være et gyldig tall (kan være negativt).');
       return;
     }
     try {
-      renderPlan(
-        await getClosingPlan(company.id, year, amount, {
-          temporaryDifferences: tempDiff ?? null,
-          recognizeDeferredTaxAsset: recognizeAssetInput.checked,
-        }),
-      );
+      const nextPlan = await getClosingPlan(company.id, requestedYear, amount, {
+        temporaryDifferences: tempDiff ?? null,
+        recognizeDeferredTaxAsset: recognizeAssetInput.checked,
+      });
+      if (!refreshSeq.isCurrent(ticket)) return;
+      planLoading = false;
+      planSnapshotKey = requestKey;
+      renderPlan(nextPlan);
       show(el('#plan'), true);
     } catch (error: unknown) {
+      if (!refreshSeq.isCurrent(ticket)) return;
+      planLoading = false;
+      plan = null;
+      planSnapshotKey = '';
+      syncCloseButtonState();
       show(el('#plan'), false);
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet året.');
     }
@@ -553,33 +595,50 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     tempDiffInput.value = '';
     recognizeAssetInput.checked = false;
     confirm.checked = false;
+    plan = null;
+    planSnapshotKey = '';
     void refresh();
+  }
+
+  function markInputsStale(): void {
+    confirm.checked = false;
+    planSnapshotKey = '';
+    syncCloseButtonState();
   }
 
   el('#year-prev').addEventListener('click', () => changeYear(-1));
   el('#year-next').addEventListener('click', () => changeYear(1));
-  // Planen hentes på nytt når skatten eller utsatt skatt endres, så det som
-  // vises alltid er det backend vil føre.
+  // Deaktiver «Avslutt» straks et felt endres, og hent planen på nytt så
+  // tallene som vises alltid stemmer med det backend vil føre.
+  taxInput.addEventListener('input', markInputsStale);
   taxInput.addEventListener('change', () => {
-    confirm.checked = false;
+    markInputsStale();
     void refresh();
   });
+  tempDiffInput.addEventListener('input', markInputsStale);
   tempDiffInput.addEventListener('change', () => {
-    confirm.checked = false;
+    markInputsStale();
     void refresh();
   });
   recognizeAssetInput.addEventListener('change', () => {
-    confirm.checked = false;
+    markInputsStale();
     void refresh();
   });
-  confirm.addEventListener('change', () => {
-    closeButton.disabled = !(plan?.closable === true && confirm.checked);
-  });
+  confirm.addEventListener('change', syncCloseButtonState);
 
   closeButton.addEventListener('click', () => {
     const amount = tax();
     const tempDiff = temporaryDifferences();
-    if (amount === null || tempDiff === null || plan === null) return;
+    if (
+      planLoading ||
+      amount === null ||
+      tempDiff === null ||
+      plan === null ||
+      planSnapshotKey !== currentInputKey()
+    ) {
+      syncCloseButtonState();
+      return;
+    }
     closeButton.disabled = true;
     closeYear(company.id, plan.year, amount, {
       temporaryDifferences: tempDiff ?? null,
@@ -587,20 +646,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     })
       .then(async (closed) => {
         confirm.checked = false;
-        await reload();
         const numbers = closed.vouchers.map((v) => v.voucher_no).join(' og ');
         const last = company.wound_up_on && Number(company.wound_up_on.slice(0, 4)) === closed.year;
-        setStatus(
-          pageStatus,
+        const msg =
           `Regnskapsåret ${closed.year} er avsluttet${numbers ? ` med bilag ${numbers}` : ''}` +
-            (last
-              ? '. Det var selskapets siste regnskapsår; skattemeldingen sender du under Skattemelding.'
-              : `, og ${closed.year + 1} er åpnet.`),
-          'ok',
-        );
+          (last
+            ? '. Det var selskapets siste regnskapsår; skattemeldingen sender du under Skattemelding.'
+            : `, og ${closed.year + 1} er åpnet.`);
+        await refreshAfterWrite(reload, pageStatus, msg);
       })
       .catch((error: unknown) => {
-        closeButton.disabled = false;
+        syncCloseButtonState();
         setStatus(planStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke avsluttet året.');
       });
   });
@@ -618,8 +674,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then(async () => {
         el<HTMLTextAreaElement>('#reason').value = '';
         el<HTMLInputElement>('#not-adopted').checked = false;
-        await reload();
-        setStatus(pageStatus, `Regnskapsåret ${year} er gjenåpnet. Avslutningen er reversert.`, 'ok');
+        await refreshAfterWrite(reload, pageStatus, `Regnskapsåret ${year} er gjenåpnet. Avslutningen er reversert.`);
       })
       .catch((error: unknown) => {
         setStatus(status, error instanceof ApiError ? error.message : 'Vi fikk ikke gjenåpnet året.');
@@ -646,13 +701,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then(async (state) => {
         el<HTMLInputElement>('#er-opplost').checked = false;
         setStatus(status, '');
-        await reloadCompany();
-        year = state.year ?? year;
-        await reload();
-        setStatus(
+        const msg = `Regnskapet slutter ${isoDate(lastDay)}. Avslutt året, og send så skattemeldingen som forhåndsfastsetting.`;
+        await refreshAfterWrite(
+          async () => {
+            await reloadCompany();
+            year = state.year ?? year;
+            await reload();
+          },
           pageStatus,
-          `Regnskapet slutter ${isoDate(lastDay)}. Avslutt året, og send så skattemeldingen som forhåndsfastsetting.`,
-          'ok',
+          msg,
         );
       })
       .catch((error: unknown) => {
@@ -670,9 +727,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     undoWindUp(company.id)
       .then(async () => {
         setStatus(status, '');
-        await reloadCompany();
-        await reload();
-        setStatus(pageStatus, `Regnskapet for ${year} løper igjen til 31. desember.`, 'ok');
+        await refreshAfterWrite(
+          async () => {
+            await reloadCompany();
+            await reload();
+          },
+          pageStatus,
+          `Regnskapet for ${year} løper igjen til 31. desember.`,
+        );
       })
       .catch((error: unknown) => {
         setStatus(status, error instanceof ApiError ? error.message : 'Vi fikk ikke angret.');

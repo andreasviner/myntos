@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     false,
 )
@@ -83,10 +84,14 @@ class User(Base):
     )
     # Whether the user prefers picking a ledger account number directly from the
     # company's kontoplan (instead of the simplified cash-flow category list)
-    # when booking incoming documents under Mottatt (/innkommende/).
+    # when booking incoming documents under Mottatt (/innkommende/) or Bank (/bank/).
     mottak_direct_account: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false()
     )
+    # JSON list of allowlisted in-app navigation paths pinned in the user's
+    # Favorites bar across devices (e.g. '["/bank/", "/timer/"]'). Strictly
+    # account-level UI metadata; never stores company names or book data.
+    favorite_nav_paths: Mapped[str | None] = mapped_column(Text, nullable=True)
     # NULL for accounts that only ever sign in through a provider. A NULL hash
     # must never authenticate (see myntos.auth.passwords.verify_password).
     password_hash: Mapped[str | None] = mapped_column(String(255))

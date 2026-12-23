@@ -1,0 +1,104 @@
+---
+// Booked, dismissed, spam, and read-only action-column state panels for `/innkommende/`.
+
+interface Props {
+  kind: 'ehf' | 'mail';
+}
+
+const { kind } = Astro.props;
+const p = kind === 'ehf' ? 'detail' : 'mail';
+const reopenBtnId = kind === 'ehf' ? 'reopen-btn' : 'mail-reopen-btn';
+const dismissedText =
+  kind === 'ehf'
+    ? 'Denne e-fakturaen er avvist og ligger ikke lenger under Nye. Den opprinnelige EHF-filen bevares likevel i regnskapet.'
+    : 'Denne e-postfakturaen er avvist og ligger ikke lenger under Nye. Vedlegget bevares i regnskapet og kan åpnes på nytt ved behov.';
+const readonlyText =
+  kind === 'ehf'
+    ? 'Du har lesetilgang for dette selskapet og kan se og laste ned fakturaen, men ikke bokføre eller avvise den.'
+    : 'Du har lesetilgang for dette selskapet og kan se og laste ned vedlegget, men ikke bokføre eller avvise fakturaen.';
+---
+
+<div class="fs-state-panel" id={`${p}-booked-box`} hidden>
+  <div class="booked-box">
+    <span class="badge" data-status="bokfort">Bokført</span>
+    <p class="fs-state-lead" id={`${p}-booked-text`}></p>
+    <div class="form-actions">
+      <button
+        type="button"
+        class="btn btn-primary btn-small"
+        id={`${p}-pay-psd2-btn`}
+        hidden
+      >
+        Betal i banken (PSD2)
+      </button>
+      <a class="btn btn-ghost btn-small" id={`${p}-ap-link`} href="/leverandorfaktura/" hidden>
+        Se under Leverandørfakturaer
+      </a>
+      <a class="btn btn-ghost btn-small" href="/bilag/">Se i bilagsoversikten</a>
+    </div>
+  </div>
+  <p class="status" id={`${p}-booked-status`} role="status" hidden></p>
+  <div class="fs-next-actions">
+    <button type="button" class="btn btn-primary" data-next-unread hidden>
+      Neste ubehandlede →
+    </button>
+    <button type="button" class="btn btn-ghost" data-close-detail>
+      ← Tilbake til innboks
+    </button>
+  </div>
+</div>
+
+<div class="fs-state-panel" id={`${p}-reopen-box`} hidden>
+  <div class="dismissed-box">
+    <span class="badge" data-status="avvist">Avvist</span>
+    <p class="fs-state-lead">{dismissedText}</p>
+    <div class="form-actions">
+      <button type="button" class="btn btn-ghost" id={reopenBtnId}>Åpne på nytt</button>
+    </div>
+  </div>
+  <p class="status" id={`${p}-reopen-status`} role="status" hidden></p>
+  <div class="fs-next-actions">
+    <button type="button" class="btn btn-primary" data-next-unread hidden>
+      Neste ubehandlede →
+    </button>
+    <button type="button" class="btn btn-ghost" data-close-detail>
+      ← Tilbake til innboks
+    </button>
+  </div>
+</div>
+
+{
+  kind === 'mail' && (
+    <div class="fs-state-panel" id="mail-spam-box" hidden>
+      <div class="spam-action-box">
+        <span class="badge" data-status="spam">Søppelpost</span>
+        <p class="fs-state-lead" id="mail-spam-text">
+          Denne e-posten uten PDF- eller bildevedlegg kom fra en ukjent eller ubekreftet
+          avsender og ligger i karantene før den slettes automatisk etter 30 dager.
+        </p>
+        <p class="spam-action-meta" id="mail-spam-expiry"></p>
+        <div class="spam-action-buttons">
+          <button type="button" class="btn btn-primary" id="mail-spam-approve-btn" hidden>
+            Godkjenn avsender og flytt til Innboks
+          </button>
+          <button type="button" class="btn btn-soft" id="mail-spam-rescue-btn">
+            Flytt til Innboks
+          </button>
+        </div>
+      </div>
+      <p class="status" id="mail-spam-status" role="status" hidden></p>
+      <div class="fs-next-actions">
+        <button type="button" class="btn btn-ghost" data-close-detail>
+          ← Tilbake til innboks
+        </button>
+      </div>
+    </div>
+  )
+}
+
+<div class="fs-state-panel" id={`${p}-readonly-box`} hidden>
+  <div class="dismissed-box">
+    <p class="fs-state-lead">{readonlyText}</p>
+  </div>
+</div>
+

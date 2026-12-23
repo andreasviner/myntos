@@ -100,7 +100,9 @@ async def mark_filed_elsewhere(
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
     setup = await naering_module.load(db, company)
-    chosen = setup.get(payload.naering)
+    chosen = await service.effective_naering_for_year(
+        db, company, setup.get(payload.naering), setup, payload.aar
+    )
     period_ = chosen.termin(payload.aar, payload.termin)
     _require_fileable(company, period_, category=chosen.category)
     # A melding can only be filed once its period is over, and a statement

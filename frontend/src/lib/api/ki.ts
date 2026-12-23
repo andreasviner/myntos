@@ -13,6 +13,7 @@ import {
   withLanguageInit,
   WrongCompanyError,
 } from './core';
+import type { FakturaDraft } from './faktura';
 import type { RecurringFakturaDraft } from './faktura_recurring';
 
 // --- KI: levels, plans, subscriptions, invoices, file reading, and chat -----------
@@ -559,6 +560,7 @@ export interface KiRouteDecision {
   tilbud: TilbudPrefill | null;
   kontantstrom: KontantstromPrefill | null;
   manuelt_bilag: ManueltBilagPrefill | null;
+  faktura?: FakturaDraft | null;
   fast_faktura?: RecurringFakturaDraft | null;
 }
 
@@ -580,6 +582,7 @@ export const routeKiIntent = (
   level: KiLevel = 'free',
   context?: KiRouteFollowupContext | null,
   attachments?: KiChatAttachmentInput[],
+  activeInvoiceDraftId?: number | null,
 ): Promise<KiRouteDecision> =>
   json<KiRouteDecision>(`/api/v1/companies/${companyId}/ki/ruter`, 'POST', {
     text,
@@ -589,6 +592,9 @@ export const routeKiIntent = (
           previous_question: context.previous_question,
           previous_answer: context.previous_answer,
         }
+      : {}),
+    ...(activeInvoiceDraftId !== undefined && activeInvoiceDraftId !== null
+      ? { active_invoice_draft_id: activeInvoiceDraftId }
       : {}),
     ...(attachments !== undefined && attachments.length > 0 ? { attachments } : {}),
   });
@@ -606,6 +612,7 @@ export const streamRouteKiIntent = async (
   signal?: AbortSignal,
   context?: KiRouteFollowupContext | null,
   attachments?: KiChatAttachmentInput[],
+  activeInvoiceDraftId?: number | null,
 ): Promise<KiRouteDecision> => {
   const path = `/api/v1/companies/${companyId}/ki/ruter/strom`;
   const scope = companyInPath(path);
@@ -635,6 +642,9 @@ export const streamRouteKiIntent = async (
                 previous_question: context.previous_question,
                 previous_answer: context.previous_answer,
               }
+            : {}),
+          ...(activeInvoiceDraftId !== undefined && activeInvoiceDraftId !== null
+            ? { active_invoice_draft_id: activeInvoiceDraftId }
             : {}),
           ...(attachments !== undefined && attachments.length > 0 ? { attachments } : {}),
         }),

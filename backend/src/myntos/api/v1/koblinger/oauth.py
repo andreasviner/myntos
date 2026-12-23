@@ -27,6 +27,7 @@ from myntos.api.deps import (
     CurrentCompany,
     CurrentUser,
     DbSession,
+    OptionalSession,
     OptionalUser,
     bind_flow,
     started_here,
@@ -102,8 +103,12 @@ def _verify_shopify_callback_hmac(request: Request, *, expected_shop: str) -> No
         (k, v) for k, v in request.query_params.multi_items() if k not in {"hmac", "signature"}
     )
     message = urlencode(pairs)
-    expected = hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, provided_hmac):
+    expected = (
+        hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256)
+        .hexdigest()
+        .encode("ascii")
+    )
+    if not hmac.compare_digest(expected, provided_hmac.encode("utf-8")):
         raise ConnectorAuthError("ugyldig Shopify OAuth HMAC-signatur")
 
 
@@ -174,6 +179,7 @@ async def connector_oauth_callback(
     request: Request,
     db: DbSession,
     signed_in: OptionalUser,
+    current_session: OptionalSession,
     code: Annotated[str | None, Query()] = None,
     state: Annotated[str | None, Query()] = None,
     error: Annotated[str | None, Query()] = None,
@@ -248,7 +254,7 @@ async def connector_oauth_callback(
         if membership is None or company is None:
             raise ConnectorAuthError("mangler tilgang til selskapet")
         require_permission(membership.role, Permission.ORGANIZATION_MANAGE)
-        await passkeys.assert_company_2fa_satisfied(db, company, signed_in)
+        await passkeys.assert_company_2fa_satisfied(db, company, signed_in, session=current_session)
 
         cfg = dict(attempt.config_json or {})
         adapter = get_adapter(provider)

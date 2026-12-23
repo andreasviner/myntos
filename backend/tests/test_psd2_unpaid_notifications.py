@@ -563,7 +563,7 @@ def test_overdue_3d_dispatch_dedupe_preferences_and_role_isolation(
                     assert payload.time_sensitive is False
                     assert payload.data["route"] == f"/faktura/{doc_id}"
                     assert payload.data["document_id"] == doc_id
-                    assert "—" not in payload.title and "—" not in payload.body
+                    assert "\u2014" not in payload.title and "\u2014" not in payload.body
 
                     # Second sweep in overdue_3d stage deduplicates cleanly (0 new pushes).
                     summary_dup = await psd2_unpaid.sweep_unpaid_invoices(

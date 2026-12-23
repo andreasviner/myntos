@@ -29,7 +29,9 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from sqlalchemy import exists, func, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased, selectinload
 
 from myntos.domain.identity.models import User
 from myntos.domain.ledger import posting
@@ -40,11 +42,12 @@ from myntos.domain.ledger.chart import (
     CASH_VARIANCE_INCOME_ACCOUNT,
     GIFT_CARD_LIABILITY_ACCOUNT,
     NO_VAT_CODE,
+    OPPGJOR_JOURNAL_ID,
     OUTPUT_VAT_ACCOUNT,
     PAYMENT_CLEARING_ACCOUNT,
     Z_REPORT_VOUCHER_TYPE,
 )
-from myntos.domain.ledger.models import Account, AccountType, Company, TaxCode
+from myntos.domain.ledger.models import Account, AccountType, Company, Journal, TaxCode, Transaction
 from myntos.domain.oppgjor.common import (
     ZERO,
     BookedOppgjorVoucher,
@@ -60,7 +63,11 @@ from myntos.domain.oppgjor.common import (
     resolve_account_preview,
     validate_sales_tax_code,
 )
-from myntos.domain.oppgjor.errors import InvalidOppgjorError, UnbalancedZReportError
+from myntos.domain.oppgjor.errors import (
+    DuplicateSettlementError,
+    InvalidOppgjorError,
+    UnbalancedZReportError,
+)
 
 #: Default maximum automatic kassedifferanse allowed without an explicit written reason.
 DEFAULT_VARIANCE_TOLERANCE = Decimal("100.00")
@@ -139,6 +146,7 @@ class ZReportPayload:
     allow_variance: bool = True
     variance_tolerance: Decimal = DEFAULT_VARIANCE_TOLERANCE
     variance_reason: str | None = None
+    allow_duplicate: bool = False
 
 
 @dataclass(frozen=True)
@@ -195,6 +203,60 @@ def _validate_structure(payload: ZReportPayload) -> tuple[str | None, Decimal]:
         payload.variance_tolerance, label="grense for kassedifferanse", allow_zero=True
     )
     return z_number, tolerance
+
+
+async def _find_standing_duplicate_z_report(
+    db: AsyncSession,
+    *,
+    company: Company,
+    settlement_date: date,
+    z_number: str | None,
+    total_debit: Decimal,
+    lock_journal: bool = False,
+) -> Transaction | None:
+    """Return an unreversed Z-report voucher matching ``(company, date, z_number)``."""
+    if lock_journal:
+        await db.scalar(
+            select(Journal.id)
+            .where(Journal.company_id == company.id, Journal.journal_id == OPPGJOR_JOURNAL_ID)
+            .with_for_update()
+        )
+    rev = aliased(Transaction)
+    rev_journal = aliased(Journal)
+    stmt = (
+        select(Transaction)
+        .join(Journal, Journal.id == Transaction.journal_id)
+        .where(
+            Journal.company_id == company.id,
+            Transaction.posted_at.is_not(None),
+            Transaction.reverses_transaction_pk.is_(None),
+            Transaction.voucher_type == Z_REPORT_VOUCHER_TYPE,
+            Transaction.transaction_date == settlement_date,
+            not_(
+                exists(
+                    select(rev.id)
+                    .join(rev_journal, rev_journal.id == rev.journal_id)
+                    .where(
+                        rev_journal.company_id == company.id,
+                        rev.reverses_transaction_pk == Transaction.id,
+                        rev.posted_at.is_not(None),
+                    )
+                )
+            ),
+        )
+        .options(selectinload(Transaction.lines))
+        .order_by(Transaction.id.desc())
+    )
+    if z_number is not None:
+        stmt = stmt.where(func.lower(func.trim(Transaction.source_document_id)) == z_number.lower())
+        found: Transaction | None = await db.scalar(stmt.limit(1))
+        return found
+    stmt = stmt.where(Transaction.source_document_id.is_(None))
+    for candidate in await db.scalars(stmt):
+        cand_debit = sum((ln.debit or ZERO for ln in candidate.lines), ZERO)
+        if cand_debit == total_debit:
+            return candidate
+    return None
 
 
 async def _plan_z_report(
@@ -484,6 +546,23 @@ async def _plan_z_report(
             f"bilaget er ikke i balanse: debet {total_debit} mot kredit {total_credit}"
         )
 
+    if not for_booking and not payload.allow_duplicate:
+        existing_dup = await _find_standing_duplicate_z_report(
+            db,
+            company=company,
+            settlement_date=payload.settlement_date,
+            z_number=z_number,
+            total_debit=total_debit,
+            lock_journal=False,
+        )
+        if existing_dup is not None:
+            ref_label = f"Z-rapport {z_number}" if z_number else "Et identisk dagsoppgjør"
+            warnings.append(
+                f"{ref_label} per {payload.settlement_date:%d.%m.%Y} er allerede bokført "
+                f"(bilag {existing_dup.transaction_id}). Reverser eksisterende bilag før du "
+                "bokfører på nytt."
+            )
+
     preview = ZReportPreview(
         settlement_date=payload.settlement_date,
         z_number=z_number,
@@ -518,9 +597,31 @@ async def book_z_report(
     user: User,
     payload: ZReportPayload,
     agent_key_id: int | None = None,
+    *,
+    allow_duplicate: bool = False,
 ) -> BookedOppgjorVoucher:
     """Post an immutable balanced Z-report voucher in journal ``BILAG`` (``dagsoppgjor``)."""
     preview, accounts, tax_codes = await _plan_z_report(db, company, payload, for_booking=True)
+    if not (allow_duplicate or payload.allow_duplicate):
+        existing = await _find_standing_duplicate_z_report(
+            db,
+            company=company,
+            settlement_date=preview.settlement_date,
+            z_number=preview.z_number,
+            total_debit=preview.total_debit,
+            lock_journal=True,
+        )
+        if existing is not None:
+            ref_label = (
+                f"Dagsoppgjøret {preview.z_number}"
+                if preview.z_number
+                else "Et identisk dagsoppgjør"
+            )
+            raise DuplicateSettlementError(
+                f"{ref_label} per {preview.settlement_date:%d.%m.%Y} er allerede bokført "
+                f"(bilag {existing.transaction_id}). Reverser det eksisterende bilaget først "
+                "dersom du vil bokføre dagsoppgjøret på nytt."
+            )
     return await post_oppgjor_voucher(
         db,
         company=company,

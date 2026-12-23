@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from myntos.api.deps import DbSession
 from myntos.api.v1.peppol import transmission_response
-from myntos.core.clock import as_utc, utc_now
+from myntos.core.clock import as_utc, oslo_today, utc_now
 from myntos.core.error_messages_en import localize_text
 from myntos.core.i18n import is_english
 from myntos.domain.faktura import compliance, kid
@@ -33,6 +33,7 @@ from myntos.domain.faktura.models import (
     SalesDocumentLine,
 )
 from myntos.domain.faktura.portal_models import InvoiceExtraAttachment
+from myntos.domain.faktura.recurring.placeholders import parse_skipped_periods_from_text
 from myntos.domain.faktura.service import CreditSummary
 from myntos.domain.faktura.totals import nok_restatement, totals
 from myntos.domain.faktura.vat import clean_decimal, percent
@@ -91,7 +92,7 @@ def _line_response(line: SalesDocumentLine) -> LineResponse:
         description=line.description,
         quantity=clean_decimal(line.quantity),
         unit_code=line.unit_code,
-        unit_price=line.unit_price,
+        unit_price=clean_decimal(line.unit_price),
         discount_percent=percent(line.discount_rate),
         tax_code=line.tax_code,
         tax_rate_percent=percent(line.tax_rate),
@@ -111,6 +112,7 @@ def _recurring_response(template: RecurringInvoice) -> RecurringInvoiceResponse:
         title=template.title,
         interval=template.interval,
         next_issue_date=template.next_issue_date,
+        anchor_day=template.anchor_day,
         end_date=template.end_date,
         payment_terms_days=template.payment_terms_days,
         language=template.language,
@@ -124,6 +126,10 @@ def _recurring_response(template: RecurringInvoice) -> RecurringInvoiceResponse:
         buyer_reference=template.buyer_reference,
         order_reference=template.order_reference,
         project_reference=template.project_reference,
+        project_id=template.project_id,
+        project_code=template.project.code if template.project is not None else None,
+        project_name=template.project.name if template.project is not None else None,
+        dimension_value_ids=template.get_dimension_value_ids(),
         note=template.note,
         document_discount_percent=percent(template.document_discount_rate),
         document_discount_amount=template.document_discount_amount,
@@ -131,7 +137,7 @@ def _recurring_response(template: RecurringInvoice) -> RecurringInvoiceResponse:
             LinePayload(
                 description=item.description,
                 quantity=clean_decimal(item.quantity),
-                unit_price=item.unit_price,
+                unit_price=clean_decimal(item.unit_price),
                 tax_code=item.tax_code,
                 unit_code=item.unit_code,
                 discount_percent=percent(item.discount_rate),
@@ -180,6 +186,7 @@ def _recurring_run_response(run: RecurringInvoiceRun) -> RecurringRunResponse:
         status=RecurringRunStatus(run.status),
         delivery_summary=run.delivery_summary,
         error_message=run.error_message,
+        skipped_periods=parse_skipped_periods_from_text(run.error_message, run.delivery_summary),
         executed_at=as_utc(run.executed_at),
     )
 
@@ -305,7 +312,7 @@ def _faktura_response(
     else:
         violations = compliance.check(
             document,
-            today=today or document.issue_date or utc_now().date(),
+            today=today or document.issue_date or oslo_today(),
             peppol_setup_required=peppol_setup_required,
             attachments=attachments,
             seller_bank_account_ocr_enabled=seller_bank_account_ocr_enabled,
@@ -348,12 +355,18 @@ def _faktura_response(
         delivery_place=document.delivery_place,
         due_date=document.due_date,
         currency_code=document.currency_code,
-        exchange_rate=document.exchange_rate,
+        exchange_rate=(
+            None if document.exchange_rate is None else clean_decimal(document.exchange_rate)
+        ),
         exchange_rate_date=document.exchange_rate_date,
         buyer_reference=document.buyer_reference,
         order_reference=document.order_reference,
         sales_order_reference=document.sales_order_reference,
         project_reference=document.project_reference,
+        project_id=document.project_id,
+        project_code=document.project.code if document.project is not None else None,
+        project_name=document.project.name if document.project is not None else None,
+        dimension_value_ids=document.get_dimension_value_ids(),
         payment_reference=document.payment_reference,
         payment_reference_auto=document.payment_reference_auto,
         note=document.note,

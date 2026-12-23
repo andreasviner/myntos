@@ -449,6 +449,8 @@ async def update_employment(
         fte_percent=fte_percent,
         hours_per_week=hours_per_week,
         occupation_code=payload.occupation_code,
+        salary_type=payload.salary_type,
+        remuneration_type=payload.remuneration_type,
         end_date=end_date,
         clear_end_date=payload.clear_end_date,
         end_reason=payload.end_reason,

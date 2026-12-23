@@ -99,10 +99,14 @@ async def respond_shared_quote(
 
     Atomically updates ``Quote.status`` to ``akseptert`` or ``avslatt`` along with the
     customer's signer name, timestamp, and optional decline comment on the share link.
+    Acceptance (``aksepter``) strictly requires ``expected_fingerprint`` matching the
+    ``content_fingerprint`` returned by ``GET /api/v1/vis-dokument/{token}`` so a quote
+    modified after loading can never be accepted silently via the API.
     Unauthenticated customer portal route; not for API keys.
 
     Refusals: 404 ``share_link_not_found``; 400 ``share_link_inactive`` if expired/revoked;
-    409 ``quote_response_not_allowed`` if the link is an invoice, expired, or already decided;
+    409 ``quote_response_not_allowed`` if the link is an invoice, expired, already decided,
+    or if ``expected_fingerprint`` is missing or stale on acceptance;
     422 ``invalid_portal_request`` if signer name is blank.
     """
     view = await portal_service.respond_to_public_quote(
@@ -111,5 +115,6 @@ async def respond_shared_quote(
         action=payload.action,
         signer_name=payload.signer_name,
         comment=payload.comment,
+        expected_fingerprint=payload.expected_fingerprint,
     )
     return _public_view_response(view)

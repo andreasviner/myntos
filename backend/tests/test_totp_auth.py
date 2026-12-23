@@ -793,17 +793,39 @@ def test_gdpr_erasure_deletes_totp_for_outright_delete_and_tombstone(
     totp_key: str,
     database: sa.Engine,
 ) -> None:
-    # Case 1: outright deletion (no retained books).
+    # Case 1: outright deletion (no retained books) requires 2FA when TOTP is enabled.
     register(client, KARI)
     _verify_email_from_outbox(client)
-    _enable_totp(client)
+    assert client.get("/api/v1/account/erasure").json()["requires_totp"] is False
+    _secret1, recovery_codes1 = _enable_totp(client)
+    assert client.get("/api/v1/account/erasure").json()["requires_totp"] is True
+
     other = TestClient(cast(Any, client.app), base_url=TEST_ORIGIN)
     write(other, "POST", "/api/v1/auth/login", json={"email": KARI, "password": PASSWORD})
     assert scalar(database, "SELECT count(*) FROM user_totp") == 1
     assert scalar(database, "SELECT count(*) FROM user_recovery_code") == 8
     assert scalar(database, "SELECT count(*) FROM totp_login_challenge") == 1
 
-    erased = write(client, "POST", "/api/v1/account/erasure", json={"password": PASSWORD})
+    # Missing or wrong TOTP code must be refused without deleting the account.
+    missing = write(client, "POST", "/api/v1/account/erasure", json={"password": PASSWORD})
+    assert missing.status_code == 401, missing.text
+    assert missing.json()["code"] == "invalid_totp_code"
+    wrong = write(
+        client,
+        "POST",
+        "/api/v1/account/erasure",
+        json={"password": PASSWORD, "totp_code": "000000"},
+    )
+    assert wrong.status_code == 401, wrong.text
+    assert wrong.json()["code"] == "invalid_totp_code"
+    assert scalar(database, "SELECT count(*) FROM user_totp") == 1
+
+    erased = write(
+        client,
+        "POST",
+        "/api/v1/account/erasure",
+        json={"password": PASSWORD, "totp_code": recovery_codes1[0]},
+    )
     assert erased.status_code == 204
     assert scalar(database, "SELECT count(*) FROM user_totp") == 0
     assert scalar(database, "SELECT count(*) FROM user_recovery_code") == 0
@@ -825,7 +847,7 @@ def test_gdpr_erasure_deletes_totp_for_outright_delete_and_tombstone(
     )
     assert closed.status_code == 200, closed.text
 
-    _enable_totp(client)
+    _secret2, recovery_codes2 = _enable_totp(client)
     write(
         other,
         "POST",
@@ -836,13 +858,52 @@ def test_gdpr_erasure_deletes_totp_for_outright_delete_and_tombstone(
     assert scalar(database, "SELECT count(*) FROM user_recovery_code") == 8
     assert scalar(database, "SELECT count(*) FROM totp_login_challenge") == 1
 
-    erased2 = write(client, "POST", "/api/v1/account/erasure", json={"password": PASSWORD})
+    erased2 = write(
+        client,
+        "POST",
+        "/api/v1/account/erasure",
+        json={"password": PASSWORD, "totp_code": recovery_codes2[0]},
+    )
     assert erased2.status_code == 204
     # Tombstone row stays, while all TOTP secrets/codes/challenges are erased.
     assert scalar(database, "SELECT count(*) FROM app_user WHERE deleted_at IS NOT NULL") == 1
     assert scalar(database, "SELECT count(*) FROM user_totp") == 0
     assert scalar(database, "SELECT count(*) FROM user_recovery_code") == 0
     assert scalar(database, "SELECT count(*) FROM totp_login_challenge") == 0
+
+    # Case 3: non-2FA account still erases cleanly without totp_code.
+    client.cookies.clear()
+    register(client, "no2fa@example.no", full_name="Uten Tofaktor")
+    assert client.get("/api/v1/account/erasure").json()["requires_totp"] is False
+    erased3 = write(client, "POST", "/api/v1/account/erasure", json={"password": PASSWORD})
+    assert erased3.status_code == 204
+
+
+def test_account_erasure_accepts_fresh_6_digit_totp_code(
+    client: TestClient,
+    totp_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Account erasure with 2FA enabled succeeds when given a fresh 6-digit TOTP code."""
+    del totp_key
+    t0 = clock.utc_now()
+    current_time = [t0]
+    monkeypatch.setattr(clock, "utc_now", lambda: current_time[0])
+    monkeypatch.setattr(totp_service, "utc_now", lambda: current_time[0])
+
+    register(client, "totp6@example.no", full_name="Seks Siffer")
+    secret, _codes = _enable_totp(client, now=t0)
+
+    # Advance one 30-second step so the code is fresh (monotonic replay guard).
+    current_time[0] = t0 + timedelta(seconds=31)
+    fresh_code = totp_code(secret, now=current_time[0])
+    erased = write(
+        client,
+        "POST",
+        "/api/v1/account/erasure",
+        json={"password": PASSWORD, "totp_code": fresh_code},
+    )
+    assert erased.status_code == 204, erased.text
 
 
 # --- Agent key refusal ----------------------------------------------------------

@@ -31,7 +31,7 @@ from myntos.api.deps import (
 from myntos.api.v1.account import notify_security_event
 from myntos.auth import idempotency, passkeys
 from myntos.auth.sessions import issue_session
-from myntos.core.clock import as_utc
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.mail import Mailer
 from myntos.domain.identity import service as identity_service
 from myntos.domain.identity import totp_service
@@ -311,6 +311,7 @@ async def passkeys_register_finish(
     payload: PasskeyRegisterFinishRequest,
     request: Request,
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
     post: OutgoingMail,
     background: BackgroundTasks,
@@ -333,6 +334,7 @@ async def passkeys_register_finish(
         transports=payload.transports,
         allowed_origins=origins,
     )
+    session.mfa_verified_at = utc_now()
     _notify_passkey_event(
         background,
         post,
@@ -444,6 +446,8 @@ async def passkeys_login_finish(
         user,
         user_agent=request.headers.get("User-Agent"),
         ip_address=request.client.host if request.client else None,
+        auth_method="passkey",
+        mfa_verified_at=utc_now(),
     )
     set_session_cookie(response, issued.token)
     body = PasskeyLoginResponse(
@@ -482,7 +486,9 @@ async def security_get_2fa_policy(
     # to read the policy and their own compliance state; only roles with ledger:read
     # see aggregate member counts across the company.
     policy = await passkeys.get_company_security_policy(db, company=context.company)
-    caller_comp = await passkeys.evaluate_company_2fa_compliance(db, context.company, user)
+    caller_comp = await passkeys.evaluate_company_2fa_compliance(
+        db, context.company, user, session=context.session
+    )
     if has_permission(context.membership.role, Permission.LEDGER_READ):
         summary = await passkeys.summarize_company_2fa_compliance(db, context.company)
     else:
@@ -537,7 +543,9 @@ async def security_update_2fa_policy(
         # Clear cached company idempotency responses so newly non-compliant
         # members cannot replay prior 2xx payloads after policy tightening.
         await idempotency.purge_for_company(db, context.company.id)
-    caller_comp = await passkeys.evaluate_company_2fa_compliance(db, context.company, user)
+    caller_comp = await passkeys.evaluate_company_2fa_compliance(
+        db, context.company, user, session=context.session
+    )
     summary = await passkeys.summarize_company_2fa_compliance(db, context.company)
     return CompanyTwoFactorPolicyResponse(
         company_id=context.company.id,

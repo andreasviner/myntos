@@ -1,13 +1,14 @@
 """Zettle by PayPal adapter: multi-VAT POS daily sales (Z-reports) and payout fees.
 
 Supports Zettle's Self-Service API key (JWT assertion exchanged for a short-lived
-bearer token via ``https://oauth.zettle.com/token`` — usable immediately by any
+bearer token via ``https://oauth.zettle.com/token``, usable immediately by any
 Norwegian merchant with zero partner approval) as well as standard OAuth 2.0 when
 platform ``ZETTLE_CLIENT_ID`` / ``ZETTLE_CLIENT_SECRET`` are configured.
 """
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -20,8 +21,10 @@ from myntos.core.config import Settings
 from myntos.domain.koblinger.adapters.base import (
     BaseConnectorAdapter,
     ConnectionTestResult,
+    ConnectorEventBatch,
     ConnectorFieldSpec,
     ConnectorManifest,
+    compute_expires_at,
     fetch_bounded_bytes,
     oslo_date_range_to_utc,
     parse_decimal_json,
@@ -48,6 +51,17 @@ from myntos.domain.koblinger.errors import (
 _ZETTLE_OAUTH_URL = "https://oauth.zettle.com/token"
 _ZETTLE_PURCHASE_URL = "https://purchase.izettle.com/purchases/v2"
 _ZETTLE_ORG_URL = "https://oauth.zettle.com/users/self"
+_ZETTLE_PAGE_LIMIT = 1000
+_ZETTLE_MAX_PAGES = 20
+_ZETTLE_REL_NEXT_RE = re.compile(r'\brel\s*=\s*"?next"?(?:\s*;|\s*$)', re.IGNORECASE)
+
+
+def _zettle_has_next_link(link_urls: Any) -> bool:
+    if not isinstance(link_urls, list):
+        return False
+    return any(
+        isinstance(entry, str) and bool(_ZETTLE_REL_NEXT_RE.search(entry)) for entry in link_urls
+    )
 
 
 def _zettle_payment_method(raw_type: str) -> str:
@@ -66,6 +80,7 @@ def _zettle_payment_method(raw_type: str) -> str:
 class ZettleAdapter(BaseConnectorAdapter):
     """Translates Zettle POS purchases into multi-VAT daily Z-report canonical events."""
 
+    supports_oauth_refresh = True
     manifest = ConnectorManifest(
         slug="zettle",
         name="Zettle (PayPal)",
@@ -200,28 +215,66 @@ class ZettleAdapter(BaseConnectorAdapter):
         del config
         token = await self._exchange_token(credentials=credentials, http_client=http_client)
         start_utc, end_utc = oslo_date_range_to_utc(since, until)
-        status_code, raw_body = await fetch_bounded_bytes(
-            http_client,
-            "GET",
-            _ZETTLE_PURCHASE_URL,
-            provider_name="Zettle",
-            headers={"Authorization": f"Bearer {token}"},
-            params={
+
+        purchases: list[dict[str, Any]] = []
+        seen_purchase_ids: set[str] = set()
+        last_hash: str | None = None
+        seen_hashes: set[str] = set()
+        truncated = False
+
+        for page in range(1, _ZETTLE_MAX_PAGES + 1):
+            params: dict[str, Any] = {
                 "startDate": start_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "endDate": end_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "limit": 1000,
-            },
-        )
-        if status_code in {401, 403}:
-            raise ConnectorAuthError("Zettle avviste tilgang til kjøpshistorikk (READ:PURCHASE)")
-        if status_code >= 400:
-            raise ConnectorSyncError(f"Zettle Purchase API ga HTTP {status_code}")
+                "limit": _ZETTLE_PAGE_LIMIT,
+            }
+            if last_hash:
+                params["lastPurchaseHash"] = last_hash
+            status_code, raw_body = await fetch_bounded_bytes(
+                http_client,
+                "GET",
+                _ZETTLE_PURCHASE_URL,
+                provider_name="Zettle",
+                headers={"Authorization": f"Bearer {token}"},
+                params=params,
+            )
+            if status_code in {401, 403}:
+                raise ConnectorAuthError(
+                    "Zettle avviste tilgang til kjøpshistorikk (READ:PURCHASE)"
+                )
+            if status_code >= 400:
+                raise ConnectorSyncError(f"Zettle Purchase API ga HTTP {status_code}")
 
-        payload = parse_decimal_json(raw_body, provider_name="Zettle")
-        purchases = payload.get("purchases") if isinstance(payload, dict) else []
-        if not isinstance(purchases, list):
-            purchases = []
-        truncated = len(purchases) >= 1000
+            payload = parse_decimal_json(raw_body, provider_name="Zettle")
+            batch = payload.get("purchases") if isinstance(payload, dict) else []
+            if not isinstance(batch, list) or not batch:
+                break
+            for entry in batch:
+                if not isinstance(entry, dict):
+                    continue
+                pid = str(entry.get("purchaseUUID1") or entry.get("purchaseUUID") or "").strip()
+                if pid:
+                    if pid in seen_purchase_ids:
+                        continue
+                    seen_purchase_ids.add(pid)
+                purchases.append(entry)
+
+            next_hash = (
+                str(payload.get("lastPurchaseHash") or "").strip()
+                if isinstance(payload, dict)
+                else ""
+            )
+            has_next = _zettle_has_next_link(
+                payload.get("linkUrls") if isinstance(payload, dict) else None
+            )
+            if not has_next and len(batch) < _ZETTLE_PAGE_LIMIT:
+                break
+            if not next_hash or next_hash in seen_hashes or page >= _ZETTLE_MAX_PAGES:
+                truncated = True
+                break
+            seen_hashes.add(next_hash)
+            last_hash = next_hash
+
         by_day: dict[date, list[dict[str, Any]]] = defaultdict(list)
         for purchase in purchases:
             if not isinstance(purchase, dict):
@@ -293,7 +346,7 @@ class ZettleAdapter(BaseConnectorAdapter):
             warnings: list[str] = []
             if truncated:
                 warnings.append(
-                    "Zettle returnerte maks antall kjøp (1000) i én henting; "
+                    "Zettle nådde maks sidegrense i en henting; "
                     "kontroller at dagsoppgjøret er fullstendig før bokføring."
                 )
             if len(currencies) > 1:
@@ -352,7 +405,7 @@ class ZettleAdapter(BaseConnectorAdapter):
                     raw_metadata={"purchase_count": len(day_purchases)},
                 )
             )
-        return events
+        return ConnectorEventBatch(events, truncated=truncated)
 
     def build_oauth_authorize_url(
         self,
@@ -415,4 +468,50 @@ class ZettleAdapter(BaseConnectorAdapter):
         creds: dict[str, Any] = {"access_token": token}
         if body.get("refresh_token"):
             creds["refresh_token"] = str(body["refresh_token"]).strip()
+        expires_at = compute_expires_at(body.get("expires_in"))
+        if expires_at is not None:
+            creds["expires_at"] = expires_at
+        return creds
+
+    async def refresh_oauth_token(
+        self,
+        *,
+        settings: Settings,
+        credentials: dict[str, Any],
+        config: dict[str, Any],
+        http_client: httpx.AsyncClient,
+    ) -> dict[str, Any]:
+        del config
+        client_id = settings.zettle_client_id.strip()
+        client_secret = settings.zettle_client_secret.get_secret_value().strip()
+        if not client_id or not client_secret:
+            raise ConnectorOAuthNotConfiguredError("Zettle OAuth er ikke konfigurert")
+        refresh_token = require_non_empty(credentials, "refresh_token", label="refresh_token")
+        status_code, raw_body = await fetch_bounded_bytes(
+            http_client,
+            "POST",
+            _ZETTLE_OAUTH_URL,
+            provider_name="Zettle",
+            data={
+                "grant_type": "refresh_token",
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "refresh_token": refresh_token,
+            },
+        )
+        if status_code in {400, 401, 403}:
+            raise ConnectorAuthError("Zettle avviste fornyelse av OAuth-token (koble til på nytt)")
+        if status_code >= 400:
+            raise ConnectorSyncError(f"Zettle OAuth-fornyelse ga HTTP {status_code}")
+        body = parse_decimal_json(raw_body, provider_name="Zettle")
+        if not isinstance(body, dict):
+            raise ConnectorAuthError("Zettle returnerte ugyldig OAuth-svar")
+        token = str(body.get("access_token") or "").strip()
+        if not token:
+            raise ConnectorAuthError("Zettle returnerte ingen access_token")
+        rotated_refresh = str(body.get("refresh_token") or "").strip() or refresh_token
+        creds: dict[str, Any] = {"access_token": token, "refresh_token": rotated_refresh}
+        expires_at = compute_expires_at(body.get("expires_in"))
+        if expires_at is not None:
+            creds["expires_at"] = expires_at
         return creds

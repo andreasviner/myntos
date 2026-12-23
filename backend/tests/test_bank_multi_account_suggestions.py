@@ -92,7 +92,13 @@ def _add_mapped_bank_account(
     gl_payload: dict[str, Any] = {"number": gl_number, "description": gl_description}
     if account_type is not None:
         gl_payload["account_type"] = account_type
-    added_gl = write(client, "POST", f"/api/v1/companies/{company_id}/kontoplan", json=gl_payload)
+    added_gl = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/kontoplan",
+        json=gl_payload,
+        params={"aar": YEAR},
+    )
     assert added_gl.status_code == 201, added_gl.text
 
     mapped = write(
@@ -172,7 +178,7 @@ def test_1921_and_1920_suggestions_are_strictly_isolated_and_confirm_end_to_end(
         account_type="eiendel",
     )
 
-    # Three vouchers with the exact same date, direction, amount, and text — one on
+    # Three vouchers with the exact same date, direction, amount, and text: one on
     # 1920, one on 1921, and one in cash (1900).
     v_1920 = _post_cashflow(client, cid, description="Kontorland Nordea 1920")
     v_1921 = _post_cashflow(
@@ -230,11 +236,11 @@ def test_1921_and_1920_suggestions_are_strictly_isolated_and_confirm_end_to_end(
     assert line_1920["bank_account_id"] == ba_1920_id
     assert line_1921["bank_account_id"] == ba_1921_id
 
-    # 1921 line suggests ONLY v_1921 — never v_1920 and never cash v_cash.
+    # 1921 line suggests ONLY v_1921: never v_1920 and never cash v_cash.
     assert [s["voucher_id"] for s in line_1921["suggestions"]] == [v_1921["id"]]
     assert line_1921["suggestions"][0]["confidence"] == "sterk"
 
-    # 1920 line suggests ONLY v_1920 — never v_1921 and never cash v_cash.
+    # 1920 line suggests ONLY v_1920: never v_1921 and never cash v_cash.
     assert [s["voucher_id"] for s in line_1920["suggestions"]] == [v_1920["id"]]
     assert all(s["voucher_id"] != v_cash["id"] for row in all_lines for s in row["suggestions"])
 

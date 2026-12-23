@@ -275,6 +275,52 @@ describe('buildHubActionQueue', () => {
     expect(queue.badgeTone).toBe('warn'); // deadline within 3 days
   });
 
+  it('does not count overdue supplier credit notes as overdue customer or supplier bills to pay', () => {
+    const queue = buildHubActionQueue({
+      company: makeCompany(),
+      summary: makeSummary(),
+      forecast: makeForecast({
+        overdue_receivables_total: '0.00',
+        overdue_payables_total: '3200.00',
+        overdue_items: [
+          {
+            event_date: '2026-12-10',
+            category: 'leverandorgjeld',
+            category_label: 'Leverandørfaktura',
+            description: 'Leverandørfaktura LF-1, Leverandør AS',
+            counterparty: 'Leverandør AS',
+            reference: 'LF-1',
+            amount: '-3200.00',
+            is_projected: false,
+            is_overdue: true,
+            source_route: '/leverandorfaktura/',
+            source_id: 1,
+            currency_note: null,
+          },
+          {
+            event_date: '2026-12-15',
+            category: 'leverandorgjeld',
+            category_label: 'Leverandørfaktura',
+            description: 'Leverandørkreditnota LK-1, Leverandør AS',
+            counterparty: 'Leverandør AS',
+            reference: 'LK-1',
+            amount: '1800.00',
+            is_projected: false,
+            is_overdue: true,
+            source_route: '/leverandorfaktura/',
+            source_id: 2,
+            currency_note: null,
+          },
+        ],
+      }),
+      frister: makeFrister([]),
+      psd2: null,
+    });
+
+    expect(queue.items.map((item) => item.id)).toEqual(['overdue-payables']);
+    expect(queue.items[0]?.label).toBe('1 forfalt leverandørfaktura');
+  });
+
   it('returns calm all-clear state when nothing is pending', () => {
     const queue = buildHubActionQueue({
       company: makeCompany({ unbooked_incoming_count: 0 }),

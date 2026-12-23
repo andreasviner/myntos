@@ -161,6 +161,7 @@ def _personinntekt_response(pi: personlig.Personinntekt | None) -> Personinntekt
         andel_innehaver=pi.andel_innehaver,
         beregnet_personinntekt=pi.beregnet_personinntekt,
         tilordnet_innehaver=pi.tilordnet_innehaver,
+        skjermingsrente_foreloepig=pi.skjermingsrente_foreloepig,
     )
 
 
@@ -307,16 +308,15 @@ def _enk_details_for(
 
 
 def _current_hash_for(prepared: service.Prepared, filing: SkattemeldingFiling) -> str | None:
-    """The hash the books give now for ``filing``'s partsnummer, schema year, and ENK options."""
+    """The hash the books + manual overrides give now for ``filing``'s partsnummer and options."""
     try:
         stored = filing.answers or {}
         if prepared.nsp.is_enk:
             enk_details = _enk_details_for(prepared, service.enk_answers_from(stored))
-            return service.content_hash(
-                service.naeringsspesifikasjon_xml(
-                    prepared.nsp, partsnummer=filing.partsnummer, enk_details=enk_details
-                )
+            nsp_xml = service.naeringsspesifikasjon_xml(
+                prepared.nsp, partsnummer=filing.partsnummer, enk_details=enk_details
             )
+            return service.prepared_content_hash(prepared, nsp_xml)
         filing_schema_year = service.schema_year_from(stored, default=filing.year)
         if filing_schema_year not in service.supported_years():
             return None
@@ -325,13 +325,12 @@ def _current_hash_for(prepared: service.Prepared, filing: SkattemeldingFiling) -
             if filing_schema_year != prepared.nsp.effective_schema_year
             else prepared
         )
-        return service.content_hash(
-            service.naeringsspesifikasjon_xml(
-                effective.nsp,
-                partsnummer=filing.partsnummer,
-                schema_year=filing_schema_year,
-            )
+        nsp_xml = service.naeringsspesifikasjon_xml(
+            effective.nsp,
+            partsnummer=filing.partsnummer,
+            schema_year=filing_schema_year,
         )
+        return service.prepared_content_hash(effective, nsp_xml)
     except (xmlwriter.DocumentError, schema.SchemaError, codes.CodeListError, ValueError):
         logger.exception("Could not compute current skattemelding content hash")
         return None

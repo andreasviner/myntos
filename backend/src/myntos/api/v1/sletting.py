@@ -120,7 +120,9 @@ async def list_closed_companies(user: CurrentUser, db: DbSession) -> list[Closed
 
 
 @router.post("/companies/slettede/{company_id}/gjenapne")
-async def reopen_company(company_id: int, user: CurrentUser, db: DbSession) -> CompanyResponse:
+async def reopen_company(
+    company_id: int, user: CurrentUser, session: CurrentSession, db: DbSession
+) -> CompanyResponse:
     """Open a deleted company's books again, exactly as they were.
 
     For an owner, until the day the books are deleted for good. Only the books
@@ -137,7 +139,7 @@ async def reopen_company(company_id: int, user: CurrentUser, db: DbSession) -> C
     company, membership = await closure.get_closed(db, company_id=company_id, user_id=user.id)
     from myntos.auth import passkeys as passkey_auth
 
-    await passkey_auth.assert_company_2fa_satisfied(db, company, user)
+    await passkey_auth.assert_company_2fa_satisfied(db, company, user, session=session)
     await closure.reopen_company(db, company)
     return await _company_response_with_counts(db, company, membership)
 

@@ -57,12 +57,18 @@ account with no company yet sees «Ingen regnskap ennå» instead:
      «Åpne i KI-chat →» button that opens KI chat (`https://myntos.no/ki/`) with
      your question when you click it
      ([Ask Myntos KI anything about your books](https://myntos.no/llms/help/ai/ask-ki-about-your-books.md)).
-   - Asking to send an invoice, create a quote/order, record a payment or
-     expense, or post a manual voucher with details shows a confirmation button
-     (such as «Åpne Faktura og fyll ut →») that opens the matching page
-     (`/faktura/`, `/tilbud/`, `/kontantstrom/`, or `/manuelt-bilag/`) and fills
-     in the draft fields for review when clicked. Nothing is ever sent, posted,
-     or navigated to automatically.
+   - Asking to send an invoice prepares the invoice draft directly on the front
+     page (showing the Enhetsregisteret «Mente du …» confirmation when the
+     buyer name is partial, and otherwise rendering the compact review card with
+     lines, VAT, live Peppol/EHF delivery status, «Alle detaljer», «Forhåndsvis»,
+     and a confirmation dialog before «Utsted og send som EHF» / «Utsted
+     fakturaen»). Follow-up messages update the same draft in place; press
+     «Rediger» only when you want to open the full form on `/faktura/`.
+   - Asking to create a quote/order, record a payment or expense, or post a
+     manual voucher with details shows a confirmation button that opens the
+     matching page (`/tilbud/`, `/kontantstrom/`, or `/manuelt-bilag/`) and
+     fills in the draft fields for review when clicked. Nothing is ever sent,
+     posted, or navigated to automatically.
    - Asking to open another page (such as the VAT return, bank reconciliation,
      payroll, or import from another program) shows a «Gå til … →» link button
      for that page.

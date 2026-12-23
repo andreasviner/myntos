@@ -12,12 +12,12 @@ them is a feature agents and integrations cannot use, and retrofitting the
 agent half later is how the security checks go missing. Read it before adding
 a route, a page, or anything that creates, reads or changes the books.
 
-All four phases below are live in production (with optional per-developer
-sandbox companies still open under [Gaps](#gaps)): the company switch, agent
+All four phases below are live in production: the company switch, agent
 and server integration keys, OAuth 2.1 + PKCE and remote MCP, rotating refresh
 tokens, `/godkjenning/` approvals, `llms.txt` with skills and help articles,
 the published OpenAPI 3.1 document at `/api/v1/openapi.json`, signed outbound
-webhooks, and the developer portal at `/api/`.
+webhooks, developer sandbox companies at `/utvikler/`, and the developer portal
+at `/api/`.
 
 **A key is a key**, whether an AI assistant holds it or a program somebody
 wrote: the same rights, the same approval page, the same limits. The words on
@@ -632,7 +632,7 @@ the same machine, and a key bound to 127.0.0.1 is as safe as the machine.
 | OpenAPI | `api.myntos.no/api/v1/openapi.json`, customized in `backend/src/myntos/api/openapi.py` (short ASCII `operationId`s, `components.securitySchemes`, `ErrorResponse`/`ApprovalPendingResponse`, 7 `x-tagGroups`, accurate per-operation `security` and `202`/`401`/`403`/`404`/`429` responses); held by `backend/tests/test_openapi_published.py` and `test_api_dx.py` |
 | Developer portal | Public page `/api/` (`frontend/src/pages/api.astro`, pure explorer engine `frontend/src/lib/apiexplorer.ts`): 5-minute quickstarts, live OpenAPI 3.1 endpoint explorer with in-memory tester, live error catalogue (`GET /api/v1/meta/errors`), webhook event catalogue (`GET /api/v1/webhooks/events`), and SDK generation commands |
 | HTTP DX & idempotency | `X-Request-Id` echo/generation and `X-RateLimit-Limit`/`Remaining`/`Reset` headers in `core/security.py`, `Idempotency-Key` (24 h replay across token rotations + 409 conflict detection) in `auth/idempotency.py` (`IdempotencyRecord`, migration `e651f8a3c615`), and CORS `expose_headers` in `main.py` |
-| Outbound webhooks | `domain/webhooks/service.py`, `api/v1/webhooks.py`, `/webhooks/`: 9 live accounting events dispatched post-commit via `schedule_event`, HMAC-SHA256 signing, SSRF checks, delivery log and manual retry (`POST .../leveringer/{delivery_id}/send-pa-nytt`), admin/owner-only |
+| Outbound webhooks | `domain/webhooks/service.py`, `api/v1/webhooks.py`, `/webhooks/`: 12 live accounting and Open Banking events dispatched post-commit via `schedule_event`, HMAC-SHA256 signing, SSRF checks, delivery log and manual retry (`POST .../leveringer/{delivery_id}/send-pa-nytt`), admin/owner-only |
 | Keys, exchange, refresh, limits, the voucher stamp | `backend/src/myntos/auth/agent_keys.py` |
 | The gate, and `KEY_READ` / `key_write` / `key_post` / `KEY_PREVIEW` | `backend/src/myntos/api/deps.py` |
 | Holding and replaying a request (rule 13) | `backend/src/myntos/auth/approvals.py` |
@@ -658,8 +658,9 @@ the same machine, and a key bound to 127.0.0.1 is as safe as the machine.
    `_UNDESCRIBED_BEFORE_THE_RULE` is empty too (the last nine were sign-in,
    members, invitations and the account); and the OpenAPI document published
    at `/api/v1/openapi.json`, production included (rule 11).
-3. **OAuth 2.1 and an MCP server**, so Claude, ChatGPT, Gemini, and other MCP
-   clients connect without anyone pasting a key. **Commit-before-response
+3. **OAuth 2.1 and an MCP server.** Built 2026-11-30 (live), so Claude,
+   ChatGPT, Gemini, and other MCP clients connect without anyone pasting a key.
+   **Commit-before-response
    invariant:** every OAuth and token-minting route (`POST /oauth/register`,
    `POST /oauth/authorize`, `POST /oauth/token`, `POST /agent/token`,
    `POST .../agent-keys`) must call `await db.commit()` explicitly *before*
@@ -667,14 +668,14 @@ the same machine, and a key bound to 127.0.0.1 is as safe as the machine.
    email delivery) before `get_session()`'s `yield` teardown commits; without
    an explicit commit, an immediate follow-up `POST /api/v1/mcp` call races
    with mail delivery and receives `401 invalid_agent_token`.
-4. **Developers.** Built 2026-11-29 (except sandbox companies): live signed
+4. **Developers.** Built 2026-11-29 / 11-30 (live): live signed
    outbound webhooks across 12 accounting and Open Banking events with delivery
    retry, public
    developer portal and interactive OpenAPI 3.1 explorer (`/api/`),
    machine-readable error and webhook event catalogues, universal
    `Idempotency-Key` support, `X-Request-Id` + `X-RateLimit-*` headers, rich
-   collection filters, direct single-resource lookups, and atomic batch manual
-   voucher posting. Open: sandbox companies per developer.
+   collection filters, direct single-resource lookups, atomic batch manual
+   voucher posting, and per-developer sandbox companies (`/utvikler/`).
 
 Every feature after this one ships with its skill and its route
 descriptions (rule 2), and the plan above is how the features that already
@@ -697,8 +698,6 @@ exist catch up.
 - **The counters live in the process.** A restart forgets them, and more than
   one worker would each count their own share.
 - **BankID accounts make no keys** until Stø answers (rule 3).
-- **OAuth 2.1 and MCP** are step 3; until then the pasted connection key is
-  the only way in.
 - **The rest of rule 5 under the owner's rule (2026-10-22).** «An agent may
   do everything» has so far been carried out for what is sent to the state.
   Still closed to every key: kontonummer (`…/bankkontoer`), access

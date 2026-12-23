@@ -24,7 +24,50 @@ import { show } from './dom';
 import { t, translateText } from './i18n';
 import { patchCachedSessionUser } from './session';
 
-export type CatalogueAccount = CompanyCatalogue['accounts'][number];
+export type CatalogueAccount = CompanyCatalogue['accounts'][number] & {
+  /** True when the account is a standard NS 4102 seed auto-activated on booking (e.g. 8079). */
+  standard?: boolean;
+};
+
+/**
+ * Combine company chart accounts with eligible standard NS 4102 accounts
+ * (e.g. `8079 Annen finansinntekt`) that auto-activate on booking, plus
+ * optional `1500`/`2400` subledger bridge entries for `/bank/`.
+ */
+export function allCatalogueDirectAccounts(
+  catalogue: CompanyCatalogue | null,
+  options: { bankDirection?: Direction | null } = {},
+): CatalogueAccount[] {
+  if (catalogue === null) return [];
+  const merged: CatalogueAccount[] = [];
+  const seen = new Set<string>();
+  if (options.bankDirection === 'inn') {
+    seen.add('1500');
+    merged.push({
+      number: '1500',
+      description: 'Kundefordringer (oppgjør åpen kundesaldo)',
+      account_type: 'eiendel',
+    });
+  } else if (options.bankDirection === 'ut') {
+    seen.add('2400');
+    merged.push({
+      number: '2400',
+      description: 'Leverandørgjeld (oppgjør åpen leverandørsaldo)',
+      account_type: 'gjeld',
+    });
+  }
+  for (const acc of catalogue.accounts) {
+    if (seen.has(acc.number)) continue;
+    seen.add(acc.number);
+    merged.push(acc);
+  }
+  for (const acc of catalogue.standard_accounts ?? []) {
+    if (seen.has(acc.number)) continue;
+    seen.add(acc.number);
+    merged.push({ ...acc, standard: true });
+  }
+  return merged;
+}
 
 const DIRECT_ACCOUNT_STORAGE_PREFIX = 'myntos.mottak.direct_account.';
 const RECENT_ACCOUNTS_STORAGE_PREFIX = 'myntos.mottak.recent_accounts.';
@@ -237,6 +280,7 @@ export function defaultTaxCodeForDirectAccount(
   catalogue: CompanyCatalogue,
   options: { isCreditNote: boolean },
 ): string {
+  if (account.number === '1500' || account.number === '2400') return '0';
   const wantedBooksAs = booksAsForDirectAccount(account);
   const matching = catalogue.types.find(
     (entry) =>

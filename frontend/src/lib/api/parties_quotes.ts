@@ -23,6 +23,8 @@ export interface Party {
   default_order_reference?: string | null;
   /** Issue refuses an invoice to this customer without a reference or PO number. */
   reference_required?: boolean;
+  /** Explicit B2B/private flag for customers without orgnr (`false` = private consumer). */
+  is_business?: boolean | null;
   balance_account_id: number;
 }
 
@@ -46,6 +48,7 @@ export const createParty = (
   /** The customer's standing PO number (BT-13), filled in on new invoice drafts. */
   default_order_reference?: string | null;
     reference_required?: boolean;
+    is_business?: boolean | null;
   },
 ): Promise<Party> => json<Party>(`/api/v1/companies/${companyId}/parties`, 'POST', payload);
 
@@ -65,6 +68,8 @@ export const updateParty = (
   /** The customer's standing PO number (BT-13), filled in on new invoice drafts. */
   default_order_reference?: string | null;
     reference_required?: boolean;
+    /** Left out = unchanged; null = unset; false = private consumer; true = business. */
+    is_business?: boolean | null;
   },
 ): Promise<Party> =>
   json<Party>(`/api/v1/companies/${companyId}/parties/${partyPk}`, 'PATCH', payload);

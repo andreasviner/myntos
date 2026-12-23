@@ -29,8 +29,34 @@ from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.auth.company_2fa import (
+    PRIVILEGED_2FA_ROLES as PRIVILEGED_2FA_ROLES,
+)
+from myntos.auth.company_2fa import (
+    CompanyTwoFactorSummary as CompanyTwoFactorSummary,
+)
+from myntos.auth.company_2fa import (
+    TwoFactorCompliance as TwoFactorCompliance,
+)
+from myntos.auth.company_2fa import (
+    assert_company_2fa_satisfied as assert_company_2fa_satisfied,
+)
+from myntos.auth.company_2fa import (
+    evaluate_company_2fa_compliance as evaluate_company_2fa_compliance,
+)
+from myntos.auth.company_2fa import (
+    get_company_security_policy as get_company_security_policy,
+)
+from myntos.auth.company_2fa import (
+    has_active_passkey as has_active_passkey,
+)
+from myntos.auth.company_2fa import (
+    summarize_company_2fa_compliance as summarize_company_2fa_compliance,
+)
+from myntos.auth.company_2fa import (
+    upsert_company_security_policy as upsert_company_security_policy,
+)
 from myntos.auth.passkey_models import (
-    CompanySecurityPolicy,
     PasskeyChallenge,
     PasskeyCredential,
 )
@@ -40,15 +66,8 @@ from myntos.domain.identity import service as identity_service
 from myntos.domain.identity.errors import (
     AccountDisabledError,
     BankidAccountError,
-    TwoFactorRequiredError,
 )
-from myntos.domain.identity.models import (
-    CompanyMembership,
-    OrganizationRole,
-    User,
-    UserTotp,
-)
-from myntos.domain.ledger.models import Company
+from myntos.domain.identity.models import User
 
 COSE_ALG_ES256: Final[int] = -7
 COSE_ALG_RS256: Final[int] = -257
@@ -62,14 +81,6 @@ _FLAG_USER_PRESENT: Final[int] = 0x01
 _FLAG_USER_VERIFIED: Final[int] = 0x04
 _FLAG_ATTESTED_CREDENTIAL_DATA: Final[int] = 0x40
 _P256_RAW_SIG_BYTES: Final[int] = 64
-
-PRIVILEGED_2FA_ROLES: Final[frozenset[OrganizationRole]] = frozenset(
-    {
-        OrganizationRole.REVISOR,
-        OrganizationRole.ADMIN,
-        OrganizationRole.OWNER,
-    }
-)
 
 
 # --- Domain errors ------------------------------------------------------------
@@ -539,19 +550,6 @@ async def list_user_passkeys(db: AsyncSession, user_id: int) -> list[PasskeyCred
     )
 
 
-async def has_active_passkey(db: AsyncSession, user_id: int) -> bool:
-    """Return True if ``user_id`` holds at least one non-revoked passkey."""
-    found = await db.scalar(
-        select(PasskeyCredential.id)
-        .where(
-            PasskeyCredential.user_id == user_id,
-            PasskeyCredential.revoked_at.is_(None),
-        )
-        .limit(1)
-    )
-    return found is not None
-
-
 async def begin_registration(
     db: AsyncSession,
     user: User,
@@ -873,193 +871,3 @@ async def finish_login(
     user.locked_until = None
     await db.flush()
     return user
-
-
-# --- Mandatory 2FA policy per company -----------------------------------------
-
-
-@dataclass(frozen=True)
-class TwoFactorCompliance:
-    """Result of evaluating one user against a company's mandatory 2FA policy."""
-
-    company_id: int
-    user_id: int
-    role: str | None
-    policy_require_2fa_all: bool
-    policy_require_2fa_accountants: bool
-    required: bool
-    compliant: bool
-    has_totp: bool
-    has_passkey: bool
-    is_bankid: bool
-
-
-@dataclass(frozen=True)
-class CompanyTwoFactorSummary:
-    """Aggregated 2FA policy compliance counts across every member of a company."""
-
-    total_members: int
-    required_members: int
-    compliant_required_members: int
-    non_compliant_required_members: int
-
-
-async def get_company_security_policy(
-    db: AsyncSession, *, company: Company
-) -> CompanySecurityPolicy | None:
-    """Load the company's security policy, or ``None`` if using defaults (both False)."""
-    row: CompanySecurityPolicy | None = await db.scalar(
-        select(CompanySecurityPolicy).where(CompanySecurityPolicy.company_id == company.id)
-    )
-    return row
-
-
-async def upsert_company_security_policy(
-    db: AsyncSession,
-    *,
-    company: Company,
-    require_2fa_all: bool,
-    require_2fa_accountants: bool,
-    updated_by_user_id: int | None,
-) -> CompanySecurityPolicy:
-    """Create or update the mandatory 2FA policy for ``company``."""
-    row = await get_company_security_policy(db, company=company)
-    now = utc_now()
-    if row is None:
-        row = CompanySecurityPolicy(
-            company_id=company.id,
-            require_2fa_all=require_2fa_all,
-            require_2fa_accountants=require_2fa_accountants,
-            updated_by_user_id=updated_by_user_id,
-            updated_at=now,
-        )
-        db.add(row)
-    else:
-        row.require_2fa_all = require_2fa_all
-        row.require_2fa_accountants = require_2fa_accountants
-        row.updated_by_user_id = updated_by_user_id
-        row.updated_at = now
-    await db.flush()
-    return row
-
-
-async def evaluate_company_2fa_compliance(
-    db: AsyncSession, company: Company, user: User
-) -> TwoFactorCompliance:
-    """Evaluate whether ``user`` satisfies ``company``'s mandatory 2FA policy.
-
-    A user satisfies 2FA if they have confirmed TOTP, at least one active
-    WebAuthn passkey, or sign in exclusively with Norwegian BankID.
-    """
-    policy = await get_company_security_policy(db, company=company)
-    req_all = bool(policy.require_2fa_all) if policy is not None else False
-    req_acc = bool(policy.require_2fa_accountants) if policy is not None else False
-
-    membership = await db.scalar(
-        select(CompanyMembership).where(
-            CompanyMembership.company_id == company.id,
-            CompanyMembership.user_id == user.id,
-        )
-    )
-    role = membership.role if membership is not None else None
-    required = req_all or (req_acc and role in PRIVILEGED_2FA_ROLES)
-
-    totp_id = await db.scalar(
-        select(UserTotp.id).where(UserTotp.user_id == user.id, UserTotp.confirmed_at.is_not(None))
-    )
-    has_totp = totp_id is not None
-    has_pk = await has_active_passkey(db, user.id)
-    is_bankid = await identity_service.is_bankid_account(db, user.id)
-    satisfied = has_totp or has_pk or is_bankid
-
-    return TwoFactorCompliance(
-        company_id=company.id,
-        user_id=user.id,
-        role=role.value if role is not None else None,
-        policy_require_2fa_all=req_all,
-        policy_require_2fa_accountants=req_acc,
-        required=required,
-        compliant=(not required) or satisfied,
-        has_totp=has_totp,
-        has_passkey=has_pk,
-        is_bankid=is_bankid,
-    )
-
-
-async def assert_company_2fa_satisfied(db: AsyncSession, company: Company, user: User) -> None:
-    """Raise :class:`TwoFactorRequiredError` if ``company`` mandates 2FA and ``user`` lacks it.
-
-    Fast path: returns immediately when the company has no active 2FA policy.
-    """
-    policy = await get_company_security_policy(db, company=company)
-    if policy is None or not (policy.require_2fa_all or policy.require_2fa_accountants):
-        return
-    compliance = await evaluate_company_2fa_compliance(db, company, user)
-    if compliance.required and not compliance.compliant:
-        raise TwoFactorRequiredError(
-            "selskapet krever tofaktorautentisering (TOTP, passnøkkel eller BankID) "
-            "før du kan åpne regnskapet. Sett opp 2FA under «Din konto»."
-        )
-
-
-async def summarize_company_2fa_compliance(
-    db: AsyncSession, company: Company
-) -> CompanyTwoFactorSummary:
-    """Summarize mandatory 2FA compliance across every active member of ``company``."""
-    policy = await get_company_security_policy(db, company=company)
-    req_all = bool(policy.require_2fa_all) if policy is not None else False
-    req_acc = bool(policy.require_2fa_accountants) if policy is not None else False
-
-    memberships = list(
-        await db.scalars(
-            select(CompanyMembership).where(CompanyMembership.company_id == company.id)
-        )
-    )
-    if not memberships:
-        return CompanyTwoFactorSummary(0, 0, 0, 0)
-
-    user_ids = [m.user_id for m in memberships]
-    totp_users = set(
-        (
-            await db.scalars(
-                select(UserTotp.user_id).where(
-                    UserTotp.user_id.in_(user_ids),
-                    UserTotp.confirmed_at.is_not(None),
-                )
-            )
-        ).all()
-    )
-    passkey_users = set(
-        (
-            await db.scalars(
-                select(PasskeyCredential.user_id)
-                .where(
-                    PasskeyCredential.user_id.in_(user_ids),
-                    PasskeyCredential.revoked_at.is_(None),
-                )
-                .distinct()
-            )
-        ).all()
-    )
-
-    required_count = 0
-    compliant_required = 0
-    for m in memberships:
-        is_req = req_all or (req_acc and m.role in PRIVILEGED_2FA_ROLES)
-        if not is_req:
-            continue
-        required_count += 1
-        has_factor = (
-            m.user_id in totp_users
-            or m.user_id in passkey_users
-            or await identity_service.is_bankid_account(db, m.user_id)
-        )
-        if has_factor:
-            compliant_required += 1
-
-    return CompanyTwoFactorSummary(
-        total_members=len(memberships),
-        required_members=required_count,
-        compliant_required_members=compliant_required,
-        non_compliant_required_members=required_count - compliant_required,
-    )

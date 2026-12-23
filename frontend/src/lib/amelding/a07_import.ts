@@ -1,0 +1,351 @@
+/**
+ * Altinn A07 / PDF import card controller (`#import-a07`) extracted from `/amelding/`.
+ */
+
+import { formatA07Period } from '../amelding';
+import { ApiError, type AmeldingOverview, type Company } from '../api';
+import {
+  importA07FromFile,
+  importA07FromSkatteetaten,
+  type A07ImportResult,
+} from '../api_a07_import';
+import { el, setStatus, show } from '../dom';
+import { formatDecimalInput, kroner, orgnummer } from '../format';
+import { t } from '../i18n';
+import { parseMonthInput, parseYearInput } from '../lonn_page/form_validation';
+
+export interface A07ImportDeps {
+  getCompany: () => Company;
+  getOverview: () => AmeldingOverview;
+  mayWrite: () => boolean;
+  onImported: () => Promise<void>;
+}
+
+export interface A07ImportController {
+  renderAccess(): void;
+}
+
+function cell(text: string, className?: string): HTMLTableCellElement {
+  const td = document.createElement('td');
+  if (className) td.className = className;
+  td.textContent = text;
+  return td;
+}
+
+function formatA07SettingsSummary(res: A07ImportResult): string {
+  const parts: string[] = [];
+  if (res.virksomhet_orgnr) parts.push(orgnummer(res.virksomhet_orgnr));
+  if (res.aga_zone) parts.push(`Sone ${res.aga_zone}`);
+  if (parts.length === 0) return 'Ingen endring';
+  const joined = parts.join(' · ');
+  return res.will_update_settings ? `${joined} (oppdateres)` : joined;
+}
+
+export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController {
+  const a07Status = el<HTMLParagraphElement>('#a07-status');
+  let a07Mode: 'live' | 'file' = 'file';
+  let a07ModeInitialized = false;
+  let a07LastPreview: A07ImportResult | null = null;
+  let a07PreviewPeriod: { year: number; from: number; to: number } | null = null;
+  let a07SelectedFile: File | null = null;
+
+  function setMode(mode: 'live' | 'file'): void {
+    a07Mode = mode;
+    el('#a07-mode-live').setAttribute('aria-pressed', String(mode === 'live'));
+    el('#a07-mode-file').setAttribute('aria-pressed', String(mode === 'file'));
+    show(el('#a07-panel-live'), mode === 'live');
+    show(el('#a07-panel-file'), mode === 'file');
+    a07LastPreview = null;
+    a07PreviewPeriod = null;
+    show(el('#a07-preview'), false);
+    show(el('#a07-done'), false);
+    setStatus(a07Status, '');
+  }
+
+  function renderAccess(): void {
+    const writable = deps.mayWrite();
+    show(el('#import-a07'), writable);
+    show(el('#amelding-outside-hint'), writable);
+    if (!writable) return;
+    const liveReady = deps.getOverview().systembruker_avstemming_klar;
+    el<HTMLButtonElement>('#a07-preview-live-btn').disabled = !liveReady;
+    show(el('#a07-live-disabled-hint'), !liveReady);
+    if (!a07ModeInitialized) {
+      a07ModeInitialized = true;
+      setMode(liveReady ? 'live' : 'file');
+    }
+  }
+
+  function renderPreview(res: A07ImportResult): void {
+    a07LastPreview = res;
+    show(el('#a07-done'), false);
+
+    const warnList = el('#a07-warnings');
+    warnList.replaceChildren(
+      ...res.warnings.map((msg) => {
+        const li = document.createElement('li');
+        li.textContent = msg;
+        return li;
+      }),
+    );
+    show(warnList, res.warnings.length > 0);
+
+    el('#a07-sum-period').textContent = formatA07Period(res.year, res.month_from, res.month_to);
+    el('#a07-sum-settings').textContent = formatA07SettingsSummary(res);
+    el('#a07-sum-employees').textContent =
+      `${res.employees_created} nye · ${res.employees_existing} eksisterer`;
+    el('#a07-sum-employments').textContent =
+      `${res.employments_created} nye · ${res.employments_existing} eksisterer`;
+    el('#a07-sum-gross').textContent = kroner(res.sum_gross);
+    el('#a07-sum-tax').textContent = kroner(res.sum_forskuddstrekk);
+    el('#a07-sum-aga').textContent = kroner(res.sum_aga);
+
+    el('#a07-recipients-body').replaceChildren(
+      ...res.recipients.map((rec) => {
+        const tr = document.createElement('tr');
+        const afText = rec.employments.length
+          ? rec.employments
+              .map(
+                (a) =>
+                  `${a.arbeidsforhold_id} (${formatDecimalInput(a.fte_percent)} %, kode ${a.occupation_code})`,
+              )
+              .join(', ')
+          : 'Ingen arbeidsforhold';
+
+        const statusTd = document.createElement('td');
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        if (rec.action === 'opprettes') {
+          badge.dataset.tone = 'positive';
+          badge.textContent = 'Ny';
+        } else if (rec.action === 'ugyldig_fnr') {
+          badge.dataset.tone = 'negative';
+          badge.textContent = 'Ugyldig fnr';
+        } else {
+          badge.textContent = 'Eksisterer';
+        }
+        statusTd.append(badge);
+
+        tr.append(
+          cell(rec.full_name),
+          cell(rec.fnr_masked, 'mono-cell'),
+          cell(afText),
+          cell(kroner(rec.gross_total), 'num'),
+          cell(kroner(rec.forskuddstrekk), 'num'),
+          statusTd,
+        );
+        return tr;
+      }),
+    );
+    show(el('#a07-recipients-wrap'), res.recipients.length > 0);
+
+    const canSaveRec = res.year !== null && res.month_to !== null;
+    const saveRecBox = el<HTMLInputElement>('#a07-save-rec');
+    saveRecBox.checked = canSaveRec;
+    show(el('#a07-save-rec-wrap'), canSaveRec);
+    show(el('#a07-preview'), true);
+  }
+
+  el('#a07-mode-live').addEventListener('click', () => setMode('live'));
+  el('#a07-mode-file').addEventListener('click', () => setMode('file'));
+
+  el('#a07-file').addEventListener('change', () => {
+    const input = el<HTMLInputElement>('#a07-file');
+    a07SelectedFile = input.files?.[0] ?? null;
+    a07LastPreview = null;
+    a07PreviewPeriod = null;
+    show(el('#a07-preview'), false);
+    show(el('#a07-done'), false);
+    setStatus(a07Status, '');
+  });
+
+  for (const fieldId of ['#a07-year', '#a07-from', '#a07-to']) {
+    el(fieldId).addEventListener('change', () => {
+      a07LastPreview = null;
+      a07PreviewPeriod = null;
+      show(el('#a07-preview'), false);
+    });
+  }
+
+  el('#a07-preview-live-btn').addEventListener('click', () => {
+    const year = parseYearInput(el<HTMLInputElement>('#a07-year').value);
+    const from = parseMonthInput(el<HTMLInputElement>('#a07-from').value);
+    const to = parseMonthInput(el<HTMLInputElement>('#a07-to').value);
+    if (year === null || from === null || to === null || from > to) {
+      setStatus(
+        a07Status,
+        t(
+          'Oppgi gyldig år (2020–2100) og månedsintervall (1–12, fra må være før eller lik til).',
+          'Enter a valid year (2020–2100) and month range (1–12, start month must not exceed end month).',
+        ),
+      );
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#a07-preview-live-btn');
+    btn.disabled = true;
+    btn.textContent = 'Henter A07 fra Skatteetaten …';
+    setStatus(a07Status, '');
+    void importA07FromSkatteetaten(deps.getCompany().id, {
+      year,
+      month_from: from,
+      month_to: to,
+      save_reconciliation: false,
+      dry_run: true,
+    })
+      .then((res) => {
+        a07PreviewPeriod = { year, from, to };
+        renderPreview(res);
+        setStatus(
+          a07Status,
+          `Forhåndsvisning klar: ${res.employees_created} nye ansatte og ${res.employments_created} nye arbeidsforhold. Kontroller tallene før du importerer.`,
+          'ok',
+        );
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          a07Status,
+          err instanceof ApiError ? err.message : 'Klarte ikke å forhåndsvise A07-importen.',
+        );
+      })
+      .finally(() => {
+        btn.textContent = 'Forhåndsvis import';
+        btn.disabled = !deps.getOverview().systembruker_avstemming_klar;
+      });
+  });
+
+  el('#a07-preview-file-btn').addEventListener('click', () => {
+    const input = el<HTMLInputElement>('#a07-file');
+    const file = input.files?.[0] ?? a07SelectedFile;
+    if (!file) {
+      setStatus(
+        a07Status,
+        'Velg en a-melding- eller A07-fil (PDF, JSON eller XML) før du forhåndsviser.',
+      );
+      return;
+    }
+    a07SelectedFile = file;
+    const btn = el<HTMLButtonElement>('#a07-preview-file-btn');
+    btn.disabled = true;
+    btn.textContent = 'Leser filen …';
+    setStatus(a07Status, '');
+    void importA07FromFile(deps.getCompany().id, file, {
+      save_reconciliation: false,
+      dry_run: true,
+    })
+      .then((res) => {
+        renderPreview(res);
+        setStatus(
+          a07Status,
+          res.source === 'pdf'
+            ? `Forhåndsvisning klar fra PDF (${formatA07Period(res.year, res.month_from, res.month_to)}). Kontroller tallene før du importerer.`
+            : `Forhåndsvisning klar: ${res.employees_created} nye ansatte og ${res.employments_created} nye arbeidsforhold. Kontroller tallene før du importerer.`,
+          'ok',
+        );
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          a07Status,
+          err instanceof ApiError ? err.message : 'Klarte ikke å forhåndsvise A07-importen.',
+        );
+      })
+      .finally(() => {
+        btn.textContent = 'Forhåndsvis import';
+        btn.disabled = false;
+      });
+  });
+
+  el('#a07-reset-btn').addEventListener('click', () => {
+    a07LastPreview = null;
+    a07PreviewPeriod = null;
+    show(el('#a07-preview'), false);
+    setStatus(a07Status, '');
+  });
+
+  el('#a07-confirm-btn').addEventListener('click', () => {
+    if (!a07LastPreview) return;
+    const btn = el<HTMLButtonElement>('#a07-confirm-btn');
+    const saveRec = el<HTMLInputElement>('#a07-save-rec').checked;
+    btn.disabled = true;
+    btn.textContent = 'Importerer fra A07 …';
+    setStatus(a07Status, '');
+
+    let req: Promise<A07ImportResult>;
+    if (a07Mode === 'live') {
+      const year =
+        a07PreviewPeriod?.year ?? parseYearInput(el<HTMLInputElement>('#a07-year').value);
+      const from =
+        a07PreviewPeriod?.from ?? parseMonthInput(el<HTMLInputElement>('#a07-from').value);
+      const to = a07PreviewPeriod?.to ?? parseMonthInput(el<HTMLInputElement>('#a07-to').value);
+      if (year === null || from === null || to === null || from > to) {
+        btn.disabled = false;
+        btn.textContent = 'Importer fra A07';
+        setStatus(
+          a07Status,
+          t(
+            'Oppgi gyldig år (2020–2100) og månedsintervall (1–12, fra må være før eller lik til).',
+            'Enter a valid year (2020–2100) and month range (1–12, start month must not exceed end month).',
+          ),
+        );
+        return;
+      }
+      req = importA07FromSkatteetaten(deps.getCompany().id, {
+        year,
+        month_from: from,
+        month_to: to,
+        save_reconciliation: saveRec,
+        dry_run: false,
+      });
+    } else {
+      const input = el<HTMLInputElement>('#a07-file');
+      const file = input.files?.[0] ?? a07SelectedFile;
+      if (!file) {
+        btn.disabled = false;
+        btn.textContent = 'Importer fra A07';
+        setStatus(
+          a07Status,
+          'Velg en a-melding- eller A07-fil (PDF, JSON eller XML) før du forhåndsviser.',
+        );
+        return;
+      }
+      req = importA07FromFile(deps.getCompany().id, file, {
+        save_reconciliation: saveRec,
+        dry_run: false,
+      });
+    }
+
+    void req
+      .then((res) => {
+        a07LastPreview = null;
+        show(el('#a07-preview'), false);
+        if (res.reconciliation_id !== null && res.year !== null && res.month_to !== null) {
+          el<HTMLInputElement>('#rec-year').value = String(res.year);
+          el<HTMLInputElement>('#rec-from').value = String(res.month_from ?? 1);
+          el<HTMLInputElement>('#rec-to').value = String(res.month_to);
+        }
+        const doneMsg =
+          res.source === 'pdf'
+            ? res.reconciliation_id !== null
+              ? 'Import fullført fra PDF: bekreftede måneder og A07-avstemmingsgrunnlaget er lagret.'
+              : 'Import fullført fra PDF.'
+            : res.reconciliation_id !== null
+              ? `Import fullført: ${res.employees_created} nye ansatte, ${res.employments_created} nye arbeidsforhold, og A07-avstemmingsgrunnlaget er lagret.`
+              : `Import fullført: ${res.employees_created} nye ansatte, ${res.employments_created} nye arbeidsforhold.`;
+        el('#a07-done-summary').textContent = doneMsg;
+        show(el('#a07-done'), true);
+        setStatus(a07Status, doneMsg, 'ok');
+        void deps.onImported().catch(() => undefined);
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          a07Status,
+          err instanceof ApiError ? err.message : 'Klarte ikke å gjennomføre A07-importen.',
+        );
+      })
+      .finally(() => {
+        btn.textContent = 'Importer fra A07';
+        btn.disabled = false;
+      });
+  });
+
+  return { renderAccess };
+}

@@ -116,6 +116,7 @@ class RecurringPreviewSpec:
     email_subject: str | None = None
     email_message: str | None = None
     include_share_link: bool = True
+    anchor_day: int | None = None
 
     @classmethod
     def from_template(cls, template: RecurringInvoice) -> RecurringPreviewSpec:
@@ -148,6 +149,7 @@ class RecurringPreviewSpec:
             email_subject=template.email_subject,
             email_message=template.email_message,
             include_share_link=template.include_share_link,
+            anchor_day=template.anchor_day,
         )
 
 
@@ -871,6 +873,7 @@ async def preview_recurring(
             end_date=spec.end_date,
             language=resolved_lang,
             count=4,
+            anchor_day=spec.anchor_day,
         )
     )
 

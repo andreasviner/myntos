@@ -371,13 +371,15 @@ def test_amelding_submit_a03_replacement_a07_reconciliation_and_sammenstilling_p
         if request.method == "POST" and "/innsending/" in request.url.path:
             idem = request.headers.get("idempotencyKey", "")
             assert idem, "missing idempotencyKey header"
+            assert request.headers.get("content-type") == "application/json"
+            assert request.headers.get("accept") == "application/json"
             sent_payloads.append((request.url.path, idem, request.content))
             return httpx.Response(
-                201,
+                200,
                 json={
-                    "forsendelsesId": f"fors-{len(sent_payloads)}",
+                    "forsendelseId": f"fors-{len(sent_payloads)}",
                     "dialogId": "dlg-001",
-                    "status": "MOTTATT",
+                    "meldingsId": idem,
                 },
             )
         if request.method == "GET" and "/forsendelser/" in request.url.path:
@@ -536,7 +538,7 @@ def test_amelding_submit_a03_replacement_a07_reconciliation_and_sammenstilling_p
     assert pb["aga_forfall"] == f"{THIS_YEAR}-05-15"
 
     # 4. Resubmitting same month automatically links erstatterMeldingsId to the prior
-    # accepted submission's meldingsId and still validates against a-meldingen_v2_3.xsd!
+    # accepted submission's meldingsId in both the OpenAPI JSON payload and archived XML!
     resub = write(
         client,
         "POST",
@@ -544,11 +546,16 @@ def test_amelding_submit_a03_replacement_a07_reconciliation_and_sammenstilling_p
         json={"year": THIS_YEAR, "month": 3},
     )
     assert resub.status_code == 201, resub.text
-    assert resub.json()["is_replacement"] is True
-    _assert_valid_a02_xsd(sent_payloads[1][2], tmp_path)
-    assert (
-        f"<erstatterMeldingsId>{first_meldings_id}</erstatterMeldingsId>".encode()
-        in (sent_payloads[1][2])
+    resub_body = resub.json()
+    assert resub_body["is_replacement"] is True
+    resub_json = json.loads(sent_payloads[1][2])
+    assert resub_json["leveranse"]["erstatterMeldingsId"] == first_meldings_id
+    assert resub_json["leveranse"]["kalendermaaned"] == f"{THIS_YEAR}-03"
+    resub_xml = client.get(f"/api/v1/companies/{cid}/amelding/innsendinger/{resub_body['id']}/xml")
+    assert resub_xml.status_code == 200
+    _assert_valid_a02_xsd(resub_xml.content, tmp_path)
+    assert f"<erstatterMeldingsId>{first_meldings_id}</erstatterMeldingsId>".encode() in (
+        resub_xml.content
     )
 
     # 5. Local reconciliation against accepted A-melding matches LONN ledger to 0.00 kr!
@@ -1070,11 +1077,10 @@ def test_amelding_filed_elsewhere_mark_guard_and_withdraw(
         "POST",
         f"/api/v1/companies/{cid}/amelding/send",
         json={"year": THIS_YEAR, "month": 3},
-        headers={"Accept-Language": "en"},
     )
     assert blocked_send.status_code == 409
     assert blocked_send.json()["code"] == "amelding_already_closed"
-    assert "Withdraw the mark first" in blocked_send.json()["detail"]
+    assert "meldingsId" in blocked_send.json()["detail"]
 
     # Local reconciliation counts annet_program submissions (0.00 kr diff against LONN).
     rec = client.get(
@@ -1096,11 +1102,23 @@ def test_amelding_filed_elsewhere_mark_guard_and_withdraw(
         == 409
     )
 
-    # Withdraw the mark: moves to opphevet, hidden by default, shown with include_withdrawn=true.
+    # Withdrawing without external meldingsId or explicit confirmation is refused (422)
+    # so Myntos never invites sending a duplicate original A-melding.
+    unsafe_undo = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/amelding/innsendinger/{sub_id}/angre",
+    )
+    assert unsafe_undo.status_code == 422, unsafe_undo.text
+    assert unsafe_undo.json()["code"] == "invalid_amelding_data"
+
+    # Withdraw with explicit confirmation that it was never filed: moves to opphevet,
+    # hidden by default, shown with include_withdrawn=true.
     undone = write(
         client,
         "POST",
         f"/api/v1/companies/{cid}/amelding/innsendinger/{sub_id}/angre",
+        json={"confirm_not_filed_at_skatteetaten": True},
     )
     assert undone.status_code == 200, undone.text
     assert undone.json()["status"] == "opphevet"

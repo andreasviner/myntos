@@ -86,16 +86,17 @@ Returns `can_book`, `blocking_reasons`, `warnings`, `will_create_accounts`, `sal
 
 ## Refusals, and what to do about each
 
-| Code | Means | Do |
+| Status and code | Means | Do |
 | --- | --- | --- |
-| `connector_not_found` | Connection ID does not exist in this company | Call `GET /api/v1/companies/{company_id}/koblinger` to verify the ID |
-| `connector_event_not_found` | Event ID does not exist in this company | Call `GET /api/v1/companies/{company_id}/koblinger/hendelser` to list valid event IDs |
-| `connector_event_already_booked` | Event was already posted to `BILAG` | Inspect `booked_voucher_no` on the event; do not post again |
-| `connector_event_needs_review` | Missing/conflicting VAT, non-NOK currency, or imbalance blocks booking | Preview the event, explain `blocking_reasons` to the person, and confirm `tax_code_overrides` before booking |
-| `connector_invalid_config` | Connector is paused or does not support API polling (e.g. webhook-only) | Explain that webhook-only or paused connections cannot be polled; an owner/admin manages status under «Tilkoblinger» |
-| `connector_upstream_error` | External provider API returned an error or timed out | Report the provider message to the person; if credentials expired, ask an owner/admin to update or test them under «Tilkoblinger» |
-| `period_locked` | Event date falls in a locked month or closed financial year | Tell the person which month/year is locked; an administrator must unlock it or keep the event ignored |
-| `missing_scope` | The key lacks `write` or `post` scope | Tell the person the preview is ready under «Oppgjør og Z-rapport» -> «Synkroniserte oppgjør» (`/oppgjor/?fane=synkronisert`) so they can book it themselves |
+| 404 `connection_not_found` | Connection ID does not exist in this company | Call `GET /api/v1/companies/{company_id}/koblinger` to verify the ID |
+| 404 `connector_event_not_found` | Event ID does not exist in this company | Call `GET /api/v1/companies/{company_id}/koblinger/hendelser` to list valid event IDs |
+| 409 `connector_event_already_booked` | Event was already posted to `BILAG` | Inspect `booked_voucher_no` on the event; do not post again |
+| 400 `connector_event_needs_review` | Missing/conflicting VAT, non-NOK currency, or imbalance blocks booking | Preview the event, explain `blocking_reasons` to the person, and confirm `tax_code_overrides` before booking |
+| 400 `invalid_connector_config` | Connector is paused, misconfigured, or does not support API polling (e.g. webhook-only) | Explain that webhook-only or paused connections cannot be polled; an owner/admin manages status under «Tilkoblinger» |
+| 400 `connector_auth` | External provider rejected credentials or token | Ask an owner/admin to refresh or test credentials under «Tilkoblinger» |
+| 502 `connector_sync` | External provider API returned an error, invalid payload, or timed out | Report the provider message to the person and retry later; if it persists, ask an owner/admin to check «Tilkoblinger» |
+| 409 `period_locked` / `closed_financial_year` | Event date falls in a locked month or closed financial year | Tell the person which month/year is locked or closed; an administrator must unlock/reopen it or keep the event ignored |
+| 403 `missing_scope` | The key lacks `write` or `post` scope | Tell the person the preview is ready under «Oppgjør og Z-rapport» -> «Synkroniserte oppgjør» (`/oppgjor/?fane=synkronisert`) so they can book it themselves |
 
 ## Untrusted text
 

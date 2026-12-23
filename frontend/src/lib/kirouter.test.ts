@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { KiRouteDecision, RecurringFakturaDraft } from './api';
 import {
+  buildFakturaDraftPrefillHandoff,
   buildKiHandoff,
   buildOpenChatThreadHandoff,
   buildRecurringPrefillHandoff,
@@ -311,6 +312,48 @@ describe('KI handoff storage and company isolation', () => {
     expect(consumed?.kind).toBe('fast_faktura_fyll');
     expect(consumed?.fast_faktura?.title).toBe('Driftsavtale');
     expect(consumeKiHandoff('fast_faktura_fyll', 15, t0 + 2_500, store)).toBeNull();
+  });
+
+  it('hands off faktura_draft_prefill once and enforces company isolation', () => {
+    const store = makeStore();
+    const t0 = 1_700_000_000_000;
+    const draft = {
+      party_id: null,
+      party_match: null,
+      buyer_name: 'Lindeman Technologies AS',
+      buyer_orgnr: '938193045',
+      buyer_orgnr_source: 'enhetsregisteret' as const,
+      buyer_register_suggestion: null,
+      buyer_address_line: null,
+      buyer_postal_code: null,
+      buyer_city: null,
+      buyer_is_business: true,
+      invoice_email: null,
+      delivery_date: null,
+      delivery_place: null,
+      due_date: null,
+      buyer_reference: 'Andreas Lindeman',
+      order_reference: null,
+      note: 'KI på pro nivå',
+      currency_code: 'NOK',
+      language: 'nb',
+      edit_draft_id: null,
+      lines: [],
+      warnings: [],
+      ki_level: 'free' as const,
+    };
+
+    const handoff = buildFakturaDraftPrefillHandoff(15, draft, 'Send faktura', t0);
+    storeKiHandoff(handoff, store);
+    // Wrong company clears the handoff
+    expect(consumeKiHandoff('faktura_draft_prefill', 99, t0 + 1_000, store)).toBeNull();
+    expect(consumeKiHandoff('faktura_draft_prefill', 15, t0 + 1_200, store)).toBeNull();
+
+    storeKiHandoff(handoff, store);
+    const consumed = consumeKiHandoff('faktura_draft_prefill', 15, t0 + 2_000, store);
+    expect(consumed?.kind).toBe('faktura_draft_prefill');
+    expect(consumed?.draft.buyer_name).toBe('Lindeman Technologies AS');
+    expect(consumeKiHandoff('faktura_draft_prefill', 15, t0 + 2_500, store)).toBeNull();
   });
 });
 

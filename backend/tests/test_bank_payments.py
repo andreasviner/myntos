@@ -359,6 +359,7 @@ def test_bank_account_gl_mapping_and_balance_comparison(payments_client: TestCli
             "description": "Bankinnskudd valutakonto EUR",
             "account_type": "eiendel",
         },
+        params={"aar": YEAR},
     )
     assert added_gl.status_code == 201, added_gl.text
 

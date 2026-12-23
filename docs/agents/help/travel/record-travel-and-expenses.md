@@ -7,7 +7,7 @@ skill: myntos-reise
 
 # Record travel claims and expenses
 
-A **reiseregning** combines mileage (`Kjøring`), per-diem (`Diett`), unsubstantiated overnight allowance (`Nattillegg`), and receipt outlays (`Utlegg`) using verified Norwegian 2026 rates. An **utleggsrapport** is for documented receipt outlays alone. Once booked, Myntos posts a balanced double-entry voucher in the `REISE` journal (debiting `7100`, `7150`, `7140`/`7160` and `2710` input VAT where eligible, crediting `2910 Gjeld til ansatte`). Booked vouchers cannot be edited or deleted; mistakes are corrected by clicking «Reverser» with a written reason.
+A **reiseregning** combines mileage (`Kjøring`), per-diem (`Diett`), unsubstantiated overnight allowance (`Nattillegg`), and receipt outlays (`Utlegg`) using verified Norwegian 2026 and 2027 rates (including PM-2026-11 state rates from 1 January 2027). An **utleggsrapport** is for documented receipt outlays alone. Once booked, Myntos posts a balanced double-entry voucher in the `REISE` journal (debiting `7100`, `7150`, `7140`/`7160` and `2710` input VAT where eligible, crediting `2910 Gjeld til ansatte`). Booked vouchers cannot be edited or deleted; mistakes are corrected by clicking «Reverser» with a written reason.
 
 ## They might ask
 
@@ -25,9 +25,9 @@ A **reiseregning** combines mileage (`Kjøring`), per-diem (`Diett`), unsubstant
 
 1. Click the company's name at the top right and open «Reise og kjørebok» (`https://myntos.no/reise/`).
 2. Make sure the tab «Reiseregning og utlegg» is selected.
-3. Optional: open «2026-satser og satskalkulator (trekkfri sats vs. Statens reiseregulativ)» to compare Skatteetaten's tax-free rates (`3,50 kr/km`, diett) against Statens reiseregulativ (`5,30 kr/km`, diett with taxable/AGA excess).
-4. In «Ny reiseregning eller utleggsrapport», choose «Type krav» («Reiseregning (kjøring, diett og utlegg)» or «Utleggsrapport (kun kvitteringsutlegg)»).
-5. For a reiseregning, choose «Satsordning»: «Skatteetatens trekkfrie sats (3,50 kr/km)» or «Statens reiseregulativ (5,30 kr/km)».
+3. Optional: open «Satser og satskalkulator (trekkfri sats vs. Statens reiseregulativ)» to compare Skatteetaten's tax-free rates (`3,50 kr/km`, diett) against Statens reiseregulativ (`5,30 kr/km` in 2026; `5,71 kr/km` from 1 January 2027, plus diett with taxable/AGA excess).
+4. In «Ny reiseregning eller utleggsrapport», choose «Type krav» («Reiseregning (kjøring, diett, utlegg)» or «Utleggsrapport (kvitteringsutlegg)»).
+5. For a reiseregning, choose «Satsordning»: «Trekkfrie satser (Skatteetaten)» or «Statens reiseregulativ» (`5,30 kr/km` in 2026; `5,71 kr/km` in 2027).
 6. Fill in «Navn på den som krever» (and optionally link «Koblet til ansatt i lønn (valgfritt)» on AS companies so the approved claim can be paid out and reported in A-melding via «Lønn»), «Tittel», and optionally «Reisemål (valgfritt)», «Formål med reisen eller utlegget», «Avreise (valgfritt)», and «Hjemkomst (valgfritt)».
 7. Fill in the lines under «Linjer» (click «+ Legg til linje» to add more):
    - **Kjøring**: «Dato», «Fra», «Til», «Kilometer», «Passasjerer», «Reg.nr (valgfritt)», and checkboxes «Tilhenger / utstyr (+1,00 kr/km)» and «Skogs- / anleggsvei (+1,00 kr/km)».

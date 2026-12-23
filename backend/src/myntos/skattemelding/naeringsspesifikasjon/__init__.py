@@ -85,7 +85,10 @@ from myntos.skattemelding.naeringsspesifikasjon.types import (
     GENERAL_RULES,
     SECTIONS,
     SMALL_COMPANY_BALANCE,
+    SMALL_COMPANY_BALANCE_PRE_2024,
+    SMALL_COMPANY_EMPLOYEES,
     SMALL_COMPANY_REVENUE,
+    SMALL_COMPANY_REVENUE_PRE_2024,
     SMALL_COMPANY_RULES,
     ZERO,
     AccountFigures,
@@ -107,6 +110,7 @@ from myntos.skattemelding.naeringsspesifikasjon.types import (
     Virksomhetstype,
     _money,
     _Section,
+    small_company_thresholds,
 )
 
 __all__ = [
@@ -116,7 +120,10 @@ __all__ = [
     "GENERAL_RULES",
     "SECTIONS",
     "SMALL_COMPANY_BALANCE",
+    "SMALL_COMPANY_BALANCE_PRE_2024",
+    "SMALL_COMPANY_EMPLOYEES",
     "SMALL_COMPANY_REVENUE",
+    "SMALL_COMPANY_REVENUE_PRE_2024",
     "SMALL_COMPANY_RULES",
     "ZERO",
     "_CENT",
@@ -169,4 +176,5 @@ __all__ = [
     "build",
     "document",
     "payout",
+    "small_company_thresholds",
 ]

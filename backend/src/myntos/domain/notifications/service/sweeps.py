@@ -185,11 +185,10 @@ async def sweep_deadlines(
         if first_posted is not None:
             payroll_posted_by_company.setdefault(int(cid), {})[(int(yr), int(mo))] = first_posted
 
-    dispatch_fn = _pkg_attr("dispatch_to_recipient", dispatch_to_recipient)
-    sent_count = 0
-    skipped_count = 0
-    failed_count = 0
-
+    # Precompute per-company deadline items before entering the per-company
+    # commit loop so committing one company never expires ORM attributes on
+    # sibling Company rows when expire_on_commit=True.
+    company_work: list[tuple[int, list[deadline_rules.DueDeadlineNotification]]] = []
     for company in companies:
         frister = frister_by_company.get(company.id)
         if frister is None or not frister.frister:
@@ -206,47 +205,75 @@ async def sweep_deadlines(
         due_items: list[deadline_rules.DueDeadlineNotification] = []
         for frist in frister.frister:
             due_items.extend(deadline_rules.evaluate_due_for_frist(frist, ctx, now=current))
-        if not due_items:
-            continue
+        if due_items:
+            company_work.append((company.id, due_items))
 
-        recipients = await _eligible_company_recipients(
-            db,
-            company.id,
-            category=NotificationCategory.DEADLINES,
-        )
-        if not recipients:
-            continue
+    dispatch_fn = _pkg_attr("dispatch_to_recipient", dispatch_to_recipient)
+    sent_count = 0
+    skipped_count = 0
+    failed_count = 0
 
-        for item in due_items:
-            for rec in recipients:
-                selected_stages = parse_deadline_stages(
-                    DEFAULT_DEADLINE_STAGES_CSV if rec.prefs is None else rec.prefs.deadline_stages
-                )
-                if item.stage.value not in selected_stages:
-                    continue
-                payload = deadline_rules.build_deadline_payload(
-                    item,
-                    language=rec.user.preferred_language,
-                    now=current,
-                    allow_time_sensitive=rec.allow_time_sensitive,
-                )
-                dedupe_key = f"user:{rec.user.id}:{item.event_key}"
-                status = await dispatch_fn(
-                    db,
-                    user_id=rec.user.id,
-                    company_id=company.id,
-                    devices=rec.devices,
-                    payload=payload,
-                    category=NotificationCategory.DEADLINES,
-                    dedupe_key=dedupe_key,
-                    settings=cfg,
-                )
-                if status is DeliveryStatus.SENT:
-                    sent_count += 1
-                elif status is DeliveryStatus.FAILED:
-                    failed_count += 1
-                else:
-                    skipped_count += 1
+    for company_id, due_items in company_work:
+        company_sent = 0
+        company_skipped = 0
+        company_failed = 0
+        try:
+            recipients = await _eligible_company_recipients(
+                db,
+                company_id,
+                category=NotificationCategory.DEADLINES,
+            )
+            if not recipients:
+                continue
+
+            for item in due_items:
+                for rec in recipients:
+                    selected_stages = parse_deadline_stages(
+                        DEFAULT_DEADLINE_STAGES_CSV
+                        if rec.prefs is None
+                        else rec.prefs.deadline_stages
+                    )
+                    if item.stage.value not in selected_stages:
+                        continue
+                    payload = deadline_rules.build_deadline_payload(
+                        item,
+                        language=rec.user.preferred_language,
+                        now=current,
+                        allow_time_sensitive=rec.allow_time_sensitive,
+                    )
+                    dedupe_key = f"user:{rec.user.id}:{item.event_key}"
+                    status = await dispatch_fn(
+                        db,
+                        user_id=rec.user.id,
+                        company_id=company_id,
+                        devices=rec.devices,
+                        payload=payload,
+                        category=NotificationCategory.DEADLINES,
+                        dedupe_key=dedupe_key,
+                        settings=cfg,
+                    )
+                    if status is DeliveryStatus.SENT:
+                        company_sent += 1
+                    elif status is DeliveryStatus.FAILED:
+                        company_failed += 1
+                    else:
+                        company_skipped += 1
+            # Commit per company so a failure on a later company never rolls
+            # back already-sent delivery deduplication logs and triggers
+            # duplicate pushes on the next sweep.
+            await db.commit()
+            sent_count += company_sent
+            skipped_count += company_skipped
+            failed_count += company_failed
+        except Exception as exc:
+            await db.rollback()
+            failed_count += 1
+            logger.warning(
+                "Deadline notification sweep failed for company %d: %s",
+                company_id,
+                type(exc).__name__,
+                exc_info=True,
+            )
 
     return SweepSummary(
         companies_checked=len(companies),

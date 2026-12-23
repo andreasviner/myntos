@@ -70,6 +70,7 @@ class ReminderEligibilityResponse(BaseModel):
     as_of_date: date
     days_overdue: int
     inkassosats: Decimal
+    inkassosats_is_provisional: bool = False
     max_legal_fee: Decimal
     fee_allowed: bool
     fee_reason: str | None
@@ -123,6 +124,7 @@ class ReminderPreviewResponse(BaseModel):
     warnings: list[str]
     allowed: bool
     blocking_reason: str | None
+    inkassosats_is_provisional: bool = False
 
 
 class CreateReminderRequest(BaseModel):
@@ -202,6 +204,7 @@ def _eligibility_response(
         as_of_date=info.as_of_date,
         days_overdue=info.days_overdue,
         inkassosats=info.inkassosats,
+        inkassosats_is_provisional=info.inkassosats_is_provisional,
         max_legal_fee=info.max_legal_fee,
         fee_allowed=info.fee_allowed,
         fee_reason=localize_text(info.fee_reason) if info.fee_reason else None,
@@ -246,6 +249,7 @@ def _preview_response(preview: reminder_service.ReminderPreview) -> ReminderPrev
         blocking_reason=(
             localize_text(preview.blocking_reason) if preview.blocking_reason else None
         ),
+        inkassosats_is_provisional=preview.inkassosats_is_provisional,
     )
 
 

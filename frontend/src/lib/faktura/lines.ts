@@ -19,6 +19,7 @@ import {
   todayIso,
 } from '../format';
 import { t } from '../i18n';
+import { parseNorwegianAmount } from '../number_parse';
 import { isVatActiveOn } from '../oppgjor';
 import { parseInvoiceLines, productToInvoiceLine, type RawInvoiceLine } from '../produkter';
 import { DOCUMENT_TEXT_ATTR, documentLanguage } from '../spellcheck';
@@ -333,7 +334,7 @@ export function selectedCurrency(ctx: FakturaContext): string {
 export function parsedExchangeRate(ctx: FakturaContext): number {
   const raw = value(ctx.dom.form, 'exchange_rate');
   if (raw === '') return 0;
-  const normalised = normaliseAmount(raw, 8);
+  const normalised = parseNorwegianAmount(raw, { decimals: 8, allowThousandsDot: false });
   if (normalised === null) return 0;
   const num = Number(normalised);
   return Number.isFinite(num) && num > 0 ? num : 0;
@@ -382,7 +383,7 @@ export function fxPayload(ctx: FakturaContext):
     }
     return { ok: true, value: { currency_code: currency } };
   }
-  const normalised = normaliseAmount(rawRate, 8);
+  const normalised = parseNorwegianAmount(rawRate, { decimals: 8, allowThousandsDot: false });
   if (normalised === null) {
     return {
       ok: false,
@@ -641,6 +642,14 @@ export function buildPayload(ctx: FakturaContext) {
       // der null betyr «la stå».
       buyer_reference: ctx.state.editing !== null ? value(ctx.dom.form, 'buyer_reference') : blank(ctx.dom, 'buyer_reference'),
       order_reference: ctx.state.editing !== null ? value(ctx.dom.form, 'order_reference') : blank(ctx.dom, 'order_reference'),
+      ...(() => {
+        const rawProj = value(ctx.dom.form, 'project_id').trim();
+        if (rawProj !== '') {
+          const parsed = Number(rawProj);
+          if (Number.isSafeInteger(parsed) && parsed > 0) return { project_id: parsed };
+        }
+        return ctx.state.editing !== null ? { project_id: null } : {};
+      })(),
       ...ctx.actions.kontoPayload(),
       ...ctx.actions.kidPayload(),
       ...fx.value,

@@ -288,6 +288,10 @@ class AgentApproval(Base):
     # A multipart form's text fields, as JSON ``{"name": ["value", …]}``. Its
     # files are rows of AgentApprovalFile.
     form: Mapped[str | None] = mapped_column(Text)
+    # Deterministic SHA-256 hex digest of the target record(s) at hold time so
+    # an agent cannot silently mutate a draft invoice, quote, or payroll run
+    # between hold and human approval (TOCTOU protection; zero PII).
+    target_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     # A filing: what, and for which period.
     filing_type: Mapped[str | None] = mapped_column(String(32))

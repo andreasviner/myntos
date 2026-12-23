@@ -19,7 +19,7 @@ from sqlalchemy import CursorResult, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
 from myntos.domain.bilag.models import Attachment as BilagAttachment
 from myntos.domain.faktura import portal as portal_service
 from myntos.domain.faktura import service as faktura_service
@@ -241,7 +241,7 @@ async def bill_project_to_draft(
     resolved_rate: Decimal | None = None
     resolved_rate_date: date | None = None
     if resolved_currency != "NOK":
-        rate_ref_date = delivery_date or utc_now().date()
+        rate_ref_date = delivery_date or oslo_today()
         if exchange_rate is not None:
             resolved_rate = faktura_validation._validate_exchange_rate(exchange_rate)
             resolved_rate_date = rate_ref_date
@@ -430,6 +430,7 @@ async def bill_project_to_draft(
         exchange_rate=resolved_rate,
         exchange_rate_date=resolved_rate_date,
         language=language,
+        project_id=project.id,
         project_reference=project.code[:128],
         note=resolved_note,
         lines=line_inputs,

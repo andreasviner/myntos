@@ -286,6 +286,7 @@ def test_private_invoicing_pdf_portal_payment_purring_and_vat_blocking(
         address_line="Strandveien 7",
         postal_code="3208",
         city="Sandefjord",
+        first_financial_year=(date.today() - timedelta(days=40)).year,
     )
     cid = priv["id"]
     cust = _add_customer(client, cid, name="Per Hytteeier", address_line="Knausen 3")

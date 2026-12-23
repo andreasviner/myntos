@@ -936,7 +936,7 @@ def test_unconfirmed_bankid_email_can_be_released_without_accessing_account(
     assert notice.html is not None and "Ola" not in notice.html
     assert "/nytt-passord/" not in notice.text
     assert "https://app.example/logg-inn/" in notice.text
-    assert "—" not in notice.text and "—" not in notice.html
+    assert "\u2014" not in notice.text and "\u2014" not in notice.html
     release_token = _token_in(notice.text, "/frigjor-epost/")
     assert f"/frigjor-epost/#token={release_token}" in notice.html
 

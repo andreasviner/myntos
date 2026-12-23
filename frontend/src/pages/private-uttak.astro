@@ -225,6 +225,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type UttakState,
   } from '../lib/api';
   import { normaliseAmount } from '../lib/amount';
+  import { YearRequestGuard } from '../lib/anlegg_year_guard';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { VAT_REASON_LABELS, decimal, yearToOpen } from '../lib/farm';
@@ -240,13 +241,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const yearSelect = el<HTMLSelectElement>('#year');
   const dateInput = el<HTMLInputElement>('#date');
 
-  let company: Company;
+  let company: Company | null = null;
   let year = 0;
-  let state: UttakState;
+  let state: UttakState | null = null;
+  let loadedYear: number | null = null;
   let correcting = false;
-  // Linjene og datoen slik de ble kontrollert; det er disse som føres.
+  // Linjene, datoen og året slik de ble kontrollert; det er disse som føres.
   let reviewed: UttakLineInput[] = [];
   let reviewedDate: string | null = null;
+  let reviewedYear: number | null = null;
+  const loadGuard = new YearRequestGuard();
+  const reviewGuard = new YearRequestGuard();
 
   function cell(text: string, numeric = false): HTMLTableCellElement {
     const td = document.createElement('td');
@@ -278,7 +283,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const select = document.createElement('select');
     select.className = 'product';
     select.setAttribute('aria-label', 'Produkt');
-    for (const product of state.products) {
+    for (const product of state?.products ?? []) {
       const option = document.createElement('option');
       option.value = product.code;
       option.textContent =
@@ -308,7 +313,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     remove.textContent = 'Fjern';
     remove.addEventListener('click', () => tr.remove());
     const parts: HTMLElement[] = [
-      productSelect(line?.product ?? state.products[0]?.code ?? 'annet'),
+      productSelect(line?.product ?? state?.products[0]?.code ?? 'annet'),
       input('quantity', line?.quantity ? decimal(line.quantity) : '', 'Mengde', true),
       input('unit-value', line?.unit_value ? decimal(line.unit_value) : '', 'Verdi per enhet', true),
       input('description', line?.description ?? '', 'Beskrivelse'),
@@ -323,6 +328,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function fill(lines: UttakLine[]): void {
+    if (state === null) return;
     rows.replaceChildren();
     for (const line of lines) {
       const product = state.products.find((p) => p.code === line.product);
@@ -371,6 +377,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function renderState(): void {
+    if (company === null || state === null) return;
     const mayWrite = canInCompany(company, 'ledger:write');
     if (state.refusal !== null) setStatus(pageStatus, state.refusal[0]!.toUpperCase() + state.refusal.slice(1) + '.');
     else setStatus(pageStatus, '');
@@ -403,12 +410,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
   }
 
-  async function load(): Promise<void> {
-    state = await getUttakState(company.id, year);
+  async function load(): Promise<boolean> {
+    if (company === null) return false;
+    const token = loadGuard.begin(year);
+    const targetYear = token.year;
+    state = null;
+    loadedYear = null;
+    reviewed = [];
+    reviewedDate = null;
+    reviewedYear = null;
+    postButton.disabled = true;
+    const loaded = await getUttakState(company.id, targetYear);
+    if (!loadGuard.isCurrent(token)) return false;
+    state = loaded;
+    loadedYear = targetYear;
     renderState();
+    return true;
   }
 
   function resetForm(): void {
+    if (state === null) return;
     dateInput.value = state.standing?.occurred_on ?? state.occurred_on ?? '';
     fill([]);
   }
@@ -420,6 +441,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el<HTMLFormElement>('#uttak-form').addEventListener('submit', (event) => {
     event.preventDefault();
+    if (company === null || state === null || !loadGuard.matchesLoadedYear(loadedYear)) return;
     setStatus(formStatus, '');
     const lines = collect();
     if (typeof lines === 'string') {
@@ -427,12 +449,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
     const date = dateInput.value === '' ? null : dateInput.value;
+    const token = reviewGuard.begin(loadedYear!);
+    const targetYear = token.year;
     const button = el<HTMLButtonElement>('#check');
     button.disabled = true;
-    reviewUttak(company.id, year, lines, date)
+    reviewUttak(company.id, targetYear, lines, date)
       .then((review) => {
+        if (!reviewGuard.isCurrent(token) || !loadGuard.matchesLoadedYear(targetYear)) return;
         reviewed = lines;
         reviewedDate = date;
+        reviewedYear = targetYear;
         const day = review.occurred_on ? isoDate(review.occurred_on) : '';
         el('#review-intro').textContent = correcting
           ? `Dette erstatter de førte uttakene. Bilaget reverseres, og dette føres ${day} mot privatkontoen 2060.`
@@ -447,33 +473,51 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         showReview(true);
       })
       .catch((error: unknown) => {
+        if (!reviewGuard.isCurrent(token)) return;
         setStatus(formStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke kontrollert uttakene.');
       })
       .finally(() => {
-        button.disabled = false;
+        if (reviewGuard.isCurrent(token)) button.disabled = false;
       });
   });
 
   el('#back').addEventListener('click', () => showReview(false));
 
   postButton.addEventListener('click', () => {
+    if (
+      company === null ||
+      reviewedYear === null ||
+      !loadGuard.matchesLoadedYear(reviewedYear) ||
+      !reviewGuard.matchesLoadedYear(reviewedYear)
+    ) {
+      return;
+    }
+    const targetYear = reviewedYear;
     postButton.disabled = true;
-    postUttak(company.id, year, reviewed, reviewedDate, correcting)
+    postUttak(company.id, targetYear, reviewed, reviewedDate, correcting)
       .then(async (posted) => {
+        if (!loadGuard.matchesLoadedYear(targetYear)) return;
         correcting = false;
+        reviewed = [];
+        reviewedDate = null;
+        reviewedYear = null;
         show(el('#review'), false);
         setStatus(pageStatus, `Uttakene er ført som bilag ${posted.voucher_no ?? ''}.`, 'ok');
         await load().catch(() => undefined);
       })
       .catch((error: unknown) => {
+        if (!loadGuard.matchesLoadedYear(targetYear)) return;
         postButton.disabled = false;
         setStatus(reviewStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke ført uttakene.');
       });
   });
 
-  el('#add-row').addEventListener('click', () => addRow());
+  el('#add-row').addEventListener('click', () => {
+    if (state !== null) addRow();
+  });
 
   el('#correct').addEventListener('click', () => {
+    if (state === null || !loadGuard.matchesLoadedYear(loadedYear)) return;
     correcting = true;
     dateInput.value = state.standing?.occurred_on ?? state.occurred_on ?? '';
     fill(state.standing?.lines ?? []);
@@ -481,6 +525,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#withdraw').addEventListener('click', () => {
+    if (company === null || state === null || !loadGuard.matchesLoadedYear(loadedYear)) return;
+    const targetYear = loadedYear!;
     // En bekreftelse holder: tilbaketrekkingen er en reversering, og en ny liste kan føres etterpå.
     if (
       !window.confirm(
@@ -491,25 +537,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       )
     )
       return;
-    withdrawUttak(company.id, year)
+    withdrawUttak(company.id, targetYear)
       .then(async () => {
+        if (!loadGuard.matchesLoadedYear(targetYear)) return;
         correcting = false;
         setStatus(pageStatus, 'Uttakene er trukket tilbake, og bilaget er reversert.', 'ok');
-        await load();
-        resetForm();
+        const applied = await load();
+        if (applied) resetForm();
       })
       .catch((error: unknown) => {
+        if (!loadGuard.matchesLoadedYear(targetYear)) return;
         setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke trukket tilbake uttakene.');
       });
   });
 
   yearSelect.addEventListener('change', () => {
-    year = Number(yearSelect.value);
+    const nextYear = Number(yearSelect.value);
+    year = nextYear;
+    loadGuard.setActiveYear(nextYear);
+    reviewGuard.setActiveYear(nextYear);
     correcting = false;
+    reviewed = [];
+    reviewedDate = null;
+    reviewedYear = null;
+    state = null;
+    loadedYear = null;
+    postButton.disabled = true;
+    el<HTMLButtonElement>('#check').disabled = false;
     showReview(false);
     load()
-      .then(resetForm)
+      .then((applied) => {
+        if (applied) resetForm();
+      })
       .catch((error: unknown) => {
+        if (loadGuard.getActiveYear() !== nextYear) return;
         setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet året.');
       });
   });
@@ -540,6 +601,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return;
       }
       year = opened;
+      loadGuard.setActiveYear(year);
+      reviewGuard.setActiveYear(year);
       yearSelect.replaceChildren(
         ...years.map((y) => {
           const option = document.createElement('option');
@@ -550,8 +613,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       );
       yearSelect.value = String(year);
       show(el('#year-pick'), true);
-      await load();
-      resetForm();
+      const applied = await load();
+      if (applied) resetForm();
     } catch (error: unknown) {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet uttakene.');
     } finally {

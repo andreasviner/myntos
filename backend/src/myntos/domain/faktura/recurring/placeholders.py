@@ -55,6 +55,35 @@ _MONTH_NAMES_EN: Final[tuple[str, ...]] = (
 )
 
 _TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"\{([A-Za-zÆØÅæøå_]+)\}")
+SKIPPED_PERIODS_PREFIX: Final[str] = "Hoppet over forfalte perioder: "
+_ISO_DATE_RE: Final[re.Pattern[str]] = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+
+
+def format_skipped_periods_note(skipped: list[date]) -> str:
+    """Format skipped overdue billing dates for run logs and operator visibility."""
+    return f"{SKIPPED_PERIODS_PREFIX}{', '.join(d.isoformat() for d in skipped)}"
+
+
+def parse_skipped_periods_from_text(*texts: str | None) -> list[date]:
+    """Extract ISO dates recorded after ``SKIPPED_PERIODS_PREFIX`` in run summary/error text."""
+    for text in texts:
+        if not text:
+            continue
+        idx = text.find(SKIPPED_PERIODS_PREFIX)
+        if idx == -1:
+            continue
+        tail = text[idx + len(SKIPPED_PERIODS_PREFIX) :]
+        # Stop at sentence/segment boundary if embedded inside a longer message.
+        segment = tail.split(")", 1)[0].split(";", 1)[0]
+        found: list[date] = []
+        for match in _ISO_DATE_RE.findall(segment):
+            try:
+                found.append(date.fromisoformat(match))
+            except ValueError:
+                continue
+        if found:
+            return found
+    return []
 
 
 @dataclass(frozen=True)
@@ -67,15 +96,25 @@ class UpcomingRun:
     is_final: bool
 
 
-def advance_date(current: date, interval: RecurringInterval) -> date:
-    """Advance ``current`` by one ``interval``, clamping end-of-month dates safely."""
+def advance_date(
+    current: date,
+    interval: RecurringInterval,
+    *,
+    anchor_day: int | None = None,
+) -> date:
+    """Advance ``current`` by one ``interval``, clamping end-of-month dates to ``anchor_day``.
+
+    When ``anchor_day`` is given (1..31), a monthly schedule anchored on the 31st
+    advances Jan 31 -> Feb 28/29 -> Mar 31 instead of staying stuck on the 28th.
+    """
     months = _MONTHS_PER_INTERVAL[interval]
     total_months = (current.year * 12 + (current.month - 1)) + months
     year, month_zero = divmod(total_months, 12)
     if year > date.max.year:
         return date.max
     month = month_zero + 1
-    day = min(current.day, calendar.monthrange(year, month)[1])
+    target_day = anchor_day if anchor_day is not None else current.day
+    day = min(target_day, calendar.monthrange(year, month)[1])
     return date(year, month, day)
 
 
@@ -172,16 +211,18 @@ def upcoming_schedule(
     end_date: date | None = None,
     language: str = "nb",
     count: int = 4,
+    anchor_day: int | None = None,
 ) -> list[UpcomingRun]:
     """Return up to ``count`` upcoming billing runs starting from ``start_date``."""
     if count <= 0:
         return []
+    effective_anchor = anchor_day if anchor_day is not None else start_date.day
     runs: list[UpcomingRun] = []
     current = start_date
     for _ in range(count):
         if end_date is not None and current > end_date:
             break
-        nxt = advance_date(current, interval)
+        nxt = advance_date(current, interval, anchor_day=effective_anchor)
         is_final = end_date is not None and nxt > end_date
         runs.append(
             UpcomingRun(

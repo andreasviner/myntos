@@ -6,14 +6,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <BaseLayout
   title="Opprett konto | Myntos"
-  description="Gratis norsk regnskap. Opprett konto med e-post, Google, Microsoft, Apple eller BankID, og sett opp selskapet på neste steg."
+  description="Gratis norsk regnskap. Opprett konto med e-post, Google, Microsoft, Apple eller BankID, og start med et testforetak eller ditt eget selskap på neste steg."
   chrome="minimal"
 >
   <div class="auth-page">
     <div class="auth-head">
       <div>
         <h1>Opprett konto</h1>
-        <p class="lead" id="register-lead">Gratis for alltid. Opprett kontoen din først, så setter du opp selskapet på neste steg.</p>
+        <p class="lead" id="register-lead">
+          Gratis for alltid. Opprett konto først, så kan du starte med et testforetak eller ditt
+          eget selskap.
+        </p>
       </div>
       <Mascot pose="velkommen" width={104} />
     </div>
@@ -144,10 +147,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
-  import { ApiError, getProviders, logout, registerAccount } from '../lib/api';
+  import { ApiError, getProviders, registerAccount } from '../lib/api';
   import { callbackErrorMessage, renderProviderButtons } from '../lib/providers';
   import { el, maybe, setStatus, show } from '../lib/dom';
   import { currentLanguage, t } from '../lib/i18n';
+  import { performServerLogout } from '../lib/logout';
   import {
     can,
     clearClientSessionState,
@@ -205,6 +209,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const emailHint = maybe('#email-hint');
     if (emailHint !== null) emailHint.textContent = 'Invitasjonen gjelder denne adressen.';
   }
+  const isTestSignup = (() => {
+    try {
+      const parsed = new URL(next, 'https://myntos.invalid');
+      return (
+        (parsed.pathname === '/nytt-selskap/' || parsed.pathname === '/nytt-selskap') &&
+        parsed.searchParams.get('modus') === 'test'
+      );
+    } catch {
+      return false;
+    }
+  })();
+
   if (
     (invited !== null && invited !== '') ||
     (explicitNext !== null && explicitNext.startsWith('/invitasjon'))
@@ -214,6 +230,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       registerLead.textContent = t(
         'Opprett kontoen din, så kommer du rett tilbake til invitasjonen.',
         'Create your account and you will return straight to the invitation.',
+      );
+    }
+  } else if (isTestSignup) {
+    const registerLead = maybe('#register-lead');
+    if (registerLead !== null) {
+      registerLead.textContent = t(
+        'Gratis for alltid. Opprett konto først, så går du rett til et testforetak med eksempeltall.',
+        'Free forever. Create your account first, then go straight to a test company with sample data.',
       );
     }
   }
@@ -244,6 +268,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const mayAdd = session.memberships.some((m) =>
       can(session, m.organization_id, 'organization:manage'),
     );
+    if (isTestSignup && alreadyAddCompany !== null) {
+      alreadyAddCompany.href = '/nytt-selskap/?modus=test';
+      alreadyAddCompany.textContent = t('Opprett testforetak', 'Create test company');
+    }
     showIfPresent(alreadyAddCompany, mayAdd);
     show(alreadyCard, true);
     showIfPresent(registerStep, false);
@@ -253,14 +281,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   alreadyLogout?.addEventListener('click', () => {
     alreadyLogout.disabled = true;
-    void logout()
-      .catch(() => undefined)
-      .finally(() => {
+    setStatus(status, '');
+    void performServerLogout()
+      .then((res) => {
+        if (!res.ok) {
+          setStatus(status, res.message);
+          return;
+        }
         clearClientSessionState();
         showIfPresent(alreadyCard, false);
         showIfPresent(registerStep, true);
         showIfPresent(registerTerms, true);
         showIfPresent(authSwitch, true);
+      })
+      .finally(() => {
         alreadyLogout.disabled = false;
       });
   });

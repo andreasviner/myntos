@@ -23,9 +23,7 @@ Hard invariants enforced here:
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
-from datetime import date, datetime
-from decimal import Decimal
+from datetime import date
 from typing import Any
 
 from sqlalchemy import func, select
@@ -37,6 +35,38 @@ from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.fravaer import service as fravaer_service
+from myntos.domain.fravaer._nav_inntektsmelding import (
+    _effective_naturalytelser as _effective_naturalytelser,
+)
+from myntos.domain.fravaer._nav_inntektsmelding import (
+    create_draft_from_forespoersel as create_draft_from_forespoersel,
+)
+from myntos.domain.fravaer._nav_inntektsmelding import (
+    fetch_nav_ainntekt_for_draft as fetch_nav_ainntekt_for_draft,
+)
+from myntos.domain.fravaer._nav_inntektsmelding import (
+    refresh_nav_inntektsmelding_status as refresh_nav_inntektsmelding_status,
+)
+from myntos.domain.fravaer._nav_inntektsmelding import (
+    submit_inntektsmelding_to_nav as submit_inntektsmelding_to_nav,
+)
+from myntos.domain.fravaer._nav_sync_helpers import (
+    _API_TO_IM_SCOPE_RESOURCE,
+    _OPEN_FORESPOERSEL_STATUSES,
+    _RESOURCE_LABELS_NB,
+    _VALID_API_FAMILIES,
+    ALL_NAV_RESOURCES,
+    NavAinntektComparison,
+    NavForespoerselSyncResult,
+    NavLpsStatusView,
+    NavSykmeldingSyncResult,
+    _employee_hmac_map,
+    _map_nav_status_to_draft_status,
+    _match_fnr_safely,
+    _resolve_employee_for_synced_row,
+    _underenhet_orgnr,
+    is_nav_lps_configured,
+)
 from myntos.domain.fravaer.errors import (
     InvalidAbsenceDataError,
     NavForespoerselNotFoundError,
@@ -58,135 +88,33 @@ from myntos.domain.fravaer.models import (
 )
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
-from myntos.domain.ledger.posting import ZERO, quantize_money
-from myntos.domain.lonn import pii
-from myntos.domain.lonn.models import Employee, PayrollSettings
+from myntos.domain.lonn.models import PayrollSettings
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.nav import foreldrepenger as nav_fp
 from myntos.integrations.nav import sif as nav_sif
 from myntos.integrations.nav import sykepenger as nav_syk
-from myntos.integrations.nav.errors import (
-    NavAinntektResponse,
-    NavAuthError,
-    NavDuplicateError,
-    NavLpsError,
-    NavValidationError,
-)
+from myntos.integrations.nav.errors import NavLpsError
 
 logger = logging.getLogger(__name__)
 
-ALL_NAV_RESOURCES: tuple[str, ...] = (
-    systemregister.NAV_SYKEPENGER_INNTEKTSMELDING_RESOURCE,
-    systemregister.NAV_SYKEPENGER_SYKMELDING_RESOURCE,
-    systemregister.NAV_FORELDREPENGER_INNTEKTSMELDING_RESOURCE,
-    systemregister.NAV_SIF_INNTEKTSMELDING_RESOURCE,
-)
-
-_RESOURCE_LABELS_NB: dict[str, str] = {
-    systemregister.NAV_SYKEPENGER_INNTEKTSMELDING_RESOURCE: "NAV Inntektsmelding sykepenger",
-    systemregister.NAV_SYKEPENGER_SYKMELDING_RESOURCE: "NAV Sykmeldinger",
-    systemregister.NAV_FORELDREPENGER_INNTEKTSMELDING_RESOURCE: (
-        "NAV Inntektsmelding foreldrepenger"
-    ),
-    systemregister.NAV_SIF_INNTEKTSMELDING_RESOURCE: "NAV Inntektsmelding sykdom i familien",
-}
-
-_API_TO_IM_SCOPE_RESOURCE: dict[str, tuple[str, str]] = {
-    NavApiFamily.SYKEPENGER.value: (
-        nav_syk.SCOPE,
-        systemregister.NAV_SYKEPENGER_INNTEKTSMELDING_RESOURCE,
-    ),
-    NavApiFamily.FORELDREPENGER.value: (
-        nav_fp.SCOPE,
-        systemregister.NAV_FORELDREPENGER_INNTEKTSMELDING_RESOURCE,
-    ),
-    NavApiFamily.SIF.value: (
-        nav_sif.SCOPE,
-        systemregister.NAV_SIF_INNTEKTSMELDING_RESOURCE,
-    ),
-}
-
-_VALID_API_FAMILIES = frozenset(_API_TO_IM_SCOPE_RESOURCE.keys())
-_OPEN_FORESPOERSEL_STATUSES = frozenset({"AKTIV", "UNDER_BEHANDLING", "NY", "OPEN"})
-
-
-@dataclass(frozen=True)
-class NavLpsStatusView:
-    """Readiness snapshot for NAV LPS Inntektsmelding & Sykmelding integration."""
-
-    maskinporten_configured: bool
-    environment: str
-    company_orgnr: str | None
-    underenhet_orgnr: str | None
-    effective_underenhet_orgnr: str | None
-    has_underenhet_configured: bool
-    sykepenger_inntektsmelding_ready: bool
-    sykepenger_sykmelding_ready: bool
-    foreldrepenger_ready: bool
-    sif_ready: bool
-    approved_resources: tuple[str, ...]
-    missing_resources: tuple[str, ...]
-    open_forespoersler_count: int
-    unimported_sykmeldinger_count: int
-    last_forespoersler_sync_at: datetime | None
-    last_sykmeldinger_sync_at: datetime | None
-
-
-@dataclass(frozen=True)
-class NavForespoerselSyncResult:
-    """Outcome of syncing NAV inntektsmelding requests across one or more API families."""
-
-    fetched_count: int
-    created_count: int
-    updated_count: int
-    matched_employees_count: int
-    api_families_synced: tuple[str, ...]
-    items: list[NavForespoersel]
-
-
-@dataclass(frozen=True)
-class NavSykmeldingSyncResult:
-    """Outcome of syncing NAV sykmeldinger from ``sykepenger-api``."""
-
-    fetched_count: int
-    created_count: int
-    updated_count: int
-    matched_employees_count: int
-    items: list[NavSykmelding]
-
-
-@dataclass(frozen=True)
-class NavAinntektComparison:
-    """Comparison between NAV's A-inntekt 3-month basis and Myntos's draft calculation."""
-
-    draft_id: int
-    api_family: str
-    nav_forespoersel_id: str
-    inntektsdato: date
-    inntekt_per_maaned: dict[str, Decimal | None]
-    gjennomsnitt_av_maaneder: Decimal
-    myntos_calculated_monthly_income: Decimal
-    effective_monthly_income: Decimal
-    difference: Decimal
-
-
-def is_nav_lps_configured(settings: Settings | None = None) -> bool:
-    """Whether Maskinporten client credentials are configured on this deployment."""
-    cfg = settings or get_settings()
-    has_mp_key = cfg.maskinporten_key_material is not None or cfg.maskinporten_key_file is not None
-    return bool((cfg.maskinporten_client_id or "").strip() and has_mp_key)
-
-
-async def _underenhet_orgnr(
-    db: AsyncSession, company: Company, hovedenhet_orgnr: str
-) -> tuple[str | None, str]:
-    settings_row = await db.scalar(
-        select(PayrollSettings).where(PayrollSettings.company_id == company.id)
-    )
-    configured = (
-        (settings_row.underenhet_orgnr or "").strip() if settings_row is not None else ""
-    ) or None
-    return configured, configured or hovedenhet_orgnr
+__all__ = [
+    "ALL_NAV_RESOURCES",
+    "_OPEN_FORESPOERSEL_STATUSES",
+    "NavAinntektComparison",
+    "NavForespoerselSyncResult",
+    "NavLpsStatusView",
+    "NavSykmeldingSyncResult",
+    "_effective_naturalytelser",
+    "_employee_hmac_map",
+    "_map_nav_status_to_draft_status",
+    "_match_fnr_safely",
+    "_resolve_employee_for_synced_row",
+    "create_draft_from_forespoersel",
+    "fetch_nav_ainntekt_for_draft",
+    "is_nav_lps_configured",
+    "refresh_nav_inntektsmelding_status",
+    "submit_inntektsmelding_to_nav",
+]
 
 
 async def _acquire_nav_token(
@@ -230,40 +158,6 @@ async def _acquire_nav_token(
             "Klarte ikke å hente tilgangstoken fra Maskinporten for NAV."
         ) from err
     return token, hovedenhet_orgnr
-
-
-async def _employee_hmac_map(db: AsyncSession, company: Company) -> dict[str, Employee]:
-    rows = list(await db.scalars(select(Employee).where(Employee.company_id == company.id)))
-    return {emp.fnr_hmac: emp for emp in rows if emp.fnr_hmac}
-
-
-def _match_fnr_safely(
-    company_id: int,
-    raw_fnr: str | None,
-    emp_by_hmac: dict[str, Employee],
-    *,
-    settings: Settings | None = None,
-) -> tuple[Employee | None, str | None, str]:
-    """Match an incoming NAV 11-digit fnr without ever storing plaintext fnr."""
-    if not raw_fnr:
-        return None, None, "****** *****"
-    digits = raw_fnr.strip()
-    if len(digits) != 11 or not digits.isdigit():
-        return None, None, "****** *****"
-    masked = pii.mask_fnr(digits)
-    if not pii.is_pii_encryption_configured(settings):
-        return None, None, masked
-    digest = pii.fnr_hmac(company_id, digits, settings=settings)
-    return emp_by_hmac.get(digest), digest, masked
-
-
-def _map_nav_status_to_draft_status(nav_status: str) -> str:
-    upper = nav_status.strip().upper()
-    if upper in ("GODKJENT", "FERDIG", "OK"):
-        return InntektsmeldingStatus.GODKJENT_NAV.value
-    if upper in ("AVVIST", "FEILET"):
-        return InntektsmeldingStatus.AVVIST_NAV.value
-    return InntektsmeldingStatus.SENDT_NAV.value
 
 
 # --- Status & local queries -----------------------------------------------------------
@@ -689,6 +583,27 @@ async def sync_nav_forespoersler(
                 existing.synced_at = now
                 updated_total += 1
 
+            # Reconcile any uncertain/duplicate linked draft that missed NAV's
+            # innsendingId due to a lost reply or 409 conflict.
+            target_draft_id = (
+                existing.draft_id if existing is not None else None
+            ) or linked_draft_id
+            if target_draft_id is not None and item["nav_im_id"]:
+                linked_draft = await db.scalar(
+                    select(InntektsmeldingDraft).where(
+                        InntektsmeldingDraft.id == target_draft_id,
+                        InntektsmeldingDraft.company_id == company.id,
+                    )
+                )
+                if linked_draft is not None and linked_draft.nav_innsending_id is None:
+                    linked_draft.nav_innsending_id = item["nav_im_id"]
+                    if linked_draft.nav_status in ("SENDER", "USIKKER", "DUPLIKAT"):
+                        linked_draft.status = InntektsmeldingStatus.SENDT_NAV.value
+                        linked_draft.nav_status = "MOTTATT"
+                        linked_draft.nav_error_code = None
+                        linked_draft.nav_error_message = None
+                        linked_draft.nav_status_checked_at = now
+
     await db.flush()
     items = await list_nav_forespoersler(db, company)
     return NavForespoerselSyncResult(
@@ -829,31 +744,6 @@ async def sync_nav_sykmeldinger(
     )
 
 
-async def _resolve_employee_for_synced_row(
-    db: AsyncSession,
-    company: Company,
-    *,
-    stored_employee_id: int | None,
-    stored_fnr_hmac: str | None,
-    override_employee_id: int | None,
-) -> Employee | None:
-    if override_employee_id is not None:
-        return await fravaer_service._load_employee(db, company, override_employee_id)
-    if stored_employee_id is not None:
-        return await fravaer_service._load_employee(db, company, stored_employee_id)
-    if stored_fnr_hmac:
-        matched: Employee | None = await db.scalar(
-            select(Employee)
-            .options(selectinload(Employee.employments))
-            .where(
-                Employee.company_id == company.id,
-                Employee.fnr_hmac == stored_fnr_hmac,
-            )
-        )
-        return matched
-    return None
-
-
 async def import_nav_sykmelding(
     db: AsyncSession,
     company: Company,
@@ -931,489 +821,3 @@ async def fetch_nav_sykmelding_pdf(
 
     filename = f"sykmelding-{row.id}-{row.start_date.isoformat()}.pdf"
     return pdf_bytes, filename
-
-
-# --- Draft creation from forespørsel, A-inntekt lookup, live submit & status poll -----
-
-
-async def create_draft_from_forespoersel(
-    db: AsyncSession,
-    company: Company,
-    forespoersel_id: int,
-    *,
-    employee_id: int | None = None,
-    absence_record_id: int | None = None,
-    overridden_monthly_income: Decimal | None = None,
-    employer_requests_refund: bool = True,
-    refund_amount_monthly: Decimal | None = None,
-    contact_name: str | None = None,
-    contact_phone: str | None = None,
-    aarsak_innsending: str = "Ny",
-    user_id: int | None = None,
-) -> InntektsmeldingDraft:
-    """Create a pre-filled ``InntektsmeldingDraft`` from a synced NAV forespørsel."""
-    row = await get_nav_forespoersel(db, company, forespoersel_id)
-
-    if row.draft_id is not None and aarsak_innsending == "Ny":
-        existing_draft = await db.scalar(
-            select(InntektsmeldingDraft).where(
-                InntektsmeldingDraft.id == row.draft_id,
-                InntektsmeldingDraft.company_id == company.id,
-            )
-        )
-        if (
-            existing_draft is not None
-            and existing_draft.status != InntektsmeldingStatus.AVVIST_NAV.value
-        ):
-            raise NavInntektsmeldingStateError(
-                "det finnes allerede et inntektsmeldingsutkast for denne NAV-forespørselen"
-            )
-
-    emp = await _resolve_employee_for_synced_row(
-        db,
-        company,
-        stored_employee_id=row.employee_id,
-        stored_fnr_hmac=row.fnr_hmac,
-        override_employee_id=employee_id,
-    )
-    if emp is None:
-        raise NavInntektsmeldingStateError(
-            "forespørselen er ikke koblet til en ansatt i Myntos ennå; legg til den ansatte "
-            "under Lønn først eller oppgi employee_id"
-        )
-
-    periods = fravaer_service.decode_json_list(row.periods_json)
-    first_day = row.first_absence_day
-    if first_day is None and periods and periods[0].get("fom"):
-        try:
-            first_day = date.fromisoformat(str(periods[0]["fom"]))
-        except ValueError:
-            first_day = None
-    if first_day is None:
-        raise InvalidAbsenceDataError(
-            "forespørselen mangler første fraværsdag; opprett utkastet manuelt med startdato"
-        )
-
-    agp_start: date | None = None
-    agp_end: date | None = None
-    if row.api_family == NavApiFamily.SYKEPENGER.value and periods:
-        try:
-            agp_start = date.fromisoformat(str(periods[0]["fom"]))
-            agp_end = date.fromisoformat(str(periods[0]["tom"]))
-        except (KeyError, ValueError):
-            agp_start = None
-            agp_end = None
-
-    draft = await fravaer_service.create_inntektsmelding_draft(
-        db,
-        company=company,
-        employee_id=emp.id,
-        ytelse=row.ytelse,
-        first_absence_day=first_day,
-        absence_record_id=absence_record_id,
-        employer_period_start=agp_start,
-        employer_period_end=agp_end,
-        overridden_monthly_income=overridden_monthly_income,
-        employer_requests_refund=employer_requests_refund,
-        refund_amount_monthly=refund_amount_monthly,
-        nav_forespoersel_id=row.nav_forespoersel_id,
-        nav_ytelse_api=row.api_family,
-        contact_name=(contact_name or company.name)[:120],
-        contact_phone=contact_phone,
-        aarsak_innsending=aarsak_innsending,
-        user_id=user_id,
-    )
-    row.employee_id = emp.id
-    row.draft_id = draft.id
-    await db.flush()
-    return draft
-
-
-async def fetch_nav_ainntekt_for_draft(
-    db: AsyncSession,
-    company: Company,
-    draft_id: int,
-    *,
-    settings: Settings | None = None,
-) -> NavAinntektComparison:
-    """Fetch NAV's 3-month A-inntekt basis for a draft linked to a NAV forespørsel."""
-    # Look up strictly within company FIRST so sibling IDs always return 404.
-    draft = await fravaer_service.get_inntektsmelding_draft(db, company, draft_id)
-    if not draft.nav_forespoersel_id:
-        raise NavInntektsmeldingStateError(
-            "utkastet må være koblet til en NAV-forespørsel (nav_forespoersel_id) for å hente "
-            "A-inntekt fra NAV"
-        )
-
-    cfg = settings or get_settings()
-    api_family = draft.nav_ytelse_api or fravaer_service.ytelse_to_nav_api_family(draft.ytelse)
-    scope, resource = _API_TO_IM_SCOPE_RESOURCE[api_family]
-    token, _ = await _acquire_nav_token(db, company, scope=scope, resource=resource, settings=cfg)
-
-    try:
-        ainntekt: NavAinntektResponse
-        if api_family == NavApiFamily.SYKEPENGER.value:
-            ainntekt = await nav_syk.fetch_inntekt(
-                token,
-                nav_referanse_id=draft.nav_forespoersel_id,
-                inntektsdato=draft.first_absence_day,
-                settings=cfg,
-            )
-        elif api_family == NavApiFamily.FORELDREPENGER.value:
-            ainntekt = await nav_fp.fetch_inntekt(
-                token,
-                forespoersel_id=draft.nav_forespoersel_id,
-                settings=cfg,
-            )
-        else:
-            ainntekt = await nav_sif.fetch_inntekt(
-                token,
-                forespoersel_id=draft.nav_forespoersel_id,
-                settings=cfg,
-            )
-    except NavLpsError as err:
-        raise NavInntektsmeldingRemoteError(err.message) from err
-
-    avg = quantize_money(ainntekt.gjennomsnitt_av_maaneder)
-    draft.nav_ainntekt_avg = avg
-    await db.flush()
-
-    effective = (
-        draft.overridden_monthly_income
-        if draft.overridden_monthly_income is not None
-        else draft.calculated_monthly_income
-    )
-    diff = quantize_money(effective - avg)
-    return NavAinntektComparison(
-        draft_id=draft.id,
-        api_family=api_family,
-        nav_forespoersel_id=draft.nav_forespoersel_id,
-        inntektsdato=draft.first_absence_day,
-        inntekt_per_maaned=ainntekt.inntekt_per_maaned,
-        gjennomsnitt_av_maaneder=avg,
-        myntos_calculated_monthly_income=draft.calculated_monthly_income,
-        effective_monthly_income=effective,
-        difference=diff,
-    )
-
-
-def _effective_naturalytelser(draft: InntektsmeldingDraft) -> list[dict[str, Any]]:
-    stored = fravaer_service.decode_json_list(draft.naturalytelser_json)
-    if stored:
-        return stored
-    if draft.naturalytelser_dropped_monthly > ZERO:
-        return [
-            {
-                "naturalytelse": "ANNET",
-                "beloepPerMaaned": draft.naturalytelser_dropped_monthly,
-                "verdiBeloep": draft.naturalytelser_dropped_monthly,
-                "sluttdato": draft.first_absence_day.isoformat(),
-                "bortfallerFra": draft.first_absence_day.isoformat(),
-            }
-        ]
-    return []
-
-
-async def submit_inntektsmelding_to_nav(
-    db: AsyncSession,
-    company: Company,
-    draft_id: int,
-    *,
-    contact_name: str | None = None,
-    contact_phone: str | None = None,
-    aarsak_innsending: str | None = None,
-    endring_aarsaker: list[dict[str, Any]] | None = None,
-    naturalytelser: list[dict[str, Any]] | None = None,
-    refusjon_endringer: list[dict[str, Any]] | None = None,
-    omsorgspenger_info: dict[str, Any] | None = None,
-    user_id: int | None = None,
-    settings: Settings | None = None,
-) -> InntektsmeldingDraft:
-    """Submit an ``InntektsmeldingDraft`` directly to NAV via Maskinporten systembruker."""
-    # Look up strictly within company FIRST so sibling IDs always return 404.
-    draft = await fravaer_service.get_inntektsmelding_draft(db, company, draft_id)
-    cfg = settings or get_settings()
-
-    resolved_aarsak = aarsak_innsending or draft.aarsak_innsending or "Ny"
-    if resolved_aarsak not in ("Ny", "Endring"):
-        raise InvalidAbsenceDataError("aarsak_innsending må være «Ny» eller «Endring»")
-
-    if (
-        draft.status
-        in (InntektsmeldingStatus.SENDT_NAV.value, InntektsmeldingStatus.GODKJENT_NAV.value)
-        and resolved_aarsak != "Endring"
-    ):
-        raise NavInntektsmeldingStateError(
-            "inntektsmeldingen er allerede sendt til NAV; oppgi aarsak_innsending='Endring' "
-            "for å sende en endringsmelding"
-        )
-
-    api_family = draft.nav_ytelse_api or fravaer_service.ytelse_to_nav_api_family(draft.ytelse)
-    is_omsorg_self_initiated = (
-        api_family == NavApiFamily.SIF.value
-        and draft.ytelse == InntektsmeldingYtelse.OMSORGSPENGER.value
-        and not draft.nav_forespoersel_id
-    )
-    if is_omsorg_self_initiated:
-        if not omsorgspenger_info:
-            raise InvalidAbsenceDataError(
-                "refusjonskrav for omsorgspenger uten NAV-forespørsel krever omsorgspenger_info"
-            )
-    elif not draft.nav_forespoersel_id:
-        raise NavInntektsmeldingStateError(
-            "utkastet mangler kobling til en NAV-forespørsel (nav_forespoersel_id); "
-            "hent forespørsler fra NAV først"
-        )
-
-    resolved_contact_name = (contact_name or draft.contact_name or company.name).strip()[:120]
-    resolved_contact_phone = (contact_phone or draft.contact_phone or "").strip()[:32]
-    if not resolved_contact_phone:
-        raise InvalidAbsenceDataError(
-            "oppgi telefonnummer for kontaktperson (contact_phone) før innsending til NAV"
-        )
-
-    effective_income = (
-        draft.overridden_monthly_income
-        if draft.overridden_monthly_income is not None
-        else draft.calculated_monthly_income
-    )
-    if effective_income <= ZERO:
-        raise InvalidAbsenceDataError(
-            "månedsinntekt må være større enn 0 kr før innsending til NAV"
-        )
-
-    # Persist submission metadata updates on the draft before calling NAV.
-    draft.contact_name = resolved_contact_name
-    draft.contact_phone = resolved_contact_phone
-    draft.aarsak_innsending = resolved_aarsak
-    draft.nav_ytelse_api = api_family
-    if endring_aarsaker is not None:
-        draft.endring_aarsaker_json = fravaer_service.encode_json_list(endring_aarsaker)
-    if naturalytelser is not None:
-        draft.naturalytelser_json = fravaer_service.encode_json_list(naturalytelser)
-    if refusjon_endringer is not None:
-        draft.refusjon_endringer_json = fravaer_service.encode_json_list(refusjon_endringer)
-
-    plain_fnr = pii.open_fnr(draft.employee.fnr_encrypted, settings=cfg)
-
-    scope, resource = _API_TO_IM_SCOPE_RESOURCE[api_family]
-    token, hovedenhet = await _acquire_nav_token(
-        db, company, scope=scope, resource=resource, settings=cfg
-    )
-    _, underenhet = await _underenhet_orgnr(db, company, hovedenhet)
-
-    endring_list = fravaer_service.decode_json_list(draft.endring_aarsaker_json)
-    nat_list = _effective_naturalytelser(draft)
-    ref_changes = fravaer_service.decode_json_list(draft.refusjon_endringer_json)
-    refund_amt = draft.refund_amount_monthly if draft.employer_requests_refund else None
-
-    now = utc_now()
-    nav_innsending_id: str
-    nav_status: str
-    nav_err_code: str | None = None
-    nav_err_msg: str | None = None
-
-    try:
-        if api_family == NavApiFamily.SYKEPENGER.value:
-            payload = nav_syk.build_inntektsmelding_payload(
-                nav_referanse_id=draft.nav_forespoersel_id,
-                sykmeldt_fnr=plain_fnr,
-                aarsak_innsending=resolved_aarsak,
-                arbeidsgiver_tlf=resolved_contact_phone,
-                kontaktinformasjon=resolved_contact_name,
-                employer_period_start=draft.employer_period_start,
-                employer_period_end=draft.employer_period_end,
-                monthly_income=effective_income,
-                inntektsdato=draft.first_absence_day,
-                endring_aarsaker=endring_list,
-                employer_requests_refund=draft.employer_requests_refund,
-                refund_amount_monthly=refund_amt,
-                refusjon_endringer=ref_changes,
-                naturalytelser=nat_list,
-            )
-            syk_res = await nav_syk.submit_inntektsmelding(token, payload=payload, settings=cfg)
-            nav_innsending_id = syk_res.innsending_id
-            nav_status = syk_res.status
-        elif api_family == NavApiFamily.FORELDREPENGER.value:
-            fp_ref = draft.nav_forespoersel_id
-            if fp_ref is None:
-                raise NavInntektsmeldingStateError(
-                    "utkastet mangler kobling til en NAV-forespørsel (nav_forespoersel_id); "
-                    "hent forespørsler fra NAV først"
-                )
-            payload = nav_fp.build_inntektsmelding_payload(
-                forespoersel_id=fp_ref,
-                soeker_fnr=plain_fnr,
-                startdato=draft.first_absence_day,
-                ytelse=draft.ytelse,
-                monthly_income=effective_income,
-                contact_name=resolved_contact_name,
-                contact_phone=resolved_contact_phone,
-                endring_aarsaker=endring_list,
-                employer_requests_refund=draft.employer_requests_refund,
-                refund_amount_monthly=refund_amt,
-                refusjon_endringer=ref_changes,
-                naturalytelser=nat_list,
-            )
-            fp_res = await nav_fp.submit_inntektsmelding(token, payload=payload, settings=cfg)
-            nav_innsending_id = fp_res.inntektsmelding_id
-            nav_status = fp_res.status
-            nav_err_code = fp_res.feilkode
-            nav_err_msg = fp_res.feilmelding
-        elif is_omsorg_self_initiated and omsorgspenger_info is not None:
-            omsorg_refund = (
-                draft.refund_amount_monthly
-                if draft.employer_requests_refund and draft.refund_amount_monthly > ZERO
-                else effective_income
-            )
-            payload = nav_sif.build_omsorgspenger_refusjon_payload(
-                soeker_fnr=plain_fnr,
-                orgnr=underenhet,
-                startdato=draft.first_absence_day,
-                refund_amount_monthly=omsorg_refund,
-                contact_name=resolved_contact_name,
-                contact_phone=resolved_contact_phone,
-                har_utbetalt_pliktige_dager=bool(
-                    omsorgspenger_info.get("har_utbetalt_pliktige_dager", True)
-                ),
-                fravaer_hele_dagen_perioder=list(
-                    omsorgspenger_info.get("fravaer_hele_dagen_perioder") or []
-                ),
-                fravaer_deler_av_dager=list(omsorgspenger_info.get("fravaer_deler_av_dager") or []),
-                trukket_perioder=list(omsorgspenger_info.get("trukket_perioder") or []),
-                endring_aarsaker=endring_list,
-            )
-            sif_res = await nav_sif.submit_omsorgspenger_refusjon(
-                token, payload=payload, settings=cfg
-            )
-            nav_innsending_id = sif_res.inntektsmelding_id
-            nav_status = sif_res.status
-            nav_err_code = sif_res.feilkode
-            nav_err_msg = sif_res.feilmelding
-        else:
-            sif_ref = draft.nav_forespoersel_id
-            if sif_ref is None:
-                raise NavInntektsmeldingStateError(
-                    "utkastet mangler kobling til en NAV-forespørsel (nav_forespoersel_id); "
-                    "hent forespørsler fra NAV først"
-                )
-            payload = nav_sif.build_inntektsmelding_payload(
-                forespoersel_id=sif_ref,
-                soeker_fnr=plain_fnr,
-                startdato=draft.first_absence_day,
-                ytelse=draft.ytelse,
-                monthly_income=effective_income,
-                contact_name=resolved_contact_name,
-                contact_phone=resolved_contact_phone,
-                endring_aarsaker=endring_list,
-                employer_requests_refund=draft.employer_requests_refund,
-                refund_amount_monthly=refund_amt,
-                refusjon_endringer=ref_changes,
-                naturalytelser=nat_list,
-            )
-            sif_res = await nav_sif.submit_inntektsmelding(token, payload=payload, settings=cfg)
-            nav_innsending_id = sif_res.inntektsmelding_id
-            nav_status = sif_res.status
-            nav_err_code = sif_res.feilkode
-            nav_err_msg = sif_res.feilmelding
-    except NavDuplicateError as err:
-        raise NavInntektsmeldingStateError(
-            "NAV avviste inntektsmeldingen fordi den allerede er sendt inn (duplikat)."
-        ) from err
-    except NavValidationError as err:
-        # Persist the validation rejection before raising so the user sees NAV's error code.
-        draft.status = InntektsmeldingStatus.AVVIST_NAV.value
-        draft.nav_status = "AVVIST"
-        draft.nav_error_code = err.code
-        draft.nav_error_message = err.message
-        draft.nav_status_checked_at = now
-        await db.commit()
-        raise NavInntektsmeldingRemoteError(err.message) from err
-    except NavAuthError as err:
-        raise NavInntektsmeldingRemoteError(err.message) from err
-    except NavLpsError as err:
-        raise NavInntektsmeldingRemoteError(err.message) from err
-
-    draft.nav_innsending_id = nav_innsending_id
-    draft.nav_status = nav_status
-    draft.status = _map_nav_status_to_draft_status(nav_status)
-    draft.nav_error_code = nav_err_code
-    draft.nav_error_message = nav_err_msg
-    draft.submitted_to_nav_at = now
-    draft.submitted_by_user_id = user_id
-    draft.nav_status_checked_at = now
-
-    # Mark matching synced NavForespoersel as answered when submission was accepted/received.
-    if draft.nav_forespoersel_id:
-        foresp = await db.scalar(
-            select(NavForespoersel).where(
-                NavForespoersel.company_id == company.id,
-                NavForespoersel.api_family == api_family,
-                NavForespoersel.nav_forespoersel_id == draft.nav_forespoersel_id,
-            )
-        )
-        if foresp is not None:
-            foresp.draft_id = draft.id
-            foresp.nav_inntektsmelding_id = nav_innsending_id
-            if draft.status != InntektsmeldingStatus.AVVIST_NAV.value:
-                foresp.status = (
-                    "BESVART" if api_family == NavApiFamily.SYKEPENGER.value else "FERDIG"
-                )
-            foresp.synced_at = now
-
-    await db.flush()
-    return await fravaer_service.get_inntektsmelding_draft(db, company, draft.id)
-
-
-async def refresh_nav_inntektsmelding_status(
-    db: AsyncSession,
-    company: Company,
-    draft_id: int,
-    *,
-    settings: Settings | None = None,
-) -> InntektsmeldingDraft:
-    """Poll NAV for the latest validation/processing status of a submitted draft."""
-    # Look up strictly within company FIRST so sibling IDs always return 404.
-    draft = await fravaer_service.get_inntektsmelding_draft(db, company, draft_id)
-    if not draft.nav_innsending_id:
-        raise NavInntektsmeldingStateError(
-            "utkastet er ikke sendt til NAV ennå (mangler nav_innsending_id)"
-        )
-
-    cfg = settings or get_settings()
-    api_family = draft.nav_ytelse_api or fravaer_service.ytelse_to_nav_api_family(draft.ytelse)
-    scope, resource = _API_TO_IM_SCOPE_RESOURCE[api_family]
-    token, _ = await _acquire_nav_token(db, company, scope=scope, resource=resource, settings=cfg)
-
-    try:
-        if api_family == NavApiFamily.SYKEPENGER.value:
-            syk_st = await nav_syk.get_inntektsmelding(
-                token, innsending_id=draft.nav_innsending_id, settings=cfg
-            )
-            raw_status = syk_st.status
-            err_code = syk_st.feilkode
-            err_msg = syk_st.feilmelding
-        elif api_family == NavApiFamily.FORELDREPENGER.value:
-            fp_st = await nav_fp.get_inntektsmelding(
-                token, inntektsmelding_id=draft.nav_innsending_id, settings=cfg
-            )
-            raw_status = fp_st.status
-            err_code = fp_st.feilkode
-            err_msg = fp_st.feilmelding
-        else:
-            sif_st = await nav_sif.get_inntektsmelding(
-                token, inntektsmelding_id=draft.nav_innsending_id, settings=cfg
-            )
-            raw_status = sif_st.status
-            err_code = sif_st.feilkode
-            err_msg = sif_st.feilmelding
-    except NavLpsError as err:
-        raise NavInntektsmeldingRemoteError(err.message) from err
-
-    draft.nav_status = raw_status
-    draft.status = _map_nav_status_to_draft_status(raw_status)
-    draft.nav_error_code = err_code
-    draft.nav_error_message = err_msg
-    draft.nav_status_checked_at = utc_now()
-    await db.flush()
-    return await fravaer_service.get_inntektsmelding_draft(db, company, draft.id)

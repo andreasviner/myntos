@@ -16,6 +16,7 @@ import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
+from myntos.core.formatting import format_decimal as _fmt_dec
 from myntos.domain.faktura.catalogue import unit_label
 from myntos.domain.faktura.pdf import (
     MARGIN,
@@ -166,10 +167,11 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
             page, y = new_page(len(pages) + 1)
         desc = truncate(str(item.get("description") or ""), 9, 255)
         raw_unit = str(item.get("unit_code") or "")
-        qty = (
-            f"{item.get('quantity') or ''} {unit_label(raw_unit, lang='nb', compact=True)}".strip()
-        )
-        vat = f"{item.get('vat_percent')} %" if item.get("vat_percent") is not None else "-"
+        raw_qty = item.get("quantity")
+        qty_str = _fmt_dec(raw_qty) if raw_qty not in (None, "") else ""
+        qty = f"{qty_str} {unit_label(raw_unit, lang='nb', compact=True)}".strip()
+        raw_vat = item.get("vat_percent")
+        vat = f"{_fmt_dec(raw_vat)} %" if raw_vat not in (None, "") else "-"
         net = _amount(item.get("net_amount"))
         page.text(MARGIN, y, desc, size=9)
         page.right(MARGIN + 320, y, truncate(qty, 8.5, 65), size=8.5)
@@ -182,7 +184,7 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
             page, y = new_page(len(pages) + 1)
         prefix = "Tillegg" if ac.is_charge else "Rabatt"
         label = f"{prefix}: {ac.reason}" if ac.reason else prefix
-        vat = f"{ac.vat_percent} %" if ac.vat_percent is not None else "-"
+        vat = f"{_fmt_dec(ac.vat_percent)} %" if ac.vat_percent is not None else "-"
         signed = ac.amount if ac.is_charge else -ac.amount
         page.text(MARGIN, y, truncate(label, 9, 255), size=9)
         page.right(MARGIN + 380, y, vat, size=8.5)
@@ -199,7 +201,8 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
     for sub in subtotals:
         if not isinstance(sub, dict):
             continue
-        rate = f"{sub.get('percent')} %" if sub.get("percent") is not None else "0 %"
+        raw_pct = sub.get("percent")
+        rate = f"{_fmt_dec(raw_pct)} %" if raw_pct not in (None, "") else "0 %"
         cat = str(sub.get("category") or "")
         label = f"Mva-grunnlag ({rate}" + (f", {cat})" if cat else ")")
         page.text(MARGIN, y, label, size=8.5)
@@ -213,11 +216,29 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
     y -= 13
     page.text(MARGIN + 280, y, "Merverdiavgift", size=9)
     page.right(right_edge, y, _amount(document.vat_amount, document.currency), size=9)
-    y -= 15
-    page.text(MARGIN + 280, y, "Å betale", size=10.5, bold=True)
-    page.right(
-        right_edge, y, _amount(document.gross_amount, document.currency), size=10.5, bold=True
-    )
+    if extras.prepaid_amount != Decimal("0.00"):
+        y -= 13
+        page.text(MARGIN + 280, y, "Sum inkl. mva", size=9, bold=True)
+        page.right(
+            right_edge, y, _amount(document.gross_amount, document.currency), size=9, bold=True
+        )
+        y -= 13
+        page.text(MARGIN + 280, y, "Forhåndsbetalt", size=9)
+        page.right(right_edge, y, _amount(-extras.prepaid_amount, document.currency), size=9)
+        payable = (
+            extras.payable_amount
+            if extras.payable_amount is not None
+            else document.gross_amount - extras.prepaid_amount
+        )
+        y -= 15
+        page.text(MARGIN + 280, y, "Å betale", size=10.5, bold=True)
+        page.right(right_edge, y, _amount(payable, document.currency), size=10.5, bold=True)
+    else:
+        y -= 15
+        page.text(MARGIN + 280, y, "Å betale", size=10.5, bold=True)
+        page.right(
+            right_edge, y, _amount(document.gross_amount, document.currency), size=10.5, bold=True
+        )
     y -= 18
 
     if document.note:

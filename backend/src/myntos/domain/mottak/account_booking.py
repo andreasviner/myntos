@@ -25,16 +25,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.domain.ledger import cashflow, kontoplan, landbruk, vatstatus
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
-    ADVANCE_TAX_ACCOUNT,
-    AGA_PAYABLE_ACCOUNT,
-    CREDIT_CARD_ACCOUNT,
-    DIVIDEND_PAYABLE_ACCOUNT,
-    EXEMPT_SALES_ACCOUNT,
     KNOWN_ACCOUNTS,
     LANDBRUK_ACCOUNTS_BY_NUMBER,
     NO_VAT_CODE,
-    SALARY_PAYABLE_ACCOUNT,
-    TAX_PAYABLE_ACCOUNT,
 )
 from myntos.domain.ledger.errors import (
     AccountNotFoundError,
@@ -43,20 +36,6 @@ from myntos.domain.ledger.errors import (
 )
 from myntos.domain.ledger.models import Account, AccountType, Company
 from myntos.domain.leverandor.errors import InvalidSupplierInvoiceError
-
-#: Standard accounts auto-seeded on demand by ``_accounts_for`` and exposed in
-#: ``GET .../cashflow/types`` even on older companies that predate them.
-_ON_DEMAND_ACCOUNTS: frozenset[str] = frozenset(
-    {
-        EXEMPT_SALES_ACCOUNT,
-        CREDIT_CARD_ACCOUNT,
-        TAX_PAYABLE_ACCOUNT,
-        ADVANCE_TAX_ACCOUNT,
-        AGA_PAYABLE_ACCOUNT,
-        DIVIDEND_PAYABLE_ACCOUNT,
-        SALARY_PAYABLE_ACCOUNT,
-    }
-)
 
 
 @dataclass(frozen=True)
@@ -94,10 +73,16 @@ async def _resolve_account_type(
             )
         return account.account_type
 
-    if account_number in _ON_DEMAND_ACCOUNTS and account_number in KNOWN_ACCOUNTS:
-        return KNOWN_ACCOUNTS[account_number].account_type
-    if landbruk.SEGMENT in segments and account_number in LANDBRUK_ACCOUNTS_BY_NUMBER:
-        return LANDBRUK_ACCOUNTS_BY_NUMBER[account_number].account_type
+    if account_number in LANDBRUK_ACCOUNTS_BY_NUMBER:
+        if landbruk.SEGMENT in segments:
+            seeded = await kontoplan.ensure_seeded_account(
+                db, company=company, number=account_number
+            )
+            return seeded.account_type
+        raise AccountNotFoundError(f"kontoplanen har ingen konto {account_number}")
+    if account_number in KNOWN_ACCOUNTS:
+        seeded = await kontoplan.ensure_seeded_account(db, company=company, number=account_number)
+        return seeded.account_type
 
     raise AccountNotFoundError(f"kontoplanen har ingen konto {account_number}")
 
@@ -154,7 +139,23 @@ async def resolve_booking_target(
     """
     cleaned_type = (type_code or "").strip() or None
     cleaned_account = (account_number or "").strip() or None
+    segments = landbruk.segments_for(company)
     if cleaned_type is not None:
+        if cleaned_account is not None and cleaned_account not in kontoplan.LOCKED_ACCOUNTS:
+            existing = await db.scalar(
+                select(Account).where(
+                    Account.company_id == company.id,
+                    Account.account_number == cleaned_account,
+                )
+            )
+            if existing is None and (
+                (cleaned_account in LANDBRUK_ACCOUNTS_BY_NUMBER and landbruk.SEGMENT in segments)
+                or (
+                    cleaned_account in KNOWN_ACCOUNTS
+                    and cleaned_account not in LANDBRUK_ACCOUNTS_BY_NUMBER
+                )
+            ):
+                await kontoplan.ensure_seeded_account(db, company=company, number=cleaned_account)
         return ResolvedBookingTarget(
             type_code=cleaned_type,
             account_number=cleaned_account,
@@ -165,7 +166,6 @@ async def resolve_booking_target(
             "oppgi enten kategori (type_code) eller kontonummer (account_number)"
         )
 
-    segments = landbruk.segments_for(company)
     registered = vatstatus.registered_on(company, occurred_on)
     account_type = await _resolve_account_type(
         db,

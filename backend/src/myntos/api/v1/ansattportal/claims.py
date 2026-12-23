@@ -22,6 +22,7 @@ from myntos.domain.reise import rates as reise_rates
 from myntos.domain.reise import service as reise_service
 from myntos.domain.reise.errors import ClaimNotDeletableError, TravelClaimNotFoundError
 from myntos.domain.reise.models import ClaimStatus, ClaimType, TravelClaim
+from myntos.domain.timer import self_service as timer_self_service
 
 from .helpers import _claim_response, _find_own_employee, _is_own_claim, _today_oslo
 from .schemas import (
@@ -149,6 +150,16 @@ async def create_own_claim(
     ``myntos.no/reise/``. Requires ``employee:self:write``.
     """
     require_permission(context.membership.role, Permission.EMPLOYEE_SELF_WRITE)
+    for pid in sorted({it.project_id for it in payload.items if it.project_id is not None}):
+        # Enforce project member allow-lists (restrict_members) and active status so
+        # an employee cannot attach expenses to restricted projects they cannot view.
+        await timer_self_service.assert_project_allowed(
+            db,
+            company=context.company,
+            user=user,
+            role=context.membership.role,
+            project_id=pid,
+        )
     emp = await _find_own_employee(db, company_id=context.company.id, user_id=user.id)
     claimant_name = emp.full_name if emp is not None else user.full_name
     claim_input = reise_service.ClaimInput(
@@ -170,6 +181,12 @@ async def create_own_claim(
                 to_place=it.to_place,
                 vehicle_reg=it.vehicle_reg,
                 km=it.km,
+                started_at=it.started_at,
+                ended_at=it.ended_at,
+                odometer_start=it.odometer_start,
+                odometer_end=it.odometer_end,
+                tracking_source=it.tracking_source,
+                project_id=it.project_id,
                 passengers=it.passengers,
                 trailer=it.trailer,
                 off_road=it.off_road,

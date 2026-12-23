@@ -1607,6 +1607,45 @@ const EXACT: Record<string, string> = {
     'teach Claude, ChatGPT, and local models the entire API. Configure your own AI engine under',
   'Hele koden for MVA-regler, validering og feilkoder er offentlig under Elastic License 2.0, med forklaringer rett i koden.':
     'All code for VAT rules, validation, and error codes is source-available under the Elastic License 2.0, with explanations right in the code.',
+  'Model Context Protocol · OAuth 2.1': 'Model Context Protocol · OAuth 2.1',
+  'OAuth 2.1 · MCP': 'OAuth 2.1 · MCP',
+  'Koble til ChatGPT, Claude, Gemini og Cursor med MCP':
+    'Connect ChatGPT, Claude, Gemini, and Cursor with MCP',
+  'Myntos har en innebygd Streamable HTTP Remote MCP-server på':
+    'Myntos includes a built-in Streamable HTTP Remote MCP server at',
+  'med automatisk OAuth 2.1 + PKCE-innlogging og innebygde kort for ubetalte fakturaer, kjøp og mva. Tilgang er slått av som standard til du selv kobler den på, og koster 0 kr.':
+    'with automatic OAuth 2.1 + PKCE sign-in and inline cards for unpaid invoices, purchases, and VAT. Access is off by default until you connect it, and costs NOK 0.',
+  '1. Koble til automatisk med OAuth 2.1 (anbefalt)':
+    '1. Connect automatically with OAuth 2.1 (recommended)',
+  'Du trenger ikke kopiere eller fornye nøkler selv. Klienten oppdager OAuth-oppsettet automatisk og åpner Myntos i nettleseren så du kan velge selskap og rettigheter.':
+    'You do not need to copy or refresh keys manually. The client discovers the OAuth setup automatically and opens Myntos in your browser so you can choose a company and permissions.',
+  'Lim inn lenken som ny MCP-kobling (Connector) i ChatGPT, Claude, Gemini, Claude Code eller Cursor.':
+    'Paste the link as a new MCP connector in ChatGPT, Claude, Gemini, Claude Code, or Cursor.',
+  'Logg inn på Myntos når samtykkesiden åpnes, og velg det ene selskapet tilkoblingen skal gjelde for.':
+    'Sign in to Myntos when the consent screen opens, and pick the single company the connection applies to.',
+  'Spør om ubetalte fakturaer, leverandørfakturaer, mva, frister eller nøkkeltall rett i samtalen.':
+    'Ask about unpaid invoices, supplier bills, VAT, deadlines, or key figures right in the conversation.',
+  'JSON-oppsett for Cursor og Claude Code (OAuth 2.1)':
+    'JSON setup for Cursor and Claude Code (OAuth 2.1)',
+  'Kopier JSON': 'Copy JSON',
+  '2. Hva MCP kan gjøre, manuell nøkkel og bruk uten MCP':
+    '2. What MCP can do, manual keys, and connecting without MCP',
+  'MCP-serveren har 14 selskapsbundne regnskapsverktøy (blant annet oversikt, bilag, resultat og balanse, fakturaer, kjøp, mva, frister, prosjekter, fakturautkast og bilagsopplasting til Innboks) samt 8 egne verktøy for ansatte og timelister.':
+    'The MCP server provides 14 company-scoped accounting tools (including overview, vouchers, P&L and balance sheet, invoices, purchases, VAT, deadlines, projects, invoice drafts, and inbox receipt upload) plus 8 self-scoped tools for employees and timesheets.',
+  'Trygge grenser:': 'Safe guardrails:',
+  'Låst til ett selskap per tilkobling. Bokføring og innsending til Skatteetaten skjer aldri uten din godkjenning.':
+    'Pinned to one company per connection. Ledger posting and filings to Skatteetaten never happen without your approval.',
+  'Manuell Bearer-nøkkel:': 'Manual Bearer token:',
+  'For MCP-klienter uten OAuth 2.1 kan du generere en nøkkel direkte under':
+    'For MCP clients without OAuth 2.1, you can generate a key directly under',
+  'og kopiere ferdig utfylt JSON.': 'and copy a prefilled JSON config.',
+  'Koble til uten MCP:': 'Connect without MCP:',
+  'Alle agenter og skript uten MCP-støtte kan bruke hele REST-API-et med en engangsnøkkel fra':
+    'Any agent or script without MCP support can use the full REST API with a one-time key from',
+  'Opprett gratis konto': 'Create free account',
+  'Logg inn til MCP-oppsett': 'Sign in to MCP setup',
+  'Åpne MCP-oppsett i Utviklerinnstillinger': 'Open MCP setup in Developer settings',
+  'Inviter en KI uten MCP': 'Invite an AI without MCP',
   'Hurtigstart på 5 minutter': '5-minute quickstart',
   'Lag en nøkkel under': 'Create a key under',
   'Innstillinger for selskapet → Tilgang → Inviter en KI':
@@ -2328,9 +2367,10 @@ const EXACT: Record<string, string> = {
     'Invite a colleague or accountant (optional)',
   'Vi sender en e-post med en lenke inn i regnskapet. Invitasjonen gjelder bare adressen du skriver inn, så en videresendt lenke er ikke en billett inn.':
     'We send an email with a link into the books. The invitation only applies to the address you enter, so forwarding the link does not grant access.',
-  'Revisor: kan gjennomgå regnskapet, eksportere SAF-T og lese hendelsesloggen, men ikke endre noe':
-    'Auditor: can review the books, export SAF-T, and read the event log, but cannot make changes',
-  'Leser: ser regnskapet, kan ikke endre noe': 'Viewer: can view the books, cannot make changes',
+  'Revisor: kan gjennomgå regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og lese hendelsesloggen, men ikke endre noe':
+    'Auditor: can review the books (incl. payroll and sick leave), export SAF-T, and read the event log, but cannot make changes',
+  'Leser: ser regnskapet, inkludert lønn og sykefravær, kan ikke endre noe':
+    'Viewer: can view the books, including payroll and sick leave, cannot make changes',
   'Medlem: kan føre bilag og lage fakturaer': 'Member: can post vouchers and create invoices',
   'Administrator: kan også styre selskaper og medlemmer':
     'Administrator: can also manage companies and members',
@@ -2395,9 +2435,10 @@ const EXACT: Record<string, string> = {
     'We send an email with the link here. The invitation only applies to this address, and forwarding the link does not grant access.',
   'Ansatt: kun timelister og ansattportal (intet innsyn i regnskap eller regnskaps-KI)':
     'Employee: timesheets and employee portal only (no access to accounting or accounting AI)',
-  'Leser: ser regnskapet, kan ikke føre': 'Viewer: views the books, cannot post entries',
-  'Revisor: kan lese regnskapet, eksportere SAF-T og se hendelsesloggen':
-    'Auditor: can read the books, export SAF-T, and view the event log',
+  'Leser: ser regnskapet, inkludert lønn og sykefravær, kan ikke føre':
+    'Viewer: views the books, including payroll and sick leave, cannot post entries',
+  'Revisor: kan lese regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og se hendelsesloggen':
+    'Auditor: can read the books (incl. payroll and sick leave), export SAF-T, and view the event log',
   'Medlem: kan føre bilag': 'Member: can post vouchers',
   'Eier: kan alt, inkludert abonnement': 'Owner: full access, including subscription',
   'Startportal i invitasjonslenken': 'Landing portal in invitation link',
@@ -2972,6 +3013,87 @@ const EXACT: Record<string, string> = {
   'Hjelp til selvhosting': 'Self-hosting guide',
   'Her kan du koble til din egen KI-modell som motor for Myntos, eller hoppe rett til webhooks, integrasjonsnøkler og API-tilgang for selskapet.':
     'Here you can connect your own AI model as the engine for Myntos, or jump straight to webhooks, integration keys, and API access for the company.',
+  'Styr egen KI-backend, koble til ChatGPT, Claude eller Gemini med MCP, eller hopp rett til webhooks, integrasjonsnøkler og API-tilgang for selskapet.':
+    'Manage your custom AI backend, connect ChatGPT, Claude, or Gemini with MCP, or jump straight to webhooks, integration keys, and API access for the company.',
+  'Skjul oppsett': 'Hide setup',
+  'Åpne MCP-oppsett': 'Open MCP setup',
+  '· Fungerer rett i ChatGPT, Claude, Gemini og Cursor med OAuth 2.1, eller med manuell Bearer-nøkkel.':
+    '· Works directly in ChatGPT, Claude, Gemini, and Cursor with OAuth 2.1, or with a manual Bearer token.',
+  'Administrer OAuth-klienter': 'Manage OAuth clients',
+  'Du har ikke registrert noen manuelle OAuth 2.1-klienter ennå. ChatGPT, Claude, Gemini og Cursor kobles til automatisk.':
+    'You have not registered any manual OAuth 2.1 clients yet. ChatGPT, Claude, Gemini, and Cursor connect automatically.',
+  'Skjul sandkasser': 'Hide sandboxes',
+  'Administrer sandkasser': 'Manage sandboxes',
+  'Du har ingen aktive sandkasseselskaper ennå. Opprett et isolert testselskap med demodata på ett klikk.':
+    'You have no active sandbox companies yet. Create an isolated test company with demo data in one click.',
+  'Koble ChatGPT, Claude, Gemini, Claude Code eller Cursor direkte til dette selskapet. Hvert kall er låst til ett selskap og følger alle godkjenningsregler.':
+    'Connect ChatGPT, Claude, Gemini, Claude Code, or Cursor directly to this company. Every call is pinned to one company and respects all approval rules.',
+  'Inviter en KI uten MCP →': 'Invite an AI without MCP →',
+  'API- og MCP-tilgang er slått av for dette selskapet.':
+    'API and MCP access is turned off for this company.',
+  'Be en eier eller administrator slå den på under':
+    'Ask an owner or administrator to enable it under',
+  'Slå på tilgangen her for å bruke MCP eller generere nøkler (selskapet velger selv ekstern KI-modell og har personvernansvaret).':
+    'Enable access here to use MCP or generate keys (the company chooses its external AI model and carries privacy responsibility).',
+  'Jeg forstår at ekstern KI selv bestemmer hvor data sendes, og vil slå på API- og MCP-tilgang.':
+    'I understand that the external AI decides where data is sent, and want to enable API and MCP access.',
+  'Slå på API- og MCP-tilgang': 'Enable API and MCP access',
+  'Velg metode for MCP-tilkobling': 'Select MCP connection method',
+  'OAuth 2.1 (anbefalt)': 'OAuth 2.1 (recommended)',
+  'Manuell nøkkel (Bearer)': 'Manual key (Bearer)',
+  'MCP-serveradresse': 'MCP server address',
+  'Lim inn lenken i ChatGPT, Claude, Gemini, Claude Code eller Cursor.':
+    'Paste the link into ChatGPT, Claude, Gemini, Claude Code, or Cursor.',
+  'Logg inn på Myntos og velg hvilket selskap tilkoblingen skal gjelde for.':
+    'Sign in to Myntos and choose which company the connection applies to.',
+  'Klienten fornyer nøkler automatisk i bakgrunnen uten manuell nøkkel.':
+    'The client refreshes tokens automatically in the background without a manual key.',
+  'JSON-oppsett for Cursor / Claude Code (OAuth)':
+    'JSON setup for Cursor / Claude Code (OAuth)',
+  'Lag nøkkel for MCP-klient': 'Create key for MCP client',
+  'For verktøy som krever en fast': 'For tools that require a static',
+  '-header i JSON. Nøkkelen fylles rett inn i oppsettet til høyre.':
+    ' header in JSON. The key is prefilled directly into the config on the right.',
+  'Navn på nøkkel': 'Key name',
+  'F.eks. Cursor MCP eller Claude Desktop': 'E.g. Cursor MCP or Claude Desktop',
+  'Hva nøkkelen får gjøre': 'What the key is allowed to do',
+  'Bare lese (anbefalt for rask start)': 'Read only (recommended for quick start)',
+  'Lese og forberede utkast (spør meg først)': 'Read and prepare drafts (ask me first)',
+  'Lese og forberede utkast selv': 'Read and prepare drafts directly',
+  'Rollen din i selskapet tillater ikke å opprette API-nøkler.':
+    'Your role in this company does not allow creating API keys.',
+  'Lag nøkkel og fyll inn': 'Generate key and prefill',
+  'Forny (+15 min)': 'Refresh (+15 min)',
+  'Tøm nøkkel': 'Clear key',
+  'Nøkkel fylt inn · 15 min': 'Key prefilled · 15 min',
+  'Tilgangsnøkkelen vises bare mens fanen er åpen. Bruk fanen OAuth 2.1 for fast tilkobling uten utløp.':
+    'The access token is only shown while this tab is open. Use the OAuth 2.1 tab for a permanent connection without expiry.',
+  'JSON-oppsett (Bearer-nøkkel)': 'JSON setup (Bearer token)',
+  'Kopier kun nøkkel': 'Copy key only',
+  'Tilgjengelige MCP-verktøy (14 regnskapsverktøy + 8 ansattverktøy)':
+    'Available MCP tools (14 accounting tools + 8 employee tools)',
+  'Regnskap:': 'Accounting:',
+  'Ansatt og timer:': 'Employee and time:',
+  'Bruker du en agent eller et skript uten MCP?': 'Using an agent or script without MCP?',
+  'Inviter en KI (REST API og engangsnøkkel) →': 'Invite an AI (REST API and one-time key) →',
+  'ChatGPT, Claude, Gemini og Cursor kobles vanligvis til automatisk med OAuth 2.1. Registrer en egen offentlig OAuth-klient manuelt hvis du bygger din egen app.':
+    'ChatGPT, Claude, Gemini, and Cursor usually connect automatically with OAuth 2.1. Register your own public OAuth client manually if you are building your own app.',
+  'Lagre klient': 'Save client',
+  'Endepunkter og RFC 8414-metadata': 'Endpoints and RFC 8414 metadata',
+  'Metadata:': 'Metadata:',
+  '· Godkjenning:': '· Consent:',
+  '· Token:': '· Token:',
+  Sandkasseselskaper: 'Sandbox companies',
+  'Opprett et isolert testselskap (999-serien) ferdig fylt med kontoplan, kunder, leverandør, 5 bilag og 2 fakturautkast for testing av API, OAuth og MCP.':
+    'Create an isolated test company (999 series) pre-populated with chart of accounts, customers, supplier, 5 vouchers, and 2 invoice drafts for testing the API, OAuth, and MCP.',
+  'Navn (valgfritt, f.eks. Min sandkasse AS)':
+    'Name (optional, e.g. My Sandbox AS)',
+  'Opprett sandkasse': 'Create sandbox',
+  'Koble til ChatGPT, Claude, et eget skript eller en agent uten MCP ved hjelp av en engangsnøkkel mot hele det offentlige REST-API-et.':
+    'Connect ChatGPT, Claude, a custom script, or an agent without MCP using a one-time key against the full public REST API.',
+  'Inviter en KI (Tilgang)': 'Invite an AI (Access)',
+  'Interaktiv API-utforsker, MCP-veiledning, hurtigstart med kodeeksempler, feilkodekatalog, guide til egen KI-modell og OpenAPI 3.1.':
+    'Interactive API explorer, MCP guide, quickstart with code examples, error code catalog, guide to your own AI model, and OpenAPI 3.1.',
   'Henter utviklerinnstillinger …': 'Loading developer settings …',
   'Bruk din egen Løynd-nøkkel, Løynd on-prem eller en selvhostet KI-modell til «Medium» og «Smart» i Myntos – uten å trenge en KI-plan i Myntos.':
     'Use your own Løynd key, Løynd on-prem, or a self-hosted AI model for "Medium" and "Smart" in Myntos, without needing an AI plan in Myntos.',

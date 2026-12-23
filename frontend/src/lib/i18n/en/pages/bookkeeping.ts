@@ -2246,6 +2246,7 @@ const EXACT: Record<string, string> = {
   'For eksempel 1920': 'For example 1920',
   'Tekst eller bilagsnummer': 'Text or voucher number',
   'Bare bilag med dokument': 'Only vouchers with documents',
+  'Skjul reverserte': 'Hide reversed',
   'Inn og ut av banken (1920)': 'In and out of the bank (1920)',
   'Ingen bilag i utvalget.': 'No vouchers match this filter.',
   'Vis flere': 'Show more',
@@ -2262,6 +2263,16 @@ const EXACT: Record<string, string> = {
   Journal: 'Journal',
   'Rediger betaling →': 'Edit payment →',
   'Åpne under Manuelt bilag →': 'Open under Manual voucher →',
+  'Åpne under Leverandørfakturaer →': 'Open under Supplier invoices →',
+  'Åpne under Faktura →': 'Open under Invoices →',
+  'Åpne under Lønn →': 'Open under Payroll →',
+  'Åpne under Reise og kjørebok →': 'Open under Travel & mileage →',
+  'Åpne under Periodisering →': 'Open under Accruals →',
+  'Åpne under Anlegg →': 'Open under Fixed assets →',
+  'Åpne under Lån og utbytte →': 'Open under Loans & dividends →',
+  'Åpne under Firmakort →': 'Open under Company cards →',
+  'Åpne under Lager →': 'Open under Inventory →',
+  'Åpne under MVA-justeringer →': 'Open under VAT adjustments →',
 
   // =========================================================================
   // /inngaende-balanse/: Opening balance
@@ -2377,7 +2388,6 @@ const EXACT: Record<string, string> = {
   'Penger inn': 'Money in',
   'Penger ut': 'Money out',
   'Hva gjaldt det?': 'What was it for?',
-  'Del opp i flere linjer': 'Split into multiple lines',
   'For et oppgjør med trekk, en utbetaling minus gebyr eller en kvittering med to mva-satser.':
     'For a settlement with deductions, a payout minus fees, or a receipt with two VAT rates.',
   'En linje per post på bilaget, med beløpet inkludert mva slik det står. Penger inn legges til, penger ut trekkes fra.':

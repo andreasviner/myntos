@@ -512,6 +512,7 @@ def test_mva_and_payroll_1click_booking_with_custom_bank_gl(
         "post",
         f"/api/v1/companies/{cid}/kontoplan",
         json={"number": "1921", "description": "Driftskonto 2"},
+        params={"aar": YEAR},
     )
     assert acc_resp.status_code == 201, acc_resp.text
     map_resp = write(

@@ -456,10 +456,14 @@ async def overfor_timeliste_til_lonn(
     Generates ``PayrollVariableLine`` rows (``timelonn`` for hourly employees
     or when ``include_normal_hours=true``, ``overtid`` for ``overtid_50`` /
     ``overtid_100``, and ``tillegg`` for ``kveld_helg``; ``avspasering``
-    adjusts flexitime only). Pass ``payroll_run_id`` to append to an existing
+    adjusts flexitime only). Pass ``payroll_run_id`` to append to a specific
     ``utkast`` payroll run and recalculate withholding tax, feriepenger, OTP,
-    and AGA, or omit ``payroll_run_id`` (optionally supplying ``year`` /
-    ``month``) to create a new draft payroll run.
+    and AGA while preserving existing draft tax and line overrides. When
+    ``payroll_run_id`` is omitted (optionally supplying ``year`` / ``month``),
+    automatically reuses an existing ``utkast`` draft for that month if one
+    exists; otherwise creates a new draft (or a supplementary 0-base-salary
+    draft if the month's ordinary payroll was already posted) so repeated
+    transfers never duplicate fixed monthly salaries.
 
     Stamps ``payroll_run_id`` on the period and every included ``TimeEntry``
     atomically with conditional ``WHERE payroll_run_id IS NULL`` updates so

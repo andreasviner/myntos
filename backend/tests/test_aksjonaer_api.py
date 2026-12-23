@@ -194,8 +194,10 @@ def _approve_systembruker(
     return body
 
 
-def _seed_register(client: TestClient, company_id: int) -> tuple[int, int, int]:
-    """Create class 01, two shareholders, and a stiftelse in 2026."""
+def _seed_register(
+    client: TestClient, company_id: int, *, year: int = 2026
+) -> tuple[int, int, int]:
+    """Create class 01, two shareholders, and a stiftelse in ``year``."""
     sc_res = write(
         client,
         "POST",
@@ -245,7 +247,7 @@ def _seed_register(client: TestClient, company_id: int) -> tuple[int, int, int]:
             "share_class_id": sc_id,
             "event_type": "stiftelse",
             "subtype": "N",
-            "event_date": "2026-01-10",
+            "event_date": f"{year}-01-10",
             "total_shares": 1000,
             "par_value_after": "30",
             "total_amount": "30000.00",
@@ -549,7 +551,8 @@ def test_unverified_company_systembruker_rf1086_only_auto_confirms_and_submits(
     assert refreshed.json()["company_verified"] is True
     assert client.get(f"/api/v1/companies/{cid}").json()["verified"] is True
 
-    # Submit RF-1086 straight away without any ID-porten login.
+    # Submit RF-1086 straight away without any ID-porten login (for the finished year).
+    monkeypatch.setattr(aksjonaer_api, "_today", lambda: date(2027, 1, 15))
     hoved_uuid = str(uuid.uuid4())
     dialog_uuid = str(uuid.uuid4())
     forsendelse_uuid = str(uuid.uuid4())
@@ -684,6 +687,7 @@ def test_end_to_end_rf1086_submission_archiving_and_frister(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     provider = _configure_altinn_and_ske(monkeypatch)
+    monkeypatch.setattr(aksjonaer_api, "_today", lambda: date(2027, 1, 15))
     company = _as_company(client)
     cid = company["id"]
     sc_id, h1_id, h2_id = _seed_register(client, cid)
@@ -831,6 +835,7 @@ def test_partial_failure_records_feilet_filing_with_hovedskjema_id(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _configure_altinn_and_ske(monkeypatch)
+    monkeypatch.setattr(aksjonaer_api, "_today", lambda: date(2027, 1, 15))
     company = _as_company(client)
     cid = company["id"]
     _seed_register(client, cid)
@@ -996,6 +1001,7 @@ def test_purge_expired_deletes_archived_rf1086_documents(
 ) -> None:
     """When a deleted company passes its 5-year retention, archived RF-1086 XMLs are purged."""
     _configure_altinn_and_ske(monkeypatch)
+    monkeypatch.setattr(aksjonaer_api, "_today", lambda: date(2027, 1, 15))
     company = _as_company(client)
     cid = company["id"]
     _seed_register(client, cid)

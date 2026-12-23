@@ -231,7 +231,7 @@ def test_payload_localization_and_transport_interruption_levels() -> None:
         due, language="nb", now=now, allow_time_sensitive=False
     )
 
-    assert "—" not in nb_payload.title and "—" not in nb_payload.body
+    assert "\u2014" not in nb_payload.title and "\u2014" not in nb_payload.body
     assert "6 timer" in nb_payload.title
     assert "6 hours" in en_payload.title
     assert nb_payload.time_sensitive is True
@@ -1103,3 +1103,77 @@ def test_put_push_device_rate_limits_before_db_session(
     )
     assert throttled_en.status_code == 429
     assert "Too many push device registration requests" in throttled_en.json()["detail"]
+
+
+def test_deadline_sweep_commits_per_company_so_mid_sweep_failure_never_duplicates(
+    client: TestClient, database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If company #2 fails mid-sweep, company #1's delivery log stays committed (no resend)."""
+    reg = register(client, email="multi-sweep@example.no", full_name="Multi Sweep")
+    user_id = int(reg["user"]["id"])
+    org_id = _org_id(reg)
+    company_a = int(create_company(client, org_id, orgnr="910000004", name="Selskap A AS")["id"])
+    company_b = int(create_company(client, org_id, orgnr="910000012", name="Selskap B AS")["id"])
+    assert company_a < company_b
+
+    async def _run() -> None:
+        engine, sessions = _session_factory(database_url)
+        try:
+            async with sessions() as db:
+                user = await db.get(User, user_id)
+                assert user is not None
+                await notifications_service.register_device(
+                    db,
+                    user,
+                    installation_id="install-multi-01",
+                    platform=PushPlatform.IOS,
+                    expo_push_token="ExponentPushToken[multiCompanyToken1234]",
+                )
+                await db.commit()
+
+            sent_companies: list[int] = []
+            should_fail_b = [True]
+            orig_dispatch = notifications_service.dispatch_to_recipient
+
+            async def flaky_dispatch(
+                db: Any,
+                *,
+                company_id: int | None,
+                **kwargs: Any,
+            ) -> Any:
+                if company_id == company_b and should_fail_b[0]:
+                    raise RuntimeError("simulated mid-sweep crash on company B")
+                return await orig_dispatch(db, company_id=company_id, **kwargs)
+
+            async def fake_sender(
+                _device: PushDevice, payload: PushPayload, _settings: Settings
+            ) -> DeliveryOutcome:
+                sent_companies.append(int(payload.data["company_id"]))
+                return DeliveryOutcome(sent=True, provider="test")
+
+            monkeypatch.setattr(notifications_service, "dispatch_to_recipient", flaky_dispatch)
+            transport.set_sender_override(fake_sender)
+            try:
+                t_24h = datetime(2026, 4, 9, 18, 10, tzinfo=OSLO)
+                # First sweep: company A succeeds and commits; company B crashes and rolls back.
+                async with sessions() as db:
+                    s1 = await notifications_service.sweep_deadlines(db, now=t_24h)
+                    assert s1.notifications_sent == 1
+                    assert s1.notifications_failed >= 1
+                assert sent_companies == [company_a]
+
+                # Second sweep 30 minutes later after company B recovers: company A MUST NOT
+                # receive a duplicate push, while company B now receives its first push.
+                should_fail_b[0] = False
+                async with sessions() as db:
+                    s2 = await notifications_service.sweep_deadlines(
+                        db, now=t_24h + timedelta(minutes=30)
+                    )
+                    assert s2.notifications_sent == 1
+                assert sent_companies == [company_a, company_b]
+            finally:
+                transport.set_sender_override(None)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run())

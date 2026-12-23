@@ -11,8 +11,10 @@ import {
 
 const TAX_CODES: TaxCode[] = [
   { code: '1', description: 'Inngående mva, høy sats', rate_percent: '25', kind: 'inngaaende' },
-  { code: '13', description: 'Inngående mva, middels sats', rate_percent: '15', kind: 'inngaaende' },
-  { code: '14', description: 'Kjøp av tjenester fra utlandet', rate_percent: '25', kind: 'omvendt' },
+  { code: '13', description: 'Inngående mva, lav sats', rate_percent: '12', kind: 'inngaaende' },
+  { code: '14', description: 'Mva betalt ved innførsel, høy sats (25 %)', rate_percent: '25', kind: 'inngaaende' },
+  { code: '81', description: 'Innførsel av varer, høy sats (25 %), med fradragsrett', rate_percent: '25', kind: 'omvendt' },
+  { code: '86', description: 'Tjenester kjøpt fra utlandet, høy sats (25 %), med fradragsrett', rate_percent: '25', kind: 'omvendt' },
   { code: '0', description: 'Ingen mva', rate_percent: '0', kind: null },
 ];
 
@@ -52,14 +54,31 @@ describe('formatCompactBookingVat', () => {
     expect(res).toBe('25 % · 437,20 kr');
   });
 
-  it('uses plain Norwegian wording for reverse-charge foreign services', () => {
+  it('uses plain Norwegian wording for reverse-charge foreign services and imports', () => {
     expect(
       formatCompactBookingVat({
         grossAmount: '2236.00',
-        taxCode: '14',
+        taxCode: '86',
         taxCodes: TAX_CODES,
       }),
     ).toBe('Kjøp av tjenester fra utlandet');
+
+    expect(
+      formatCompactBookingVat({
+        grossAmount: '2236.00',
+        taxCode: '81',
+        taxCodes: TAX_CODES,
+      }),
+    ).toBe('Innførsel av varer (omvendt avgiftsplikt)');
+  });
+
+  it('shows full gross amount as 100% deductible import VAT for code 14', () => {
+    const res = formatCompactBookingVat({
+      grossAmount: '844.00',
+      taxCode: '14',
+      taxCodes: TAX_CODES,
+    }).replace(/\u00a0/g, ' ');
+    expect(res).toBe('100 % mva (kode 14) · 844,00 kr');
   });
 
   it('respects explicit custom VAT override', () => {

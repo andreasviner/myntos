@@ -15,6 +15,7 @@ import {
   type IncomingEhfDetail,
   type IncomingMailDetail,
   type KiLevel,
+  type MailDocumentStatus,
   type PeppolStanding,
   type SenderTrust,
 } from './api';
@@ -72,6 +73,54 @@ function formatDateTimeLocal(iso: string): string {
   const hh = String(parsed.getHours()).padStart(2, '0');
   const mm = String(parsed.getMinutes()).padStart(2, '0');
   return t(`${datePart} kl. ${hh}:${mm}`, `${datePart} at ${hh}:${mm}`);
+}
+
+export function updateDetailTopbar(
+  source: 'ehf' | 'epost' | 'opplasting',
+  status: MailDocumentStatus,
+  title: string,
+  subtitle: string,
+  statusLabel: string,
+): void {
+  const sourceBadge = el('#fs-source-badge');
+  sourceBadge.dataset.source = source;
+  sourceBadge.textContent =
+    source === 'ehf'
+      ? 'EHF'
+      : source === 'opplasting'
+        ? t('Opplastet', 'Uploaded')
+        : t('E-post', 'Email');
+
+  const statusBadge = el('#fs-status-badge');
+  statusBadge.dataset.status = status;
+  statusBadge.textContent = translateText(statusLabel);
+  show(statusBadge, true);
+
+  el('#fs-title').textContent = title;
+  el('#fs-subtitle').textContent = subtitle;
+}
+
+export function renderSupplierSelectOptions(
+  select: HTMLSelectElement,
+  suppliers: ReadonlyArray<{ id: number; name: string; orgnr: string | null }>,
+  formatOrgnr: (raw: string) => string,
+  selectedId?: number,
+): void {
+  const wanted = selectedId !== undefined ? String(selectedId) : select.value;
+  select.replaceChildren();
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = t('Ingen leverandør valgt', 'No supplier selected');
+  select.append(none);
+  for (const party of suppliers) {
+    const option = document.createElement('option');
+    option.value = String(party.id);
+    option.textContent = party.orgnr ? `${party.name} (${formatOrgnr(party.orgnr)})` : party.name;
+    select.append(option);
+  }
+  if (wanted && suppliers.some((p) => String(p.id) === wanted)) {
+    select.value = wanted;
+  }
 }
 
 /** Populate the left-hand EHF document sheet (metadata, lines, charges, and attachments). */

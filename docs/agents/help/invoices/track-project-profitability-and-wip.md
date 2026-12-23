@@ -21,7 +21,7 @@ skill: myntos-timer
 
 - Creating/editing projects and creating draft a-konto invoices require «Medlem» or higher (`ledger:write`). Inspecting profitability and exporting CSV work for «Leser» too (`ledger:read`).
 - For internal labor cost to calculate automatically on employee hours, set «Intern kostpris (kr/t)» under «Ansattinnstillinger (satser og fleksitid)» on «Timelister og stempling» (`/timelister/`).
-- To include posted general-ledger costs in «Direkte kostnader», link the project to a dimension value under «Avdeling / dimensjon (valgfritt)» and tag cost vouchers with that dimension.
+- To include posted general-ledger income and costs in project profitability, every project you create automatically gets a matching SAF-T **PROSJEKT** accounting dimension (kept in sync if you rename or deactivate the project). Tag sales invoices (`/faktura/`), incoming bills (`/innkommende/`), bank lines (`/bank/`), payments (`/bokfor/`), or travel/mileage drives (`/reise/` and the mobile app) with the project, and they flow into the same project ledger automatically.
 
 ## Steps: set up a fixed-price project, NOK budget, or sub-project
 
@@ -35,12 +35,13 @@ skill: myntos-timer
 ## Steps: inspect project profitability and WIP
 
 1. Find the project under «Prosjekter» and press «Lønnsomhet».
-2. The «Prosjektlønnsomhet og WIP» panel opens with exact NOK figures:
-   - «Fakturert inntekt (utstedt)» (issued linked invoices minus credit notes) and draft invoices.
+2. The «Prosjektlønnsomhet og WIP» panel opens with an optional year selector (**«Alle år»** or a specific financial year) and exact NOK figures:
+   - «Fakturert inntekt (utstedt)» (issued linked invoices minus credit notes), separate GL `3xxx` project income (such as grants/tilskudd, never double-counting linked invoices), and draft invoices.
    - «Opptjent ikke fakturert (WIP)»: unbilled billable hours and outlays on `Timepris`, or `Fastpris × Fremdrift % − Fakturert inntekt` on `Fastpris` (negative if billed ahead of progress).
    - «Intern lønnskostnad» (all logged hours × each employee's internal cost rate).
    - «Direkte kostnader» (rebill outlay cost + posted GL cost lines tagged with the project's dimension value, without double-counting vouchers already entered as outlays).
    - «Dekningsbidrag» and «Dekningsgrad» (`%`), plus «Gjenstående kostnadsbudsjett» and «Gjenstående kontraktsverdi».
+   - **«Resultat per konto (bokført)»**: a grouped per-NS-4102-account breakdown of posted project income and costs with direct links to the voucher journal (`/bilag/`).
 3. If the project has sub-projects, tick «Inkluder underprosjekter» to view consolidated totals across the project tree.
 4. To download all projects for Norwegian Excel, press «Eksporter lønnsomhet (CSV)» at the top right.
 

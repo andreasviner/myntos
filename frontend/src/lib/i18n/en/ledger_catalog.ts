@@ -613,6 +613,25 @@ export const LEDGER_CATALOG_PATTERNS: readonly PatternRule[] = [
       return `${enPrefix}: ${lowercaseInitialUnlessAcronym(hit)}`;
     },
   },
+  // Formatted VAT-only import codes: "Kode 14 (ren mva · 25 %) – Mva betalt ved innførsel, høy sats"
+  {
+    pattern: /^(?:Kode|Code) (14|15) \((?:ren mva|VAT only) · (\d+(?:[.,]\d+)?) ?%\)(?: – (.+))?$/,
+    replace: (full, code, rate, desc) => {
+      const head = `Code ${code} (VAT only · ${rate.replace(',', '.')}%)`;
+      if (!desc) return head;
+      const enDesc = TAX_CODE_DESCRIPTIONS_EN[desc.trim()];
+      return enDesc ? `${head} – ${enDesc}` : full;
+    },
+  },
+  {
+    pattern: /^(?:Kode|Code) (14|15) \((?:ren mva|VAT only)\)(?: – (.+))?$/,
+    replace: (full, code, desc) => {
+      const head = `Code ${code} (VAT only)`;
+      if (!desc) return head;
+      const enDesc = TAX_CODE_DESCRIPTIONS_EN[desc.trim()];
+      return enDesc ? `${head} – ${enDesc}` : full;
+    },
+  },
   // Formatted tax code select options: "1: 25 % – Inngående mva, høy sats" or "0: Ingen merverdiavgiftsbehandling"
   {
     pattern: /^(\d+): (\d+(?:,\d+)?) % – (.+)$/,

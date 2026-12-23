@@ -643,6 +643,16 @@ async def reverse_application(
 ) -> PrepaymentView:
     """Reverse one prepayment application via ``posting.build_reversal`` with a written reason."""
     cleaned_reason = _check_reason(reason)
+    locked_prep = await db.scalar(
+        select(SupplierPrepayment.id)
+        .where(
+            SupplierPrepayment.id == prepayment_id,
+            SupplierPrepayment.company_id == company.id,
+        )
+        .with_for_update()
+    )
+    if locked_prep is None:
+        raise SupplierPrepaymentNotFoundError("finner ikke forskuddsbetalingen")
     prepayment = await get_prepayment_row(db, company=company, prepayment_id=prepayment_id)
     application = next((a for a in prepayment.applications if a.id == application_id), None)
     if application is None:
@@ -707,6 +717,16 @@ async def reverse_prepayment(
 ) -> PrepaymentView:
     """Reverse a supplier prepayment if no non-reversed applications remain against it."""
     cleaned_reason = _check_reason(reason)
+    locked_prep = await db.scalar(
+        select(SupplierPrepayment.id)
+        .where(
+            SupplierPrepayment.id == prepayment_id,
+            SupplierPrepayment.company_id == company.id,
+        )
+        .with_for_update()
+    )
+    if locked_prep is None:
+        raise SupplierPrepaymentNotFoundError("finner ikke forskuddsbetalingen")
     prepayment = await get_prepayment_row(db, company=company, prepayment_id=prepayment_id)
     if prepayment.reversed_by_voucher_id is not None:
         raise PrepaymentAlreadyReversedError("forskuddsbetalingen er allerede reversert")

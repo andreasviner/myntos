@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from myntos.api.v1.saft_innlesing import get_import_sessions
+from myntos.auth.idempotency import STALE_LOCK_AFTER
 from myntos.core.clock import utc_now
 from myntos.domain.identity.models import IdempotencyRecord
 from myntos.domain.timer.models import TimeEntry
@@ -643,7 +644,9 @@ def test_mcp_idempotency_expired_and_in_progress_states(client: TestClient) -> N
             assert rec is not None
             rec.state = "in_progress"
             rec.response_body = None
-            rec.created_at = utc_now() - timedelta(minutes=5 if stale else 0)
+            rec.created_at = (
+                utc_now() - (STALE_LOCK_AFTER + timedelta(minutes=1)) if stale else utc_now()
+            )
             await db.commit()
 
     client.portal.call(_mark_in_progress, False)
@@ -660,7 +663,7 @@ def test_mcp_idempotency_expired_and_in_progress_states(client: TestClient) -> N
     assert conflict_in_prog["isError"] is True
     assert conflict_in_prog["structuredContent"]["error"] == "idempotency_conflict"
 
-    # Stale in_progress row (> 2 min) is cleared and replaced cleanly.
+    # Stale in_progress row (> STALE_LOCK_AFTER) is cleared and replaced cleanly.
     client.portal.call(_mark_in_progress, True)
     recovered = _mcp_call(client, hdr, tool_name="log_my_hours", arguments=args)
     assert recovered["isError"] is False, recovered

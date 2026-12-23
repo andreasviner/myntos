@@ -15,6 +15,7 @@ import type {
   SecurityType,
 } from './api';
 import { t } from './i18n';
+import { parseNorwegianAmount } from './number_parse';
 
 export const SECURITY_TYPE_LABELS: Record<SecurityType, string> = {
   aksje_norsk: 'Norsk aksje',
@@ -86,9 +87,14 @@ export function defaultFritaksmetodenForType(kind: SecurityType): boolean {
 
 /** Parse a decimal quantity with up to 6 decimals into integer micro-units (1e-6), or null. */
 export function parseDecimalToMicros(raw: string): bigint | null {
-  const cleaned = raw.trim().replace(/[\s\u00a0\u202f]/g, '').replace(',', '.');
-  if (cleaned === '') return 0n;
-  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(cleaned);
+  const parsed = parseNorwegianAmount(raw, {
+    decimals: 6,
+    emptyAsZero: true,
+    allowThousandsDot: true,
+    stripCurrency: true,
+  });
+  if (parsed === null) return null;
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(parsed);
   if (match === null) return null;
   const sign = match[1] === '-' ? -1n : 1n;
   const whole = BigInt(match[2] ?? '0');
@@ -100,10 +106,16 @@ export function parseDecimalToMicros(raw: string): bigint | null {
 
 /** Normalize a positive decimal quantity string for API payloads, or null if invalid / <= 0. */
 export function normalizePositiveQuantity(raw: string): string | null {
-  const micros = parseDecimalToMicros(raw);
+  const parsed = parseNorwegianAmount(raw, {
+    decimals: 6,
+    emptyAsZero: false,
+    allowThousandsDot: true,
+    stripCurrency: true,
+  });
+  if (parsed === null) return null;
+  const micros = parseDecimalToMicros(parsed);
   if (micros === null || micros <= 0n) return null;
-  const cleaned = raw.trim().replace(/[\s\u00a0\u202f]/g, '').replace(',', '.');
-  return cleaned.startsWith('+') ? cleaned.slice(1) : cleaned;
+  return parsed.startsWith('+') ? parsed.slice(1) : parsed;
 }
 
 /** Format a decimal quantity cleanly without trailing zeroes (e.g. "100.000000" -> "100"). */
@@ -115,13 +127,18 @@ export function formatQuantity(raw: string): string {
 }
 
 /**
- * Parse a decimal string ("12 345,67", "-500.5", "0") into integer øre,
+ * Parse a decimal string ("12 345,67", "45.000", "12 500 kr", "-500.5", "0") into integer øre,
  * or null if malformed. Supports arbitrary precision without floats.
  */
 export function parseDecimalToOre(raw: string): bigint | null {
-  const cleaned = raw.trim().replace(/[\s\u00a0\u202f]/g, '').replace(',', '.');
-  if (cleaned === '') return 0n;
-  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(cleaned);
+  const parsed = parseNorwegianAmount(raw, {
+    decimals: 6,
+    emptyAsZero: true,
+    allowThousandsDot: true,
+    stripCurrency: true,
+  });
+  if (parsed === null) return null;
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(parsed);
   if (match === null) return null;
   const sign = match[1] === '-' ? -1n : 1n;
   const whole = BigInt(match[2] ?? '0');

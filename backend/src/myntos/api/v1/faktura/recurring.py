@@ -237,6 +237,8 @@ async def create_fast_faktura(
         buyer_reference=payload.buyer_reference,
         order_reference=payload.order_reference,
         project_reference=payload.project_reference,
+        project_id=payload.project_id,
+        dimension_value_ids=payload.dimension_value_ids,
         note=payload.note,
         document_discount_rate=payload.document_discount_percent / 100,
         document_discount_amount=payload.document_discount_amount,
@@ -507,108 +509,61 @@ async def update_fast_faktura(
             enabling_auto_send=enabling_auto_send,
         )
 
+    def _req[T](name: str, val: T | None) -> T | recurring_service.templates._UnsetType:
+        return val if name in fields and val is not None else recurring_service.UNSET
+
+    def _opt[T](name: str, val: T) -> T | recurring_service.templates._UnsetType:
+        return val if name in fields else recurring_service.UNSET
+
     template = await recurring_service.update_recurring(
         db,
         company=context.company,
         recurring_id=recurring_id,
-        party_id=payload.party_id
-        if "party_id" in fields and payload.party_id is not None
-        else recurring_service.UNSET,
-        title=payload.title
-        if "title" in fields and payload.title is not None
-        else recurring_service.UNSET,
-        interval=payload.interval
-        if "interval" in fields and payload.interval is not None
-        else recurring_service.UNSET,
-        next_issue_date=payload.next_issue_date
-        if "next_issue_date" in fields and payload.next_issue_date is not None
-        else recurring_service.UNSET,
-        end_date=payload.end_date if "end_date" in fields else recurring_service.UNSET,
-        payment_terms_days=payload.payment_terms_days
-        if "payment_terms_days" in fields and payload.payment_terms_days is not None
-        else recurring_service.UNSET,
-        language=payload.language
-        if "language" in fields and payload.language is not None
-        else recurring_service.UNSET,
-        pdf_style=payload.pdf_style if "pdf_style" in fields else recurring_service.UNSET,
-        currency_code=payload.currency_code
-        if "currency_code" in fields and payload.currency_code is not None
-        else recurring_service.UNSET,
-        bank_account_id=(
-            payload.bank_account_id if "bank_account_id" in fields else recurring_service.UNSET
-        ),
-        payment_reference_auto=(
-            payload.payment_reference_auto
-            if "payment_reference_auto" in fields
+        party_id=_req("party_id", payload.party_id),
+        title=_req("title", payload.title),
+        interval=_req("interval", payload.interval),
+        next_issue_date=_req("next_issue_date", payload.next_issue_date),
+        end_date=_opt("end_date", payload.end_date),
+        payment_terms_days=_req("payment_terms_days", payload.payment_terms_days),
+        language=_req("language", payload.language),
+        pdf_style=_opt("pdf_style", payload.pdf_style),
+        currency_code=_req("currency_code", payload.currency_code),
+        bank_account_id=_opt("bank_account_id", payload.bank_account_id),
+        payment_reference_auto=_opt("payment_reference_auto", payload.payment_reference_auto),
+        buyer_is_business=_req("buyer_is_business", payload.buyer_is_business),
+        reverse_charge=_req("reverse_charge", payload.reverse_charge),
+        delivery_place=_opt("delivery_place", payload.delivery_place),
+        buyer_reference=_opt("buyer_reference", payload.buyer_reference),
+        order_reference=_opt("order_reference", payload.order_reference),
+        project_reference=_opt("project_reference", payload.project_reference),
+        project_id=_opt("project_id", payload.project_id),
+        dimension_value_ids=(
+            payload.dimension_value_ids
+            if "dimension_value_ids" in fields and payload.dimension_value_ids is not None
             else recurring_service.UNSET
         ),
-        buyer_is_business=(
-            payload.buyer_is_business
-            if "buyer_is_business" in fields and payload.buyer_is_business is not None
-            else recurring_service.UNSET
-        ),
-        reverse_charge=(
-            payload.reverse_charge
-            if "reverse_charge" in fields and payload.reverse_charge is not None
-            else recurring_service.UNSET
-        ),
-        delivery_place=payload.delivery_place
-        if "delivery_place" in fields
-        else recurring_service.UNSET,
-        buyer_reference=payload.buyer_reference
-        if "buyer_reference" in fields
-        else recurring_service.UNSET,
-        order_reference=payload.order_reference
-        if "order_reference" in fields
-        else recurring_service.UNSET,
-        project_reference=payload.project_reference
-        if "project_reference" in fields
-        else recurring_service.UNSET,
-        note=payload.note if "note" in fields else recurring_service.UNSET,
+        note=_opt("note", payload.note),
         document_discount_rate=(
             payload.document_discount_percent / 100
             if "document_discount_percent" in fields
             and payload.document_discount_percent is not None
             else recurring_service.UNSET
         ),
-        document_discount_amount=(
-            payload.document_discount_amount
-            if "document_discount_amount" in fields and payload.document_discount_amount is not None
-            else recurring_service.UNSET
-        ),
+        document_discount_amount=_req("document_discount_amount", payload.document_discount_amount),
         lines=(
             [line.to_input() for line in payload.lines]
             if "lines" in fields and payload.lines is not None
             else recurring_service.UNSET
         ),
-        automation_mode=(
-            payload.automation_mode
-            if "automation_mode" in fields and payload.automation_mode is not None
-            else recurring_service.UNSET
-        ),
-        delivery_channel=(
-            payload.delivery_channel
-            if "delivery_channel" in fields and payload.delivery_channel is not None
-            else recurring_service.UNSET
-        ),
-        recipient_email=(
-            payload.recipient_email if "recipient_email" in fields else recurring_service.UNSET
-        ),
-        bcc_email=(payload.bcc_email if "bcc_email" in fields else recurring_service.UNSET),
-        email_subject=(
-            payload.email_subject if "email_subject" in fields else recurring_service.UNSET
-        ),
-        email_message=(
-            payload.email_message if "email_message" in fields else recurring_service.UNSET
-        ),
-        include_share_link=(
-            payload.include_share_link
-            if "include_share_link" in fields and payload.include_share_link is not None
-            else recurring_service.UNSET
-        ),
-        active=payload.active
-        if "active" in fields and payload.active is not None
-        else recurring_service.UNSET,
+        automation_mode=_req("automation_mode", payload.automation_mode),
+        delivery_channel=_req("delivery_channel", payload.delivery_channel),
+        recipient_email=_opt("recipient_email", payload.recipient_email),
+        bcc_email=_opt("bcc_email", payload.bcc_email),
+        email_subject=_opt("email_subject", payload.email_subject),
+        email_message=_opt("email_message", payload.email_message),
+        include_share_link=_req("include_share_link", payload.include_share_link),
+        active=_req("active", payload.active),
+        catch_up_missed=payload.catch_up_missed,
     )
     return _recurring_response(template)
 

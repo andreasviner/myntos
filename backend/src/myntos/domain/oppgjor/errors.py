@@ -24,3 +24,7 @@ class UnsupportedSettlementFormatError(OppgjorError):
 
 class UnbalancedZReportError(OppgjorError):
     """Daily Z-report payments and sales disagree and variance booking is not permitted."""
+
+
+class DuplicateSettlementError(OppgjorError):
+    """A payment settlement with the same provider and reference is already booked."""

@@ -24,7 +24,7 @@ from .types import (
     AdemicoUnavailableError,
     ParticipantConflictError,
     RecipientUnreachableError,
-    SendTimedOutError,
+    SendUncertainError,
     _OAuth2Credentials,
     logger,
 )
@@ -172,6 +172,7 @@ async def _raw_request(
     # V2 requires the environment token in X-ADEMICO-ENVIRONMENT-TOKEN and
     # rejects requests that carry accessToken in the URL query string.
     base_headers = {"Accept": accept, ENVIRONMENT_TOKEN_HEADER: auth_cfg.token}
+    is_ubl_submission = method == "POST" and path.endswith("/ubl-submissions")
     max_attempts = 2 if method == "GET" else 1
     refreshed_token = False
     next_bearer: str | None = None
@@ -202,7 +203,44 @@ async def _raw_request(
                     headers=headers,
                     auth=request_auth,
                 )
-        except (httpx.ConnectTimeout, httpx.ConnectError, httpx.RemoteProtocolError) as error:
+        except (httpx.ConnectTimeout, httpx.ConnectError) as error:
+            attempt += 1
+            if attempt < max_attempts:
+                transient_error = type(error).__name__
+                logger.warning(
+                    "Ademico %s %s hit transient %s (attempt %d/%d), retrying",
+                    method,
+                    path,
+                    transient_error,
+                    attempt,
+                    max_attempts,
+                )
+                retry_delay = _pkg_get_retry_delay()
+                if retry_delay > 0:
+                    await asyncio.sleep(retry_delay)
+                continue
+            logger.error(
+                "Ademico could not be reached on %s %s: %s",
+                method,
+                path,
+                type(error).__name__,
+                exc_info=error,
+            )
+            raise AdemicoUnavailableError(
+                "fikk ikke kontakt med tilgangspunktet", logged=True
+            ) from error
+        except httpx.RemoteProtocolError as error:
+            if is_ubl_submission:
+                logger.error(
+                    "Ademico send outcome uncertain on %s %s: %s",
+                    method,
+                    path,
+                    type(error).__name__,
+                    exc_info=error,
+                )
+                raise SendUncertainError(
+                    "forbindelsen til tilgangspunktet ble brutt etter opplasting", logged=True
+                ) from error
             attempt += 1
             if attempt < max_attempts:
                 transient_error = type(error).__name__
@@ -229,11 +267,11 @@ async def _raw_request(
                 "fikk ikke kontakt med tilgangspunktet", logged=True
             ) from error
         except httpx.TimeoutException as error:
-            if method == "POST" and path.endswith("/ubl-submissions"):
+            if is_ubl_submission:
                 # The XML was on its way and no answer came: it may well have gone.
                 # At ERROR so the operator's page and mail catch it (docs/operator.md).
                 logger.error("Ademico did not answer a send in time", exc_info=error)
-                raise SendTimedOutError(
+                raise SendUncertainError(
                     "tilgangspunktet svarte ikke i tide", logged=True
                 ) from error
             logger.error(
@@ -247,6 +285,17 @@ async def _raw_request(
                 "fikk ikke kontakt med tilgangspunktet", logged=True
             ) from error
         except httpx.HTTPError as error:
+            if is_ubl_submission:
+                logger.error(
+                    "Ademico send outcome uncertain on %s %s: %s",
+                    method,
+                    path,
+                    type(error).__name__,
+                    exc_info=error,
+                )
+                raise SendUncertainError(
+                    "tilgangspunktet ga et usikkert svar på sendingen", logged=True
+                ) from error
             logger.error(
                 "Ademico could not be reached on %s %s: %s",
                 method,
@@ -368,6 +417,20 @@ async def _raw_request(
             raise AdemicoRefusedError(
                 "tilgangspunktet avviste forespørselen", problems, error_code=code, logged=True
             )
+        if is_ubl_submission and response.status_code in _TRANSIENT_GET_STATUSES:
+            logger.error(
+                "Ademico answered UBL submission %s %s with uncertain HTTP %d code=%s "
+                "(%d problems): %s",
+                method,
+                path,
+                response.status_code,
+                code or "unknown",
+                len(problems),
+                hint,
+            )
+            raise SendUncertainError(
+                "tilgangspunktet svarte med en midlertidig feil etter opplasting", logged=True
+            )
         logger.error(
             "Ademico answered %s %s with HTTP %d code=%s (%d problems): %s",
             method,
@@ -400,12 +463,17 @@ async def _json_request(
         timeout=timeout,
         allow_not_found=allow_not_found,
     )
+    is_ubl_submission = method == "POST" and path.endswith("/ubl-submissions")
     if not response.content:
         return {}
     try:
         body: object = response.json()
     except ValueError as error:
         logger.error("Ademico returned unreadable JSON for %s %s", method, path, exc_info=error)
+        if is_ubl_submission:
+            raise SendUncertainError(
+                "tilgangspunktet ga et uleselig svar etter opplasting", logged=True
+            ) from error
         raise AdemicoUnavailableError(
             "uventet svarformat fra tilgangspunktet", logged=True
         ) from error
@@ -416,5 +484,9 @@ async def _json_request(
             method,
             path,
         )
+        if is_ubl_submission:
+            raise SendUncertainError(
+                "tilgangspunktet ga et uventet svarformat etter opplasting", logged=True
+            )
         raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     return body

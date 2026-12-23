@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -26,8 +26,13 @@ from myntos.domain.ledger.models import (
 )
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.posting import ZERO, quantize_money
-from myntos.domain.lonn.errors import PayrollRunNotFoundError, PayrollRunStateError
+from myntos.domain.lonn.errors import (
+    PayrollRunConflictError,
+    PayrollRunNotFoundError,
+    PayrollRunStateError,
+)
 from myntos.domain.lonn.models import (
+    Employee,
     PayrollRun,
     PayrollRunBenefitLine,
     PayrollRunDeductionLine,
@@ -36,8 +41,10 @@ from myntos.domain.lonn.models import (
     PayrollVariableLine,
 )
 from myntos.domain.reise.models import TravelClaim
+from myntos.domain.timer.models import TimeEntry, TimesheetPeriod, TimesheetStatus
 
 from ._common import DraftLineOverridePatch, LineOverrideInput, VariableLineInput
+from ._preview_rules import existing_period_run_statuses
 from .preview import _compute_payroll_preview
 
 
@@ -54,9 +61,30 @@ async def create_payroll_run_draft(
     overrides: Sequence[LineOverrideInput] = (),
     variable_lines: Sequence[VariableLineInput] = (),
     travel_claim_ids: Sequence[int] = (),
+    allow_duplicate: bool = False,
 ) -> PayrollRun:
     """Create a mutable ``utkast`` payroll run from :func:`preview_payroll_run`."""
     require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
+    # Serialize draft creation per company so two concurrent requests cannot
+    # both bypass the duplicate-month guard.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    if not allow_duplicate:
+        has_posted, has_draft = await existing_period_run_statuses(
+            db, company, year=year, month=month
+        )
+        period_str = f"{year:04d}-{month:02d}"
+        if has_posted:
+            raise PayrollRunConflictError(
+                f"det finnes allerede en bokført lønnskjøring for {period_str}. "
+                "Bekreft med allow_duplicate=true hvis du vil opprette en ekstra kjøring "
+                "eller korreksjon for samme måned."
+            )
+        if has_draft:
+            raise PayrollRunConflictError(
+                f"det finnes allerede et utkast til lønnskjøring for {period_str}. "
+                "Endre eller slett det eksisterende utkastet, eller bekreft med "
+                "allow_duplicate=true for en ekstra kjøring."
+            )
     if travel_claim_ids:
         # Lock targeted travel claims up front so two concurrent draft runs
         # cannot attach the same claim to different payroll runs.
@@ -125,6 +153,8 @@ async def create_payroll_run_draft(
             other_taxable=ln.other_taxable,
             vacation_deduction=ln.vacation_deduction,
             holiday_pay_payout=ln.holiday_pay_payout,
+            holiday_pay_prior_year_part=ln.holiday_pay_prior_year_part,
+            holiday_pay_same_year_part=ln.holiday_pay_same_year_part,
             gross_salary=ln.gross_salary,
             forskuddstrekk=ln.forskuddstrekk,
             extra_forskuddstrekk=ln.extra_forskuddstrekk,
@@ -217,7 +247,9 @@ async def list_payroll_runs(
     query = (
         select(PayrollRun)
         .options(
-            selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employee),
+            selectinload(PayrollRun.lines)
+            .selectinload(PayrollRunLine.employee)
+            .selectinload(Employee.employments),
             selectinload(PayrollRun.lines).selectinload(PayrollRunLine.variable_lines),
             selectinload(PayrollRun.lines).selectinload(PayrollRunLine.benefit_lines),
             selectinload(PayrollRun.lines).selectinload(PayrollRunLine.deduction_lines),
@@ -234,7 +266,9 @@ async def get_payroll_run(db: AsyncSession, company: Company, payroll_run_id: in
     row = await db.scalar(
         select(PayrollRun)
         .options(
-            selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employee),
+            selectinload(PayrollRun.lines)
+            .selectinload(PayrollRunLine.employee)
+            .selectinload(Employee.employments),
             selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employment),
             selectinload(PayrollRun.lines).selectinload(PayrollRunLine.variable_lines),
             selectinload(PayrollRun.lines).selectinload(PayrollRunLine.benefit_lines),
@@ -426,12 +460,19 @@ async def update_payroll_run_draft(
     for ln in run.lines:
         # When toggling June settlement off, drop prior holiday_pay_payout unless explicitly passed.
         # When toggling June settlement on (False -> True), pass None so auto-accrual computes it.
-        if not effective_june:
+        # When unchanged, preserve both June payouts and non-June offboarding payouts.
+        if effective_june != run.is_june_settlement:
             existing_hp: Decimal | None = None
-        elif not run.is_june_settlement:
-            existing_hp = None
-        else:
+            existing_hp_prior: Decimal | None = None
+            existing_hp_same: Decimal | None = None
+        elif effective_june or ln.holiday_pay_payout > ZERO:
             existing_hp = ln.holiday_pay_payout
+            existing_hp_prior = ln.holiday_pay_prior_year_part
+            existing_hp_same = ln.holiday_pay_same_year_part
+        else:
+            existing_hp = None
+            existing_hp_prior = None
+            existing_hp_same = None
         baseline_overrides[ln.employee_id] = LineOverrideInput(
             employee_id=ln.employee_id,
             base_salary=ln.base_salary,
@@ -439,6 +480,8 @@ async def update_payroll_run_draft(
             other_taxable=ln.other_taxable,
             vacation_deduction=ln.vacation_deduction,
             holiday_pay_payout=existing_hp,
+            holiday_pay_prior_year_part=existing_hp_prior,
+            holiday_pay_same_year_part=existing_hp_same,
             extra_tax_amount=ln.extra_tax_override_amount,
             extra_tax_min_percent=ln.extra_tax_override_min_percent,
             target_forskuddstrekk=ln.target_forskuddstrekk_override,
@@ -487,6 +530,43 @@ async def update_payroll_run_draft(
                     else (prev.target_forskuddstrekk if prev is not None else None)
                 )
             )
+            next_hp = (
+                patch.holiday_pay_payout
+                if patch.holiday_pay_payout is not None
+                else (prev.holiday_pay_payout if prev is not None else None)
+            )
+            hp_changed = (
+                patch.holiday_pay_payout is not None
+                and prev is not None
+                and prev.holiday_pay_payout is not None
+                and quantize_money(patch.holiday_pay_payout)
+                != quantize_money(prev.holiday_pay_payout)
+            )
+            if patch.holiday_pay_earning_year is not None:
+                next_hp_year: str | int | None = patch.holiday_pay_earning_year
+                next_hp_prior: Decimal | None = None
+                next_hp_same: Decimal | None = None
+            elif (
+                patch.holiday_pay_prior_year_part is not None
+                or patch.holiday_pay_same_year_part is not None
+            ):
+                next_hp_year = None
+                next_hp_prior = patch.holiday_pay_prior_year_part
+                next_hp_same = patch.holiday_pay_same_year_part
+                if (
+                    patch.holiday_pay_payout is None
+                    and next_hp_prior is not None
+                    and next_hp_same is not None
+                ):
+                    next_hp = quantize_money(next_hp_prior + next_hp_same)
+            elif hp_changed:
+                next_hp_year = None
+                next_hp_prior = None
+                next_hp_same = None
+            else:
+                next_hp_year = prev.holiday_pay_earning_year if prev is not None else None
+                next_hp_prior = prev.holiday_pay_prior_year_part if prev is not None else None
+                next_hp_same = prev.holiday_pay_same_year_part if prev is not None else None
             baseline_overrides[patch.employee_id] = LineOverrideInput(
                 employee_id=patch.employee_id,
                 base_salary=(
@@ -509,11 +589,10 @@ async def update_payroll_run_draft(
                     if patch.vacation_deduction is not None
                     else (prev.vacation_deduction if prev is not None else ZERO)
                 ),
-                holiday_pay_payout=(
-                    patch.holiday_pay_payout
-                    if patch.holiday_pay_payout is not None
-                    else (prev.holiday_pay_payout if prev is not None else None)
-                ),
+                holiday_pay_payout=next_hp,
+                holiday_pay_earning_year=next_hp_year,
+                holiday_pay_prior_year_part=next_hp_prior,
+                holiday_pay_same_year_part=next_hp_same,
                 extra_tax_amount=next_extra_amt,
                 extra_tax_min_percent=next_extra_pct,
                 target_forskuddstrekk=next_target_tax,
@@ -623,6 +702,8 @@ async def update_payroll_run_draft(
             other_taxable=ln.other_taxable,
             vacation_deduction=ln.vacation_deduction,
             holiday_pay_payout=ln.holiday_pay_payout,
+            holiday_pay_prior_year_part=ln.holiday_pay_prior_year_part,
+            holiday_pay_same_year_part=ln.holiday_pay_same_year_part,
             gross_salary=ln.gross_salary,
             forskuddstrekk=ln.forskuddstrekk,
             extra_forskuddstrekk=ln.extra_forskuddstrekk,
@@ -738,5 +819,24 @@ async def delete_payroll_run_draft(
     )
     for claim in linked_claims:
         claim.payroll_run_id = None
+
+    # Release any transferred timesheet periods and entries linked to this draft
+    # so hours are never stranded in ``overfort_lonn`` / locked after deletion.
+    await db.execute(
+        update(TimeEntry)
+        .where(TimeEntry.company_id == company.id, TimeEntry.payroll_run_id == run.id)
+        .values(payroll_run_id=None)
+        .execution_options(synchronize_session="fetch")
+    )
+    await db.execute(
+        update(TimesheetPeriod)
+        .where(
+            TimesheetPeriod.company_id == company.id,
+            TimesheetPeriod.payroll_run_id == run.id,
+        )
+        .values(payroll_run_id=None, status=TimesheetStatus.GODKJENT.value)
+        .execution_options(synchronize_session="fetch")
+    )
+
     await db.delete(run)
     await db.flush()

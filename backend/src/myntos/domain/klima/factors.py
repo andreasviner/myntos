@@ -10,10 +10,15 @@ depreciation (6000-6099) carry zero spend-based emissions.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
-from myntos.domain.klima.models import ClimateActivityUnit, ClimateScope
+from myntos.domain.klima.models import (
+    ClimateActivityOverride,
+    ClimateActivityUnit,
+    ClimateScope,
+)
 
 ZERO = Decimal("0.00")
 ORE = Decimal("0.01")
@@ -226,6 +231,39 @@ ACTIVITY_FACTORS: tuple[ActivityFactorSpec, ...] = (
 ACTIVITY_FACTORS_BY_UNIT: dict[str, ActivityFactorSpec] = {
     spec.unit.value: spec for spec in ACTIVITY_FACTORS
 }
+
+#: Spend-based ``(scope, category)`` replaced when a physical activity override
+#: is recorded with the matching unit and scope (GHG Protocol / EFRAG VSME B3:
+#: primary measured activity data supersedes spend-based ledger estimates so
+#: emissions are never double-counted).
+ACTIVITY_UNIT_REPLACES_SPEND: dict[str, tuple[str, str]] = {
+    ClimateActivityUnit.KWH.value: (ClimateScope.SCOPE_2.value, "strom_og_energi"),
+    ClimateActivityUnit.LITER_DIESEL.value: (
+        ClimateScope.SCOPE_1.value,
+        "drivstoff_og_kjoretoy",
+    ),
+    ClimateActivityUnit.LITER_BENSIN.value: (
+        ClimateScope.SCOPE_1.value,
+        "drivstoff_og_kjoretoy",
+    ),
+    ClimateActivityUnit.KM_FLY.value: (ClimateScope.SCOPE_3.value, "reiser_og_fly"),
+}
+
+
+def replaced_spend_keys(overrides: Sequence[ClimateActivityOverride]) -> set[tuple[str, str]]:
+    """Return ``(scope, category)`` spend keys superseded by ``overrides``.
+
+    Matches both explicit ``(scope, category)`` overrides and physical activity
+    units with a canonical NS 4102 spend counterpart (kWh -> 6340-6349 power,
+    diesel/petrol litres -> 7000-7099 fuel, flight km -> 7100-7199 travel).
+    """
+    replaced: set[tuple[str, str]] = set()
+    for ov in overrides:
+        replaced.add((ov.scope, ov.category))
+        mapped = ACTIVITY_UNIT_REPLACES_SPEND.get(ov.activity_unit)
+        if mapped is not None and ov.scope == mapped[0]:
+            replaced.add(mapped)
+    return replaced
 
 
 def spend_rule_for_account(account_number: str) -> SpendFactorRule | None:

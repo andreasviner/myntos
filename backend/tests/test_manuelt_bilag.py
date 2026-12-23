@@ -803,3 +803,84 @@ def test_list_pre_2022_year_omits_clamped_positive_codes_without_logging_error(
     assert "1" not in codes
     assert "11" not in codes
     assert RECORDER.take() == []
+
+
+def test_bilag_skjul_reverserte_hides_reversed_pairs_and_preserves_account_balance(
+    client: TestClient,
+) -> None:
+    """GET /bilag?skjul_reverserte=true hides reversed originals and reversals cleanly."""
+    session = register(client, email="skjul-rev@example.no")
+    org_id = session["memberships"][0]["organization_id"]
+    created = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": org_id,
+            "orgnr": OTHER_ORGNR,
+            "name": "Reversering Filter AS",
+            "vat_registered": False,
+        },
+    )
+    assert created.status_code == 201, created.text
+    cid = int(created.json()["id"])
+
+    v_active = write(
+        client,
+        "POST",
+        _path(cid),
+        json={
+            "occurred_on": f"{THIS_YEAR}-04-10",
+            "description": "Aktiv kostnad",
+            "explanation": "Gyldig kostnad som skal stå i bilagslisten",
+            "lines": [
+                {"account_number": "6800", "debit": "1000.00", "credit": "0.00"},
+                {"account_number": "1920", "debit": "0.00", "credit": "1000.00"},
+            ],
+        },
+    )
+    assert v_active.status_code == 201, v_active.text
+    active_id = int(v_active.json()["id"])
+
+    v_mistake = write(
+        client,
+        "POST",
+        _path(cid),
+        json={
+            "occurred_on": f"{THIS_YEAR}-04-12",
+            "description": "Feilføring som reverseres",
+            "explanation": "Skal reverseres rett etterpå for å teste filteret",
+            "lines": [
+                {"account_number": "6800", "debit": "2500.00", "credit": "0.00"},
+                {"account_number": "1920", "debit": "0.00", "credit": "2500.00"},
+            ],
+        },
+    )
+    assert v_mistake.status_code == 201, v_mistake.text
+    mistake_id = int(v_mistake.json()["id"])
+
+    rev = write(
+        client,
+        "POST",
+        f"{_path(cid)}/{mistake_id}/reversering",
+        json={"explanation": "Reverserer feilføringen slik at kun aktiv kostnad gjenstår"},
+    )
+    assert rev.status_code == 201, rev.text
+
+    all_res = client.get(
+        f"/api/v1/companies/{cid}/bilag",
+        params={"aar": THIS_YEAR, "konto": "1920"},
+    )
+    assert all_res.status_code == 200, all_res.text
+    assert all_res.json()["total_count"] == 3
+    assert all_res.json()["closing_balance"] == "-1000.00"
+
+    hidden_res = client.get(
+        f"/api/v1/companies/{cid}/bilag",
+        params={"aar": THIS_YEAR, "konto": "1920", "skjul_reverserte": "true"},
+    )
+    assert hidden_res.status_code == 200, hidden_res.text
+    body = hidden_res.json()
+    assert body["total_count"] == 1
+    assert [v["id"] for v in body["vouchers"]] == [active_id]
+    assert body["closing_balance"] == "-1000.00"

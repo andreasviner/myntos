@@ -26,6 +26,10 @@ SCOPE = "skatteetaten:innrapporteringamelding"
 RESOURCE = systemregister.AMELDING_RESOURCE
 MAX_A07_FILE_BYTES = 25 * 1024 * 1024
 _BASE_PATH = "/api/amelding/v1"
+_INNRAPPORTERING_PROD_BASE_URL = "https://innrapporteringamelding.api.skatteetaten.no/v1"
+_INNRAPPORTERING_TEST_BASE_URL = "https://innrapporteringamelding.api.skatteetaten-test.no/v1"
+_TILBAKEMELDING_PROD_BASE_URL = "https://ameldingtilbakemelding.api.skatteetaten.no/v1"
+_TILBAKEMELDING_TEST_BASE_URL = "https://ameldingtilbakemelding.api.skatteetaten-test.no/v1"
 _AVSTEMMING_PROD_BASE_URL = "https://ameldingavstemmingsrapport.api.skatteetaten.no/v1"
 _AVSTEMMING_TEST_BASE_URL = "https://ameldingavstemmingsrapport.api.skatteetaten-test.no/v1"
 _HTTP_TIMEOUT = httpx.Timeout(45.0, connect=10.0)
@@ -127,6 +131,7 @@ class AmeldingSubmitReceipt:
     forsendelses_id: str
     dialog_id: str | None = None
     status: str = "sendt"
+    meldings_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -155,6 +160,7 @@ class A07MonthlyRow:
     forskuddstrekk: Decimal
     aga: Decimal
     aga_basis: Decimal
+    meldings_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -221,22 +227,108 @@ def is_configured(settings: Settings | None = None) -> bool:
     cfg = settings or get_settings()
     return bool(
         (cfg.skatteetaten_amelding_api_base_url or "").strip()
+        or (cfg.skatteetaten_amelding_tilbakemelding_api_base_url or "").strip()
         or (cfg.skatteetaten_amelding_avstemming_api_base_url or "").strip()
         or (cfg.skatteetaten_api_base_url or "").strip()
     )
 
 
-def base_url(settings: Settings | None = None) -> str:
-    cfg = settings or get_settings()
-    override = (cfg.skatteetaten_amelding_api_base_url or "").strip().rstrip("/")
-    if override:
-        return override
-    raw = (cfg.skatteetaten_api_base_url or "").strip().rstrip("/")
+def _normalize_dedicated_override(raw_url: str, *, host_marker: str) -> str:
+    """Append ``/v1`` if a dedicated Skatteetaten host override omits its version path."""
+    cleaned = raw_url.strip().rstrip("/")
+    parsed = urlparse(cleaned)
+    host = (parsed.hostname or "").lower()
+    if host_marker in host and not parsed.path.strip("/"):
+        return f"{cleaned}/v1"
+    return cleaned
+
+
+def _resolve_dedicated_base_url(
+    *,
+    explicit_override: str | None,
+    shared_override: str | None,
+    general_api_url: str | None,
+    host_marker: str,
+    prod_url: str,
+    test_url: str,
+) -> str:
+    """Resolve one of Skatteetaten's dedicated A-melding API hosts (prod or test)."""
+    explicit = (explicit_override or "").strip().rstrip("/")
+    if explicit:
+        host = (urlparse(explicit).hostname or "").lower()
+        if host_marker in host:
+            return _normalize_dedicated_override(explicit, host_marker=host_marker)
+        if host in {"api-test.sits.no", "idporten-api-test.sits.no"} or host.endswith(
+            ("skatteetaten-test.no", "sits.no")
+        ):
+            return test_url
+        if host in {"api.skatteetaten.no", "idporten.api.skatteetaten.no"}:
+            return prod_url
+        # Custom non-Skatteetaten override (e.g. test harness URL https://amelding.test).
+        return explicit
+
+    shared = (shared_override or "").strip().rstrip("/")
+    if shared:
+        host = (urlparse(shared).hostname or "").lower()
+        if host_marker in host:
+            return _normalize_dedicated_override(shared, host_marker=host_marker)
+        if host.endswith(("skatteetaten-test.no", "sits.no")):
+            return test_url
+        if host.endswith("skatteetaten.no"):
+            return prod_url
+        return shared
+
+    raw = (general_api_url or "").strip().rstrip("/")
     if not raw:
         raise SkatteetatenAmeldingNotConfiguredError(
             "Skatteetaten A-melding API er ikke konfigurert på denne installasjonen."
         )
-    return f"{raw}{_BASE_PATH}"
+    host = (urlparse(raw).hostname or "").lower()
+    if "test" in host or host.endswith("sits.no"):
+        return test_url
+    return prod_url
+
+
+def innrapportering_base_url(settings: Settings | None = None) -> str:
+    """Resolve Skatteetaten's Innrapportering A-melding REST API base URL.
+
+    OpenAPI ``skatteetaten/innrapportering-amelding-api`` (v0.1.2) runs on
+    dedicated hosts separate from ``api.skatteetaten.no`` (which returns 404):
+    - Prod: ``https://innrapporteringamelding.api.skatteetaten.no/v1``
+    - Test: ``https://innrapporteringamelding.api.skatteetaten-test.no/v1``
+    """
+    cfg = settings or get_settings()
+    return _resolve_dedicated_base_url(
+        explicit_override=cfg.skatteetaten_amelding_api_base_url,
+        shared_override=None,
+        general_api_url=cfg.skatteetaten_api_base_url,
+        host_marker="innrapporteringamelding",
+        prod_url=_INNRAPPORTERING_PROD_BASE_URL,
+        test_url=_INNRAPPORTERING_TEST_BASE_URL,
+    )
+
+
+def tilbakemelding_base_url(settings: Settings | None = None) -> str:
+    """Resolve Skatteetaten's A-melding Tilbakemelding (A03) API base URL.
+
+    OpenAPI ``skatteetaten/amelding-tilbakemelding-api`` (v0.1.0) runs on:
+    - Prod: ``https://ameldingtilbakemelding.api.skatteetaten.no/v1``
+    - Test: ``https://ameldingtilbakemelding.api.skatteetaten-test.no/v1``
+    """
+    cfg = settings or get_settings()
+    return _resolve_dedicated_base_url(
+        explicit_override=cfg.skatteetaten_amelding_tilbakemelding_api_base_url,
+        shared_override=cfg.skatteetaten_amelding_api_base_url,
+        general_api_url=cfg.skatteetaten_api_base_url,
+        host_marker="ameldingtilbakemelding",
+        prod_url=_TILBAKEMELDING_PROD_BASE_URL,
+        test_url=_TILBAKEMELDING_TEST_BASE_URL,
+    )
+
+
+def base_url(settings: Settings | None = None) -> str:
+    """Backward-compatible alias for :func:`innrapportering_base_url`."""
+    return innrapportering_base_url(settings)
 
 
 def avstemming_base_url(settings: Settings | None = None) -> str:
@@ -248,29 +340,14 @@ def avstemming_base_url(settings: Settings | None = None) -> str:
     - Test: ``https://ameldingavstemmingsrapport.api.skatteetaten-test.no/v1``
     """
     cfg = settings or get_settings()
-    override = (cfg.skatteetaten_amelding_avstemming_api_base_url or "").strip().rstrip("/")
-    if override:
-        return override
-    amelding_override = (cfg.skatteetaten_amelding_api_base_url or "").strip().rstrip("/")
-    if amelding_override:
-        host = (urlparse(amelding_override).hostname or "").lower()
-        if "ameldingavstemmingsrapport" in host:
-            return amelding_override
-        if host.endswith(("skatteetaten-test.no", "sits.no")):
-            return _AVSTEMMING_TEST_BASE_URL
-        if host.endswith("skatteetaten.no"):
-            return _AVSTEMMING_PROD_BASE_URL
-        # Custom non-Skatteetaten override (e.g. test harness URL https://amelding.test).
-        return amelding_override
-    raw = (cfg.skatteetaten_api_base_url or "").strip().rstrip("/")
-    if not raw:
-        raise SkatteetatenAmeldingNotConfiguredError(
-            "Skatteetaten A-melding API er ikke konfigurert på denne installasjonen."
-        )
-    host = (urlparse(raw).hostname or "").lower()
-    if "test" in host or host.endswith("sits.no"):
-        return _AVSTEMMING_TEST_BASE_URL
-    return _AVSTEMMING_PROD_BASE_URL
+    return _resolve_dedicated_base_url(
+        explicit_override=cfg.skatteetaten_amelding_avstemming_api_base_url,
+        shared_override=cfg.skatteetaten_amelding_api_base_url,
+        general_api_url=cfg.skatteetaten_api_base_url,
+        host_marker="ameldingavstemmingsrapport",
+        prod_url=_AVSTEMMING_PROD_BASE_URL,
+        test_url=_AVSTEMMING_TEST_BASE_URL,
+    )
 
 
 def _dec(value: Any) -> Decimal:

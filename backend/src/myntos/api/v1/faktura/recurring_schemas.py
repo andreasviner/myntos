@@ -36,6 +36,7 @@ class RecurringInvoiceResponse(BaseModel):
     title: str
     interval: RecurringInterval
     next_issue_date: date
+    anchor_day: int | None = None
     end_date: date | None
     payment_terms_days: int
     language: str
@@ -49,6 +50,10 @@ class RecurringInvoiceResponse(BaseModel):
     buyer_reference: str | None
     order_reference: str | None
     project_reference: str | None = None
+    project_id: int | None = None
+    project_code: str | None = None
+    project_name: str | None = None
+    dimension_value_ids: list[int] = Field(default_factory=list)
     note: str | None
     document_discount_percent: Decimal
     document_discount_amount: Decimal
@@ -76,6 +81,7 @@ class CreateRecurringInvoiceRequest(BaseModel):
     title: str = Field(max_length=255)
     interval: RecurringInterval
     next_issue_date: date
+    anchor_day: int | None = None
     end_date: date | None = None
     payment_terms_days: int = DEFAULT_PAYMENT_TERM_DAYS
     language: str | None = Field(default=None, max_length=8)
@@ -89,6 +95,8 @@ class CreateRecurringInvoiceRequest(BaseModel):
     buyer_reference: str | None = Field(default=None, max_length=128)
     order_reference: str | None = Field(default=None, max_length=128)
     project_reference: str | None = Field(default=None, max_length=128)
+    project_id: int | None = None
+    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
     note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
     document_discount_percent: Decimal = Field(default=Decimal(0))
     document_discount_amount: Decimal = Field(default=Decimal(0))
@@ -121,6 +129,8 @@ class UpdateRecurringInvoiceRequest(BaseModel):
     buyer_reference: str | None = Field(default=None, max_length=128)
     order_reference: str | None = Field(default=None, max_length=128)
     project_reference: str | None = Field(default=None, max_length=128)
+    project_id: int | None = None
+    dimension_value_ids: list[int] | None = Field(default=None, max_length=9)
     note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
     document_discount_percent: Decimal | None = None
     document_discount_amount: Decimal | None = None
@@ -133,6 +143,7 @@ class UpdateRecurringInvoiceRequest(BaseModel):
     email_message: str | None = Field(default=None, max_length=4000)
     include_share_link: bool | None = None
     active: bool | None = None
+    catch_up_missed: bool = False
 
 
 class RecurringAutomationRequest(BaseModel):
@@ -257,6 +268,7 @@ class RecurringRunResponse(BaseModel):
     status: RecurringRunStatus
     delivery_summary: str | None
     error_message: str | None
+    skipped_periods: list[date] = Field(default_factory=list)
     executed_at: datetime
 
 

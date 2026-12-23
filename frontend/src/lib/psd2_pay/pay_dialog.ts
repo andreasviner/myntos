@@ -106,7 +106,7 @@ function renderAndShowPsd2PayDialog(
 
   const { title, subtitle } = buildTargetHeading(target);
 
-  // Header (no eyebrow — clean heading + subtitle + close button)
+  // Header (no eyebrow: clean heading + subtitle + close button)
   const head = createEl('div', 'psd2-pay-head');
   const headText = createEl('div');
   const h2 = createEl('h2', 'psd2-pay-title', title);

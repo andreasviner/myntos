@@ -30,12 +30,13 @@ import {
   type KontohjelpResponse,
   type KontohjelpScenario,
 } from './api';
+import { createUserChatMessageElement } from './chat_user_message';
 import { closeMenus } from './chrome';
 import { reportUnexpectedError } from './clienterrors';
 import { currentCompany, loadCompanies } from './company';
 import { clearStatus, setStatus, show } from './dom';
 import { isKiAvailable } from './features';
-import { defaultAttachmentQuestion, renderMessageAttachments } from './kiattachments';
+import { defaultAttachmentQuestion } from './kiattachments';
 import type { KiInputs } from './kiinput';
 import { t } from './i18n';
 import {
@@ -622,7 +623,7 @@ export function initHelpDrawer(): void {
     return kiInitPromise;
   }
 
-  async function createChatMessageEl(
+  async function createAssistantChatMessageEl(
     msg: KiChatMessage,
     options?: { thinkingOpen?: boolean; thinkingLabel?: string },
   ): Promise<HTMLElement> {
@@ -630,35 +631,21 @@ export function initHelpDrawer(): void {
       await Promise.all([import('./kichat'), import('./kiinput'), import('./kithinking')]);
 
     const wrap = document.createElement('article');
-    wrap.className = `hjelp-ki-msg hjelp-ki-msg--${msg.role}`;
+    wrap.className = 'hjelp-ki-msg hjelp-ki-msg--assistant';
 
-    if (msg.role !== 'user') {
-      const savedThinking = createSavedThinkingBlock(msg.thinking, {
-        open: options?.thinkingOpen,
-        label: options?.thinkingLabel,
-      });
-      if (savedThinking !== null) {
-        wrap.append(savedThinking);
-      }
+    const savedThinking = createSavedThinkingBlock(msg.thinking, {
+      open: options?.thinkingOpen,
+      label: options?.thinkingLabel,
+    });
+    if (savedThinking !== null) {
+      wrap.append(savedThinking);
     }
 
     const docs = msg.documents ?? [];
-    if (msg.role === 'user') {
-      const attEl = renderMessageAttachments(msg.attachments);
-      if (attEl !== null) wrap.append(attEl);
-    }
-    if (
-      msg.role === 'user' ||
-      msg.content.trim() !== '' ||
-      (msg.charts.length === 0 && docs.length === 0)
-    ) {
+    if (msg.content.trim() !== '' || (msg.charts.length === 0 && docs.length === 0)) {
       const bubble = document.createElement('div');
       bubble.className = 'hjelp-ki-boble';
-      if (msg.role === 'user') {
-        bubble.textContent = msg.content;
-      } else {
-        bubble.append(renderMarkdown(msg.content));
-      }
+      bubble.append(renderMarkdown(msg.content));
       wrap.append(bubble);
     }
 
@@ -671,7 +658,7 @@ export function initHelpDrawer(): void {
       wrap.append(chartsWrap);
     }
 
-    if (msg.role !== 'user' && docs.length > 0) {
+    if (docs.length > 0) {
       const { createPdfUrlRegistry, renderChatPdfCard } = await import('./chatpdf');
       const registry = createPdfUrlRegistry();
       const prevRevoke = pdfUrlsRevoke;
@@ -694,7 +681,7 @@ export function initHelpDrawer(): void {
       wrap.append(docsWrap);
     }
 
-    if (msg.role === 'assistant' && msg.level !== null) {
+    if (msg.level !== null) {
       const meta = document.createElement('div');
       meta.className = 'hjelp-ki-msg-meta';
       const pill = document.createElement('span');
@@ -786,7 +773,6 @@ export function initHelpDrawer(): void {
 
     let renderMarkdown: (typeof import('./kichat'))['renderMarkdown'];
     let createLiveThinkingBlock: (typeof import('./kithinking'))['createLiveThinkingBlock'];
-    let userEl: HTMLElement;
     try {
       const [kiChatMod, kiThinkingMod] = await Promise.all([
         import('./kichat'),
@@ -794,17 +780,6 @@ export function initHelpDrawer(): void {
       ]);
       renderMarkdown = kiChatMod.renderMarkdown;
       createLiveThinkingBlock = kiThinkingMod.createLiveThinkingBlock;
-      userEl = await createChatMessageEl({
-        id: 0,
-        role: 'user',
-        content: text,
-        level: null,
-        requested_level: null,
-        notices: [],
-        charts: [],
-        attachments: summaries,
-        created_at: new Date().toISOString(),
-      });
     } catch (error) {
       reportUnexpectedError(error);
       chatSending = false;
@@ -817,6 +792,12 @@ export function initHelpDrawer(): void {
       setStatus(kiErrorEl!, 'Fikk ikke lastet svarvisningen akkurat nå. Prøv igjen.');
       return;
     }
+    const userEl = createUserChatMessageElement({
+      content: text,
+      attachments: summaries,
+      articleClass: 'hjelp-ki-msg hjelp-ki-msg--user',
+      bubbleClass: 'hjelp-ki-boble',
+    });
 
     const assistantWrap = document.createElement('article');
     assistantWrap.className = 'hjelp-ki-msg hjelp-ki-msg--assistant';
@@ -957,7 +938,7 @@ export function initHelpDrawer(): void {
           ? turn.assistant_message
           : { ...turn.assistant_message, thinking: thought.thinking };
       assistantWrap.replaceWith(
-        await createChatMessageEl(finalMsg, {
+        await createAssistantChatMessageEl(finalMsg, {
           thinkingOpen: thought.wasOpen,
           thinkingLabel: thought.label,
         }),

@@ -54,6 +54,14 @@ export interface MilestoneInvoiceItem {
   created_at: string;
 }
 
+export interface ProjectAccountBreakdown {
+  account_number: string;
+  account_description: string;
+  account_type: 'inntekt' | 'kostnad';
+  amount_nok: string;
+  voucher_count: number;
+}
+
 export interface ProjectProfitability {
   company_id: number;
   project_id: number;
@@ -67,6 +75,8 @@ export interface ProjectProfitability {
   parent_project_code: string | null;
   sub_project_count: number;
   included_project_ids: number[];
+  year?: number | null;
+  available_years?: number[];
   fixed_price_amount: string | null;
   progress_percent: string;
   budget_hours: string | null;
@@ -84,6 +94,7 @@ export interface ProjectProfitability {
   billed_duration_seconds?: number;
   billed_revenue_nok: string;
   draft_billed_nok: string;
+  gl_dimension_revenue_nok?: string;
   unbilled_wip_nok: string;
   total_revenue_nok: string;
   internal_labor_cost_nok: string;
@@ -93,6 +104,10 @@ export interface ProjectProfitability {
   total_cost_nok: string;
   gross_margin_nok: string;
   gross_margin_percent: string | null;
+  gl_revenue_total_nok?: string;
+  gl_cost_total_nok?: string;
+  gl_result_nok?: string;
+  accounts?: ProjectAccountBreakdown[];
   remaining_contract_value_nok: string | null;
   milestone_invoices: MilestoneInvoiceItem[];
 }
@@ -159,11 +174,14 @@ export const updateExtendedTimeProject = (
 export const getProjectProfitability = (
   companyId: number,
   projectId: number,
-  options?: { includeSubprojects?: boolean },
+  options?: { includeSubprojects?: boolean; year?: number | null },
 ): Promise<ProjectProfitability> => {
-  const query = options?.includeSubprojects ? '?include_subprojects=true' : '';
+  const params = new URLSearchParams();
+  if (options?.includeSubprojects) params.set('include_subprojects', 'true');
+  if (options?.year != null) params.set('aar', String(options.year));
+  const qs = params.toString();
   return request<ProjectProfitability>(
-    `/api/v1/companies/${companyId}/timer/prosjekter/${projectId}/lonnsomhet${query}`,
+    `/api/v1/companies/${companyId}/timer/prosjekter/${projectId}/lonnsomhet${qs ? `?${qs}` : ''}`,
   );
 };
 

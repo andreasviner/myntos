@@ -377,6 +377,7 @@ def test_moving_earlier_with_open_entries_opens_missing_years_and_groupings(
             "description": "Egen kontorkostnad",
             "account_type": "kostnad",
         },
+        params={"aar": 2026},
     )
     assert custom.status_code == 201, custom.text
     assert _post_sale(client, company_id, on="2026-02-10").status_code == 201

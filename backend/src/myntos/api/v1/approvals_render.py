@@ -20,7 +20,7 @@ from myntos.api.v1.approvals_schemas import (
     ApprovalResponse,
     FilingRequest,
 )
-from myntos.auth import approval_targets, approvals
+from myntos.auth import approval_fingerprints, approval_targets, approvals
 from myntos.auth.idporten.client import IDPORTEN_PURPOSES, IdPortenPurpose
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
@@ -145,5 +145,20 @@ async def build_shown_response(
             approval.path,
             role=context.membership.role,
             user_id=context.membership.user_id,
+            body=approval.body,
         )
+        if approval.target_fingerprint is not None:
+            current_fp = await approval_fingerprints.compute_target_fingerprint(
+                db,
+                app,
+                context.company,
+                approval.method,
+                approval.path,
+                body=approval.body,
+            )
+            if current_fp != approval.target_fingerprint:
+                target.append(
+                    "Advarsel: Grunnlaget er endret etter at forespørselen ble opprettet "
+                    "og kan ikke godkjennes."
+                )
     return build_response(approval, user_id=user_id, app=app, target=target)

@@ -260,6 +260,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type SaftCheck,
     type SaftVersion,
   } from '../lib/api';
+  import { createRequestSequence } from '../lib/async_guards';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, kroner } from '../lib/format';
@@ -282,6 +283,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let year = Number.isInteger(asked) && asked >= 1900 && asked <= 9999 ? asked : new Date().getFullYear();
   // null til personen har valgt selv: da bestemmer backend versjonen ut fra året.
   let chosen: SaftVersion | null = null;
+  const refreshSeq = createRequestSequence();
 
   function list(target: HTMLElement, messages: string[]): void {
     target.replaceChildren(
@@ -334,19 +336,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function refresh(): Promise<void> {
-    el('#year').textContent = String(year);
+    const ticket = refreshSeq.next();
+    const requestedYear = year;
+    const requestedVersion = chosen;
+    el('#year').textContent = String(requestedYear);
     if (canInCompany(company, 'ledger:read')) {
-      downloadDumpYear.href = dumpExportUrl(company.id, year);
-      downloadDumpYear.textContent = `Last ned dump for ${year} (ZIP)`;
+      downloadDumpYear.href = dumpExportUrl(company.id, requestedYear);
+      downloadDumpYear.textContent = `Last ned dump for ${requestedYear} (ZIP)`;
     }
     setStatus(pageStatus, '');
     try {
-      render(await checkSaft(company.id, year, chosen));
+      const result = await checkSaft(company.id, requestedYear, requestedVersion);
+      if (!refreshSeq.isCurrent(ticket)) return;
+      render(result);
       show(el('#content'), true);
     } catch (error: unknown) {
+      if (!refreshSeq.isCurrent(ticket)) return;
       show(el('#content'), false);
       if (error instanceof ApiError && error.code === 'saft_year_not_found') {
-        setStatus(pageStatus, `Selskapet har ikke noe regnskap for ${year} i Myntos.`);
+        setStatus(pageStatus, `Selskapet har ikke noe regnskap for ${requestedYear} i Myntos.`);
         return;
       }
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke kontrollert året.');

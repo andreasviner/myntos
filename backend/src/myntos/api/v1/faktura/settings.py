@@ -36,6 +36,7 @@ from myntos.domain.faktura.models import (
     DEFAULT_UNIT_CODE,
     PdfStyle,
 )
+from myntos.domain.faktura.vat import percent
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 
@@ -76,7 +77,7 @@ async def catalogue(user: CurrentUser) -> FakturaCatalogueResponse:
                 label=option.label,
                 income_account=option.income_account,
                 note=option.note,
-                rate_percent=TAX_CODES_BY_CODE[option.tax_code].rate * 100,
+                rate_percent=percent(TAX_CODES_BY_CODE[option.tax_code].rate),
             )
             for option in SALES_TAX_OPTIONS
         ],

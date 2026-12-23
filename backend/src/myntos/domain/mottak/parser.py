@@ -19,6 +19,7 @@ import email.errors
 import email.policy
 import hashlib
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.message import Message
@@ -63,6 +64,8 @@ _RESINFO_RE = re.compile(
 )
 _FAIL_RESULTS = frozenset({"fail", "softfail"})
 _SAFE_FILENAME = re.compile(r"[^A-Za-z0-9æøåÆØÅ._ -]+")
+_DROPPED_ATTACHMENTS_MARKER = "[Myntos-varsel]"
+_MAX_RECORDED_DROPPED_NAMES = 50
 _EXT_BY_TYPE: dict[str, str] = {
     "application/pdf": "pdf",
     "image/png": "png",
@@ -96,6 +99,8 @@ class ParsedEmail:
     dmarc_result: str | None
     attachments: tuple[ParsedAttachment, ...]
     skipped_attachments: int
+    dropped_attachment_count: int = 0
+    dropped_attachment_names: tuple[str, ...] = ()
     dkim_aligned: bool = False
     has_header_from: bool = True
     body_text: str | None = None
@@ -411,6 +416,10 @@ def _extract_body_parts(parts: list[Message]) -> tuple[str | None, str | None, s
         )
         if readable:
             excerpt = readable[:MAX_BODY_EXCERPT_CHARS]
+    if excerpt is not None and _DROPPED_ATTACHMENTS_MARKER in excerpt:
+        # Strip our internal warning tag from untrusted email prose so a sender
+        # cannot spoof Myntos-generated intake warnings.
+        excerpt = excerpt.replace(_DROPPED_ATTACHMENTS_MARKER, "").strip() or None
     return excerpt, plain_text, html_body
 
 
@@ -457,6 +466,69 @@ def _safe_filename(raw_name: str | None, *, index: int, content_type: str) -> st
         if cleaned:
             return cleaned[:255]
     return f"vedlegg-{index + 1}.{ext}"
+
+
+def _safe_dropped_filename(raw_name: str | None, *, position: int) -> str:
+    if raw_name:
+        leaf = raw_name.replace("\\", "/").rsplit("/", 1)[-1]
+        cleaned = _SAFE_FILENAME.sub("-", leaf).strip(" .-")
+        if cleaned:
+            return cleaned[:120]
+    return f"vedlegg-{position}"
+
+
+def format_dropped_attachments_notice(
+    dropped_names: Sequence[str],
+    *,
+    dropped_count: int,
+    max_attachments: int = MAX_ATTACHMENTS_PER_EMAIL,
+) -> str | None:
+    """Format a Norwegian Bokmål notice describing attachments skipped past the per-email cap."""
+    if dropped_count <= 0:
+        return None
+    shown_names = [name for name in dropped_names[:10] if name]
+    remaining = max(0, dropped_count - len(shown_names))
+    if shown_names:
+        names_text = ", ".join(shown_names)
+        if remaining > 0:
+            names_text = f"{names_text} (+ {remaining} til)"
+        detail = f": {names_text}"
+    else:
+        detail = ""
+    return (
+        f"Obs: E-posten hadde for mange vedlegg (maks {max_attachments} per e-post). "
+        f"{dropped_count} vedlegg ble utelatt og ikke tatt med{detail}. "
+        "Send de resterende vedleggene i en ny e-post eller last dem opp direkte i Innboks."
+    )
+
+
+def append_dropped_attachments_notice(body_excerpt: str | None, notice: str | None) -> str | None:
+    """Persist an authoritative dropped-attachments notice inside ``body_excerpt``."""
+    if not notice:
+        return body_excerpt
+    tagged = f"{_DROPPED_ATTACHMENTS_MARKER} {notice}"
+    if not body_excerpt:
+        return tagged
+    return f"{body_excerpt}\n\n{tagged}"
+
+
+def extract_dropped_attachments_notice(body_excerpt: str | None) -> str | None:
+    """Extract the Myntos dropped-attachments notice from ``body_excerpt``, if present."""
+    if not body_excerpt:
+        return None
+    for line in body_excerpt.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(_DROPPED_ATTACHMENTS_MARKER):
+            message = stripped.removeprefix(_DROPPED_ATTACHMENTS_MARKER).strip()
+            return message or None
+    return None
+
+
+def readable_body_excerpt(body_excerpt: str | None) -> str | None:
+    """Return ``body_excerpt`` with the internal marker prefix stripped for human display."""
+    if not body_excerpt or _DROPPED_ATTACHMENTS_MARKER not in body_excerpt:
+        return body_excerpt
+    return body_excerpt.replace(f"{_DROPPED_ATTACHMENTS_MARKER} ", "")
 
 
 @dataclass(frozen=True)
@@ -606,9 +678,19 @@ def parse_inbound_email(raw_mime: bytes, *, envelope_from: str) -> ParsedEmail:
 
     attachments: list[ParsedAttachment] = []
     skipped = 0
+    dropped_over_limit_count = 0
+    dropped_over_limit_names: list[str] = []
     for candidate in candidates:
         if len(attachments) >= MAX_ATTACHMENTS_PER_EMAIL:
             skipped += 1
+            dropped_over_limit_count += 1
+            if len(dropped_over_limit_names) < _MAX_RECORDED_DROPPED_NAMES:
+                dropped_over_limit_names.append(
+                    _safe_dropped_filename(
+                        candidate.raw_filename,
+                        position=MAX_ATTACHMENTS_PER_EMAIL + dropped_over_limit_count,
+                    )
+                )
             continue
         try:
             detected_type = bilag_service.validate_document(candidate.payload)
@@ -641,6 +723,8 @@ def parse_inbound_email(raw_mime: bytes, *, envelope_from: str) -> ParsedEmail:
         dmarc_result=dmarc,
         attachments=tuple(attachments),
         skipped_attachments=skipped,
+        dropped_attachment_count=dropped_over_limit_count,
+        dropped_attachment_names=tuple(dropped_over_limit_names),
         dkim_aligned=dkim_aligned,
         has_header_from=has_header_from,
         body_text=body_text,

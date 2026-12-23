@@ -1,9 +1,12 @@
 import type { TranslationBundle } from '../../types';
+import { PUBLIC_SHARED_EXACT } from "./public_shared";
 
 /**
  * English translations for `/voec-og-importmva/` (VOEC and import VAT guide).
  */
 const EXACT: Record<string, string> = {
+  ...PUBLIC_SHARED_EXACT,
+  "Søk i Kontohjelp": "Search Account Help",
   'VOEC og import-mva for bedrifter | Myntos': 'VOEC and import VAT for businesses | Myntos',
   'VOEC og import-mva': 'VOEC and import VAT',
   'VOEC og import-mva for norske bedrifter': 'VOEC and import VAT for Norwegian businesses',

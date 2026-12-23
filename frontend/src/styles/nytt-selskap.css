@@ -1,0 +1,529 @@
+/* Globale stiler for /nytt-selskap/.
+   Alt er avgrenset under `.oppsett` fordi Altinn-listen og invitasjonsradene
+   bygges med `createElement` og ikke får Astros scope-attributter. */
+
+.oppsett {
+  max-width: 44rem;
+  margin: 0 auto;
+}
+
+.oppsett-head {
+  margin-bottom: 1.4rem;
+}
+.oppsett h1 {
+  margin: 0.3rem 0 0.6rem;
+  font-size: clamp(1.7rem, 1.3rem + 1.7vw, 2.3rem);
+}
+.oppsett-ingress {
+  margin: 0;
+  color: var(--muted);
+  max-width: 34rem;
+}
+
+/* --- Stegene ------------------------------------------------------------ */
+
+.steg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.4rem;
+  list-style: none;
+  margin: 0 0 1.6rem;
+  padding: 0 0 1rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9rem;
+  color: var(--faint);
+}
+.steg li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.steg-tall {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+/* Der man er: full farge. Det man har gjort: fortsatt lesbart, men ferdig.
+   Det som gjenstår: blekt, fordi det ikke er noe å gjøre med ennå. */
+.steg li[aria-current='step'] {
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+.steg li[aria-current='step'] .steg-tall {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.steg li[data-gjort='true'] {
+  color: var(--muted);
+}
+.steg li[data-gjort='true'] .steg-tall {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* --- Kortene ------------------------------------------------------------ */
+
+.oppsett-steg {
+  display: grid;
+  gap: 1rem;
+}
+.oppsett-modus {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  justify-self: start;
+}
+.oppsett-modus-knapp {
+  appearance: none;
+  min-height: 2.75rem;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-small) - 2px);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 550;
+  padding: 0.5rem 0.95rem;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+.oppsett-modus-knapp:hover {
+  color: var(--fg-strong);
+}
+.oppsett-modus-knapp:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.oppsett-modus-knapp[aria-pressed='true'] {
+  background: var(--surface);
+  border-color: var(--accent);
+  color: var(--fg-strong);
+  font-weight: 650;
+}
+.oppsett-neste {
+  display: grid;
+  gap: 0.85rem;
+}
+.oppsett-neste h2 {
+  margin: 0;
+}
+.oppsett-neste-fot {
+  margin: 0.15rem 0 0;
+  font-size: 0.88rem;
+}
+.oppsett-neste-fot a {
+  color: var(--muted);
+  text-decoration: none;
+}
+.oppsett-neste-fot a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.oppsett-invitasjon-detaljer {
+  padding: 0;
+}
+.oppsett-invitasjon-sammendrag {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1.05rem 1.25rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+  user-select: none;
+}
+.oppsett-invitasjon-sammendrag::-webkit-details-marker {
+  display: none;
+}
+.oppsett-invitasjon-sammendrag::after {
+  content: '+';
+  font-size: 1.15rem;
+  line-height: 1;
+  color: var(--muted);
+  font-weight: 500;
+}
+.oppsett-invitasjon-detaljer[open] .oppsett-invitasjon-sammendrag::after {
+  content: '–';
+}
+.oppsett-invitasjon-sammendrag:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius);
+}
+.oppsett-invitasjon-innhold {
+  padding: 0 1.25rem 1.25rem;
+  border-top: 1px solid var(--border);
+}
+.oppsett-invitasjon-innhold .card-hint {
+  margin-top: 0.9rem;
+}
+.oppsett .card h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+.oppsett-form {
+  display: grid;
+  gap: 1rem;
+  margin-top: 0.9rem;
+}
+.oppsett .card-hint + .btn {
+  margin-top: 0.9rem;
+}
+.oppsett-par {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+.oppsett-par > .field {
+  min-width: 0;
+}
+.oppsett-knapper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.oppsett-avslutt {
+  margin-top: 0.4rem;
+}
+
+/* --- E-faktura i oppsettet ---------------------------------------------- */
+
+.oppsett-ehf {
+  margin: 0;
+  padding: 0.95rem 1rem 1rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  display: grid;
+  gap: 0.55rem;
+}
+.oppsett-ehf legend {
+  padding: 0 0.35rem;
+  font-size: 0.92rem;
+  font-weight: 650;
+  color: var(--fg-strong);
+}
+.oppsett-ehf .card-hint,
+.oppsett-ehf .field-hint {
+  margin: 0;
+}
+.oppsett-sjekk {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  font-size: 0.92rem;
+  color: var(--fg);
+  cursor: pointer;
+}
+.oppsett-sjekk input[type='checkbox'] {
+  margin-top: 0.2rem;
+  flex: none;
+  accent-color: var(--accent);
+}
+.oppsett-sjekk-under {
+  margin-left: 1.45rem;
+}
+.oppsett-ehf-varsel {
+  margin: 0;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-small);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+.oppsett-ehf-kort {
+  display: grid;
+  gap: 0.75rem;
+  border-color: var(--accent-line);
+}
+.oppsett-ehf-kort .card-hint,
+.oppsett-ehf-kort .status {
+  margin: 0;
+}
+
+/* --- Altinn-listen ------------------------------------------------------ */
+
+.oppsett-parter {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+.oppsett-part {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  font: inherit;
+  text-align: start;
+  color: var(--fg);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+button.oppsett-part:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+.oppsett-part:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.oppsett-part-eksisterende {
+  cursor: default;
+  flex-wrap: wrap;
+}
+.oppsett-part-tekst {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+  flex: 1;
+}
+.oppsett-part-navn {
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.oppsett-part-meta,
+.oppsett-part-roller,
+.oppsett-part-funnet {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.oppsett-part-orgnr {
+  font-variant-numeric: tabular-nums;
+}
+.oppsett-part-slettet {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+button.oppsett-part-slettet:hover:not(:disabled) {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--surface);
+}
+.oppsett-part-slettet .oppsett-part-navn {
+  color: var(--muted);
+}
+.oppsett-part-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.4rem;
+  flex: none;
+}
+.oppsett-part-knapper {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.35rem;
+}
+.oppsett-part-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  flex: none;
+}
+.oppsett-part-tag {
+  flex: none;
+  font-size: 0.76rem;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.15rem 0.5rem;
+  background: var(--surface);
+}
+.oppsett-part-tag-slettet {
+  color: var(--danger);
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  font-weight: 600;
+}
+
+/* --- Det valgte selskapet ----------------------------------------------- */
+
+.oppsett-valgt {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.oppsett-valgt h2 {
+  margin: 0 0 0.2rem;
+}
+.oppsett-orgnr {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.oppsett-valgt .card-hint {
+  margin: 0.35rem 0 0;
+}
+
+/* --- Mens regnskapet settes opp ----------------------------------------- */
+
+.oppsett-arbeider {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.9rem;
+  padding: 1.4rem 0 0.4rem;
+}
+.oppsett-arbeider p {
+  margin: 0;
+}
+.oppsett-arbeider-tittel {
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.oppsett-snurr {
+  flex: none;
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 999px;
+  border: 3px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  border-top-color: var(--accent);
+  animation: oppsett-snurr 0.8s linear infinite;
+}
+@keyframes oppsett-snurr {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* Uten bevegelse står ringen stille og pulserer i stedet, så det fortsatt
+   synes at noe pågår. */
+@media (prefers-reduced-motion: reduce) {
+  .oppsett-snurr {
+    animation: oppsett-puls 1.6s ease-in-out infinite;
+  }
+}
+@keyframes oppsett-puls {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+/* --- Kvitteringen ------------------------------------------------------- */
+
+.oppsett-kvittering {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+}
+.oppsett-kvittering h2 {
+  margin: 0 0 0.3rem;
+}
+.oppsett-hake {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.oppsett-hake svg {
+  width: 1.3rem;
+  height: 1.3rem;
+}
+
+/* --- De inviterte ------------------------------------------------------- */
+
+.oppsett-invitert {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0.9rem 0 0;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 0.7rem;
+}
+.oppsett-invitert li {
+  display: grid;
+  gap: 0.35rem;
+}
+.oppsett-invitert-topp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.oppsett-invitert-adresse {
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.oppsett-invitert-svar {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.oppsett-invitert-svar[data-tone='ok'] {
+  color: var(--accent);
+}
+/* Lenken vises bare når e-posten ikke gikk. Da er den ikke en detalj, den er
+   hele veien videre. */
+.oppsett-kopirad {
+  display: flex;
+  gap: 0.5rem;
+}
+.oppsett-kopirad input {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.82rem;
+}
+.oppsett-test-navnrad {
+  display: flex;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+.oppsett-test-navnrad input {
+  flex: 1;
+  min-width: 0;
+}
+.oppsett-test-navnrad button {
+  flex: none;
+  white-space: nowrap;
+}
+.oppsett-test-mva {
+  justify-content: center;
+  gap: 0.4rem;
+}
+.oppsett-test-valg {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+.oppsett-test-valg .field-hint {
+  margin: 0 0 0 1.45rem;
+}

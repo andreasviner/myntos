@@ -73,12 +73,15 @@ directly inside the chat window or downloaded via «Last ned PDF».
 
 ## Good to know
 
-- Nothing in KI chat changes, posts, or sends anything on its own: when you ask
-  KI to create a draft, post or reverse a voucher, change an issued invoice
-  date, or run any other supported Myntos action, it shows an interactive
-  approval card directly in the chat with a live preview of what will happen,
-  and only executes after you click **Godkjenn og utfør** (or the matching
-  confirm button) in that card.
+- Nothing in KI chat posts or sends anything on its own: when you ask KI to
+  create a sales invoice, it prepares the draft directly in the chat with
+  Enhetsregisteret buyer lookup (asking «Mente du …» when needed), live
+  Peppol/EHF checks, «Forhåndsvis», multi-turn editing of the same draft in
+  follow-up replies, «Rediger» to open `/faktura/`, and a confirmation dialog
+  before «Utsted og send som EHF» / «Utsted fakturaen» (which transitions into
+  a sent confirmation once confirmed). Other actions (quotes, vouchers,
+  reversals, or date edits) show an interactive approval card and only execute
+  after you click **Godkjenn og utfør** (or the matching confirm button).
 - Charts shown in KI chat use the same deterministic dataset backend and «Vis
   tallene» data table as «Analyse» (`https://myntos.no/analyse/`): the AI only
   chooses which dataset, view and period to show, while Myntos computes every

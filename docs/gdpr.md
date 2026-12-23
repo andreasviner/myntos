@@ -50,7 +50,7 @@ is its code.
 | The files in requests those keys were still waiting to have approved (`agent_approval_file.content`) | The requests themselves, as a record of what was asked and decided (`agent_approval`, with `decided_by_user_id` SET NULL like every actor column) |
 | | SAF-T imports and who started and posted them (`saft_import`, actor columns SET NULL like every other: the vouchers it posted name their author themselves, so the row keeps no one's name). The uploaded files (in the working store, `saft_import_file.storage_key`) are the company's books, not the person's, and are deleted once posted, thrown away or 14 days after the upload whatever happens to the person. The documents in an old program's complete export (Fiken's), kept on the yes (`imported_document`, `kept_by_user_id` SET NULL), are the books' documentation like the bilag archive, and go with the company at the purge |
 | | The company's KI plan months (`ki_period`), monthly KI subscriptions (`ki_subscription`), weekly paid-KI usage counters (`ki_weekly_usage`), monthly KI billing invoice links (`ki_billing_invoice`), and saved KI chat threads/messages (`ki_chat_thread`, `ki_chat_message`), with actor columns (`bought_by_user_id`, `activated_by_user_id`, `created_by_user_id`) all `SET NULL`. Every row cascades from `company` on purge (and the seller company's own section 5-1 `sales_document` stays in the seller's books for five years, with `ki_billing_invoice.seller_document_id` `SET NULL`). None of these tables triggers a user tombstone (`erasure.py` does not look at them). Closing a company cancels any active `ki_subscription` so closed books are never billed again |
-| | Connected read-only company mailboxes for KI (`ki_mailbox`, `ki_mailbox_oauth_attempt`; `domain/ki_mail/`): stores only connection metadata and Fernet-encrypted credentials (`KI_MAIL_ENCRYPTION_KEY`, falling back via HKDF to the deployment Fernet chain; fail-closed if unset), never synced emails or attachments. `ki_mailbox.connected_by_user_id` is `ON DELETE SET NULL` and detached in `erasure.py` without triggering a tombstone; unfinished `ki_mailbox_oauth_attempt` rows are deleted on erasure, pruned daily past expiry (`pruning.py`), and both tables are deleted immediately on `closure.close_company` so closed books never hold active IMAP/Microsoft credentials |
+| | Connected read-only company mailboxes for KI (`ki_mailbox`, `ki_mailbox_oauth_attempt`; `myntos_ki.ki_mail` in the optional `myntos-ki` plugin): stores only connection metadata and Fernet-encrypted credentials (`KI_MAIL_ENCRYPTION_KEY`, falling back via HKDF to the deployment Fernet chain; fail-closed if unset), never synced emails or attachments. `ki_mailbox.connected_by_user_id` is `ON DELETE SET NULL` and detached in `erasure.py` without triggering a tombstone; unfinished `ki_mailbox_oauth_attempt` rows are deleted on erasure, pruned daily past expiry (`pruning.py`), and both tables are deleted immediately on `closure.close_company` so closed books never hold active IMAP/Microsoft credentials |
 | | What KI read in the company's books (`ki_run`, `ki_voucher_analysis`, `ki_tag`, `ki_line_tag`, `ki_report`, `ki_finding_dismissal`, owned by the optional `myntos-ki` plugin): who started a reading or an analysis (`ki_run.requested_by_user_id`) and who set a finding aside (`ki_finding_dismissal.dismissed_by_user_id`), both SET NULL and **not** a reason for a tombstone (`erasure.py` does not look at them): the tags, summaries and reports are read off the books, which name their own authors, and change nothing in them. Note that `ki_tag` (especially `motpart`) and `ki_voucher_analysis.summary` can carry personal data from vouchers, such as a sole trader's or private payee's name. They are the company's and go with it at the purge, by cascade from `company` and from the vouchers. An owner or administrator (`organization:manage`) can also delete every row across all six tables for that company at any time via «Slett KI-analysene» on `/analyse/` (`DELETE /api/v1/companies/{company_id}/analyse/ki-data`, closed to agent keys), cancelling active runs first and touching zero ledger vouchers |
 | Every company and account membership | The person's **id and name**, on a tombstone row, when any of the above names them |
 | Invitations addressed to them, pending or accepted | Invitations they *sent* to somebody else |
@@ -488,6 +488,32 @@ after `closure.purge_expired`:
   person's name. It is the company's primary documentation and stays, by the
   same exemption, but nothing here tells the person that in more than a
   sentence.
-- **Backups.** Neon's point-in-time restore keeps deleted rows for its
-  retention window. That is ordinary under GDPR as long as a restore does not
-  bring an erased account back into use, and nothing currently guarantees that.
+- **Backups (Neon PITR GDPR-erasure safeguard).** Neon's point-in-time restore
+  retains historical database pages across its restore window. To ensure a
+  backup restore never brings an erased user account or a purged company back
+  into use, Myntos maintains an external, strictly zero-PII erasure ledger
+  outside PostgreSQL (`domain/identity/pitr_ledger.py`):
+  - **What is recorded:** only numeric IDs, event kind, tombstone flag, and UTC
+    ISO timestamp (`{"kind": "user_erasure", "user_id": …, "keeps_name": …,
+    "erased_at": "…"}` or `{"kind": "company_purge", "company_id": …,
+    "purged_at": "…"}`). Never emails, names, organisation numbers, or books.
+  - **Where it lives:** under the dedicated `_erasure_ledger/` key prefix in the
+    configured document storage backend (EU R2 in production, local disk in
+    self-hosted deployments) or in an explicit `ERASURE_LEDGER_DIR` directory.
+    Writes are best-effort post-commit hooks in `erasure.erase_account()` and
+    `closure.purge_expired()` (discarded on rollback; failures log a static
+    zero-PII `ERROR` to `/drift/` and never abort erasure or purge).
+  - **Automatic expiry:** the daily maintenance loop prunes ledger entries older
+    than `ERASURE_LEDGER_RETENTION_DAYS` (default 35 days, exceeding Neon's
+    PITR window) so markers expire once no backup can resurrect them.
+  - **Mandatory restore scrub procedure:** after any Neon PITR restore, run the
+    idempotent scrub tool before reopening traffic to the restored database:
+    ```bash
+    cd backend
+    uv run python -m myntos.domain.identity.pitr_scrub --dry-run
+    uv run python -m myntos.domain.identity.pitr_scrub --apply
+    ```
+    `pitr_scrub` purges any resurrected past-retention companies first, then
+    replays clean account erasure or tombstone stripping (stripping credentials,
+    sessions, identities, and memberships even if an ownership transfer was
+    rolled back by the restore), and prunes newly unreferenced tombstones.

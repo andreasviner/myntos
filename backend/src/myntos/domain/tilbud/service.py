@@ -10,6 +10,9 @@ and issues on ``/faktura/``.
 from __future__ import annotations
 
 import enum
+import hashlib
+import hmac
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -34,13 +37,14 @@ from myntos.domain.faktura.models import (
 )
 from myntos.domain.faktura.service import LineInput as FakturaLineInput
 from myntos.domain.faktura.totals import DocumentTotals
-from myntos.domain.ledger import kontoplan, posting
+from myntos.domain.faktura.vat import clean_decimal
+from myntos.domain.ledger import kontoplan, posting, vatstatus
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger.chart import EXEMPT_SALES_ACCOUNT
 from myntos.domain.ledger.country import validate_country_code
 from myntos.domain.ledger.errors import InvalidCountryCodeError
 from myntos.domain.ledger.models import Account, AccountType, Company, Party, PartyType, TaxCode
-from myntos.domain.ledger.posting import ZERO
+from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.produkter import service as produkt_service
 from myntos.domain.tilbud.errors import (
     InvalidQuoteError,
@@ -129,6 +133,65 @@ def quote_totals(quote: Quote) -> DocumentTotals:
         for line in quote.lines
     ]
     return faktura_totals.totals(proxy_document, proxy_lines)
+
+
+def quote_content_fingerprint(quote: Quote) -> str:
+    """Deterministic SHA-256 fingerprint of a quote's binding commercial content.
+
+    Covers buyer identity, lines, quantities, unit prices, discounts, VAT codes
+    and rates, document-level discounts, computed totals, currency, validity
+    deadline, delivery date, intro, and terms so any edit between customer view
+    and acceptance is detected reliably across SQLite and PostgreSQL.
+    """
+    computed = quote_totals(quote)
+    payload = {
+        "kind": quote.kind.value,
+        "currency": "NOK",
+        "language": quote.language or DEFAULT_LANGUAGE,
+        "issue_date": quote.issue_date.isoformat(),
+        "valid_until": quote.valid_until.isoformat() if quote.valid_until is not None else None,
+        "delivery_date": (
+            quote.delivery_date.isoformat() if quote.delivery_date is not None else None
+        ),
+        "buyer": {
+            "name": quote.buyer_name,
+            "orgnr": quote.buyer_orgnr,
+            "address_line": quote.buyer_address_line,
+            "postal_code": quote.buyer_postal_code,
+            "city": quote.buyer_city,
+            "country": quote.buyer_country,
+            "is_business": bool(quote.buyer_is_business),
+            "reference": quote.buyer_reference,
+        },
+        "document_discount_rate": format(clean_decimal(quote.document_discount_rate), "f"),
+        "document_discount_amount": format(quantize_money(quote.document_discount_amount), "f"),
+        "intro_text": quote.intro_text,
+        "terms_text": quote.terms_text,
+        "lines": [
+            {
+                "line_no": line.line_no,
+                "description": line.description,
+                "quantity": format(clean_decimal(line.quantity), "f"),
+                "unit": line.unit,
+                "unit_price": format(clean_decimal(line.unit_price), "f"),
+                "discount_percent": format(clean_decimal(line.discount_percent), "f"),
+                "tax_code": line.tax_code,
+                "tax_rate": format(clean_decimal(line.tax_rate), "f"),
+                "net_amount": format(quantize_money(line.net_amount), "f"),
+                "vat_amount": format(quantize_money(line.vat_amount), "f"),
+            }
+            for line in sorted(quote.lines, key=lambda ln: ln.line_no)
+        ],
+        "totals": {
+            "line_total": format(quantize_money(computed.line_total), "f"),
+            "allowance_total": format(quantize_money(computed.allowance_total), "f"),
+            "tax_exclusive": format(quantize_money(computed.tax_exclusive), "f"),
+            "tax_total": format(quantize_money(computed.tax_total), "f"),
+            "payable": format(quantize_money(computed.payable), "f"),
+        },
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _quote_query() -> Select[tuple[Quote]]:
@@ -267,6 +330,12 @@ async def _build_lines(
             raise InvalidQuoteError(
                 f"mva-koden {item.tax_code!r} kan ikke brukes på tilbud eller ordrebekreftelse"
             )
+        # Unregistered businesses (and private individuals) may not quote VAT
+        # (merverdiavgiftsloven § 15-11 / § 15-14).
+        allowed = vatstatus.allowed_tax_codes_on(company, priced_on)
+        if allowed is not None and item.tax_code not in allowed:
+            reason = vatstatus.code_refusal_reason(company, item.tax_code, priced_on)
+            raise InvalidQuoteError(reason)
         quantity = _check_decimal(item.quantity, field="antall", min_exponent=_QUANTITY_EXPONENT)
         if quantity <= ZERO:
             raise InvalidQuoteError("antallet må være større enn null")
@@ -511,10 +580,15 @@ async def update_quote(
     terms_text: str | _UnsetType | None = UNSET,
     lines: Sequence[QuoteLineInput] | _UnsetType = UNSET,
 ) -> Quote:
-    """Update an existing quote or order confirmation. Refused once invoiced."""
+    """Update an existing quote or order confirmation. Refused once accepted or invoiced."""
     quote = await get_quote(db, company=company, quote_id=quote_id)
     if quote.status is QuoteStatus.FAKTURERT:
         raise QuoteNotEditableError("et tilbud som er omgjort til faktura kan ikke endres")
+    if quote.status is QuoteStatus.AKSEPTERT:
+        raise QuoteNotEditableError(
+            "et akseptert tilbud kan ikke endres. Opprett et nytt tilbud dersom vilkår eller "
+            "priser skal endres"
+        )
 
     if not isinstance(kind, _UnsetType):
         quote.kind = kind
@@ -615,6 +689,7 @@ async def transition_status(
     quote_id: int,
     action: QuoteStatusAction,
     delivery_date: date | None = None,
+    expected_fingerprint: str | None = None,
 ) -> Quote:
     """Apply a commercial status transition or promote a quote to an order confirmation."""
     quote = await get_quote(db, company=company, quote_id=quote_id)
@@ -638,8 +713,17 @@ async def transition_status(
             raise InvalidQuoteTransitionError(
                 f"kan ikke markere som akseptert fra status '{quote.status.value}'"
             )
+        current_fp = quote_content_fingerprint(quote)
+        if expected_fingerprint is not None and not hmac.compare_digest(
+            expected_fingerprint.strip().lower(), current_fp
+        ):
+            raise InvalidQuoteTransitionError(
+                "tilbudet ble endret etter at innholdet ble hentet. Last inn på nytt og kontroller "
+                "tilbudet før du aksepterer"
+            )
         quote.status = QuoteStatus.AKSEPTERT
         quote.accepted_at = now
+        quote.accepted_fingerprint = current_fp
         quote.declined_at = None
     elif action is QuoteStatusAction.AVSLATT:
         if quote.status not in (QuoteStatus.UTKAST, QuoteStatus.SENDT, QuoteStatus.UTLOPT):
@@ -649,6 +733,7 @@ async def transition_status(
         quote.status = QuoteStatus.AVSLATT
         quote.declined_at = now
         quote.accepted_at = None
+        quote.accepted_fingerprint = None
     elif action is QuoteStatusAction.UTLOPT:
         if quote.status not in (QuoteStatus.UTKAST, QuoteStatus.SENDT):
             raise InvalidQuoteTransitionError(
@@ -665,6 +750,8 @@ async def transition_status(
             quote.status = QuoteStatus.AKSEPTERT
             if quote.accepted_at is None:
                 quote.accepted_at = now
+            if quote.accepted_fingerprint is None:
+                quote.accepted_fingerprint = quote_content_fingerprint(quote)
         if delivery_date is not None:
             quote.delivery_date = delivery_date
 
@@ -690,7 +777,17 @@ async def convert_to_invoice(
     so the draft invoice owns identical lines, discounts, language, and totals to
     the exact øre without posting anything to the ledger.
     """
-    quote = await get_quote(db, company=company, quote_id=quote_id)
+    # Lock the quote row FOR UPDATE (no-op on SQLite) so two simultaneous
+    # conversion requests cannot both see status != fakturert and create two
+    # draft invoices from the same quote.
+    quote = await db.scalar(
+        _quote_query()
+        .where(Quote.id == quote_id, Quote.company_id == company.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if quote is None:
+        raise QuoteNotFoundError("finner ikke tilbudet")
     if quote.status is QuoteStatus.FAKTURERT or quote.converted_invoice_id is not None:
         raise QuoteAlreadyInvoicedError("tilbudet er allerede omgjort til faktura")
     if quote.status is QuoteStatus.AVSLATT:

@@ -3,6 +3,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
 import TimerBillingDialog from '../components/TimerBillingDialog.astro';
+import TimerProfitabilityPanel from '../components/TimerProfitabilityPanel.astro';
 ---
 
 <BaseLayout
@@ -309,41 +310,7 @@ import TimerBillingDialog from '../components/TimerBillingDialog.astro';
       </div>
 
       {/* Live lønnsomhetspanel (prosjektregnskap, WIP og dekningsbidrag) */}
-      <div class="card profitability-card" id="profitability-panel" hidden>
-        <div class="section-head">
-          <div>
-            <p class="eyebrow">Prosjektregnskap</p>
-            <h3 class="card-title" id="prof-title">Prosjektlønnsomhet og WIP</h3>
-            <p class="card-hint" id="prof-subtitle"></p>
-          </div>
-          <div class="banner-actions">
-            <label class="check-inline" id="prof-sub-wrap" hidden>
-              <input type="checkbox" id="prof-include-sub" />
-              <span>Inkluder underprosjekter</span>
-            </label>
-            <button class="btn btn-ghost btn-small" type="button" id="prof-close">Lukk</button>
-          </div>
-        </div>
-        <p class="status" id="prof-status" hidden></p>
-        <div class="prof-grid" id="prof-metrics"></div>
-        <div id="prof-milestones-wrap" class="prof-milestones" hidden>
-          <h4>A-konto fakturaer (fastpris)</h4>
-          <div class="table-scroll">
-            <table class="data" id="prof-milestones-table">
-              <thead>
-                <tr>
-                  <th>Faktura</th>
-                  <th>Beskrivelse</th>
-                  <th class="num">Andel</th>
-                  <th class="num">Beløp eks. mva</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody id="prof-milestones-body"></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
+      <TimerProfitabilityPanel />
     </section>
 
     <section class="section">
@@ -872,57 +839,6 @@ import TimerBillingDialog from '../components/TimerBillingDialog.astro';
     background: var(--gold-soft);
     color: var(--gold);
   }
-  .profitability-card {
-    margin-top: 1.25rem;
-    border-color: var(--accent-line);
-  }
-  .prof-grid {
-    display: grid;
-    gap: 0.75rem;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
-  }
-  #prof-metrics :global(.prof-tile) {
-    padding: 0.8rem 0.9rem;
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-  }
-  #prof-metrics :global(.prof-tile.prof-highlight) {
-    background: var(--accent-soft);
-    border-color: var(--accent-line);
-  }
-  #prof-metrics :global(.prof-label) {
-    display: block;
-    font-size: 0.78rem;
-    color: var(--muted);
-  }
-  #prof-metrics :global(.prof-val) {
-    display: block;
-    margin-top: 0.2rem;
-    font-size: 1.05rem;
-    font-weight: 700;
-    color: var(--fg-strong);
-    font-variant-numeric: tabular-nums;
-  }
-  #prof-metrics :global(.prof-val.neg) {
-    color: var(--danger);
-  }
-  #prof-metrics :global(.prof-val.pos) {
-    color: var(--positive);
-  }
-  #prof-metrics :global(.prof-sub) {
-    display: block;
-    margin-top: 0.15rem;
-    font-size: 0.76rem;
-    color: var(--muted);
-  }
-  .prof-milestones {
-    margin-top: 1.25rem;
-  }
-  .prof-milestones h4 {
-    margin: 0 0 0.6rem;
-    font-size: 0.95rem;
-  }
   .modal-dialog {
     max-width: 30rem;
     width: calc(100% - 2rem);
@@ -1039,8 +955,12 @@ import TimerBillingDialog from '../components/TimerBillingDialog.astro';
   const profSubtitle = el<HTMLParagraphElement>('#prof-subtitle');
   const profSubWrap = el<HTMLLabelElement>('#prof-sub-wrap');
   const profIncludeSub = el<HTMLInputElement>('#prof-include-sub');
+  const profYearWrap = el<HTMLLabelElement>('#prof-year-wrap');
+  const profYear = el<HTMLSelectElement>('#prof-year');
   const profStatus = el<HTMLParagraphElement>('#prof-status');
   const profMetrics = el<HTMLDivElement>('#prof-metrics');
+  const profAccountsWrap = el<HTMLDivElement>('#prof-accounts-wrap');
+  const profAccountsBody = el<HTMLTableSectionElement>('#prof-accounts-body');
   const profMilestonesWrap = el<HTMLDivElement>('#prof-milestones-wrap');
   const profMilestonesBody = el<HTMLTableSectionElement>('#prof-milestones-body');
 
@@ -1140,7 +1060,7 @@ import TimerBillingDialog from '../components/TimerBillingDialog.astro';
     const defaultTax = company.vat_registered ? '3' : '0';
     for (const select of [projectTaxSelect, expenseTaxSelect]) {
       select.replaceChildren();
-      for (const option of catalogue.tax_options) {
+      for (const option of company.vat_registered ? catalogue.tax_options : catalogue.tax_options.filter((o) => o.tax_code === '0')) {
         const opt = document.createElement('option');
         opt.value = option.tax_code;
         opt.textContent = `${option.tax_code} - ${option.label}`;
@@ -1359,7 +1279,11 @@ import TimerBillingDialog from '../components/TimerBillingDialog.astro';
       title: profTitle,
       subtitle: profSubtitle,
       subWrap: profSubWrap,
+      yearWrap: profYearWrap,
+      yearSelect: profYear,
       metrics: profMetrics,
+      accountsWrap: profAccountsWrap,
+      accountsBody: profAccountsBody,
       milestonesBody: profMilestonesBody,
       milestonesWrap: profMilestonesWrap,
     });
@@ -1369,9 +1293,11 @@ import TimerBillingDialog from '../components/TimerBillingDialog.astro';
     activeProfitabilityProjectId = projectId;
     setStatus(profStatus, '');
     show(profitabilityPanel, true);
+    const chosenYear = profYear.value ? Number(profYear.value) : null;
     try {
       const prof = await getProjectProfitability(company.id, projectId, {
         includeSubprojects: profIncludeSub.checked,
+        year: chosenYear,
       });
       renderProfitability(prof);
       profitabilityPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1395,6 +1321,7 @@ import TimerBillingDialog from '../components/TimerBillingDialog.astro';
       onOpenBilling: (proj, initialOptions) => billingModal.open(proj, initialOptions),
       onOpenProfitability: (proj) => {
         profIncludeSub.checked = false;
+        profYear.value = '';
         void openProfitability(proj.id);
       },
       onEditProject: (proj) => startEditProject(proj),
@@ -1585,6 +1512,11 @@ import TimerBillingDialog from '../components/TimerBillingDialog.astro';
     show(profitabilityPanel, false);
   });
   profIncludeSub.addEventListener('change', () => {
+    if (activeProfitabilityProjectId !== null) {
+      void openProfitability(activeProfitabilityProjectId);
+    }
+  });
+  profYear.addEventListener('change', () => {
     if (activeProfitabilityProjectId !== null) {
       void openProfitability(activeProfitabilityProjectId);
     }

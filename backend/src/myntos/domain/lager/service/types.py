@@ -135,10 +135,29 @@ class StocktakeResult:
     total_book_value_nok: Decimal
     total_counted_value_nok: Decimal
     total_variance_value_nok: Decimal
+    current_1460_balance: Decimal
+    target_1460_balance: Decimal
+    ledger_delta: Decimal
+    ledger_reconciliation_diff: Decimal
     posted_to_ledger: bool
     voucher_id: int | None
     voucher_no: str | None
     journal_id: str | None
+
+
+@dataclass(frozen=True)
+class StocktakeReversalResult:
+    """Result of reversing a posted stocktake (varetelling) voucher and its movements."""
+
+    company_id: int
+    original_voucher_id: int
+    original_voucher_no: str
+    reversal_voucher_id: int
+    reversal_voucher_no: str
+    journal_id: str
+    reversed_on: date
+    reason: str
+    compensating_movement_ids: list[int]
 
 
 def _check_qty(

@@ -19,6 +19,20 @@ export interface FileDuplicatesController {
   clearFile(): void;
 }
 
+/**
+ * Whether a 1-tap `add_pages` question is currently visible on screen.
+ *
+ * Lets picking, dragging, pasting, or photographing missing page(s) trigger an
+ * immediate combined KI reading while keeping ordinary initial uploads manual
+ * so users can still attach multiple files, write a note, or switch KI level.
+ */
+export function hasActiveAddPagesPrompt(
+  ctx: Pick<KontantstromContext, 'askBox' | 'askTurn' | 'shown'>,
+): boolean {
+  if (ctx.askBox.hidden || ctx.askTurn.hidden || ctx.shown === null) return false;
+  return ctx.shown.options.some((opt) => opt.action === 'add_pages');
+}
+
 export function createFileDuplicates(ctx: KontantstromContext): FileDuplicatesController {
   async function digestOf(file: File): Promise<string | null> {
     if (ctx.fileDigests.has(file)) return ctx.fileDigests.get(file) ?? null;
@@ -54,6 +68,7 @@ export function createFileDuplicates(ctx: KontantstromContext): FileDuplicatesCo
     ctx.chosen = ctx.chosen.filter((candidate) => candidate !== file);
     ctx.readingId = null;
     ctx.directionConfirmed = false;
+    ctx.pendingAddPagesReread = false;
     ctx.actions.hideDirectionConfirm();
     if (ctx.chosen.length === 0) {
       ctx.duplicateCheckSeq += 1;
@@ -247,11 +262,13 @@ export function createFileDuplicates(ctx: KontantstromContext): FileDuplicatesCo
     ctx.touched.clear();
     if (keptDirection !== null) ctx.touched.add('direction');
     ctx.byAnswer.clear();
+    ctx.splitByAnswer = false;
     ctx.actions.setPartyText('', null);
     // Svarene gjaldt dette bilaget, og lesingen de ble sendt til, likeså.
     ctx.answers = [];
     ctx.readingId = null;
     ctx.directionConfirmed = false;
+    ctx.pendingAddPagesReread = false;
     ctx.actions.hideDirectionConfirm();
     ctx.skipped.clear();
     ctx.actions.dropQuestions();
@@ -262,6 +279,8 @@ export function createFileDuplicates(ctx: KontantstromContext): FileDuplicatesCo
 
   /** Add files to the bilag, skipping any already on it. */
   function addFiles(files: FileList | null | undefined): void {
+    const shouldAutoRead = ctx.pendingAddPagesReread || hasActiveAddPagesPrompt(ctx);
+    ctx.pendingAddPagesReread = false;
     if (!files || files.length === 0) return;
     ctx.actions.hidePostedReceipt();
     let added = false;
@@ -285,17 +304,23 @@ export function createFileDuplicates(ctx: KontantstromContext): FileDuplicatesCo
       ctx.actions.hideDirectionConfirm();
     }
     if (ctx.chosen.length > 0) delete ctx.warningList.dataset.severity;
-    // Starter ikke KI automatisk ved opplasting: brukeren kan først legge til
-    // flere filer, skrive en beskrivelse eller bytte KI-nivå, og så trykke
-    // «Fyll ut med KI» (eller «Oppdater»). Uten myntos-ki finnes ikke knappen,
-    // så da åpnes feltene for manuell utfylling med en gang.
+    // Starter ikke KI automatisk ved vanlig opplasting: brukeren kan først
+    // legge til flere filer, skrive en beskrivelse eller bytte KI-nivå, og så
+    // trykke «Fyll ut med KI» (eller «Oppdater»). Når KI derimot ba om flere
+    // sider (`add_pages`), leses det samlede bilaget automatisk med en gang.
     showFiles();
     if (!isKiAvailable()) ctx.actions.revealFields();
     void checkChosenDuplicates();
+    if (added && shouldAutoRead && isKiAvailable()) {
+      void ctx.actions.readDocuments();
+    }
   }
 
   ctx.fileInput.addEventListener('change', () => {
     addFiles(ctx.fileInput.files);
+  });
+  ctx.fileInput.addEventListener('cancel', () => {
+    ctx.pendingAddPagesReread = false;
   });
   ctx.cameraInput.addEventListener('change', () => {
     addFiles(ctx.cameraInput.files);

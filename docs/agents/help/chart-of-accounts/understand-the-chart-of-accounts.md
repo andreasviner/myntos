@@ -36,7 +36,9 @@ post is written into the SAF-T file.
    selskapet». In the «Selskapet» section, follow the link «kontoplanen»
    (`https://myntos.no/kontoplan/`).
 2. The page heading is the company's name; the year shown is at the top
-   right, with «‹» for the year before and «›» for the year after.
+   right, with «‹» for the year before, «›» for the year after, and **«Skriv
+   ut»** to print the chart of accounts or save it as a clean black-on-white
+   PDF (with navigation chrome, buttons, and forms hidden automatically).
 3. The table lists every account by number:
    - «Konto»: the number. It never changes.
    - «Navn»: the account's name.

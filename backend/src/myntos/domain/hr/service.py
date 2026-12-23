@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
 from myntos.domain.hr import contract_pdf
 from myntos.domain.hr.errors import (
     HrCertificateNotFoundError,
@@ -94,7 +94,7 @@ async def get_hr_overview(
     db: AsyncSession, company: Company, *, today: date | None = None
 ) -> HrOverviewSummary:
     """Compute HR dashboard KPIs for ``company``."""
-    ref_day = today or utc_now().date()
+    ref_day = today or oslo_today()
     soon_cutoff = ref_day + timedelta(days=60)
 
     employees = await lonn_service.list_employees(db, company, include_inactive=False)
@@ -494,7 +494,7 @@ async def render_contract_pdf(
             default_payday_day=payroll_settings.default_payday_day,
             status=contract.status,
             signed_at=contract.signed_at,
-            generated_on=utc_now().date(),
+            generated_on=oslo_today(),
         )
     )
     return pdf_bytes, f"arbeidsavtale-{contract.id}-{emp.id}.pdf"
@@ -583,7 +583,7 @@ async def apply_checklist_template(
     clean_phase = phase.strip()
     if clean_phase not in _VALID_PHASES:
         raise InvalidHrDataError("fase må være «onboarding» eller «offboarding»")
-    base_date = reference_date or utc_now().date()
+    base_date = reference_date or oslo_today()
     template = (
         ONBOARDING_TEMPLATE
         if clean_phase == HrChecklistPhase.ONBOARDING.value
@@ -676,7 +676,7 @@ async def list_certificates(
     if expiring_within_days is not None:
         if expiring_within_days < 0:
             raise InvalidHrDataError("expiring_within_days kan ikke være negativt")
-        cutoff = (today or utc_now().date()) + timedelta(days=expiring_within_days)
+        cutoff = (today or oslo_today()) + timedelta(days=expiring_within_days)
         query = query.where(
             HrCertificate.expires_at.is_not(None),
             HrCertificate.expires_at <= cutoff,

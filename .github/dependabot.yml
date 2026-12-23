@@ -116,3 +116,22 @@ updates:
       - dependency-name: "caddy"
         update-types:
           - "version-update:semver-major"
+
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 3
+    groups:
+      compose-docker-minor-and-patch:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # Stay on PostgreSQL 17 until an intentional major-version migration.
+      - dependency-name: "postgres"
+        update-types:
+          - "version-update:semver-major"

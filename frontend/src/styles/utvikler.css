@@ -1,0 +1,880 @@
+/* Styles for `/utvikler/` (extracted from `utvikler.astro` for modularity and JS-created list styling). */
+
+.utvikler-page .page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.9rem;
+  margin-bottom: 0.55rem;
+}
+
+.utvikler-page .page-head h1 {
+  margin: 0;
+  font-size: clamp(1.55rem, 1.2rem + 1.2vw, 2.05rem);
+}
+
+.utvikler-page .head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.utvikler-page .eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin: 0 0 0.28rem;
+}
+
+.utvikler-page .lead {
+  margin: 0 0 1.2rem;
+  max-width: 68ch;
+  color: var(--muted);
+}
+
+.utvikler-page .backend-card,
+.utvikler-page .dev-card {
+  margin-top: 1.15rem;
+}
+
+.utvikler-page .section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.9rem;
+}
+
+.utvikler-page .section-head--compact {
+  margin-bottom: 0.75rem;
+}
+
+.utvikler-page .section-head-copy {
+  min-width: 0;
+  flex: 1 1 20rem;
+}
+
+.utvikler-page .section-head-copy .card-hint {
+  margin: 0.25rem 0 0;
+  max-width: 70ch;
+}
+
+.utvikler-page .title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.utvikler-page .title-row h2 {
+  margin: 0;
+  font-size: 1.22rem;
+}
+
+.utvikler-page .badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.utvikler-page .badge[data-tone='on'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+
+.utvikler-page .section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+/* --- Sammenfoldet kortlinje (felles for alle fire hovedkort) --- */
+
+.utvikler-page .backend-collapsed,
+.utvikler-page .dev-collapsed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1.1rem;
+  padding: 0.8rem 1rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.utvikler-page .backend-collapsed .card-hint,
+.utvikler-page .dev-collapsed .card-hint {
+  margin: 0;
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.utvikler-page .dev-collapsed code {
+  overflow-wrap: anywhere;
+}
+
+.utvikler-page .dev-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.utvikler-page #backend-status,
+.utvikler-page #mcp-status,
+.utvikler-page #oauth-clients-status,
+.utvikler-page #sandbox-status {
+  margin: 0.65rem 0 0.75rem;
+}
+
+.utvikler-page .notice-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: 0.8rem 1rem;
+  margin-bottom: 0.85rem;
+}
+
+.utvikler-page .notice-box--warn {
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+}
+
+.utvikler-page .notice-box p {
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+.utvikler-page .preset-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.utvikler-page .preset-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.85rem 1rem;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  cursor: pointer;
+  position: relative;
+}
+
+.utvikler-page .preset-card input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  cursor: pointer;
+}
+
+.utvikler-page .preset-card[data-selected='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.utvikler-page .preset-card:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.utvikler-page .preset-title {
+  font-weight: 700;
+  color: var(--fg-strong);
+}
+
+.utvikler-page .preset-desc {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+.utvikler-page .provider-tip {
+  margin: 0 0 1rem;
+  padding: 0.75rem 0.95rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.9rem;
+}
+
+.utvikler-page .field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0.9rem;
+  margin-bottom: 0.9rem;
+}
+
+.utvikler-page .tier-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0.9rem;
+  margin-bottom: 0.85rem;
+}
+
+.utvikler-page .tier-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: 0.95rem;
+  background: var(--surface-2);
+  display: grid;
+  gap: 0.6rem;
+  align-content: start;
+}
+
+.utvikler-page .tier-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.utvikler-page .tier-head h3 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
+.utvikler-page .tier-pill {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 0.14rem 0.55rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--muted);
+}
+
+.utvikler-page .tier-overrides {
+  display: grid;
+  gap: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}
+
+.utvikler-page .secret-input-row {
+  display: flex;
+  gap: 0.45rem;
+  align-items: stretch;
+}
+
+.utvikler-page .field > label {
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+}
+
+.utvikler-page .secret-input-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.utvikler-page .key-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.3rem;
+}
+
+.utvikler-page .inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.utvikler-page .check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  margin: 0.65rem 0;
+  cursor: pointer;
+  font-size: 0.92rem;
+}
+
+.utvikler-page .check-row input {
+  margin-top: 0.22rem;
+  flex-shrink: 0;
+  width: auto;
+}
+
+.utvikler-page .check-row--strong span {
+  font-weight: 700;
+  color: var(--fg-strong);
+}
+
+.utvikler-page .advanced-box {
+  margin: 0.9rem 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+}
+
+.utvikler-page .advanced-box summary {
+  padding: 0.8rem 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--fg-strong);
+}
+
+.utvikler-page .advanced-body {
+  padding: 0 1rem 1rem;
+  display: grid;
+  gap: 1.1rem;
+  border-top: 1px solid var(--border);
+}
+
+.utvikler-page .advanced-block {
+  padding-top: 0.85rem;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.utvikler-page .advanced-block h3 {
+  margin: 0;
+  font-size: 0.96rem;
+}
+
+.utvikler-page .advanced-block textarea {
+  font-family: var(--font-numeric);
+  font-size: 0.85rem;
+}
+
+.utvikler-page .timeout-field {
+  max-width: 24rem;
+}
+
+.utvikler-page .backend-terms-box {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  padding: 0.95rem 1rem;
+  background: var(--surface-2);
+  margin: 0.9rem 0;
+}
+
+.utvikler-page .backend-terms-box .card-hint {
+  margin: 0.35rem 0 0.5rem;
+}
+
+.utvikler-page .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin-top: 0.9rem;
+}
+
+.utvikler-page .btn-danger {
+  color: var(--danger);
+  border-color: var(--danger-line);
+}
+
+.utvikler-page .btn-danger:hover:not(:disabled) {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.utvikler-page .help-link {
+  margin-left: auto;
+  font-size: 0.9rem;
+}
+
+.utvikler-page .inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.utvikler-page .test-results {
+  margin-top: 1.1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+}
+
+.utvikler-page .test-results h3 {
+  margin: 0 0 0.55rem;
+  font-size: 0.98rem;
+}
+
+.utvikler-page .test-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.utvikler-page .test-list li {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.utvikler-page .test-list li[data-ok='true'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.utvikler-page .test-list li[data-ok='false'] {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+}
+
+.utvikler-page .test-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-weight: 700;
+}
+
+.utvikler-page .test-row-meta {
+  font-size: 0.84rem;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+/* --- Ekstern MCP-server --- */
+
+.utvikler-page .mcp-inline-enable {
+  margin-top: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--gold-line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+}
+
+.utvikler-page .mcp-inline-enable .check-row {
+  margin: 0;
+  flex: 1 1 20rem;
+}
+
+.utvikler-page .mcp-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  padding: 0.25rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  margin-bottom: 0.85rem;
+}
+
+.utvikler-page .mcp-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 0.42rem 0.85rem;
+  border-radius: calc(var(--radius-small) - 2px);
+  font: inherit;
+  font-size: 0.87rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.utvikler-page .mcp-tab:hover {
+  color: var(--fg-strong);
+}
+
+.utvikler-page .mcp-tab[aria-selected='true'] {
+  background: var(--surface);
+  color: var(--accent);
+  border-color: var(--border);
+  box-shadow: 0 1px 2px rgb(10 26 22 / 6%);
+}
+
+.utvikler-page .mcp-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.utvikler-page .mcp-body {
+  margin-top: 0.2rem;
+}
+
+.utvikler-page .mcp-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 1.05rem;
+  align-items: stretch;
+}
+
+@media (max-width: 54rem) {
+  .utvikler-page .mcp-split-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.utvikler-page .mcp-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.95rem 1.05rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+
+.utvikler-page .mcp-pane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  min-height: 2rem;
+}
+
+.utvikler-page .mcp-sublabel {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.utvikler-page .mcp-endpoint-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+}
+
+.utvikler-page .mcp-endpoint-code {
+  font-family: var(--font-numeric);
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+  word-break: break-all;
+}
+
+.utvikler-page .mcp-steps {
+  margin: 0.15rem 0 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.32rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.utvikler-page .mcp-keygen-box .field-hint {
+  margin: 0;
+}
+
+.utvikler-page .mcp-keygen-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
+  gap: 0.65rem;
+}
+
+.utvikler-page .mcp-live-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border);
+}
+
+.utvikler-page .mcp-code {
+  flex: 1;
+  margin: 0;
+  padding: 0.85rem 0.95rem;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  overflow-x: auto;
+  font-family: var(--font-numeric);
+  font-size: 0.82rem;
+  line-height: 1.48;
+  color: var(--fg);
+}
+
+.utvikler-page .mcp-footer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem 1.25rem;
+  margin-top: 0.95rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--border);
+}
+
+.utvikler-page .mcp-tools-details {
+  font-size: 0.86rem;
+  color: var(--muted);
+  flex: 1 1 20rem;
+}
+
+.utvikler-page .mcp-tools-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.utvikler-page .mcp-tools-body {
+  margin-top: 0.55rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.utvikler-page .mcp-tools-body .field-hint {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.utvikler-page .mcp-alt-link {
+  margin: 0;
+  font-size: 0.87rem;
+  color: var(--muted);
+}
+
+.utvikler-page .mcp-alt-link a {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* --- OAuth-klienter og Sandkasseselskaper (full bredde) --- */
+
+.utvikler-page .dev-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+
+.utvikler-page .dev-inline-form input {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.utvikler-page .dev-subform {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 0.9rem 1rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.utvikler-page .dev-meta-details {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.utvikler-page .dev-meta-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.utvikler-page .dev-meta-details p {
+  margin: 0.4rem 0 0;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.utvikler-page .compact-empty {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+.utvikler-page .dev-resource-list {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.utvikler-page .dev-resource-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.7rem 0.85rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.utvikler-page .dev-resource-list .res-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  min-width: 11rem;
+  flex: 1;
+}
+
+.utvikler-page .dev-resource-list .res-meta {
+  font-size: 0.82rem;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.utvikler-page .dev-resource-list .res-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+/* --- Nederste 4 verktøykort --- */
+
+.utvikler-page .tools-section {
+  margin-top: 1.8rem;
+}
+
+.utvikler-page .tools-section h2 {
+  margin: 0 0 0.8rem;
+  font-size: 1.22rem;
+}
+
+.utvikler-page .tools-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1rem;
+}
+
+.utvikler-page .tools-grid > .card {
+  margin-top: 0;
+}
+
+.utvikler-page .tool-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.utvikler-page .tool-card h3 {
+  margin: 0;
+  font-size: 1.02rem;
+}
+
+.utvikler-page .tool-card .card-hint {
+  margin: 0;
+  flex: 1;
+}
+
+/* --- Personvernadvarsel-dialog for manuell MCP-nøkkel --- */
+
+.dev-dialog {
+  width: min(35rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 1.35rem 1.45rem 1.45rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+  overflow-y: auto;
+}
+
+.dev-dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+.dev-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.85rem;
+}
+
+.dev-dialog-head h2 {
+  margin: 0;
+  font-size: 1.12rem;
+}
+
+.dev-dialog-close {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dev-warning-box {
+  padding: 0.9rem 1rem;
+  margin-bottom: 1rem;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-small);
+  background: var(--gold-soft);
+  color: var(--fg-strong);
+  font-size: 0.92rem;
+}
+
+.dev-warning-box p {
+  margin: 0;
+}
+
+.dev-warning-box p + p {
+  margin-top: 0.55rem;
+}
+
+@media (max-width: 40rem) {
+  .utvikler-page .mcp-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .utvikler-page .mcp-tab {
+    padding: 0.45rem 0.55rem;
+    font-size: 0.82rem;
+    text-align: center;
+  }
+
+  .utvikler-page .mcp-tab,
+  .utvikler-page .dev-inline-form .btn,
+  .utvikler-page .mcp-endpoint-bar .btn {
+    min-height: 2.75rem;
+  }
+}

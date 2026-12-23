@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.domain.faktura import compliance, kid
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE, UNIT_CODES
 from myntos.domain.faktura.errors import (
@@ -134,9 +134,9 @@ def _snapshot_seller(document: SalesDocument, company: Company, *, on: date | No
     for supplies inside its registration window.
     """
     effective_date = (
-        (document.issue_date or utc_now().date())
+        (document.issue_date or oslo_today())
         if document.supplements_document_pk is not None
-        else (on or document.delivery_date or document.issue_date or utc_now().date())
+        else (on or document.delivery_date or document.issue_date or oslo_today())
     )
     document.seller_name = company.name
     document.seller_orgnr = company.orgnr
@@ -490,7 +490,7 @@ def check_now(
     """What still stands between this draft and a lawful issue."""
     return compliance.check(
         document,
-        today=today or document.issue_date or utc_now().date(),
+        today=today or document.issue_date or oslo_today(),
         peppol_setup_required=peppol_setup_required,
         attachments=attachments,
         seller_bank_account_ocr_enabled=(

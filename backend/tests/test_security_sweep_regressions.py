@@ -37,7 +37,7 @@ def test_viewer_cannot_exhaust_company_invitation_rate_limit(
     # Invite a viewer (uses 1 of 2 company quota slots) and switch session to the viewer.
     join_company(client, company_id, email="leser-rl@example.no", role="viewer", full_name="Leser")
 
-    # Viewer repeatedly attempts to invite colleagues — must get 403 and consume 0 quota.
+    # Viewer repeatedly attempts to invite colleagues: must get 403 and consume 0 quota.
     for idx in range(5):
         denied = write(
             client,

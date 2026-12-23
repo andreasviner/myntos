@@ -35,6 +35,7 @@ export interface User {
   hide_agent_invite_warning?: boolean;
   hide_psd2_payment_fee_confirm?: boolean;
   mottak_direct_account?: boolean;
+  favorite_nav_paths?: string[];
 }
 
 export interface HealthStatus {
@@ -420,6 +421,7 @@ export interface AccountPreferencesPayload {
   hide_agent_invite_warning?: boolean;
   hide_psd2_payment_fee_confirm?: boolean;
   mottak_direct_account?: boolean;
+  favorite_nav_paths?: string[];
 }
 
 export interface AccountPreferencesResponse {
@@ -427,6 +429,7 @@ export interface AccountPreferencesResponse {
   hide_agent_invite_warning: boolean;
   hide_psd2_payment_fee_confirm: boolean;
   mottak_direct_account: boolean;
+  favorite_nav_paths: string[];
 }
 
 export const updateAccountPreferences = (
@@ -540,15 +543,25 @@ export interface ErasurePlan {
   keeps_name: boolean;
   blocked: boolean;
   requires_password: boolean;
+  requires_totp?: boolean;
   recent_login_until: string | null;
 }
 
 export const getErasurePlan = (): Promise<ErasurePlan> =>
   request<ErasurePlan>('/api/v1/account/erasure');
 
-/** Delete the account. `password` is required when the account has one. */
-export const eraseAccount = (password: string | null): Promise<void> =>
-  json<void>('/api/v1/account/erasure', 'POST', { password });
+/**
+ * Delete the account. `password` is required when the account has one, and
+ * `totpCode` is required when two-factor authentication (TOTP) is enabled.
+ */
+export const eraseAccount = (
+  password: string | null,
+  totpCode?: string | null,
+): Promise<void> =>
+  json<void>('/api/v1/account/erasure', 'POST', {
+    password,
+    totp_code: totpCode ?? null,
+  });
 
 // --- Two-factor authentication (TOTP + recovery codes) --------------------------
 

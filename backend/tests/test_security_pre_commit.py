@@ -105,7 +105,7 @@ def test_mottak_spam_clusters_and_rescue_require_positive_sender_auth(
     cid = company["id"]
 
     # Send 3 domain-unaligned emails claiming faktura@vendor.no (SPF passed only for evil.com,
-    # DMARC none, DKIM none) — must NOT show up as a cluster or be rescued on approval.
+    # DMARC none, DKIM none): must NOT show up as a cluster or be rescued on approval.
     for idx in range(1, 4):
         raw = _build_email(
             from_header="Vendor Billing <faktura@vendor.no>",

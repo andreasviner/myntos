@@ -241,4 +241,50 @@ describe('parseInvoiceLines', () => {
       error: { index: 0, field: 'discount_percent', message: 'Linje 1: rabatt må være et gyldig tall.' },
     });
   });
+
+  it('parses Norwegian thousands-dot unit prices like "1.500" and "100.000" without shrinking them by 1000x', () => {
+    const parsed = parseInvoiceLines([
+      {
+        description: 'Konsulentbistand',
+        quantity: '2',
+        unit_price: '1.500',
+        tax_code: '3',
+        unit_code: 'HUR',
+        discount_percent: '0',
+        income_account_number: null,
+      },
+      {
+        description: 'Årsavtale',
+        quantity: '1',
+        unit_price: '100.000',
+        tax_code: '3',
+        unit_code: 'EA',
+        discount_percent: '0',
+        income_account_number: null,
+      },
+    ]);
+    expect(parsed).toEqual({
+      ok: true,
+      lines: [
+        {
+          description: 'Konsulentbistand',
+          quantity: '2',
+          unit_price: '1500',
+          tax_code: '3',
+          unit_code: 'HUR',
+          discount_percent: '0',
+          income_account_number: null,
+        },
+        {
+          description: 'Årsavtale',
+          quantity: '1',
+          unit_price: '100000',
+          tax_code: '3',
+          unit_code: 'EA',
+          discount_percent: '0',
+          income_account_number: null,
+        },
+      ],
+    });
+  });
 });

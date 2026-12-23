@@ -11,6 +11,7 @@ from typing import Any, Literal, cast
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.api.v1.cashflow.schemas import CompositeLineRequest
 from myntos.api.v1.mottak_schemas import (
     InboundEmailSettingsResponse,
     IncomingMailDetailResponse,
@@ -19,8 +20,10 @@ from myntos.api.v1.mottak_schemas import (
 )
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
+from myntos.domain.ledger.service import CompositePart
 from myntos.domain.mottak import address as address_rules
 from myntos.domain.mottak import auto_ki as mottak_auto_ki
+from myntos.domain.mottak import parser as email_parser
 from myntos.domain.mottak import service as mottak_service
 from myntos.domain.mottak import spam as mottak_spam
 from myntos.domain.mottak.duplicates import DuplicateReason
@@ -151,9 +154,16 @@ def build_mail_summary(
         if parsed_ai and isinstance(parsed_ai.get("type_label"), str) and parsed_ai["type_label"]
         else None
     )
+    dropped_notice = (
+        email_parser.extract_dropped_attachments_notice(doc.body_excerpt)
+        if resolved_source == "epost"
+        else None
+    )
+    intake_warnings = [dropped_notice] if dropped_notice else []
     return IncomingMailSummaryResponse(
         id=doc.id,
         source_kind=resolved_source,
+        message_id=doc.message_id,
         sender_email=doc.sender_email,
         sender_name=doc.sender_name,
         envelope_from=doc.envelope_from,
@@ -165,6 +175,7 @@ def build_mail_summary(
         dmarc_result=doc.dmarc_result,
         sender_trust=assessment.trust,
         security_warnings=list(assessment.warnings),
+        intake_warnings=intake_warnings,
         filename=doc.filename,
         content_type=doc.content_type,
         byte_size=doc.byte_size,
@@ -209,11 +220,12 @@ def build_mail_detail(
         allowed_senders=allowed_senders,
         supplier_invoice_by_voucher=supplier_invoice_by_voucher,
     )
+    data = summary.model_dump()
+    data["message_id"] = doc.message_id
     return IncomingMailDetailResponse(
-        **summary.model_dump(),
-        message_id=doc.message_id,
+        **data,
         attachment_index=doc.attachment_index,
-        body_excerpt=doc.body_excerpt,
+        body_excerpt=email_parser.readable_body_excerpt(doc.body_excerpt),
         sha256=doc.sha256,
         has_raw_eml=bool(doc.raw_eml_storage_key),
         raw_eml_sha256=doc.raw_eml_sha256,
@@ -289,3 +301,35 @@ async def read_bounded_body(request: Request, *, max_bytes: int) -> bytes:
             raise InvalidInboundEmailError("e-posten overskrider maksgrensen på 26 MB")
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+async def build_composite_parts(
+    db: AsyncSession,
+    *,
+    company: Any,
+    lines: list[CompositeLineRequest] | None,
+) -> list[CompositePart] | None:
+    """Map API composite line payloads into domain ``CompositePart`` instances."""
+    if lines is None:
+        return None
+    from myntos.domain.timer import project_dimension
+
+    parts: list[CompositePart] = []
+    for line in lines:
+        _, dim_ids = await project_dimension.resolve_project_dimension_ids(
+            db,
+            company=company,
+            project_id=line.project_id,
+            dimension_value_ids=line.dimension_value_ids,
+        )
+        parts.append(
+            CompositePart(
+                type_code=line.type_code,
+                gross_amount=line.gross_amount,
+                tax_code=line.tax_code,
+                account_number=line.account_number,
+                description=line.description,
+                dimension_value_ids=tuple(dim_ids),
+            )
+        )
+    return parts

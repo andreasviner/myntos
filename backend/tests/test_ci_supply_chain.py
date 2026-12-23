@@ -43,6 +43,7 @@ EXPECTED_ECOSYSTEMS: frozenset[tuple[str, str]] = frozenset(
         ("npm", "/timelister"),
         ("docker", "/backend"),
         ("docker", "/frontend"),
+        ("docker-compose", "/"),
     }
 )
 

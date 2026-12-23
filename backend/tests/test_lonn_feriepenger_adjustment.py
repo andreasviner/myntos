@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from myntos.core.config import get_settings
 from tests.conftest import join_company, register, write
-from tests.test_cashflow_api import create_company
+from tests.test_faktura_api import make_company
 from tests.test_lonn import TENOR_FNR_1
 
 # Use 2026 so year + 1 (2027) is within supported AGA & grunnbeløp schedules.
@@ -39,7 +39,11 @@ def _setup_employee_and_runs(
 ) -> tuple[int, int]:
     """Register user, create company with settings + 1 employee, post runs."""
     session = register(client, email=email)
-    company_id = create_company(client, session["memberships"][0]["organization_id"])["id"]
+    company_id = make_company(
+        client,
+        session["memberships"][0]["organization_id"],
+        first_financial_year=PAYROLL_YEAR,
+    )["id"]
     r_set = write(
         client,
         "PUT",
@@ -437,11 +441,12 @@ def test_feriepenger_adjustment_refusals_locks_and_permissions(
 
     # Cross-company employee_ids refused with 404.
     other_session = register(client, email="other-fp@example.com")
-    other_company_id = create_company(
+    other_company_id = make_company(
         client,
         other_session["memberships"][0]["organization_id"],
         orgnr="910000020",
         name="Annet Lønn AS",
+        first_financial_year=PAYROLL_YEAR,
     )["id"]
     r_cross = write(
         client,

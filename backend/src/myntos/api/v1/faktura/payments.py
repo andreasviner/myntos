@@ -103,13 +103,15 @@ async def reverse_all_payments(
     the invoice to ``ubetalt`` in one atomic operation.
 
     Returns the updated invoice with recomputed ``payment_state``,
-    ``outstanding``, ``overdue``, and empty ``payments``. To reverse only one
-    instalment on a partially paid invoice, call
+    ``outstanding``, ``overdue``, and empty ``payments``. Payments reallocated
+    from an earlier invoice during ``endre-dato`` are unwound atomically
+    together with their underlying original payment voucher(s) so 1500 and
+    1920/1900 remain balanced. To reverse only one instalment on a partially
+    paid invoice, call
     ``POST …/faktura/{document_id}/innbetalinger/{voucher_id}/reverser``.
 
     Refusals: 404 ``invoice_not_found``; 409 ``not_payable`` (draft, credit
-    note, or no standing payments); 409 ``cannot_reverse_here`` (payment was
-    reallocated via an invoice date change); 409 ``period_locked`` or
+    note, or no standing payments); 409 ``period_locked`` or
     ``closed_financial_year``. Requires ``ledger:write`` and scope ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
@@ -146,12 +148,14 @@ async def reverse_payment(
 
     Use ``POST /api/v1/companies/{company_id}/faktura/{document_id}/innbetalinger/reverser``
     to mark an invoice completely unpaid by reversing all standing payments in
-    one atomic call.
+    one atomic call. For a payment reallocated during ``endre-dato``, reversing
+    it unwinds both the reallocation voucher and the original bank/cash payment
+    voucher(s) atomically.
 
     Refusals: 404 ``invoice_not_found`` or ``payment_not_found`` (voucher does
     not belong to this invoice or company); 409 ``already_reversed``,
-    ``not_payable``, ``cannot_reverse_here``, ``period_locked``, or
-    ``closed_financial_year``. Requires ``ledger:write`` and scope ``post``.
+    ``not_payable``, ``period_locked``, or ``closed_financial_year``. Requires
+    ``ledger:write`` and scope ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     document, _ = await faktura_payments.reverse_payment(
@@ -186,11 +190,14 @@ async def register_credit_note_refund(
     differences are booked VAT-free to 8060 Valutagevinst (Cr) or 8160
     Valutatap (Dr).
 
-    Cumulative refunds are capped at the credit note total and reversals via
-    ``POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal``
+    Cumulative refunds are capped at both the credit note total and the net
+    cash actually paid by the customer on the credited invoice (a credit note
+    on an unpaid invoice cancels the receivable and has 0 kr to refund), and
+    reversals via ``POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal``
     restore the refundable balance automatically.
 
-    Refusals: 409 ``not_refundable`` for drafts or sales invoices; 422
+    Refusals: 409 ``not_refundable`` for drafts, sales invoices, or credit
+    notes whose credited invoice was not paid by the customer; 422
     ``refund_exceeds_credit_note`` when exceeding ``remaining_refundable``; 422
     ``payment_in_future`` for future dates; 409 ``closed_financial_year``; 404
     ``invoice_not_found``. Requires ``ledger:write``.

@@ -1,16 +1,18 @@
 ---
+import '../styles/favorites-bar.css';
 import '../styles/feedback-dialog.css';
 import '../styles/ki-thinking.css';
 import appViewCssUrl from '../styles/app-view.css?url';
 import bilagAttachmentsCssUrl from '../styles/bilag-attachments.css?url';
 import kidSettingsCssUrl from '../styles/kid-settings.css?url';
 import pdfStylePreviewCssUrl from '../styles/pdf-style-preview.css?url';
+import FavoritesBar from '../components/FavoritesBar.astro';
 import FeedbackDialog from '../components/FeedbackDialog.astro';
 import KiInput from '../components/KiInput.astro';
-import KronelLogo from '../components/KronelLogo.astro';
 import Loader from '../components/Loader.astro';
 import Logo from '../components/Logo.astro';
 import Mascot from '../components/Mascot.astro';
+import MerMenu from '../components/MerMenu.astro';
 import SignedInChromeTemplate from '../components/SignedInChromeTemplate.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import TestCompanyBanner from '../components/TestCompanyBanner.astro';
@@ -652,138 +654,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
               Godkjenning<span class="nav-count" data-approvals-count hidden></span>
             </a>
 
-            <div class="nav-dropdown nav-mer" data-menu data-books-only>
-              <button
-                type="button"
-                class="nav-link nav-trigger"
-                data-menu-trigger
-                aria-controls="meny-mer"
-                aria-expanded="false"
-                data-active={inMerMenu ? 'true' : undefined}
-              >
-                Mer
-                <svg class="chevron" viewBox="0 0 12 8" aria-hidden="true" focusable="false">
-                  <path
-                    d="M1 1.5 6 6.5l5-5"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.6"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"></path>
-                </svg>
-              </button>
-              <div class="nav-menu nav-menu-mer" id="meny-mer" hidden>
-                <div class="nav-mer-sok">
-                  <svg class="nav-mer-sok-ikon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-                    <circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.7"></circle>
-                    <path d="m13.2 13.2 3.3 3.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path>
-                  </svg>
-                  <input
-                    type="search"
-                    class="nav-mer-input"
-                    data-mer-filter
-                    placeholder="Hopp til side … (mva, lønn, bank)"
-                    aria-label="Filtrer sider i menyen"
-                    autocomplete="off"
-                  />
-                  <kbd class="nav-kbd" aria-hidden="true">⌘K</kbd>
-                </div>
-                <div class="nav-mer-grid">
-                  {
-                    APP_MODULE_GROUPS.map((group) => {
-                      const groupActive = group.items.some((item) =>
-                        isActiveNavPath(pathname, item.href),
-                      );
-                      return (
-                        <div
-                          class="nav-menu-gruppe"
-                          data-mer-group
-                          data-mer-default-open={groupActive ? 'true' : 'false'}
-                          data-mer-open={groupActive ? 'true' : 'false'}
-                        >
-                          <p class="nav-menu-etikett nav-mer-desktop-label">
-                            <svg
-                              class="nav-mer-group-icon"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              stroke-width="1.8"
-                              stroke-linecap="round"
-                              stroke-linejoin="round"
-                              aria-hidden="true"
-                            >
-                              <path d={group.icon}></path>
-                            </svg>
-                            <span>{group.label}</span>
-                            <span class="nav-mer-desktop-count">{group.items.length}</span>
-                          </p>
-                          <button
-                            type="button"
-                            class="nav-mer-gruppe-knapp"
-                            data-mer-group-toggle
-                            aria-expanded={groupActive ? 'true' : 'false'}
-                            aria-controls={`mer-gruppe-${group.id}`}
-                          >
-                            <span>{group.label}</span>
-                            <span class="nav-mer-gruppe-meta">
-                              <span class="nav-mer-gruppe-antall" data-mer-group-count>
-                                {group.items.length}
-                              </span>
-                              <svg
-                                class="chevron nav-mer-gruppe-pil"
-                                viewBox="0 0 12 8"
-                                aria-hidden="true"
-                                focusable="false"
-                              >
-                                <path
-                                  d="M1 1.5 6 6.5l5-5"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  stroke-width="1.6"
-                                  stroke-linecap="round"
-                                  stroke-linejoin="round"
-                                />
-                              </svg>
-                            </span>
-                          </button>
-                          <div
-                            class="nav-menu-gruppe-liste"
-                            id={`mer-gruppe-${group.id}`}
-                            data-mer-group-list
-                          >
-                            {group.items.map((item) => (
-                              <a
-                                class="nav-menu-handling"
-                                href={item.href}
-                                data-mer-item
-                                data-mer-search={`${item.label} ${item.enLabel ?? ''} ${item.group} ${item.enGroup ?? ''} ${item.keywords} ${item.enKeywords ?? ''}`}
-                                aria-current={navCurrent(item.href)}
-                              >
-                                {item.label}
-                              </a>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })
-                  }
-                </div>
-                <p class="nav-menu-tom" data-mer-empty hidden>Ingen sider passer med søket.</p>
-                <a
-                  class="nav-mer-kronel"
-                  href="https://kronel.no"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <KronelLogo class="nav-mer-kronel-logo" />
-                  <span class="nav-mer-kronel-copy">
-                    <strong>Vil du ha regnskap helt uten KI?</strong>
-                    <span>Prøv søsterprogrammet vårt, Kronel.no (100 % gratis og manuelt)</span>
-                  </span>
-                  <span class="nav-mer-kronel-arrow" aria-hidden="true">↗</span>
-                </a>
-              </div>
-            </div>
+            <MerMenu pathname={pathname} inMerMenu={inMerMenu} />
 
             {/* For ansatt-kontoer uten regnskapstilgang på offentlige sider og /konto/:
                 erstatter regnskapsfanene med trygge lenker uten omdirigeringsløkker. */}
@@ -1006,6 +877,12 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
         )}
       </div>
     </header>
+
+    {!minimalChrome && (
+      <SignedInChromeTemplate deferForCrawlers={indexable}>
+        <FavoritesBar chromeLang={chromeLang} />
+      </SignedInChromeTemplate>
+    )}
 
     {/*
       The header, painted from the hint the head script read.
@@ -1371,6 +1248,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
         initThemeToggle,
       } from '../lib/chrome';
       import { bootstrapHeaderCompany, prefetchCompanies } from '../lib/company';
+      import { initFavoritesChrome } from '../lib/favorites';
       import { initFeedbackWidget } from '../lib/feedbackwidget';
       import { initHelpDrawer } from '../lib/helpdrawer';
       import { initI18n } from '../lib/i18n';
@@ -1397,6 +1275,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
         bootstrapHeaderCompany();
         initThemeToggle();
         initNav();
+        initFavoritesChrome();
         initHelpDrawer();
         initFeedbackWidget();
         document.addEventListener(CHROME_HYDRATED_EVENT, () => {

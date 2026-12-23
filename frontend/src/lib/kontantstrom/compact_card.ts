@@ -14,8 +14,10 @@ import {
   splitAccountLabel,
 } from '../compact_card';
 import { buildDocumentIconSvg, createCompactRow } from '../compact_card_dom';
+import { renderCompactCompositeLines, summarizeCompositeLines } from '../composite_lines';
 import { el, show } from '../dom';
 import { t } from '../i18n';
+import { parseNorwegianNumber } from '../number_parse';
 import { activeDimensions, currentDirection, selectedType, type KontantstromContext } from './state';
 
 const PREVIEWABLE_RASTER_TYPES = new Set([
@@ -59,7 +61,14 @@ export interface CompactBookingCardController {
   isShowing(): boolean;
 }
 
-/** Decide whether the current form holds a complete single-line booking ready for compact view. */
+export interface CompactCompositeEligibility {
+  lineCount: number;
+  allComplete: boolean;
+  netDirection: 'inn' | 'ut' | null;
+  netAmount: string;
+}
+
+/** Decide whether the current form holds a complete single-line or composite booking ready for compact view. */
 export function canShowCompactBookingCard(options: {
   isEditingExisting: boolean;
   isSplitting: boolean;
@@ -68,12 +77,21 @@ export function canShowCompactBookingCard(options: {
   typeCode: string;
   occurredOn: string;
   grossAmount: string;
+  composite?: CompactCompositeEligibility;
 }): boolean {
-  if (options.isEditingExisting || options.isSplitting || options.userOpenedEditor) return false;
+  if (options.isEditingExisting || options.userOpenedEditor) return false;
+  if (options.occurredOn.trim() === '') return false;
+  if (options.isSplitting) {
+    const comp = options.composite;
+    if (comp === undefined || comp.lineCount < 2 || !comp.allComplete) return false;
+    if (comp.netDirection === null) return false;
+    const netNum = parseNorwegianNumber(comp.netAmount, { decimals: 2 });
+    return netNum !== null && netNum > 0;
+  }
   if (options.direction === null) return false;
-  if (options.typeCode.trim() === '' || options.occurredOn.trim() === '') return false;
-  const numeric = Number(options.grossAmount.trim().replace(/\s+/g, '').replace(',', '.'));
-  return Number.isFinite(numeric) && numeric > 0;
+  if (options.typeCode.trim() === '') return false;
+  const numeric = parseNorwegianNumber(options.grossAmount, { decimals: 2 });
+  return numeric !== null && numeric > 0;
 }
 
 /** Pick the clearest compact headline: counterparty name first, then description, then category. */
@@ -98,6 +116,7 @@ export function createCompactBookingCard(ctx: KontantstromContext): CompactBooki
   const titleEl = el<HTMLHeadingElement>('#ks-compact-title');
   const subEl = el<HTMLParagraphElement>('#ks-compact-sub');
   const amountEl = el<HTMLDivElement>('#ks-compact-amount');
+  const linesEl = el<HTMLUListElement>('#ks-compact-lines');
   const rowsEl = el<HTMLDListElement>('#ks-compact-rows');
   const dimPickerEl = el<HTMLDivElement>('#ks-compact-dim-picker');
   const calloutEl = el<HTMLDivElement>('#ks-compact-callout');
@@ -213,8 +232,18 @@ export function createCompactBookingCard(ctx: KontantstromContext): CompactBooki
     };
   }
 
+  function currentCompositeSummary() {
+    if (!ctx.splitting || !ctx.catalogue) return null;
+    return summarizeCompositeLines(
+      ctx.actions.readCompositeLineValues(),
+      ctx.catalogue,
+      ctx.descriptionBox.value,
+    );
+  }
+
   function isEligible(ignoreEditorFlag = false): boolean {
     const vals = currentFormValues();
+    const comp = currentCompositeSummary();
     return canShowCompactBookingCard({
       isEditingExisting: ctx.editing !== null,
       isSplitting: ctx.splitting,
@@ -223,6 +252,15 @@ export function createCompactBookingCard(ctx: KontantstromContext): CompactBooki
       typeCode: vals.typeCode,
       occurredOn: vals.occurredOn,
       grossAmount: vals.grossAmount,
+      composite:
+        comp === null
+          ? undefined
+          : {
+              lineCount: comp.lines.length,
+              allComplete: comp.allComplete,
+              netDirection: comp.netDirection,
+              netAmount: comp.netAmount,
+            },
     });
   }
 
@@ -281,11 +319,14 @@ export function createCompactBookingCard(ctx: KontantstromContext): CompactBooki
     }
 
     const vals = currentFormValues();
-    const dir = vals.direction!;
-    const type = selectedType(ctx);
-    const accountNum =
-      ctx.accountSelect.value || type?.account_number || '';
-    const categoryLabel = type?.label ?? '';
+    const comp = currentCompositeSummary();
+    const isComposite = ctx.splitting && comp !== null && comp.netDirection !== null;
+    const dir = isComposite ? comp.netDirection! : vals.direction!;
+    const type = isComposite ? undefined : selectedType(ctx);
+    const accountNum = isComposite ? '' : ctx.accountSelect.value || type?.account_number || '';
+    const categoryLabel = isComposite
+      ? t(`Sammensatt bilag (${comp.lines.length} linjer)`, `Composite voucher (${comp.lines.length} lines)`)
+      : (type?.label ?? '');
     const title = compactBookingTitle(vals.partyName, vals.description, categoryLabel);
 
     const usedKi = ctx.lastSuggestion?.ki_used === true;
@@ -301,38 +342,51 @@ export function createCompactBookingCard(ctx: KontantstromContext): CompactBooki
     titleEl.textContent = title;
 
     const subParts = [
-      ctx.lastSuggestion !== null ? t('Forslag', 'Suggestion') : null,
+      isComposite
+        ? t(`Sammensatt bilag (${comp.lines.length} linjer)`, `Composite voucher (${comp.lines.length} lines)`)
+        : ctx.lastSuggestion !== null
+          ? t('Forslag', 'Suggestion')
+          : null,
       compactDate(vals.occurredOn),
       compactPaymentMethodLabel(vals.paymentMethod),
     ].filter((part): part is string => part !== null && part !== '');
     subEl.textContent = subParts.join(' · ');
 
-    amountEl.textContent = formatSignedKroner(vals.grossAmount, dir);
+    const shownAmount = isComposite ? comp.netAmount : vals.grossAmount;
+    amountEl.textContent = formatSignedKroner(shownAmount, dir);
     amountEl.classList.toggle('compact-card__amount--in', dir === 'inn');
 
     rowsEl.replaceChildren();
 
-    // 1. Account & category
-    const acct = splitAccountLabel(accountNum, categoryLabel);
-    const acctWrap = document.createElement('span');
-    acctWrap.className = 'compact-row__value';
-    if (acct.code !== '') {
-      const codeSpan = document.createElement('span');
-      codeSpan.className = 'compact-row__code';
-      codeSpan.textContent = acct.code;
-      acctWrap.append(codeSpan);
-    }
-    acctWrap.append(document.createTextNode(acct.name));
-    rowsEl.append(createCompactRow(t('Konto', 'Account'), acctWrap));
+    if (isComposite) {
+      renderCompactCompositeLines(linesEl, comp.lines);
+      show(linesEl, true);
+    } else {
+      linesEl.replaceChildren();
+      show(linesEl, false);
 
-    // 2. VAT
-    const vatText = formatCompactBookingVat({
-      grossAmount: vals.grossAmount,
-      taxCode: vals.taxCode,
-      taxCodes: ctx.catalogue?.tax_codes ?? [],
-      customVatAmount: ctx.vatAmountInput.value,
-    });
-    rowsEl.append(createCompactRow(t('MVA', 'VAT'), vatText));
+      // 1. Account & category
+      const acct = splitAccountLabel(accountNum, categoryLabel);
+      const acctWrap = document.createElement('span');
+      acctWrap.className = 'compact-row__value';
+      if (acct.code !== '') {
+        const codeSpan = document.createElement('span');
+        codeSpan.className = 'compact-row__code';
+        codeSpan.textContent = acct.code;
+        acctWrap.append(codeSpan);
+      }
+      acctWrap.append(document.createTextNode(acct.name));
+      rowsEl.append(createCompactRow(t('Konto', 'Account'), acctWrap));
+
+      // 2. VAT
+      const vatText = formatCompactBookingVat({
+        grossAmount: vals.grossAmount,
+        taxCode: vals.taxCode,
+        taxCodes: ctx.catalogue?.tax_codes ?? [],
+        customVatAmount: ctx.vatAmountInput.value,
+      });
+      rowsEl.append(createCompactRow(t('MVA', 'VAT'), vatText));
+    }
 
     // 3. Attachment(s)
     if (ctx.chosen.length > 0) {
@@ -360,30 +414,36 @@ export function createCompactBookingCard(ctx: KontantstromContext): CompactBooki
       rowsEl.append(createCompactRow(t('Bilag', 'Document'), addFileBtn));
     }
 
-    // 4. Active company dimensions (Prosjekt, Avdeling, etc.) when configured
-    for (const dim of activeDimensions(ctx)) {
-      const formSelect = ctx.dimensionFields.querySelector<HTMLSelectElement>(
-        `select[data-dimension-id="${dim.id}"]`,
-      );
-      const selectedOption = formSelect?.selectedOptions[0];
-      const hasValue = Boolean(formSelect && formSelect.value !== '');
-      const dimBtn = document.createElement('button');
-      dimBtn.type = 'button';
-      dimBtn.className = hasValue ? 'compact-row__file' : 'compact-row__action';
-      dimBtn.textContent = hasValue
-        ? (selectedOption?.textContent ?? '')
-        : t('Legg til', 'Add');
-      dimBtn.addEventListener('click', () => {
-        openDimensionId = openDimensionId === dim.id ? null : dim.id;
-        renderDimensionInlinePicker();
-      });
-      rowsEl.append(createCompactRow(dim.description, dimBtn));
+    // 4. Active company dimensions (Prosjekt, Avdeling, etc.) for single-line entries
+    if (!isComposite) {
+      for (const dim of activeDimensions(ctx)) {
+        const formSelect = ctx.dimensionFields.querySelector<HTMLSelectElement>(
+          `select[data-dimension-id="${dim.id}"]`,
+        );
+        const selectedOption = formSelect?.selectedOptions[0];
+        const hasValue = Boolean(formSelect && formSelect.value !== '');
+        const dimBtn = document.createElement('button');
+        dimBtn.type = 'button';
+        dimBtn.className = hasValue ? 'compact-row__file' : 'compact-row__action';
+        dimBtn.textContent = hasValue
+          ? (selectedOption?.textContent ?? '')
+          : t('Legg til', 'Add');
+        dimBtn.addEventListener('click', () => {
+          openDimensionId = openDimensionId === dim.id ? null : dim.id;
+          renderDimensionInlinePicker();
+        });
+        rowsEl.append(createCompactRow(dim.description, dimBtn));
+      }
+      renderDimensionInlinePicker();
+    } else {
+      openDimensionId = null;
+      dimPickerEl.replaceChildren();
+      show(dimPickerEl, false);
     }
 
-    renderDimensionInlinePicker();
-
     // 5. Contextual callout (reverse-charge hint or distinct description)
-    const reverseHint = !ctx.taxReverseHint.hidden ? ctx.taxReverseHint.textContent?.trim() ?? '' : '';
+    const reverseHint =
+      !isComposite && !ctx.taxReverseHint.hidden ? ctx.taxReverseHint.textContent?.trim() ?? '' : '';
     const descTrim = vals.description.trim();
     const callout =
       reverseHint !== ''
@@ -415,6 +475,16 @@ export function createCompactBookingCard(ctx: KontantstromContext): CompactBooki
   }
 
   function syncAfterSuggestion(): void {
+    // Keep the manual form folded while follow-up questions are active so the
+    // user answers calmly first; `#manual-row` («Fyll inn detaljer manuelt»)
+    // stays visible right beneath the question card to unhide the form anytime.
+    if (hasPendingQuestions() && !ctx.compactEditorOpened && ctx.editing === null) {
+      card.hidden = true;
+      ctx.formFields.hidden = true;
+      ctx.manualRow.hidden = false;
+      show(returnRow, false);
+      return;
+    }
     if (isEligible(false)) {
       showCompact();
       return;
@@ -432,7 +502,13 @@ export function createCompactBookingCard(ctx: KontantstromContext): CompactBooki
     card.hidden = true;
     ctx.actions.revealFields();
     show(returnRow, isEligible(true) && ctx.editing === null);
-    if (focusField) ctx.typeSelect.focus();
+    if (focusField) {
+      if (ctx.splitting) {
+        ctx.lineList.querySelector<HTMLSelectElement>('select.line-type-select')?.focus();
+      } else {
+        ctx.typeSelect.focus();
+      }
+    }
   }
 
   function hide(): void {

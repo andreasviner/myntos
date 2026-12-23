@@ -177,6 +177,26 @@ export function navRefundStatusMeta(status: string): { label: string; tone: RunS
   }
 }
 
+export type EmploymentSalaryType = 'fastloenn' | 'timeloenn' | 'provisjon';
+
+export const SALARY_TYPE_OPTIONS: ReadonlyArray<{
+  code: EmploymentSalaryType;
+  labelNb: string;
+  labelEn: string;
+}> = [
+  { code: 'fastloenn', labelNb: 'Fastlønn', labelEn: 'Fixed salary' },
+  { code: 'timeloenn', labelNb: 'Timelønn', labelEn: 'Hourly wage' },
+  { code: 'provisjon', labelNb: 'Provisjon', labelEn: 'Commission' },
+];
+
+export const VALID_SALARY_TYPES = new Set<string>(SALARY_TYPE_OPTIONS.map((o) => o.code));
+
+export function salaryTypeLabel(code: string | null | undefined, isEn = false): string {
+  const hit = SALARY_TYPE_OPTIONS.find((o) => o.code === code);
+  if (!hit) return code || (isEn ? 'Fixed salary' : 'Fastlønn');
+  return isEn ? hit.labelEn : hit.labelNb;
+}
+
 export interface EmploymentDraftInput {
   startDate: string;
   monthlySalary: string;
@@ -184,6 +204,9 @@ export interface EmploymentDraftInput {
   hoursPerWeek: string;
   occupationCode: string;
   arbeidsforholdId: string;
+  salaryType?: string;
+  endDate?: string;
+  endReason?: string;
 }
 
 export type EmploymentDraftValidation =
@@ -196,6 +219,10 @@ export type EmploymentDraftValidation =
         hours_per_week: string;
         occupation_code: string;
         arbeidsforhold_id: string | null;
+        salary_type: EmploymentSalaryType;
+        remuneration_type: EmploymentSalaryType;
+        end_date: string | null;
+        end_reason: string | null;
       };
     }
   | {
@@ -204,7 +231,8 @@ export type EmploymentDraftValidation =
     };
 
 /**
- * Validate and normalize the "Nytt arbeidsforhold" form before calling the API.
+ * Validate and normalize the "Nytt arbeidsforhold" / "Endre arbeidsforhold" form
+ * before calling the API.
  *
  * Normalizes Norwegian spaces and comma decimals (e.g. "55 000,50" -> "55000.50")
  * while refusing empty or ambiguous inputs locally with clear Norwegian copy.
@@ -215,13 +243,33 @@ export function validateEmploymentDraft(input: EmploymentDraftInput): Employment
     return { ok: false, error: 'Oppgi en gyldig startdato.' };
   }
 
-  if (input.monthlySalary.trim() === '') {
+  const salaryTypeRaw = (input.salaryType ?? 'fastloenn').trim() || 'fastloenn';
+  if (!VALID_SALARY_TYPES.has(salaryTypeRaw)) {
+    return { ok: false, error: 'Velg en gyldig lønnstype (fastlønn, timelønn eller provisjon).' };
+  }
+  const salaryType = salaryTypeRaw as EmploymentSalaryType;
+
+  const endDateRaw = (input.endDate ?? '').trim();
+  let endDate: string | null = null;
+  if (endDateRaw !== '') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(endDateRaw)) {
+      return { ok: false, error: 'Oppgi en gyldig sluttdato.' };
+    }
+    if (endDateRaw < startDate) {
+      return { ok: false, error: 'Sluttdato kan ikke være før startdato.' };
+    }
+    endDate = endDateRaw;
+  }
+  const endReason = endDate !== null ? (input.endReason ?? '').trim() || null : null;
+
+  const rawSalary = input.monthlySalary.trim();
+  if (rawSalary === '' && salaryType === 'fastloenn') {
     return {
       ok: false,
       error: 'Oppgi fast månedslønn i kroner (skriv 0 ved ren timelønn).',
     };
   }
-  const monthlySalary = normaliseAmount(input.monthlySalary, 2);
+  const monthlySalary = rawSalary === '' ? '0.00' : normaliseAmount(rawSalary, 2);
   if (monthlySalary === null || monthlySalary.startsWith('-')) {
     return {
       ok: false,
@@ -262,6 +310,10 @@ export function validateEmploymentDraft(input: EmploymentDraftInput): Employment
       hours_per_week: hoursPerWeek,
       occupation_code: input.occupationCode.trim(),
       arbeidsforhold_id: input.arbeidsforholdId.trim() || null,
+      salary_type: salaryType,
+      remuneration_type: salaryType,
+      end_date: endDate,
+      end_reason: endReason,
     },
   };
 }

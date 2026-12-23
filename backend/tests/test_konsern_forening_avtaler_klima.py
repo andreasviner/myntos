@@ -816,9 +816,13 @@ def test_klima_spend_and_activity_emissions_intensity_vsme_pdf_csv_and_isolation
     assert rep.status_code == 200, rep.text
     kdata = rep.json()
     assert Decimal(kdata["scope_1_kg"]) == Decimal("268.00")
-    # Scope 2 = 180.00 (6340 spend) + 190.00 (10 000 kWh activity) = 370.00 kg
-    assert Decimal(kdata["scope_2_kg"]) == Decimal("370.00")
+    # Measured 10 000 kWh (190.00 kg) replaces the 6340 spend estimate (180.00 kg)
+    # under GHG Protocol / EFRAG VSME B3 instead of double-counting both.
+    assert Decimal(kdata["scope_2_kg"]) == Decimal("190.00")
     assert Decimal(kdata["scope_3_kg"]) == Decimal("650.00")
+    assert Decimal(kdata["spend_based_kg"]) == Decimal("650.00")
+    assert Decimal(kdata["activity_based_kg"]) == Decimal("458.00")
+    assert Decimal(kdata["total_co2e_kg"]) == Decimal("1108.00")
     assert Decimal(kdata["revenue_nok"]) == Decimal("1000000.00")
     # Since revenue == 1.00 MNOK, intensity_kg_per_mnok == total_co2e_kg!
     assert Decimal(kdata["intensity_kg_per_mnok"]) == Decimal(kdata["total_co2e_kg"])
@@ -845,3 +849,178 @@ def test_klima_spend_and_activity_emissions_intensity_vsme_pdf_csv_and_isolation
         ).status_code
         == 404
     )
+
+
+def test_klima_measured_activity_replaces_spend_and_non_overlapping_stays_additive(
+    batch_client: TestClient,
+) -> None:
+    """Measured kWh / fuel / flights replace matching spend; unrelated activity is additive."""
+    session = register(batch_client, "klima_override@gronn.no", full_name="ESG Analytiker")
+    org_id = session["memberships"][0]["organization_id"]
+    co = create_company(batch_client, org_id, name="Målt Energi AS", vat_registered=True)
+
+    # Book 6340 strøm (10 000 kr excl. VAT -> 180.00 kg Scope 2) and
+    # 4000 varekjøp (10 000 kr excl. VAT -> 650.00 kg Scope 3).
+    assert (
+        record(batch_client, co["id"], type_code="strom", gross_amount="12500.00").status_code
+        == 201
+    )
+    assert (
+        record(batch_client, co["id"], type_code="varekjop", gross_amount="12500.00").status_code
+        == 201
+    )
+
+    # Baseline without overrides: both spend lines are counted.
+    base = batch_client.get(f"/api/v1/companies/{co['id']}/klima/rapport?aar={THIS_YEAR}").json()
+    assert Decimal(base["scope_2_kg"]) == Decimal("180.00")
+    assert Decimal(base["scope_3_kg"]) == Decimal("650.00")
+    assert Decimal(base["spend_based_kg"]) == Decimal("830.00")
+    assert Decimal(base["activity_based_kg"]) == Decimal("0.00")
+    assert Decimal(base["total_co2e_kg"]) == Decimal("830.00")
+
+    # Add measured electricity (5 000 kWh = 95.00 kg) -> replaces 6340 spend (180.00 kg).
+    ov_kwh = write(
+        batch_client,
+        "POST",
+        f"/api/v1/companies/{co['id']}/klima/aktiviteter",
+        json={
+            "financial_year": THIS_YEAR,
+            "scope": "scope_2",
+            "category": "strom_kontor",
+            "description": "Målt strøm fra måler",
+            "activity_amount": "5000.000",
+            "activity_unit": "kWh",
+        },
+    )
+    assert ov_kwh.status_code == 201, ov_kwh.text
+    ov_kwh_id = ov_kwh.json()["id"]
+
+    # Add non-overlapping Scope 3 car driving (1 000 km = 170.00 kg) -> additive.
+    ov_car = write(
+        batch_client,
+        "POST",
+        f"/api/v1/companies/{co['id']}/klima/aktiviteter",
+        json={
+            "financial_year": THIS_YEAR,
+            "scope": "scope_3",
+            "category": "bilkjoring",
+            "description": "Tjenestekjøring egen bil",
+            "activity_amount": "1000.000",
+            "activity_unit": "km_bil",
+        },
+    )
+    assert ov_car.status_code == 201, ov_car.text
+
+    after = batch_client.get(f"/api/v1/companies/{co['id']}/klima/rapport?aar={THIS_YEAR}").json()
+    assert Decimal(after["scope_2_kg"]) == Decimal("95.00")
+    assert Decimal(after["scope_3_kg"]) == Decimal("820.00")  # 650 spend + 170 km_bil
+    assert Decimal(after["spend_based_kg"]) == Decimal("650.00")
+    assert Decimal(after["activity_based_kg"]) == Decimal("265.00")  # 95 + 170
+    assert Decimal(after["total_co2e_kg"]) == Decimal("915.00")
+    assert all(ln["account_number"] != "6340" for ln in after["spend_lines"])
+
+    # Deleting the measured kWh override restores the 6340 spend-based estimate.
+    deleted = write(
+        batch_client,
+        "DELETE",
+        f"/api/v1/companies/{co['id']}/klima/aktiviteter/{ov_kwh_id}",
+    )
+    assert deleted.status_code == 204
+    restored = batch_client.get(
+        f"/api/v1/companies/{co['id']}/klima/rapport?aar={THIS_YEAR}"
+    ).json()
+    assert Decimal(restored["scope_2_kg"]) == Decimal("180.00")
+    assert Decimal(restored["spend_based_kg"]) == Decimal("830.00")
+    assert Decimal(restored["total_co2e_kg"]) == Decimal("1000.00")
+
+
+def test_avtaler_rent_invoicing_enforces_lease_start_date(batch_client: TestClient) -> None:
+    """Rent drafts must never be generated for months before a lease starts."""
+    session = register(batch_client, "avtaler_start@eiendom.no", full_name="Utleie Leder")
+    org_id = session["memberships"][0]["organization_id"]
+    co = create_company(batch_client, org_id, name="Startdato Eiendom AS", vat_registered=True)
+    tenant = write(
+        batch_client,
+        "POST",
+        f"/api/v1/companies/{co['id']}/parties",
+        json={"party_type": "kunde", "name": "Sommer Leietaker AS", "orgnr": THIRD_ORGNR},
+    )
+    assert tenant.status_code == 201
+    tenant_id = tenant.json()["id"]
+
+    # Lease starts mid-July of THIS_YEAR.
+    lease = write(
+        batch_client,
+        "POST",
+        f"/api/v1/companies/{co['id']}/avtaler/utleie",
+        json={
+            "property_name": "Strandveien 4",
+            "unit_label": "Kontor 2B",
+            "tenant_party_id": tenant_id,
+            "start_date": date(THIS_YEAR, 7, 15).isoformat(),
+            "monthly_rent_nok": "15000.00",
+            "vat_applicable": False,
+        },
+    )
+    assert lease.status_code == 201, lease.text
+
+    # June (before lease start) must refuse and create no drafts.
+    june = write(
+        batch_client,
+        "POST",
+        f"/api/v1/companies/{co['id']}/avtaler/utleie/fakturer",
+        json={"year": THIS_YEAR, "month": 6},
+    )
+    assert june.status_code == 422, june.text
+    assert "startdato" in june.json()["detail"].lower()
+
+    # July (lease starts on 15 July -> active in July) creates the draft.
+    july = write(
+        batch_client,
+        "POST",
+        f"/api/v1/companies/{co['id']}/avtaler/utleie/fakturer",
+        json={"year": THIS_YEAR, "month": 7},
+    )
+    assert july.status_code == 201, july.text
+    assert july.json()["created_count"] == 1
+    assert Decimal(july.json()["total_net_nok"]) == Decimal("15000.00")
+
+
+def test_deltakerfastsetting_per_year_shielding_rate_and_rf1321_wording() -> None:
+    """Shielding rate uses per-year table with provisional fallback; RF-1321 wording is honest."""
+    base_payload: dict[str, object] = {
+        "company_taxable_result_nok": "500000.00",
+        "partners": [
+            {
+                "name": "Ola Deltaker",
+                "ownership_percent": "100.00",
+                "withdrawals_nok": "200000.00",
+                "shielding_basis_nok": "100000.00",
+            }
+        ],
+    }
+
+    r2022 = avanser_skatt.calculate_deltakerfastsetting(base_payload, financial_year=2022)
+    assert r2022["result"]["shielding_rate_percent"] == "1.70"
+    assert r2022["result"]["shielding_rate_provisional"] is False
+    assert r2022["result"]["partners"][0]["shielding_deduction_nok"] == "1700.00"
+
+    r2024 = avanser_skatt.calculate_deltakerfastsetting(base_payload, financial_year=2024)
+    assert r2024["result"]["shielding_rate_percent"] == "3.90"
+    assert r2024["result"]["shielding_rate_provisional"] is False
+
+    r2025 = avanser_skatt.calculate_deltakerfastsetting(base_payload, financial_year=2025)
+    assert r2025["result"]["shielding_rate_percent"] == "3.60"
+    assert r2025["result"]["shielding_rate_provisional"] is False
+    assert r2025["result"]["partners"][0]["shielding_deduction_nok"] == "3600.00"
+
+    # Future year not yet set by Skattedirektoratet falls back to latest known year as provisional.
+    r2027 = avanser_skatt.calculate_deltakerfastsetting(base_payload, financial_year=2027)
+    assert r2027["result"]["shielding_rate_percent"] == "3.60"
+    assert r2027["result"]["shielding_rate_provisional"] is True
+    assert r2027["result"]["shielding_rate_source_year"] == 2025
+    assert any("2027" in n and "Foreløpig" in n for n in r2027["result"]["notes"])
+
+    # RF-1321 wording must not claim "ready for Altinn" while official XSD is absent.
+    assert "ready for altinn" not in (avanser_skatt.__doc__ or "").lower()
+    assert "xsd" in (avanser_skatt.render_rf1321_xml.__doc__ or "").lower()

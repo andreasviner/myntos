@@ -92,7 +92,7 @@ describe('ocr_kid_settings helpers', () => {
     expect(text).toContain('1520.34.91244');
     expect(text).toContain('OCR aktiv');
     expect(text).toContain('10 siffer, MOD10');
-    expect(text).not.toContain('—');
+    expect(text).not.toContain('\u2014');
 
     expect(summarizeAccountKidSettings(null)).toBe('Ingen bankkonto registrert ennå.');
   });

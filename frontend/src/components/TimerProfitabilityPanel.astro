@@ -1,0 +1,158 @@
+---
+// Live project profitability, WIP, and per-account P&L panel on `/timer/`.
+---
+
+<div class="card profitability-card" id="profitability-panel" hidden>
+  <div class="section-head">
+    <div>
+      <p class="eyebrow">Prosjektregnskap</p>
+      <h3 class="card-title" id="prof-title">Prosjektlønnsomhet og WIP</h3>
+      <p class="card-hint" id="prof-subtitle"></p>
+    </div>
+    <div class="banner-actions">
+      <label class="prof-year-wrap" id="prof-year-wrap" hidden>
+        <span class="visually-hidden">Regnskapsår</span>
+        <select id="prof-year" aria-label="Filtrer prosjektregnskap etter år"></select>
+      </label>
+      <label class="check-inline" id="prof-sub-wrap" hidden>
+        <input type="checkbox" id="prof-include-sub" />
+        <span>Inkluder underprosjekter</span>
+      </label>
+      <button class="btn btn-ghost btn-small" type="button" id="prof-close">Lukk</button>
+    </div>
+  </div>
+  <p class="status" id="prof-status" hidden></p>
+  <div class="prof-grid" id="prof-metrics"></div>
+  <div id="prof-accounts-wrap" class="prof-milestones" hidden>
+    <div class="prof-accounts-head">
+      <h4>Resultat per konto (bokført)</h4>
+      <a class="btn-link" href="/bilag/">Åpne bilagsjournal →</a>
+    </div>
+    <div class="table-scroll">
+      <table class="data" id="prof-accounts-table">
+        <thead>
+          <tr>
+            <th class="num">Konto</th>
+            <th>Kontonavn</th>
+            <th class="num">Bilag</th>
+            <th class="num">Beløp (NOK)</th>
+          </tr>
+        </thead>
+        <tbody id="prof-accounts-body"></tbody>
+      </table>
+    </div>
+  </div>
+  <div id="prof-milestones-wrap" class="prof-milestones" hidden>
+    <h4>A-konto fakturaer (fastpris)</h4>
+    <div class="table-scroll">
+      <table class="data" id="prof-milestones-table">
+        <thead>
+          <tr>
+            <th>Faktura</th>
+            <th>Beskrivelse</th>
+            <th class="num">Andel</th>
+            <th class="num">Beløp eks. mva</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="prof-milestones-body"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<style>
+  .profitability-card {
+    margin-top: 1.25rem;
+    border-color: var(--accent-line);
+  }
+  .prof-grid {
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
+  }
+  #prof-metrics :global(.prof-tile) {
+    padding: 0.8rem 0.9rem;
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  #prof-metrics :global(.prof-tile.prof-highlight) {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+  }
+  #prof-metrics :global(.prof-label) {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  #prof-metrics :global(.prof-val) {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--fg-strong);
+    font-variant-numeric: tabular-nums;
+  }
+  #prof-metrics :global(.prof-val.neg) {
+    color: var(--danger);
+  }
+  #prof-metrics :global(.prof-val.pos) {
+    color: var(--positive);
+  }
+  #prof-metrics :global(.prof-sub) {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 0.76rem;
+    color: var(--muted);
+  }
+  .prof-milestones {
+    margin-top: 1.25rem;
+  }
+  .prof-milestones h4 {
+    margin: 0 0 0.6rem;
+    font-size: 0.95rem;
+  }
+  .prof-accounts-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+  .prof-accounts-head h4 {
+    margin: 0;
+  }
+  .prof-year-wrap select {
+    min-width: 6.5rem;
+    padding: 0.34rem 0.65rem;
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+  }
+  #prof-accounts-body :global(.prof-acc-group td) {
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    background: var(--bg);
+    padding-block: 0.42rem;
+  }
+  #prof-accounts-body :global(.prof-acc-subtotal td) {
+    font-weight: 600;
+    border-top: 1px solid var(--border-strong);
+  }
+  #prof-accounts-body :global(.prof-acc-result td) {
+    font-weight: 700;
+    border-top: 2px solid var(--border-strong);
+    background: var(--bg);
+  }
+  #prof-accounts-body :global(td.pos) {
+    color: var(--positive);
+  }
+  #prof-accounts-body :global(td.neg) {
+    color: var(--negative);
+  }
+</style>
+

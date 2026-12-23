@@ -13,6 +13,7 @@ from myntos.domain.klima.errors import ClimateOverrideNotFoundError, InvalidClim
 from myntos.domain.klima.factors import (
     compute_activity_co2e_kg,
     compute_spend_co2e_kg,
+    replaced_spend_keys,
     spend_rule_for_account,
 )
 from myntos.domain.klima.models import (
@@ -199,6 +200,9 @@ async def _compute_year(db: AsyncSession, *, company: Company, financial_year: i
         )
     ).all()
 
+    overrides = await list_overrides(db, company=company, financial_year=financial_year)
+    superseded_spend = replaced_spend_keys(overrides)
+
     revenue = ZERO
     spend_lines: list[SpendEmissionLine] = []
     scope_totals: dict[str, Decimal] = {
@@ -218,6 +222,10 @@ async def _compute_year(db: AsyncSession, *, company: Company, financial_year: i
         rule = spend_rule_for_account(acc_str)
         if rule is None:
             continue
+        if (rule.scope.value, rule.category) in superseded_spend:
+            # Primary measured activity data supersedes the spend-based estimate
+            # for the same GHG category (GHG Protocol / EFRAG VSME B3).
+            continue
         co2e = compute_spend_co2e_kg(net_debit, rule.kg_co2e_per_1000_nok)
         if co2e <= ZERO:
             continue
@@ -235,7 +243,6 @@ async def _compute_year(db: AsyncSession, *, company: Company, financial_year: i
             )
         )
 
-    overrides = await list_overrides(db, company=company, financial_year=financial_year)
     for ov in overrides:
         scope_totals[ov.scope] = _q2(scope_totals[ov.scope] + ov.co2e_kg)
 

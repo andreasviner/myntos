@@ -543,7 +543,7 @@ def test_shareholder_loan_auto_creates_2255_on_drawdown(client: TestClient) -> N
     )
     assert dd.status_code == 201, dd.text
 
-    kontoplan = client.get(f"/api/v1/companies/{cid}/kontoplan").json()
+    kontoplan = client.get(f"/api/v1/companies/{cid}/kontoplan?aar=2026").json()
     acc_2255 = next(a for a in kontoplan["accounts"] if a["number"] == "2255")
     assert acc_2255["grouping_category"] == "langsiktigGjeld"
     assert acc_2255["grouping_code"] == "2250"
@@ -1599,7 +1599,7 @@ def test_loan_expansions_multiple_vouchers_and_reopening_paid_off_loan(
     assert v1_lines["2915"]["credit"] == "50000.00"
     assert all(line["tax_code"] is None for line in v1["lines"])
 
-    kontoplan = client.get(f"/api/v1/companies/{cid}/kontoplan").json()
+    kontoplan = client.get(f"/api/v1/companies/{cid}/kontoplan?aar=2026").json()
     acc_2915 = next(a for a in kontoplan["accounts"] if a["number"] == "2915")
     assert acc_2915["grouping_category"] == "kortsiktigGjeld"
     assert acc_2915["grouping_code"] == "2910"
@@ -1661,7 +1661,7 @@ def test_flexible_repayments_and_interest_account_overrides(client: TestClient) 
     custom_acc = write(
         client,
         "POST",
-        f"/api/v1/companies/{cid}/kontoplan",
+        f"/api/v1/companies/{cid}/kontoplan?aar=2026",
         json={"number": "8151", "description": "Renter aksjonærlån tilpasset"},
     )
     assert custom_acc.status_code == 201, custom_acc.text
@@ -1737,7 +1737,7 @@ def test_flexible_repayments_and_interest_account_overrides(client: TestClient) 
         assert all(line["tax_code"] is None for line in voucher["lines"])
 
     # Verify auto-created SAF-T groupings for 8159 (8150) and 8130 (8130).
-    kontoplan = client.get(f"/api/v1/companies/{cid}/kontoplan").json()
+    kontoplan = client.get(f"/api/v1/companies/{cid}/kontoplan?aar=2026").json()
     by_num = {a["number"]: a for a in kontoplan["accounts"]}
     assert (by_num["8159"]["grouping_category"], by_num["8159"]["grouping_code"]) == (
         "finanskostnad",
@@ -1863,7 +1863,7 @@ def test_standalone_interest_bank_capitalized_and_accrued_settlement_modes(
     assert acc_lines["2960"]["credit"] == "650.00"
     assert all(line["tax_code"] is None for line in v_acc["lines"])
 
-    kontoplan = client.get(f"/api/v1/companies/{cid}/kontoplan").json()
+    kontoplan = client.get(f"/api/v1/companies/{cid}/kontoplan?aar=2026").json()
     acc_2960 = next(a for a in kontoplan["accounts"] if a["number"] == "2960")
     assert acc_2960["grouping_category"] == "kortsiktigGjeld"
     assert acc_2960["grouping_code"] == "2950"
@@ -2222,7 +2222,7 @@ def test_invalid_inactive_and_missing_interest_accounts(client: TestClient) -> N
     kp = write(
         client,
         "POST",
-        f"/api/v1/companies/{cid}/kontoplan",
+        f"/api/v1/companies/{cid}/kontoplan?aar=2026",
         json={"number": "8152", "description": "Deaktivert rentekonto"},
     )
     assert kp.status_code == 201, kp.text
@@ -2230,7 +2230,7 @@ def test_invalid_inactive_and_missing_interest_accounts(client: TestClient) -> N
     deact = write(
         client,
         "PATCH",
-        f"/api/v1/companies/{cid}/kontoplan/{acc_8152_id}",
+        f"/api/v1/companies/{cid}/kontoplan/{acc_8152_id}?aar=2026",
         json={"is_active": False},
     )
     assert deact.status_code == 200, deact.text

@@ -2,9 +2,13 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from myntos.core.i18n import Language
+from myntos.domain.identity.favorites import (
+    MAX_FAVORITE_NAV_PATHS,
+    normalize_favorite_nav_paths,
+)
 from myntos.domain.identity.models import BiometricPlatform, IdentityProvider
 
 
@@ -44,6 +48,9 @@ class ErasurePlanResponse(BaseModel):
     # For an account without a password: until when the current login counts as
     # recent. None for an account with one.
     recent_login_until: datetime | None
+    # True when confirmed TOTP 2FA is active and ``totp_code`` must be supplied
+    # on ``POST /api/v1/account/erasure``.
+    requires_totp: bool = False
 
 
 class IdentityInfo(BaseModel):
@@ -80,6 +87,9 @@ class EraseRequest(BaseModel):
     # validated against the password policy: an old password set under a
     # different policy must still be accepted as proof.
     password: str | None = Field(default=None, max_length=1024)
+    # Required when confirmed TOTP two-factor authentication is enabled on the
+    # account (accepts a 6-digit TOTP code or an unused recovery code).
+    totp_code: str | None = Field(default=None, max_length=64)
 
 
 class TotpStatusResponse(BaseModel):
@@ -193,9 +203,24 @@ class AccountPreferencesRequest(BaseModel):
         description=(
             "Whether to show a direct NS 4102 ledger account picker instead of the simplified "
             "cash-flow category dropdown when booking incoming documents under Mottatt "
-            "(`/innkommende/`)."
+            "(`/innkommende/`) or bank reconciliation (`/bank/`)."
         ),
     )
+    favorite_nav_paths: list[str] | None = Field(
+        default=None,
+        max_length=MAX_FAVORITE_NAV_PATHS,
+        description=(
+            "Ordered list of allowlisted in-app navigation paths pinned in the user's "
+            "Favorites bar across browsers and devices (at most 12). Send `[]` to clear."
+        ),
+    )
+
+    @field_validator("favorite_nav_paths")
+    @classmethod
+    def _validate_favorites(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return normalize_favorite_nav_paths(value)
 
 
 class AccountPreferencesResponse(BaseModel):
@@ -205,3 +230,4 @@ class AccountPreferencesResponse(BaseModel):
     hide_agent_invite_warning: bool = False
     hide_psd2_payment_fee_confirm: bool = False
     mottak_direct_account: bool = False
+    favorite_nav_paths: list[str] = Field(default_factory=list)

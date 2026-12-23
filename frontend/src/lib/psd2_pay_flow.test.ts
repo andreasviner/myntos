@@ -130,7 +130,7 @@ describe('psd2_pay_flow helpers', () => {
     expect(label).toContain('Driftskonto');
     expect(label).toContain('1234.56.78903');
     expect(label).toContain('Disponibelt:');
-    expect(label).not.toContain('—');
+    expect(label).not.toContain('\u2014');
   });
 
   it('compares amounts against available balance using exact integer ore', () => {
@@ -239,7 +239,7 @@ describe('psd2_pay_flow helpers', () => {
     expect(payrollEst.payrollCount).toBe(3);
     expect(payrollEst.domesticCount).toBe(1);
     expect(payrollEst.totalExclVat).toBe('17.50');
-    expect(payrollEst.summaryText).not.toContain('—');
+    expect(payrollEst.summaryText).not.toContain('\u2014');
   });
 
   it('uses backend env fee rates dynamically without hardcoding in schedule, estimates, or confirmation copy', () => {
@@ -278,7 +278,7 @@ describe('psd2_pay_flow helpers', () => {
     expect(scheduleLine).toContain('150,00');
     expect(scheduleLine).not.toContain('2,50');
     expect(scheduleLine).not.toContain('5,00');
-    expect(scheduleLine).not.toContain('—');
+    expect(scheduleLine).not.toContain('\u2014');
 
     const est = estimatePsd2TargetFee(
       {
@@ -306,7 +306,7 @@ describe('psd2_pay_flow helpers', () => {
     expect(msgPaid).toContain('61,25 kr');
     expect(msgPaid).toContain('3,75');
     expect(msgPaid).toContain('transaksjonsgebyr');
-    expect(msgPaid).not.toContain('—');
+    expect(msgPaid).not.toContain('\u2014');
 
     const msgFree = buildPsd2FeeConfirmMessage('500,00 €', '0.00', 0n);
     expect(msgFree).toBe('Er du sikker? Dette vil koste 500,00 € + 0 kr i transaksjonsgebyr.');
@@ -399,7 +399,7 @@ describe('psd2_pay_flow helpers', () => {
     expect(scheduled.tone).toBe('info');
     expect(scheduled.titleNb).toBe('Betalingen er godkjent i banken');
     expect(scheduled.messageNb).toContain('14. des. 2026');
-    expect(scheduled.messageNb).not.toContain('—');
+    expect(scheduled.messageNb).not.toContain('\u2014');
 
     const immediate = classifyPsd2ReturnOutcome(
       [makeInstruction({ status: 'Authorized', due_date: '2026-12-13' })],

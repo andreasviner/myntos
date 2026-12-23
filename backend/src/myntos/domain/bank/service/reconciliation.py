@@ -190,7 +190,13 @@ async def confirm_match(
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
     voucher = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
     await _assert_explains(db, line, voucher)
-    return await _link(db, line, voucher, kind=MATCH_CONFIRMED, user_id=user_id)
+    linked = await _link(db, line, voucher, kind=MATCH_CONFIRMED, user_id=user_id)
+    from .booking import _mark_matching_psd2_instruction_settled
+
+    await _mark_matching_psd2_instruction_settled(
+        db, company=company, line=linked, transaction=voucher
+    )
+    return linked
 
 
 async def list_unmatched_bank_vouchers(
@@ -423,12 +429,29 @@ async def match_multiple_vouchers(
                 f"bilag {voucher.transaction_id} er allerede avstemt mot en annen banklinje"
             )
 
+    dedicated_account: str | None = None
+    if line.bank_account_id is not None:
+        bank_acct = await db.scalar(
+            select(CompanyBankAccount).where(
+                CompanyBankAccount.id == line.bank_account_id,
+                CompanyBankAccount.company_id == line.company_id,
+            )
+        )
+        if bank_acct is not None and bank_acct.effective_ledger_account != BANK_ACCOUNT:
+            dedicated_account = bank_acct.effective_ledger_account
+
     expected_signed = (
         line.amount if line.direction is CashFlowDirection.INN else -line.amount
     ).quantize(_ORE)
     total_signed = ZERO
     for voucher in vouchers:
-        movement = bank_movement(voucher)
+        movement = (
+            _net_on_accounts(voucher, {dedicated_account})
+            if dedicated_account is not None
+            else None
+        )
+        if movement is None:
+            movement = bank_movement(voucher)
         if movement is None:
             raise BankMatchMismatchError(
                 f"bilag {voucher.transaction_id} har ingen bevegelse på bankkonto (1920 eller "

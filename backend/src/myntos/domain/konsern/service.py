@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.domain.identity.access import Permission, has_permission
-from myntos.domain.identity.models import AgentKey, CompanyMembership
+from myntos.domain.identity.models import AgentKey, CompanyMembership, UserSession
 from myntos.domain.konsern.avanser_skatt import (
     ZERO,
     _q2,
@@ -196,6 +196,7 @@ async def _verify_member_access(
     member_company_ids: Sequence[int],
     agent_key: AgentKey | None,
     not_found_on_missing: bool = False,
+    session: UserSession | None = None,
 ) -> dict[int, Company]:
     """Verify caller holds ``CompanyMembership`` with ``ledger:read`` on EVERY company."""
     unique_ids = sorted(set(member_company_ids))
@@ -243,7 +244,7 @@ async def _verify_member_access(
     user = await db.get(User, user_id)
     if user is not None:
         for comp in allowed.values():
-            await passkey_auth.assert_company_2fa_satisfied(db, comp, user)
+            await passkey_auth.assert_company_2fa_satisfied(db, comp, user, session=session)
     return allowed
 
 
@@ -385,6 +386,7 @@ async def add_group_member(
     member_company_id: int,
     ownership_percent: Decimal = HUNDRED,
     role: str = GroupMemberRole.DATTER.value,
+    session: UserSession | None = None,
 ) -> GroupMemberView:
     group = await _load_group(db, company=company, group_id=group_id)
     cleaned_role = role.strip().lower()
@@ -401,6 +403,7 @@ async def add_group_member(
         member_company_ids=[member_company_id],
         agent_key=agent_key,
         not_found_on_missing=True,
+        session=session,
     )
     target = allowed[member_company_id]
     if bool(getattr(company, "is_test", False)) != bool(getattr(target, "is_test", False)):
@@ -544,6 +547,7 @@ async def consolidate_group(
     agent_key: AgentKey | None,
     group_id: int,
     financial_year: int,
+    session: UserSession | None = None,
 ) -> ConsolidatedReport:
     """Compute consolidated Resultatregnskap & Balanse across authorized member companies."""
     group = await _load_group(db, company=company, group_id=group_id)
@@ -558,6 +562,7 @@ async def consolidate_group(
         member_company_ids=[m.member_company_id for m in group.members],
         agent_key=agent_key,
         not_found_on_missing=False,
+        session=session,
     )
 
     start_date = date(financial_year, 1, 1)

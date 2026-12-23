@@ -383,6 +383,9 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     },
     ("POST", f"{_COMPANIES}/peppol/innkommende/{{incoming_id}}/avvis"): {},
     ("POST", f"{_COMPANIES}/peppol/innkommende/{{incoming_id}}/gjenapne"): {},
+    ("POST", f"{_COMPANIES}/peppol/sendinger/{{transmission_id}}/avklar"): {
+        "json": {"outcome": "failed"}
+    },
     ("GET", f"{_COMPANIES}/mottak/epost/{{mail_id}}"): {},
     ("GET", f"{_COMPANIES}/mottak/epost/{{mail_id}}/fil"): {},
     ("GET", f"{_COMPANIES}/mottak/epost/{{mail_id}}/eml"): {},
@@ -535,6 +538,9 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ): {"json": {"reason": "Feilført avregning mot faktura"}},
     ("POST", f"{_COMPANIES}/leverandorfaktura/forskudd/{{prepayment_id}}/reverser"): {
         "json": {"reason": "Feilført forskuddsbetaling til leverandør"}
+    },
+    ("POST", f"{_COMPANIES}/leverandorfaktura/valutavurdering/{{transaction_pk}}/reverser"): {
+        "json": {"mode": "rett"}
     },
     ("POST", f"{_COMPANIES}/lonn/nav-refusjon/{{claim_id}}/utbetalt"): {
         "json": {"paid_date": f"{THIS_YEAR}-03-20"}
@@ -781,6 +787,9 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("PATCH", f"{_COMPANIES}/lager/lagre/{{warehouse_id}}"): {"json": {"name": "Rettet lager"}},
     ("DELETE", f"{_COMPANIES}/lager/lagre/{{warehouse_id}}"): {},
     ("GET", f"{_COMPANIES}/lager/lagre/{{warehouse_id}}/plukkliste/pdf"): {},
+    ("POST", f"{_COMPANIES}/lager/varetelling/{{voucher_id}}/reverser"): {
+        "json": {"reason": "Feil varetelling som skal reverseres"}
+    },
     ("PUT", f"{_COMPANIES}/lonn/ansatte/{{employee_id}}/bruker"): {"json": {"user_id": None}},
     ("PATCH", f"{_COMPANIES}/lonn/lonnsarter/{{pay_code_id}}"): {
         "json": {"name": "Rettet lønnsart"}

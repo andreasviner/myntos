@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import utc_now
 from myntos.core.doc_mail import _validate_email_address
+from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE, UNIT_CODES
 from myntos.domain.faktura.errors import (
@@ -41,6 +42,8 @@ from myntos.domain.faktura.models import (
     RecurringInvoiceRun,
 )
 from myntos.domain.faktura.portal_errors import InvalidPortalRequestError
+from myntos.domain.faktura.recurring.placeholders import advance_date
+from myntos.domain.ledger import dimensions as dimension_service
 from myntos.domain.ledger import kontoplan
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
@@ -307,7 +310,7 @@ async def list_recurring(
     """List recurring invoice templates belonging to ``company``."""
     query = (
         select(RecurringInvoice)
-        .options(selectinload(RecurringInvoice.party))
+        .options(selectinload(RecurringInvoice.party), selectinload(RecurringInvoice.project))
         .where(RecurringInvoice.company_id == company.id)
     )
     if active_only:
@@ -328,7 +331,7 @@ async def get_recurring(
     """Fetch one recurring invoice template strictly scoped to ``company``."""
     stmt = (
         select(RecurringInvoice)
-        .options(selectinload(RecurringInvoice.party))
+        .options(selectinload(RecurringInvoice.party), selectinload(RecurringInvoice.project))
         .where(RecurringInvoice.id == recurring_id, RecurringInvoice.company_id == company.id)
     )
     if for_update:
@@ -383,6 +386,8 @@ async def create_recurring(
     buyer_reference: str | None = None,
     order_reference: str | None = None,
     project_reference: str | None = None,
+    project_id: int | None = None,
+    dimension_value_ids: Sequence[int] = (),
     note: str | None = None,
     document_discount_rate: Decimal = ZERO,
     document_discount_amount: Decimal = ZERO,
@@ -446,6 +451,20 @@ async def create_recurring(
         bool(party.orgnr) if buyer_is_business is None else bool(buyer_is_business)
     )
 
+    from myntos.domain.timer import project_dimension
+
+    resolved_project, merged_dim_ids = await project_dimension.resolve_project_dimension_ids(
+        db,
+        company=company,
+        project_id=project_id,
+        dimension_value_ids=dimension_value_ids,
+    )
+    if merged_dim_ids:
+        await dimension_service.resolve(db, company=company, value_ids=merged_dim_ids)
+    cleaned_project_ref = _clean_text(project_reference)
+    if cleaned_project_ref is None and resolved_project is not None:
+        cleaned_project_ref = resolved_project.code[:128]
+
     now = utc_now()
     template = RecurringInvoice(
         company_id=company.id,
@@ -453,6 +472,7 @@ async def create_recurring(
         title=cleaned_title,
         interval=interval,
         next_issue_date=next_issue_date,
+        anchor_day=next_issue_date.day,
         end_date=end_date,
         payment_terms_days=terms,
         language=resolved_lang,
@@ -465,7 +485,8 @@ async def create_recurring(
         delivery_place=_clean_text(delivery_place),
         buyer_reference=_clean_text(buyer_reference),
         order_reference=_clean_text(order_reference),
-        project_reference=_clean_text(project_reference),
+        project_reference=cleaned_project_ref,
+        project_id=resolved_project.id if resolved_project is not None else None,
         note=_clean_text(note),
         document_discount_rate=checked_rate,
         document_discount_amount=checked_amount,
@@ -484,6 +505,8 @@ async def create_recurring(
         updated_at=now,
     )
     template.party = party
+    template.project = resolved_project
+    template.set_dimension_value_ids(merged_dim_ids)
     db.add(template)
     await db.flush()
     return template
@@ -511,6 +534,8 @@ async def update_recurring(
     buyer_reference: str | _UnsetType | None = UNSET,
     order_reference: str | _UnsetType | None = UNSET,
     project_reference: str | _UnsetType | None = UNSET,
+    project_id: int | _UnsetType | None = UNSET,
+    dimension_value_ids: Sequence[int] | _UnsetType = UNSET,
     note: str | _UnsetType | None = UNSET,
     document_discount_rate: Decimal | _UnsetType = UNSET,
     document_discount_amount: Decimal | _UnsetType = UNSET,
@@ -523,9 +548,18 @@ async def update_recurring(
     email_message: str | _UnsetType | None = UNSET,
     include_share_link: bool | _UnsetType = UNSET,
     active: bool | _UnsetType = UNSET,
+    catch_up_missed: bool = False,
+    today: date | None = None,
 ) -> RecurringInvoice:
-    """Update fields on an existing recurring invoice template."""
+    """Update fields on an existing recurring invoice template.
+
+    When resuming a paused template (``active`` transitioning ``False -> True``)
+    without supplying a new ``next_issue_date`` and with ``catch_up_missed=False``
+    (default), ``next_issue_date`` advances forward to today or the next upcoming
+    period so paused months are never blasted out as back-dated overdue invoices.
+    """
     template = await get_recurring(db, company=company, recurring_id=recurring_id, for_update=True)
+    was_paused = not template.active
 
     if not isinstance(party_id, _UnsetType):
         party = await party_service.get_party(db, company=company, party_pk=party_id)
@@ -542,6 +576,7 @@ async def update_recurring(
         template.interval = interval
     if not isinstance(next_issue_date, _UnsetType):
         template.next_issue_date = next_issue_date
+        template.anchor_day = next_issue_date.day
     if not isinstance(end_date, _UnsetType):
         template.end_date = end_date
     if not isinstance(payment_terms_days, _UnsetType):
@@ -579,6 +614,55 @@ async def update_recurring(
         template.order_reference = _clean_text(order_reference)
     if not isinstance(project_reference, _UnsetType):
         template.project_reference = _clean_text(project_reference)
+    if not isinstance(project_id, _UnsetType) or not isinstance(dimension_value_ids, _UnsetType):
+        from myntos.domain.timer import project_dimension
+
+        old_proj_dim = template.project.dimension_value_id if template.project is not None else None
+        base_dims = (
+            list(dimension_value_ids)
+            if not isinstance(dimension_value_ids, _UnsetType)
+            else template.get_dimension_value_ids()
+        )
+        if not isinstance(project_id, _UnsetType):
+            if old_proj_dim is not None and isinstance(dimension_value_ids, _UnsetType):
+                base_dims = [d for d in base_dims if d != old_proj_dim]
+            if project_id is None:
+                template.project_id = None
+                template.project = None
+                if base_dims:
+                    await dimension_service.resolve(db, company=company, value_ids=base_dims)
+                template.set_dimension_value_ids(base_dims)
+            else:
+                resolved_proj, merged_dims = await project_dimension.resolve_project_dimension_ids(
+                    db,
+                    company=company,
+                    project_id=project_id,
+                    dimension_value_ids=base_dims,
+                )
+                if merged_dims:
+                    await dimension_service.resolve(db, company=company, value_ids=merged_dims)
+                template.project_id = resolved_proj.id if resolved_proj is not None else None
+                template.project = resolved_proj
+                template.set_dimension_value_ids(merged_dims)
+                if (
+                    isinstance(project_reference, _UnsetType)
+                    and template.project_reference is None
+                    and resolved_proj is not None
+                ):
+                    template.project_reference = resolved_proj.code[:128]
+        else:
+            effective_dims = list(base_dims)
+            if template.project_id is not None:
+                _, effective_dims = await project_dimension.resolve_project_dimension_ids(
+                    db,
+                    company=company,
+                    project_id=template.project_id,
+                    dimension_value_ids=effective_dims,
+                    require_active=False,
+                )
+            if effective_dims:
+                await dimension_service.resolve(db, company=company, value_ids=effective_dims)
+            template.set_dimension_value_ids(effective_dims)
     if not isinstance(note, _UnsetType):
         template.note = _clean_text(note)
     if not isinstance(automation_mode, _UnsetType):
@@ -609,6 +693,24 @@ async def update_recurring(
         template.include_share_link = include_share_link
     if not isinstance(active, _UnsetType):
         template.active = active
+
+    if (
+        was_paused
+        and template.active
+        and isinstance(next_issue_date, _UnsetType)
+        and not catch_up_missed
+    ):
+        as_of = today or faktura_payments.today_in_norway()
+        effective_anchor = template.anchor_day or template.next_issue_date.day
+        if template.anchor_day is None:
+            template.anchor_day = effective_anchor
+        while template.next_issue_date < as_of:
+            stepped = advance_date(
+                template.next_issue_date, template.interval, anchor_day=effective_anchor
+            )
+            if stepped <= template.next_issue_date:
+                break
+            template.next_issue_date = stepped
 
     if (
         template.active

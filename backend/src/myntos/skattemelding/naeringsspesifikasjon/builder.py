@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections import defaultdict
 from decimal import Decimal
 
+from myntos.core.formatting import format_decimal as _fmt_dec
+from myntos.core.formatting import format_kroner as _fmt_kr
 from myntos.domain.anlegg.rules import Saldogruppe
 from myntos.domain.anlegg.saldo import SaldoSpecification, SaldoYear
 from myntos.domain.arsoppgjor.findings import Finding, feil, merknad
@@ -19,8 +21,6 @@ from myntos.skattemelding.naeringsspesifikasjon.types import (
     ENK_FULL_REGNSKAPSPLIKT_ASSETS,
     GENERAL_RULES,
     SECTIONS,
-    SMALL_COMPANY_BALANCE,
-    SMALL_COMPANY_REVENUE,
     SMALL_COMPANY_RULES,
     ZERO,
     EquityChange,
@@ -36,6 +36,7 @@ from myntos.skattemelding.naeringsspesifikasjon.types import (
     TemporaryDifferenceLine,
     Virksomhetstype,
     _money,
+    small_company_thresholds,
 )
 
 
@@ -519,7 +520,8 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
             merknad(
                 "jordbrukskonto_inkludert",
                 f"Jordbrukskonto (skatteloven § 14-82) er tatt med i næringsspesifikasjonen "
-                f"med sats {active_jk.rate_percent} % (utgående saldo {active_jk.closing} kr).",
+                f"med sats {_fmt_dec(active_jk.rate_percent)} % "
+                f"(utgående saldo {_fmt_kr(active_jk.closing)} kr).",
             )
         )
     if active_tk is not None:
@@ -529,7 +531,8 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
             merknad(
                 "toemmerkonto_inkludert",
                 f"Tømmerkonto (skatteloven § 14-81) er tatt med i næringsspesifikasjonen "
-                f"med sats {active_tk.rate_percent} % (utgående saldo {active_tk.closing} kr).",
+                f"med sats {_fmt_dec(active_tk.rate_percent)} % "
+                f"(utgående saldo {_fmt_kr(active_tk.closing)} kr).",
             )
         )
     temporary_change = _money(temporary_change)
@@ -557,15 +560,16 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
     rules: str | None = None
     if regnskapsplikt is Regnskapsplikt.FULL:
         revenue = sum((p.natural for p in posts if p.category == "salgsinntekt"), ZERO)
+        rev_limit, bal_limit, _emp_limit, section_ref = small_company_thresholds(grunnlag.year)
         rules = SMALL_COMPANY_RULES
-        if revenue > SMALL_COMPANY_REVENUE and assets > SMALL_COMPANY_BALANCE:
+        if revenue > rev_limit and assets > bal_limit:
             rules = GENERAL_RULES
             findings.append(
                 merknad(
                     "ikke_sma_foretak",
                     "Salgsinntektene og balansesummen er begge over grensene for små foretak "
-                    "(regnskapsloven § 1-6), så næringsspesifikasjonen sier at årsregnskapet "
-                    "følger regnskapslovens alminnelige regler.",
+                    f"(regnskapsloven {section_ref}), så næringsspesifikasjonen sier at "
+                    "årsregnskapet følger regnskapslovens alminnelige regler.",
                 )
             )
 

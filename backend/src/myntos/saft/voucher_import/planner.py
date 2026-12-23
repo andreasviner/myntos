@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping
 from datetime import date
+from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +29,7 @@ from myntos.domain.ledger.models import (
     PartyType,
     TaxCode,
     Transaction,
+    TransactionLine,
 )
 from myntos.saft.errors import SaftWrongYearError
 from myntos.saft.mapping import (
@@ -187,15 +189,29 @@ async def plan(
         )
 
     journal = await _journal(db, company, create=False)
-    existing: set[str] = (
-        set(
-            await db.scalars(
-                select(Transaction.transaction_id).where(Transaction.journal_id == journal.id)
+    existing_meta: dict[str, tuple[date, str, Decimal]] = {}
+    if journal is not None:
+        meta_rows = (
+            await db.execute(
+                select(
+                    Transaction.transaction_id,
+                    Transaction.gl_posting_date,
+                    Transaction.description,
+                    func.coalesce(func.sum(TransactionLine.debit), 0),
+                )
+                .outerjoin(TransactionLine, TransactionLine.transaction_pk == Transaction.id)
+                .where(Transaction.journal_id == journal.id)
+                .group_by(
+                    Transaction.id,
+                    Transaction.transaction_id,
+                    Transaction.gl_posting_date,
+                    Transaction.description,
+                )
             )
-        )
-        if journal is not None
-        else set()
-    )
+        ).all()
+        for tx_id, gl_date, tx_desc, total_dr in meta_rows:
+            existing_meta[str(tx_id)] = (gl_date, str(tx_desc or ""), Decimal(str(total_dr)))
+    existing: set[str] = set(existing_meta)
     accounts, groupings = await chart_of(db, company, first)
     is_farm = landbruk.is_enabled(company)
     ib_moved = account_map(standing.standing, balances.accounts)
@@ -262,15 +278,50 @@ async def plan(
 
     # Visma eAccounting, PowerOffice, 24SevenOffice, Xledger and Unimicro can
     # reuse TransactionID "1" across separate <Journal> blocks (e.g. K-1 and L-1).
-    # Disambiguate only colliding IDs so single-series files (Tripletex, Fiken)
-    # keep their exact "2026-240" numbering and printout matching untouched.
+    # Disambiguate colliding IDs with the journal tag while keeping single-series
+    # files (Tripletex, Fiken) on "2026-240". Because a newer SAF-T export can
+    # introduce a second journal sharing a TransactionID that was earlier
+    # imported under the legacy unsuffixed key ("2026-1"), match colliding
+    # candidates against existing unsuffixed vouchers by date + amount (+ desc)
+    # so previously imported vouchers are never posted a second time.
     tx_key_counts: dict[tuple[int, str], int] = defaultdict(int)
     for tx in found.transactions:
         tx_key_counts[(tx.period_year or tx.on.year, tx.transaction_id)] += 1
     colliding_keys = {key for key, cnt in tx_key_counts.items() if cnt > 1}
+
+    # Pre-match colliding vouchers against any legacy unsuffixed voucher number
+    # already in IMPORT so each existing legacy voucher is claimed at most once.
+    legacy_candidates: dict[str, list[tuple[int, date, date, str, Decimal]]] = defaultdict(list)
+    for tx_idx, tx in enumerate(found.transactions):
+        tx_key = (tx.period_year or tx.on.year, tx.transaction_id)
+        if tx_key not in colliding_keys:
+            continue
+        tx_desc = (tx.description or f"Bilag {tx.transaction_id}")[:255]
+        for on, src_lines in sorted(parts_by_date(tx).items()):
+            if on < start or on > through:
+                continue
+            legacy_no = voucher_number(tx, on, include_journal=False)
+            if legacy_no in existing_meta:
+                total_dr = sum((max(ZERO, ln.amount) for ln in src_lines), ZERO)
+                legacy_candidates[legacy_no].append((tx_idx, on, on, tx_desc, total_dr))
+
+    matched_legacy_parts: set[tuple[int, date]] = set()
+    for legacy_no, cands in legacy_candidates.items():
+        ex_date, ex_desc, ex_total = existing_meta[legacy_no]
+        chosen = next(
+            (c for c in cands if c[1] == ex_date and c[3] == ex_desc and c[4] == ex_total),
+            None,
+        )
+        if chosen is None:
+            chosen = next((c for c in cands if c[1] == ex_date and c[4] == ex_total), None)
+        if chosen is None and len(cands) == 1:
+            chosen = cands[0]
+        if chosen is not None:
+            matched_legacy_parts.add((chosen[0], chosen[1]))
+
     seen_in_file: dict[str, int] = defaultdict(int)
 
-    for transaction in found.transactions:
+    for tx_idx, transaction in enumerate(found.transactions):
         parts = parts_by_date(transaction)
         if len(parts) > 1:
             split += 1
@@ -282,14 +333,20 @@ async def plan(
             if on > through:
                 later += 1
                 continue
-            number = voucher_number(transaction, on, include_journal=tx_key in colliding_keys)
+            is_colliding = tx_key in colliding_keys
+            journal_no = voucher_number(transaction, on, include_journal=True)
+            number = journal_no if is_colliding else voucher_number(transaction, on)
             if number in seen_in_file:
                 seen_in_file[number] += 1
                 suffix = f"-{seen_in_file[number]}"
                 number = f"{number[: 64 - len(suffix)]}{suffix}"
             else:
                 seen_in_file[number] = 1
-            if number in existing:
+            if (
+                number in existing
+                or (not is_colliding and journal_no in existing)
+                or (tx_idx, on) in matched_legacy_parts
+            ):
                 already += 1
                 continue
             if sum((line.amount for line in source_lines), ZERO) != ZERO:

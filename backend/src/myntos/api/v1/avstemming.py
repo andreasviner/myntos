@@ -25,9 +25,11 @@
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import BaseModel, Field
@@ -477,7 +479,25 @@ async def download_reconciliation_zip(
         include_skatteetaten=fra_skatteetaten,
         include_psd2=can_see_psd2(request, context),
     )
-    pkg = avstemming_export.build_reconciliation_zip(report, context.company)
+
+    @dataclass(frozen=True)
+    class _CompanyZipSnapshot:
+        id: int
+        name: str
+        orgnr: str | None
+        vat_registered: bool
+
+    company_snap = _CompanyZipSnapshot(
+        id=context.company.id,
+        name=context.company.name,
+        orgnr=context.company.orgnr,
+        vat_registered=bool(context.company.vat_registered),
+    )
+    # Offload CPU-bound PDF/CSV/ZIP assembly off the event loop using plain
+    # dataclasses only (never passing AsyncSession or ORM models into threads).
+    pkg = await asyncio.to_thread(
+        avstemming_export.build_reconciliation_zip, report, cast(Any, company_snap)
+    )
     return file_response(
         pkg.content,
         media_type="application/zip",

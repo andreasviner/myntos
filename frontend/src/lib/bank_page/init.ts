@@ -3,6 +3,7 @@ import { currentCompany, loadCompanies } from '../company';
 import { el, setStatus, show } from '../dom';
 import { companyOrgnrLabel } from '../format';
 import { LANG_EVENT, t } from '../i18n';
+import { isMottakDirectAccountEnabled } from '../mottak_account_picker';
 import { loadSession, redirectToLogin } from '../session';
 import { createCompositeAndVoucherDialogs } from './composite_and_voucher_dialogs';
 import { createLinesController } from './lines';
@@ -104,6 +105,8 @@ export function initBankPage(): void {
       const current = currentCompany(companies);
       if (current === undefined) return;
       ctx.company = current;
+      ctx.user = session.user;
+      ctx.directAccountMode = isMottakDirectAccountEnabled(session.user);
       el('#orgnr').textContent = companyOrgnrLabel(ctx.company.orgnr);
       populateBankAccountFilter(ctx);
       if (mayWrite(ctx)) {

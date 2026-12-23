@@ -59,6 +59,7 @@ The «Reise og kjørebok» page supports international business trips alongside 
 
 - Both foreign per diem destinations and foreign-currency conversion details (original currency, amount, and exchange rate) appear clearly on the downloaded claim PDF («Last ned PDF»).
 - Standard Norwegian road tolls and ferries are VAT-free (`tax_code: "0"`), so imported AutoPASS rows never claim erroneous input VAT.
+- For **2027**, foreign per diem destinations provisionally fall back to the 2026 Statens utenlandsdietter table until the updated PM-2026-10 foreign country table is loaded; the «Reise og kjørebok» page shows a visible provisional notice banner whenever 2027+ foreign rates are selected.
 
 ## Related
 

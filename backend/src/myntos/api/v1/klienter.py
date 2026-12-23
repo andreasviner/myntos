@@ -14,7 +14,7 @@ from datetime import date, datetime
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
-from myntos.api.deps import CurrentUser, DbSession
+from myntos.api.deps import CurrentSession, CurrentUser, DbSession
 from myntos.core.clock import as_utc
 from myntos.domain.klienter import service as klienter_service
 
@@ -75,6 +75,7 @@ class ClientOverviewResponse(BaseModel):
 @router.get("/klienter")
 async def list_clients(
     user: CurrentUser,
+    session: CurrentSession,
     db: DbSession,
     sok: str | None = Query(
         default=None,
@@ -101,7 +102,9 @@ async def list_clients(
     Requires a human login session. Agent keys are strictly scoped to one
     company and always receive 403 ``not_for_agent_keys`` here.
     """
-    overview = await klienter_service.overview_for_user(db, user_id=user.id, search=sok)
+    overview = await klienter_service.overview_for_user(
+        db, user_id=user.id, search=sok, session=session
+    )
     return ClientOverviewResponse(
         today=overview.today,
         summary=ClientOverviewSummaryResponse(

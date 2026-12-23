@@ -1,0 +1,235 @@
+---
+/**
+ * Interaktiv, rolig produktvisning («Se Myntos i bruk.») på den offentlige
+ * forsiden rett over «Vanlige spørsmål».
+ *
+ * Viser syv korte arbeidsflyter fra ekte Myntos (KI, Kvitteringer, MVA-melding,
+ * Faktura, Skattemelding, Lønn og mobilappen) med ren faneveksling og låst
+ * visningsflate (`inert`) slik at avspillingen ikke avbrytes av klikk eller
+ * tastetrykk. All animasjon styres av `src/lib/home_interactive_showcase.ts` og
+ * pauses automatisk utenfor synsfeltet og ved `prefers-reduced-motion`.
+ */
+import HomeShowcaseApp from './HomeShowcaseApp.astro';
+import HomeShowcaseFilings from './HomeShowcaseFilings.astro';
+import HomeShowcaseKiFaktura from './HomeShowcaseKiFaktura.astro';
+---
+
+<section class="home-section his-section" id="se-i-bruk" aria-labelledby="his-heading">
+  <header class="his-header">
+    <h2 class="his-title" id="his-heading">Se Myntos i bruk.</h2>
+    <p class="his-subtitle">Rolig forhåndsvisning rett fra appen.</p>
+  </header>
+
+  <div class="his-tabs-wrap">
+    <div class="his-tabs" id="his-tablist" role="tablist" aria-label="Velg arbeidsflyt i Myntos">
+      <span class="his-tab-indicator" id="his-tab-indicator" aria-hidden="true"></span>
+      <button
+        type="button"
+        role="tab"
+        class="his-tab"
+        id="his-tab-ki"
+        data-his-scene="ki"
+        aria-selected="true"
+        aria-controls="his-panel-ki"
+      >
+        KI
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="his-tab"
+        id="his-tab-kvitteringer"
+        data-his-scene="kvitteringer"
+        aria-selected="false"
+        aria-controls="his-panel-kvitteringer"
+        tabindex="-1"
+      >
+        Kvitteringer
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="his-tab"
+        id="his-tab-mva"
+        data-his-scene="mva"
+        aria-selected="false"
+        aria-controls="his-panel-mva"
+        tabindex="-1"
+      >
+        MVA-melding
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="his-tab"
+        id="his-tab-faktura"
+        data-his-scene="faktura"
+        aria-selected="false"
+        aria-controls="his-panel-faktura"
+        tabindex="-1"
+      >
+        Faktura
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="his-tab"
+        id="his-tab-skattemelding"
+        data-his-scene="skattemelding"
+        aria-selected="false"
+        aria-controls="his-panel-skattemelding"
+        tabindex="-1"
+      >
+        Skattemelding
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="his-tab"
+        id="his-tab-lonn"
+        data-his-scene="lonn"
+        aria-selected="false"
+        aria-controls="his-panel-lonn"
+        tabindex="-1"
+      >
+        Lønn
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="his-tab"
+        id="his-tab-app"
+        data-his-scene="app"
+        aria-selected="false"
+        aria-controls="his-panel-app"
+        tabindex="-1"
+      >
+        App
+      </button>
+    </div>
+  </div>
+
+  <p class="his-scene-caption" id="his-scene-caption" aria-live="polite">
+    La KI gjøre hele regnskapet for deg. Bare skriv hva du trenger hjelp til.
+  </p>
+
+  <div class="his-browser" role="region" aria-label="Eksempelvindu fra Myntos">
+    <div class="his-browser-chrome">
+      <div class="his-browser-dots" aria-hidden="true">
+        <span class="his-browser-dot"></span>
+        <span class="his-browser-dot"></span>
+        <span class="his-browser-dot"></span>
+      </div>
+
+      <div class="his-browser-url">
+        <svg
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="3.5" y="7" width="9" height="6.5" rx="1.6"></rect>
+          <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"></path>
+        </svg>
+        <span id="his-browser-url-text" data-no-translate>myntos.no/ki/</span>
+      </div>
+
+      <div class="his-browser-chrome-right">
+        <button
+          type="button"
+          class="his-chrome-replay-btn"
+          id="his-replay-btn"
+          title="Spill av denne visningen på nytt"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3 8a5 5 0 1 1 1.4 3.5"></path>
+            <path d="M3 4.5V8h3.5"></path>
+          </svg>
+          <span>Spill på nytt</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="his-stage" id="his-stage">
+      <div class="his-canvas" id="his-canvas" inert>
+        <HomeShowcaseKiFaktura />
+        <HomeShowcaseFilings />
+        <HomeShowcaseApp />
+      </div>
+
+      <!-- Minimalistisk PDF-forhåndsvisning over Faktura (ekte Myntos A4-utkast) -->
+      <div class="his-pdf-backdrop" id="his-pdf-backdrop" inert hidden>
+        <div class="his-pdf-frame">
+          <button
+            type="button"
+            class="his-pdf-close"
+            id="his-pdf-close-btn"
+            aria-label="Lukk forhåndsvisning"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M4 4l8 8M12 4l-8 8"></path>
+            </svg>
+          </button>
+          <div class="his-pdf-scroll" id="his-pdf-scroll">
+            <img
+              id="his-pdf-img"
+              src="/images/home-showcase-faktura-utkast.png"
+              alt="Forhåndsvisning av fakturautkast som PDF"
+              class="his-pdf-page-img"
+              loading="lazy"
+              decoding="async"
+              fetchpriority="low"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div class="his-cursor" id="his-cursor" aria-hidden="true">
+        <span class="his-cursor-ripple"></span>
+        <svg class="his-cursor-svg" viewBox="0 0 24 24" fill="none">
+          <path
+            d="M4.5 2.5 19 12.2l-6.4 1.1-3.1 6.1L4.5 2.5Z"
+            fill="#10201c"
+            stroke="#ffffff"
+            stroke-width="1.8"
+            stroke-linejoin="round"
+          ></path>
+        </svg>
+      </div>
+
+      <div class="his-progress-track" aria-hidden="true">
+        <div class="his-progress-fill" id="his-progress-fill"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="his-footnote">
+    <p class="his-footnote-note">Velg en fane over for å se en annen del av Myntos.</p>
+    <div class="his-footnote-controls">
+      <button type="button" class="his-link-btn" id="his-toggle-autoplay" aria-pressed="true">
+        <span class="his-autoplay-dot" id="his-autoplay-dot" data-state="playing" aria-hidden="true"></span>
+        <span id="his-autoplay-label">Auto-demo på</span>
+      </button>
+    </div>
+  </div>
+</section>

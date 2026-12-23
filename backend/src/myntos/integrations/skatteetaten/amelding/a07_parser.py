@@ -287,6 +287,7 @@ def _parse_a07_months(mottatt: dict[str, Any]) -> list[A07MonthlyRow]:
         if sub.get("erstatterMeldingsId")
     }
     by_period: dict[str, tuple[Decimal, Decimal]] = {}
+    latest_msg_id_by_period: dict[str, str] = {}
     for sub in raw_subs:
         msg_id = str(sub.get("meldingsId") or "").strip()
         if msg_id and msg_id in replaced_ids:
@@ -297,6 +298,8 @@ def _parse_a07_months(mottatt: dict[str, Any]) -> list[A07MonthlyRow]:
         period_label = str(sub.get("kalendermaaned") or "").strip()
         if not period_label:
             continue
+        if msg_id:
+            latest_msg_id_by_period[period_label] = msg_id
         # Zero-salary A-meldinger (active employments only) may omit the totals
         # block; still record the confirmed calendar month with 0.00 kr.
         tot = sub.get("mottattAvgiftOgTrekkTotalt")
@@ -315,6 +318,7 @@ def _parse_a07_months(mottatt: dict[str, Any]) -> list[A07MonthlyRow]:
             forskuddstrekk=m_tax.quantize(Decimal("0.01")),
             aga=m_aga.quantize(Decimal("0.01")),
             aga_basis=ZERO,
+            meldings_id=latest_msg_id_by_period.get(period_label),
         )
         for period_label, (m_tax, m_aga) in sorted(by_period.items())
     ]

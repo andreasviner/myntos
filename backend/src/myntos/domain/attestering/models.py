@@ -176,6 +176,10 @@ class AttesteringRequest(Base):
         ForeignKey("attestering_rule.id", ondelete="SET NULL"), nullable=True
     )
     amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    # Normalized creditor bank account (Norwegian 11-digit or IBAN) snapshotted when
+    # a supplier-invoice approval request is created so payment execution rejects
+    # account substitution after approval. NULL for non-invoice requests or legacy rows.
+    approved_bank_account: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(
         String(24), nullable=False, default=RequestStatus.VENTER.value
     )

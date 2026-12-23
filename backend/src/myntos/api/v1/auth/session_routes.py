@@ -19,6 +19,13 @@ from myntos.core.i18n import current_language, normalize_language
 from myntos.core.turnstile import verify_turnstile
 from myntos.domain.identity import biometric_service, email_tokens, service, totp_service
 from myntos.domain.identity.account_mail import security_event_mail
+from myntos.domain.identity.errors import (
+    AccountDisabledError,
+    AccountLockedError,
+    InvalidCredentialsError,
+    InvalidTotpChallengeError,
+    InvalidTotpCodeError,
+)
 from myntos.domain.identity.models import AgentKeyKind, AgentKeyStop
 
 from .helpers import (
@@ -107,7 +114,15 @@ async def register(
     if post.configured:
         link = await email_tokens.issue_verification_link(db, user)
         background.add_task(_send_quietly, post, _verification_message(link))
-    return await _sign_in(db, request, response, user, want_token=payload.issue_bearer_token)
+    return await _sign_in(
+        db,
+        request,
+        response,
+        user,
+        want_token=payload.issue_bearer_token,
+        auth_method="password",
+        mfa_verified=False,
+    )
 
 
 @router.post("/login")
@@ -150,14 +165,21 @@ async def login(
       (ten, for fifteen minutes, by default). The right password is refused too
       until the lock runs out, because the lock is on the account and not on
       the guess; a password reset lifts it at once.
+    - 429 ``auth_rate_limited``: too many login attempts from this client IP
+      address in a short window (stops password spraying across accounts).
     - 403 ``account_disabled``: the account is deactivated.
     - 409 ``bankid_account``: the account signs in with BankID and nothing
       else, so even the right password is not a way in. Sign in with BankID
       (the browser goes to ``/api/v1/auth/bankid/start``).
     """
-    user = await service.authenticate_with_password(
-        db, email=payload.email, password=payload.password
-    )
+    rate_limit.check_login_rate_limit(request)
+    try:
+        user = await service.authenticate_with_password(
+            db, email=payload.email, password=payload.password
+        )
+    except (InvalidCredentialsError, AccountLockedError, AccountDisabledError):
+        rate_limit.record_failed_login_attempt(request)
+        raise
     if await totp_service.has_confirmed_totp(db, user.id):
         challenge = await totp_service.issue_login_challenge(
             db, user, issue_bearer_token=payload.issue_bearer_token
@@ -168,7 +190,15 @@ async def login(
             challenge_token=challenge.token,
             expires_at=challenge.expires_at,
         )
-    return await _sign_in(db, request, response, user, want_token=payload.issue_bearer_token)
+    return await _sign_in(
+        db,
+        request,
+        response,
+        user,
+        want_token=payload.issue_bearer_token,
+        auth_method="password",
+        mfa_verified=False,
+    )
 
 
 @router.post("/login/totp")
@@ -197,20 +227,40 @@ async def login_totp(
       Sign in again from ``POST /api/v1/auth/login``.
     - 429 ``account_locked``: too many failed login or 2FA attempts; wait for
       the lockout window to pass.
+    - 429 ``auth_rate_limited``: too many login attempts from this client IP
+      address in a short window.
     - 403 ``account_disabled``: the account is deactivated.
     - 409 ``bankid_account``: the account switched to BankID since step 1.
     - 503 ``totp_not_available``: ``TOTP_ENCRYPTION_KEY`` is missing or could
       not decrypt the stored secret; fails closed rather than bypassing 2FA.
     """
-    verified = await totp_service.verify_login_challenge(
-        db, challenge_token=payload.challenge_token, code=payload.code
-    )
+    rate_limit.check_login_rate_limit(request)
+    try:
+        verified = await totp_service.verify_login_challenge(
+            db, challenge_token=payload.challenge_token, code=payload.code
+        )
+    except (
+        InvalidTotpCodeError,
+        InvalidTotpChallengeError,
+        AccountLockedError,
+        AccountDisabledError,
+    ):
+        rate_limit.record_failed_login_attempt(request)
+        raise
     want_token = (
         verified.issue_bearer_token
         if payload.issue_bearer_token is None
         else payload.issue_bearer_token
     )
-    return await _sign_in(db, request, response, verified.user, want_token=want_token)
+    return await _sign_in(
+        db,
+        request,
+        response,
+        verified.user,
+        want_token=want_token,
+        auth_method="password_totp",
+        mfa_verified=True,
+    )
 
 
 @router.post("/biometric/challenge")
@@ -267,7 +317,15 @@ async def biometric_verify(
         challenge_token=payload.challenge_token,
         signature=payload.signature,
     )
-    return await _sign_in(db, request, response, user, want_token=payload.issue_bearer_token)
+    return await _sign_in(
+        db,
+        request,
+        response,
+        user,
+        want_token=payload.issue_bearer_token,
+        auth_method="biometric",
+        mfa_verified=False,
+    )
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

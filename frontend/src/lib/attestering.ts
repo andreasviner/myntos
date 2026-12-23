@@ -15,6 +15,7 @@ import type {
   AttesteringRuleDocumentKind,
 } from './api';
 import { kroner } from './format';
+import { parseNorwegianAmount } from './number_parse';
 
 export type StatusTone = 'ok' | 'warn' | 'danger' | 'muted';
 
@@ -188,15 +189,15 @@ export function canSubmitDocumentForApproval(
 export function parseOptionalAmountInput(
   raw: string,
 ): { value: string | null; error: string | null } {
-  const cleaned = raw.trim().replace(/\s+/g, '').replace(',', '.');
-  if (cleaned === '') {
+  if (raw.trim() === '') {
     return { value: null, error: null };
   }
-  if (!/^\d+(?:\.\d{1,2})?$/.test(cleaned)) {
+  const parsed = parseNorwegianAmount(raw, { decimals: 2, emptyAsZero: false });
+  if (parsed === null || parsed.startsWith('-')) {
     return {
       value: null,
       error: 'Beløpet må være et positivt tall med høyst to desimaler (for eksempel 10000,00).',
     };
   }
-  return { value: cleaned, error: null };
+  return { value: parsed, error: null };
 }

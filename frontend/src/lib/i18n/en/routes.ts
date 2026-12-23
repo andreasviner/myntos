@@ -16,38 +16,83 @@ function cleanPath(pathname: string): string {
 export async function loadRouteBundle(pathname: string): Promise<TranslationBundle | null> {
   const path = cleanPath(pathname);
 
+  if (path === '/') {
+    const mod = await import('./pages/public_home_bundle');
+    return mod.default;
+  }
+
   if (
-    path === '/' ||
     path === '/funksjoner/' ||
-    path === '/gratis-regnskapsprogram/' ||
     path === '/priser/' ||
     path === '/betalte-tillegg/' ||
     path === '/planer/' ||
-    path === '/bankpriser/' ||
-    path === '/kid-og-ocr/' ||
-    path === '/voec-og-importmva/' ||
     path === '/ki/about/' ||
-    path === '/ki/selvhosting/' ||
-    path === '/llms/' ||
-    path === '/selvhosting/' ||
     path === '/datadeling/' ||
-    path === '/personvern/' ||
-    path === '/databehandleravtale/' ||
-    path === '/sikkerhet/' ||
-    path === '/kvantesikkerhet/' ||
-    path === '/status/' ||
-    path === '/vilkar/' ||
-    path === '/ansvar/' ||
     path === '/tilbakemelding/' ||
     path === '/404/' ||
-    path === '/404.html/' ||
-    path.startsWith('/kalkulator/') ||
-    path.startsWith('/kom-i-gang/') ||
-    path.startsWith('/ordbok/') ||
-    path.startsWith('/regnskapsprogram/') ||
-    path.startsWith('/sammenlign/')
+    path === '/404.html/'
   ) {
-    const mod = await import('./pages/public');
+    const mod = await import('./pages/public_product');
+    return mod.default;
+  }
+
+  if (path === '/personvern/' || path === '/vilkar/' || path === '/ansvar/') {
+    const mod = await import('./pages/public_legal');
+    return mod.default;
+  }
+
+  if (path === '/databehandleravtale/') {
+    const mod = await import('./pages/public_dpa');
+    return mod.default;
+  }
+
+  if (path === '/status/' || path === '/sikkerhet/' || path === '/kvantesikkerhet/') {
+    const mod = await import('./pages/public_security');
+    return mod.default;
+  }
+
+  if (
+    path === '/bankpriser/' ||
+    path === '/selvhosting/' ||
+    path === '/ki/selvhosting/' ||
+    path.startsWith('/kom-i-gang/')
+  ) {
+    const mod = await import('./pages/public_guides');
+    return mod.default;
+  }
+
+  if (path === '/kid-og-ocr/') {
+    const mod = await import('./pages/public_ocr');
+    return mod.default;
+  }
+
+  if (path === '/voec-og-importmva/') {
+    const mod = await import('./pages/public_voec');
+    return mod.default;
+  }
+
+  if (path === '/llms/') {
+    const mod = await import('./pages/public_llms');
+    return mod.default;
+  }
+
+  if (path.startsWith('/ordbok/')) {
+    const mod = await import('./pages/public_ordbok');
+    return mod.default;
+  }
+
+  if (path.startsWith('/kalkulator/')) {
+    const mod = await import('./pages/public_kalkulator');
+    return mod.default;
+  }
+
+  if (path === '/gratis-regnskapsprogram/' || path.startsWith('/regnskapsprogram/')) {
+    const mod = await import('./pages/public_landing_geo');
+    return mod.default;
+  }
+
+  if (path.startsWith('/sammenlign/')) {
+    const mod = await import('./pages/public_compare');
     return mod.default;
   }
 

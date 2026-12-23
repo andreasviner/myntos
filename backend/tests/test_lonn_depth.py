@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 from collections.abc import Iterator
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -16,6 +17,7 @@ from pypdf import PdfReader
 from myntos.core.config import get_settings
 from myntos.domain.lonn import benefits
 from myntos.domain.lonn.errors import InvalidPayrollDataError
+from myntos.domain.lonn.service import benefits as lonn_benefits_service
 from myntos.domain.server_errors.recorder import RECORDER
 from tests.conftest import (
     PASSWORD,
@@ -26,6 +28,7 @@ from tests.conftest import (
     write,
 )
 from tests.test_cashflow_api import THIS_YEAR, create_company
+from tests.test_faktura_api import make_company
 from tests.test_lonn import TENOR_FNR_1, TENOR_FNR_2
 
 
@@ -138,12 +141,16 @@ def test_deduction_amount_fixed_percent_and_debt_cap() -> None:
 
 
 def test_benefits_garnishments_custom_pay_codes_gl_and_reversal(
-    client: TestClient, payroll_pii_key: str
+    client: TestClient, payroll_pii_key: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     del payroll_pii_key
+    year = 2026
+    monkeypatch.setattr(lonn_benefits_service, "oslo_today", lambda: date(year, 3, 15))
     session = register(client, "admin@dybdelonn.no", full_name="Lønn Admin")
     org_id = session["memberships"][0]["organization_id"]
-    company = create_company(client, org_id, orgnr="910000101", name="Dybdelønn AS")
+    company = make_company(
+        client, org_id, orgnr="910000101", name="Dybdelønn AS", first_financial_year=year
+    )
     cid = int(company["id"])
 
     # Configure payroll settings (zone 1 = 14.1 %, 12 % feriepenger, 2 % OTP).
@@ -180,7 +187,7 @@ def test_benefits_garnishments_custom_pay_codes_gl_and_reversal(
             client,
             "PUT",
             f"/api/v1/companies/{cid}/lonn/ansatte/{emp_id}/skattekort",
-            json={"skattekort_type": "prosentkort", "year": THIS_YEAR, "prosent": "30.00"},
+            json={"skattekort_type": "prosentkort", "year": year, "prosent": "30.00"},
         ).status_code
         == 200
     )
@@ -189,7 +196,7 @@ def test_benefits_garnishments_custom_pay_codes_gl_and_reversal(
             client,
             "POST",
             f"/api/v1/companies/{cid}/lonn/ansatte/{emp_id}/arbeidsforhold",
-            json={"start_date": f"{THIS_YEAR}-01-01", "monthly_salary": "50000.00"},
+            json={"start_date": f"{year}-01-01", "monthly_salary": "50000.00"},
         ).status_code
         == 201
     )
@@ -203,7 +210,7 @@ def test_benefits_garnishments_custom_pay_codes_gl_and_reversal(
             "employee_id": emp_id,
             "benefit_kind": "ekom",
             "description": "Fri mobil og bredbånd",
-            "start_date": f"{THIS_YEAR}-01-01",
+            "start_date": f"{year}-01-01",
         },
     )
     assert ekom_resp.status_code == 201, ekom_resp.text
@@ -218,8 +225,9 @@ def test_benefits_garnishments_custom_pay_codes_gl_and_reversal(
             "benefit_kind": "firmabil",
             "description": "Firmabil elbil",
             "car_list_price": "500000.00",
-            "car_first_reg_year": THIS_YEAR,
-            "start_date": f"{THIS_YEAR}-01-01",
+            "car_first_reg_year": year,
+            "car_fuel_type": "elbil",
+            "start_date": f"{year}-01-01",
         },
     )
     assert car_resp.status_code == 201, car_resp.text
@@ -231,7 +239,7 @@ def test_benefits_garnishments_custom_pay_codes_gl_and_reversal(
         client,
         "PATCH",
         f"/api/v1/companies/{cid}/lonn/naturalytelser/{car_id}",
-        json={"car_list_price": "300000.00", "recalculate_value": True},
+        json={"car_list_price": "300000.00", "recalculate_value": True, "year": year},
     )
     assert car_upd.status_code == 200, car_upd.text
     assert Decimal(car_upd.json()["monthly_taxable_value"]) == Decimal("7500.00")
@@ -250,7 +258,7 @@ def test_benefits_garnishments_custom_pay_codes_gl_and_reversal(
             "kid": "123456789",
             "monthly_amount": "3000.00",
             "total_debt_amount": "2000.00",
-            "start_date": f"{THIS_YEAR}-01-01",
+            "start_date": f"{year}-01-01",
         },
     )
     assert garn_resp.status_code == 201, garn_resp.text
@@ -266,7 +274,7 @@ def test_benefits_garnishments_custom_pay_codes_gl_and_reversal(
             "deduction_kind": "fagforening",
             "creditor_name": "Tekna",
             "monthly_amount": "500.00",
-            "start_date": f"{THIS_YEAR}-01-01",
+            "start_date": f"{year}-01-01",
         },
     )
     assert union_resp.status_code == 201, union_resp.text
@@ -281,7 +289,7 @@ def test_benefits_garnishments_custom_pay_codes_gl_and_reversal(
             "creditor_name": "NAV Innkreving",
             "creditor_account": "15062033158",
             "monthly_amount": "1000.00",
-            "start_date": f"{THIS_YEAR}-01-01",
+            "start_date": f"{year}-01-01",
         },
         headers=key_hdr,
     )
@@ -339,9 +347,9 @@ def test_benefits_garnishments_custom_pay_codes_gl_and_reversal(
     # 4. Preview & create payroll run combining base 50k + styrehonorar 10k + kår 5k +
     #    benefits (366 + 7 500 = 7 866) + deductions (utleggstrekk capped 2 000 + fagforening 500).
     run_payload = {
-        "year": THIS_YEAR,
+        "year": year,
         "month": 3,
-        "payday": f"{THIS_YEAR}-03-25",
+        "payday": f"{year}-03-25",
         "variable_lines": [
             {"employee_id": emp_id, "pay_code_id": styre_pc_id, "amount": "10000.00"},
             {"employee_id": emp_id, "pay_code_id": kaar_pc_id, "amount": "5000.00"},
@@ -423,7 +431,7 @@ def test_benefits_garnishments_custom_pay_codes_gl_and_reversal(
     assert "Styrehonorar" in pdf_text
 
     # Verify A-melding preview picks up naturalytelser & styrehonorar cleanly.
-    am_prev = client.get(f"/api/v1/companies/{cid}/amelding/forhandsvis?year={THIS_YEAR}&month=3")
+    am_prev = client.get(f"/api/v1/companies/{cid}/amelding/forhandsvis?year={year}&month=3")
     assert am_prev.status_code == 200, am_prev.text
     inntekter = am_prev.json()["inntektsmottakere"][0]["inntekter"]
     besk_set = {(i["beskrivelse"], i["fordel"]) for i in inntekter}
@@ -720,7 +728,8 @@ def test_firmabil_drops_to_75_percent_across_payroll_years_and_preserves_overrid
     )
     assert car_std.status_code == 201, car_std.text
     car_std_id = int(car_std.json()["id"])
-    assert Decimal(car_std.json()["monthly_taxable_value"]) == Decimal("11419.17")
+    expected_display_val = Decimal("11419.17") if date.today().year <= 2026 else Decimal("7600.00")
+    assert Decimal(car_std.json()["monthly_taxable_value"]) == expected_display_val
 
     # Employee 2: explicit manual override (e.g. > 40 000 km yrkeskjøring -> 75 % on a 2025 car).
     car_ov = write(
@@ -925,6 +934,7 @@ def test_benefits_deductions_and_pay_codes_return_domain_422_without_error_log(
             "description": "Firmabil elbil",
             "car_list_price": "500 000,00",
             "car_first_reg_year": str(THIS_YEAR),
+            "car_fuel_type": "elbil",
             "start_date": f"{THIS_YEAR}-01-01",
         },
     )

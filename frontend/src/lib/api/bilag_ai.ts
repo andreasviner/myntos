@@ -46,6 +46,16 @@ export interface BankMatchInfo {
   matched_by?: string;
 }
 
+/** One proposed line of a composite voucher (`POST .../cashflow/sammensatt`). */
+export interface SuggestedCompositeLine {
+  type_code: string;
+  type_label?: string | null;
+  gross_amount: string;
+  tax_code?: string | null;
+  description?: string | null;
+  account_number?: string | null;
+}
+
 /**
  * What an uploaded document appears to say, as form values.
  *
@@ -60,6 +70,8 @@ export interface InvoiceSuggestion {
   type_label: string | null;
   type_source: FieldSource | null;
   tax_code: string | null;
+  /** Optional NS 4102 account override when settled to a specific account in the chart. */
+  account_number?: string | null;
   occurred_on: string | null;
   gross_amount: string | null;
   vat_amount: string | null;
@@ -134,6 +146,12 @@ export interface InvoiceSuggestion {
    * the user confirms whether this is income or an expense.
    */
   needs_direction_confirmation?: boolean;
+  /**
+   * Proposed lines when the document represents one composite voucher
+   * (`POST .../cashflow/sammensatt`, 2+ lines such as import VAT + freight or
+   * a mixed-rate receipt).
+   */
+  suggested_lines?: SuggestedCompositeLine[];
   /** Direction detected by the model during the pre-check (`inn` or `ut`). */
   detected_direction?: Direction | null;
   /** Direction the user had selected when the mismatch was detected. */
@@ -167,6 +185,14 @@ export interface SuggestionOption {
   tax_code: string | null;
   /** The payment is several things: one line each, in a composite entry. */
   split: boolean;
+  /** Deterministic action identifier (e.g. `'add_pages'`, `'restore_import_split'`). */
+  action?: string | null;
+  /** Specific NS 4102 account override within the category's account type. */
+  account_number?: string | null;
+  /** True when picking this option collapses a composite split back to one line. */
+  collapse_composite?: boolean;
+  /** Safe site-relative path (e.g. `'/leverandorfaktura/'` or `'/reise/'`) to navigate to. */
+  navigate_href?: string | null;
 }
 
 /** What the person said to one question. */
@@ -174,6 +200,8 @@ export interface SuggestionAnswer {
   key: string | null;
   question: string;
   answer: string;
+  /** Action identifier from the chosen `SuggestionOption`, when present. */
+  action?: string | null;
 }
 
 /** One uploaded file, and how much text came out of it. */

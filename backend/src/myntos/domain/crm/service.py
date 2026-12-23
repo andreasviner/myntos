@@ -47,6 +47,16 @@ UNSET: Final[_UnsetType] = _UnsetType()
 
 HUNDRED = Decimal("100")
 
+#: Default win probability (%) per sales pipeline stage.
+DEFAULT_STAGE_PROBABILITIES: dict[str, int] = {
+    DealStage.NY.value: 20,
+    DealStage.KONTAKTET.value: 35,
+    DealStage.TILBUD_SENDT.value: 50,
+    DealStage.FORHANDLING.value: 75,
+    DealStage.VUNNET.value: 100,
+    DealStage.TAPT.value: 0,
+}
+
 
 @dataclass(frozen=True)
 class PipelineStageSummary:
@@ -361,12 +371,7 @@ async def create_deal(
     checked_value = _check_money(value_nok, field="Verdi")
 
     if probability_percent is None:
-        if stage == DealStage.VUNNET.value:
-            prob = 100
-        elif stage == DealStage.TAPT.value:
-            prob = 0
-        else:
-            prob = 50
+        prob = DEFAULT_STAGE_PROBABILITIES[stage]
     else:
         if not 0 <= probability_percent <= 100:
             raise InvalidCrmDataError("sannsynlighet må være mellom 0 og 100 %")
@@ -442,12 +447,18 @@ async def update_deal(
     if not isinstance(stage, _UnsetType):
         if stage not in VALID_DEAL_STAGES:
             raise InvalidCrmDataError(f"ukjent salgsfase {stage!r}")
+        previous_stage = deal.stage
         deal.stage = stage
         if isinstance(probability_percent, _UnsetType):
             if stage == DealStage.VUNNET.value:
-                deal.probability_percent = 100
+                deal.probability_percent = DEFAULT_STAGE_PROBABILITIES[DealStage.VUNNET.value]
             elif stage == DealStage.TAPT.value:
-                deal.probability_percent = 0
+                deal.probability_percent = DEFAULT_STAGE_PROBABILITIES[DealStage.TAPT.value]
+            elif previous_stage in (DealStage.VUNNET.value, DealStage.TAPT.value):
+                # Reopening a won/lost deal resets probability to the target
+                # open stage's default instead of leaving 100 % or 0 % in the
+                # weighted pipeline forecast.
+                deal.probability_percent = DEFAULT_STAGE_PROBABILITIES[stage]
     if not isinstance(probability_percent, _UnsetType):
         if not 0 <= probability_percent <= 100:
             raise InvalidCrmDataError("sannsynlighet må være mellom 0 og 100 %")

@@ -81,6 +81,17 @@ class Code:
     tilleggskategori: str | None = None
     #: True when ``forskjellstypeGjelderPetroleum`` restricts the code to petroleum companies.
     petroleum_only: bool = False
+    #: Verification status from ``satserIFormuesOgInntektsskatt`` (``verifiseringsstatus``),
+    #: e.g. ``verifisertIForskriftEllerVedtak`` (final) or ``verifisertInntilVidere`` (provisional).
+    verification_status: str | None = None
+
+    @property
+    def is_provisional(self) -> bool:
+        """Whether Skatteetaten marks this rate as provisional rather than finally adopted."""
+        return (
+            self.verification_status is not None
+            and self.verification_status != "verifisertIForskriftEllerVedtak"
+        )
 
     def allows(self, *, regnskapsplikt: str, business_type: str) -> bool:
         """Whether a business of this kind and regnskapsplikt may use the code."""
@@ -122,6 +133,7 @@ def _code(list_name: str, kode: ET.Element) -> Code:
         rate_value=next(iter(values.get("satsverdi", ())), None),
         tilleggskategori=next(iter(values.get("tilleggskategori", ())), None),
         petroleum_only=values.get("forskjellstypeGjelderPetroleum") == ["kunPetroleum"],
+        verification_status=next(iter(values.get("verifiseringsstatus", ())), None),
     )
 
 
@@ -169,12 +181,19 @@ def by_code(year: int, list_name: str) -> dict[str, Code]:
 
 
 @cache
-def skjermingsrente(year: int) -> Decimal:
-    """The shielding interest rate (skjermingsrente, percent) for ENK personinntekt."""
+def skjermingsrente_info(year: int) -> tuple[Decimal, bool]:
+    """Return ``(rate_percent, is_provisional)`` for ENK personinntekt shielding interest."""
     entry = by_code(year, TAX_RATES).get("personinntekt.skjermingsrente")
     if entry is None or entry.rate_value is None:
         raise CodeListError(f"skjermingsrente for personinntekt mangler for {year}")
     try:
-        return Decimal(entry.rate_value)
+        return Decimal(entry.rate_value), entry.is_provisional
     except InvalidOperation as error:
         raise CodeListError(f"ugyldig skjermingsrente {entry.rate_value!r} for {year}") from error
+
+
+@cache
+def skjermingsrente(year: int) -> Decimal:
+    """The shielding interest rate (skjermingsrente, percent) for ENK personinntekt."""
+    rate, _ = skjermingsrente_info(year)
+    return rate

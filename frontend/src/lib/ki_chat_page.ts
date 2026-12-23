@@ -165,103 +165,119 @@ export function initKiChatPage(): void {
     clearThreadVoucherFiles: () => {
       threadVoucherFiles = [];
     },
+    onClarificationReply: (replyText: string) => {
+      if (!sending) void sendQuestion(replyText);
+    },
   };
 
-  function createMessageElement(
+  function createUserMessageElement(
+    content: string,
+    attachments: KiChatMessage['attachments'],
+  ): HTMLElement {
+    const wrap = document.createElement('article');
+    wrap.className = 'chat-msg chat-msg--user';
+    const attEl = renderMessageAttachments(attachments);
+    if (attEl !== null) wrap.append(attEl);
+    const bubble = document.createElement('div');
+    bubble.className = 'chat-bubble';
+    // User prompts are always plain text and must never enter the markdown renderer.
+    bubble.textContent = content;
+    wrap.append(bubble);
+    return wrap;
+  }
+
+  function createAssistantMessageElement(
     msg: KiChatMessage,
     options?: { thinkingOpen?: boolean; thinkingLabel?: string },
   ): HTMLElement {
     const wrap = document.createElement('article');
-    wrap.className = `chat-msg chat-msg--${msg.role === 'user' ? 'user' : 'assistant'}`;
+    wrap.className = 'chat-msg chat-msg--assistant';
 
-    if (msg.role !== 'user') {
-      const savedThinking = createSavedThinkingBlock(msg.thinking, {
-        open: options?.thinkingOpen,
-        label: options?.thinkingLabel,
-      });
-      if (savedThinking !== null) {
-        wrap.append(savedThinking);
-      }
+    const savedThinking = createSavedThinkingBlock(msg.thinking, {
+      open: options?.thinkingOpen,
+      label: options?.thinkingLabel,
+    });
+    if (savedThinking !== null) {
+      wrap.append(savedThinking);
     }
 
     const charts = msg.charts ?? [];
     const actions = (msg as KiChatMessageWithActions).proposed_actions ?? [];
     const documents = msg.documents ?? [];
-    if (msg.role === 'user') {
-      const attEl = renderMessageAttachments(msg.attachments);
-      if (attEl !== null) wrap.append(attEl);
-    }
     if (
-      msg.role === 'user' ||
       msg.content.trim() !== '' ||
       (charts.length === 0 && actions.length === 0 && documents.length === 0)
     ) {
       const bubble = document.createElement('div');
       bubble.className = 'chat-bubble';
-      if (msg.role === 'user') {
-        bubble.textContent = msg.content;
-      } else {
-        bubble.append(renderMarkdown(msg.content));
-      }
+      bubble.append(renderMarkdown(msg.content));
       wrap.append(bubble);
     }
 
-    if (msg.role !== 'user') {
-      if (charts.length > 0) {
-        const chartsBox = document.createElement('div');
-        chartsBox.className = 'chat-charts';
-        for (const chart of charts) {
-          chartsBox.append(renderChartCard(chart));
-        }
-        wrap.append(chartsBox);
+    if (charts.length > 0) {
+      const chartsBox = document.createElement('div');
+      chartsBox.className = 'chat-charts';
+      for (const chart of charts) {
+        chartsBox.append(renderChartCard(chart));
       }
-      if (documents.length > 0) {
-        const docsBox = document.createElement('div');
-        docsBox.className = 'chat-pdfs';
-        for (const doc of documents) {
-          docsBox.append(
-            renderChatPdfCard(doc, {
-              companyId: company?.id ?? null,
-              threadId: activeThreadId,
-              urlRegistry: pdfUrls,
-            }),
-          );
-        }
-        wrap.append(docsBox);
+      wrap.append(chartsBox);
+    }
+    if (documents.length > 0) {
+      const docsBox = document.createElement('div');
+      docsBox.className = 'chat-pdfs';
+      for (const doc of documents) {
+        docsBox.append(
+          renderChatPdfCard(doc, {
+            companyId: company?.id ?? null,
+            threadId: activeThreadId,
+            urlRegistry: pdfUrls,
+          }),
+        );
       }
-      if (actions.length > 0) {
-        const actionsBox = document.createElement('div');
-        actionsBox.className = 'chat-actions';
-        for (const action of actions) {
-          actionsBox.append(renderChatActionCard(action, actionCardHost));
-        }
-        wrap.append(actionsBox);
+      wrap.append(docsBox);
+    }
+    if (actions.length > 0) {
+      const actionsBox = document.createElement('div');
+      actionsBox.className = 'chat-actions';
+      for (const action of actions) {
+        actionsBox.append(renderChatActionCard(action, actionCardHost));
       }
-      if (msg.notices.length > 0) {
-        const noticeBox = document.createElement('div');
-        noticeBox.className = 'chat-notices';
-        for (const notice of msg.notices) {
-          const p = document.createElement('span');
-          const link = document.createElement('a');
-          link.href = '/planer/';
-          link.textContent = 'Se KI-planene';
-          p.append(notice, ' ', link);
-          noticeBox.append(p);
-        }
-        wrap.append(noticeBox);
+      wrap.append(actionsBox);
+    }
+    if (msg.notices.length > 0) {
+      const noticeBox = document.createElement('div');
+      noticeBox.className = 'chat-notices';
+      for (const notice of msg.notices) {
+        const p = document.createElement('span');
+        const link = document.createElement('a');
+        link.href = '/planer/';
+        link.textContent = 'Se KI-planene';
+        p.append(notice, ' ', link);
+        noticeBox.append(p);
       }
-      if (msg.level !== null) {
-        const meta = document.createElement('div');
-        meta.className = 'chat-msg-meta';
-        const pill = document.createElement('span');
-        pill.className = 'chat-level-pill';
-        pill.textContent = KI_LEVEL_NAMES[msg.level] ?? msg.level;
-        meta.append(pill);
-        wrap.append(meta);
-      }
+      wrap.append(noticeBox);
+    }
+    if (msg.level !== null) {
+      const meta = document.createElement('div');
+      meta.className = 'chat-msg-meta';
+      const pill = document.createElement('span');
+      pill.className = 'chat-level-pill';
+      pill.textContent = KI_LEVEL_NAMES[msg.level] ?? msg.level;
+      meta.append(pill);
+      wrap.append(meta);
     }
 
     return wrap;
+  }
+
+  function createMessageElement(
+    msg: KiChatMessage,
+    options?: { thinkingOpen?: boolean; thinkingLabel?: string },
+  ): HTMLElement {
+    if (msg.role === 'user') {
+      return createUserMessageElement(msg.content, msg.attachments);
+    }
+    return createAssistantMessageElement(msg, options);
   }
 
   function showMessages(messages: KiChatMessage[]): void {
@@ -418,17 +434,7 @@ export function initKiChatPage(): void {
     show(messageList, true);
 
     // Optimistically show the user's message and a live assistant placeholder.
-    const userEl = createMessageElement({
-      id: 0,
-      role: 'user',
-      content: text,
-      level: null,
-      requested_level: null,
-      notices: [],
-      charts: [],
-      attachments: summaries,
-      created_at: new Date().toISOString(),
-    });
+    const userEl = createUserMessageElement(text, summaries);
     const assistantWrap = document.createElement('article');
     assistantWrap.className = 'chat-msg chat-msg--assistant';
     const liveThink = createLiveThinkingBlock({

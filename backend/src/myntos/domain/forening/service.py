@@ -22,12 +22,15 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from myntos.domain.faktura import service as faktura_service
+from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
 from myntos.domain.faktura.service import LineInput
+from myntos.domain.faktura.totals import totals as invoice_totals
 from myntos.domain.forening.errors import (
     AssociationMemberNotFoundError,
     DonorGiftNotFoundError,
@@ -303,21 +306,72 @@ async def generate_dues_draft_invoices(
     )
     if member_ids:
         query = query.where(AssociationMember.id.in_(list(member_ids)))
-    query = query.order_by(AssociationMember.member_number)
+    query = query.order_by(AssociationMember.member_number).with_for_update()
     members = list(await db.scalars(query))
 
     if not members:
         raise InvalidForeningDataError("Fant ingen aktive medlemmer å fakturere kontingent for")
 
+    ref_by_member = {m.id: f"KONTINGENT-{m.id}-{year}" for m in members}
+    default_note_by_member = {
+        m.id: note or f"Årskontingent {year} - medlemsnr. {m.member_number}" for m in members
+    }
+    member_numbers = [m.member_number for m in members]
+    existing_docs = list(
+        await db.scalars(
+            select(SalesDocument)
+            .options(selectinload(SalesDocument.lines))
+            .where(
+                SalesDocument.company_id == company.id,
+                SalesDocument.document_type == DocumentType.FAKTURA,
+                or_(
+                    SalesDocument.sales_order_reference.in_(list(ref_by_member.values())),
+                    (
+                        SalesDocument.buyer_reference.in_(member_numbers)
+                        & SalesDocument.note.in_(list(default_note_by_member.values()))
+                    ),
+                ),
+            )
+        )
+    )
+    issued_existing_ids = [d.id for d in existing_docs if d.status is InvoiceStatus.UTSTEDT]
+    fully_credited_ids: set[int] = set()
+    if issued_existing_ids:
+        summaries = await faktura_service.credit_summaries(db, issued_existing_ids)
+        for doc_row in existing_docs:
+            if doc_row.status is InvoiceStatus.UTSTEDT:
+                summary = summaries.get(doc_row.id)
+                if (
+                    summary is not None
+                    and summary.credited_amount >= invoice_totals(doc_row).payable > ZERO
+                ):
+                    fully_credited_ids.add(doc_row.id)
+
+    active_existing = [d for d in existing_docs if d.id not in fully_credited_ids]
+    billed_refs = {d.sales_order_reference for d in active_existing if d.sales_order_reference}
+    billed_legacy_keys = {
+        (d.buyer_reference, d.note)
+        for d in active_existing
+        if d.buyer_reference is not None and d.note is not None
+    }
+
     today = today_in_norway()
     resolved_due = due_date or (today + timedelta(days=14))
     items: list[DuesBatchItem] = []
     skipped = 0
+    skipped_duplicate = 0
     total = ZERO
 
     for member in members:
         if member.annual_dues_nok <= ZERO:
             skipped += 1
+            continue
+
+        period_ref = ref_by_member[member.id]
+        period_note = default_note_by_member[member.id]
+        if period_ref in billed_refs or (member.member_number, period_note) in billed_legacy_keys:
+            skipped += 1
+            skipped_duplicate += 1
             continue
 
         if member.party_id is None:
@@ -338,7 +392,8 @@ async def generate_dues_draft_invoices(
             delivery_date=today,
             due_date=resolved_due,
             buyer_reference=member.member_number,
-            note=note or f"Årskontingent {year} - medlemsnr. {member.member_number}",
+            sales_order_reference=period_ref,
+            note=period_note,
             lines=[
                 LineInput(
                     description=f"Medlemskontingent {year} ({member.tier_name})",
@@ -350,6 +405,7 @@ async def generate_dues_draft_invoices(
             ],
             today=today,
         )
+        billed_refs.add(period_ref)
         items.append(
             DuesBatchItem(
                 member_id=member.id,
@@ -363,6 +419,10 @@ async def generate_dues_draft_invoices(
         total = _q2(total + member.annual_dues_nok)
 
     if not items:
+        if skipped_duplicate > 0:
+            raise InvalidForeningDataError(
+                f"Årskontingent for {year} er allerede fakturert for alle valgte medlemmer"
+            )
         raise InvalidForeningDataError("Ingen valgte medlemmer har årskontingent større enn 0 kr")
 
     return DuesBatchResult(

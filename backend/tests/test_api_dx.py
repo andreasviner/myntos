@@ -53,6 +53,7 @@ def _create_company(
     *,
     orgnr: str = ORGNR_A,
     name: str = "API DX Test AS",
+    first_financial_year: int = THIS_YEAR,
 ) -> dict[str, Any]:
     resp = write(
         client,
@@ -62,7 +63,7 @@ def _create_company(
             "organization_id": org_id,
             "orgnr": orgnr,
             "name": name,
-            "first_financial_year": THIS_YEAR,
+            "first_financial_year": first_financial_year,
             "address_line": "Storgata 12",
             "postal_code": "0155",
             "city": "Oslo",
@@ -76,11 +77,14 @@ def _create_company(
 
 
 def _setup(
-    client: TestClient, *, email: str = "api-dx@example.no"
+    client: TestClient,
+    *,
+    email: str = "api-dx@example.no",
+    first_financial_year: int = THIS_YEAR,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     session = register(client, email, full_name="Utvikler Test")
     org_id = session["memberships"][0]["organization_id"]
-    return session, _create_company(client, org_id)
+    return session, _create_company(client, org_id, first_financial_year=first_financial_year)
 
 
 # --- 1. OpenAPI 3.1 Craftsmanship & Discovery ---------------------------------------
@@ -544,9 +548,10 @@ def test_single_resource_lookups_for_bilag_party_and_product(client: TestClient)
 def test_rich_collection_filtering_across_parties_faktura_cashflow_bilag_kontoplan(
     client: TestClient,
 ) -> None:
-    _, company = _setup(client, email="filters@example.no")
-    cid = company["id"]
     today = utc_now().date()
+    overdue_issue = today - timedelta(days=25)
+    _, company = _setup(client, email="filters@example.no", first_financial_year=overdue_issue.year)
+    cid = company["id"]
 
     # --- Parties filters (sok, orgnr with spaces, limit, offset) ---
     p_alpha = write(
@@ -602,9 +607,9 @@ def test_rich_collection_filtering_across_parties_faktura_cashflow_bilag_kontopl
         json={
             "party_id": p_alpha["id"],
             "buyer_is_business": True,
-            "delivery_date": f"{THIS_YEAR}-01-10",
+            "delivery_date": overdue_issue.isoformat(),
             "delivery_place": "Oslo",
-            "issue_date": f"{THIS_YEAR}-01-10",
+            "issue_date": overdue_issue.isoformat(),
             "due_date": (today - timedelta(days=10)).isoformat(),
             "buyer_reference": "REF-OVERDUE",
             "lines": [
@@ -624,6 +629,7 @@ def test_rich_collection_filtering_across_parties_faktura_cashflow_bilag_kontopl
         == 201
     )
 
+    paid_day = today.isoformat()
     inv_paid = write(
         client,
         "POST",
@@ -631,9 +637,9 @@ def test_rich_collection_filtering_across_parties_faktura_cashflow_bilag_kontopl
         json={
             "party_id": p_beta["id"],
             "buyer_is_business": False,
-            "delivery_date": f"{THIS_YEAR}-02-15",
+            "delivery_date": paid_day,
             "delivery_place": "Bergen",
-            "issue_date": f"{THIS_YEAR}-02-15",
+            "issue_date": paid_day,
             "due_date": (today + timedelta(days=14)).isoformat(),
             "buyer_reference": "REF-PAID",
             "lines": [
@@ -654,7 +660,7 @@ def test_rich_collection_filtering_across_parties_faktura_cashflow_bilag_kontopl
             client,
             "POST",
             f"/api/v1/companies/{cid}/faktura/{inv_paid['id']}/innbetalinger",
-            json={"paid_on": f"{THIS_YEAR}-02-20", "amount": issued_paid["gross_total"]},
+            json={"paid_on": paid_day, "amount": issued_paid["gross_total"]},
         ).status_code
         == 201
     )
@@ -693,8 +699,8 @@ def test_rich_collection_filtering_across_parties_faktura_cashflow_bilag_kontopl
         for d in client.get(
             f"/api/v1/companies/{cid}/faktura",
             params={
-                "fra": f"{THIS_YEAR}-02-15",
-                "til": f"{THIS_YEAR}-02-15",
+                "fra": paid_day,
+                "til": paid_day,
                 "party_id": p_beta["id"],
             },
         ).json()
@@ -702,7 +708,7 @@ def test_rich_collection_filtering_across_parties_faktura_cashflow_bilag_kontopl
     assert (
         client.get(
             f"/api/v1/companies/{cid}/faktura",
-            params={"fra": f"{THIS_YEAR - 1}-01-01", "til": f"{THIS_YEAR - 1}-12-31"},
+            params={"fra": f"{THIS_YEAR - 2}-01-01", "til": f"{THIS_YEAR - 2}-12-31"},
         ).json()
         == []
     )
@@ -1009,6 +1015,9 @@ def test_live_outbound_webhooks_fire_across_business_events_and_support_retry(
         return httpx.Response(next_status["code"], json={"ok": next_status["code"] < 300})
 
     monkeypatch.setattr(webhooks_api, "_default_transport", lambda: httpx.MockTransport(handler))
+    from myntos.domain.webhooks import delivery as webhook_delivery
+
+    monkeypatch.setattr(webhook_delivery, "WEBHOOK_RETRY_BACKOFF_SECONDS", (0.0,))
 
     created_ep = write(
         client,
@@ -1026,6 +1035,8 @@ def test_live_outbound_webhooks_fire_across_business_events_and_support_retry(
 
     # 1) Issue, pay, and credit a sales invoice ->
     #    faktura.utstedt, faktura.betalt, faktura.kreditert
+    today = utc_now().date()
+    today_iso = today.isoformat()
     draft = write(
         client,
         "POST",
@@ -1036,7 +1047,7 @@ def test_live_outbound_webhooks_fire_across_business_events_and_support_retry(
             "buyer_address_line": "Storgata 1",
             "buyer_postal_code": "0155",
             "buyer_city": "Oslo",
-            "delivery_date": f"{THIS_YEAR}-03-10",
+            "delivery_date": today_iso,
             "delivery_place": "Oslo",
             "lines": [
                 {
@@ -1054,7 +1065,7 @@ def test_live_outbound_webhooks_fire_across_business_events_and_support_retry(
             client,
             "POST",
             f"/api/v1/companies/{cid}/faktura/{draft['id']}/innbetalinger",
-            json={"paid_on": f"{THIS_YEAR}-03-15", "amount": issued["gross_total"]},
+            json={"paid_on": today_iso, "amount": issued["gross_total"]},
         ).status_code
         == 201
     )
@@ -1076,7 +1087,7 @@ def test_live_outbound_webhooks_fire_across_business_events_and_support_retry(
             f"/api/v1/companies/{cid}/cashflow",
             json={
                 "type_code": "varekjop",
-                "occurred_on": f"{THIS_YEAR}-03-16",
+                "occurred_on": today_iso,
                 "gross_amount": "500.00",
                 "description": "Kontorrekvisita",
             },
@@ -1091,7 +1102,7 @@ def test_live_outbound_webhooks_fire_across_business_events_and_support_retry(
             json={
                 "vouchers": [
                     {
-                        "occurred_on": f"{THIS_YEAR}-03-31",
+                        "occurred_on": today_iso,
                         "description": "Batch webhook-test",
                         "explanation": "Tester at batch sender bilag.bokfort webhook.",
                         "lines": [
@@ -1119,8 +1130,8 @@ def test_live_outbound_webhooks_fire_across_business_events_and_support_retry(
         json={
             "party_id": supplier["id"],
             "invoice_number": "LEV-100",
-            "invoice_date": f"{THIS_YEAR}-03-12",
-            "due_date": f"{THIS_YEAR}-03-26",
+            "invoice_date": today_iso,
+            "due_date": (today + timedelta(days=14)).isoformat(),
             "type_code": "varekjop",
             "gross_amount": "1250.00",
             "description": "Varekjøp",
@@ -1133,7 +1144,7 @@ def test_live_outbound_webhooks_fire_across_business_events_and_support_retry(
             client,
             "POST",
             f"/api/v1/companies/{cid}/leverandorfakturaer/{sup_id}/betalinger",
-            json={"paid_on": f"{THIS_YEAR}-03-20", "amount": "1250.00"},
+            json={"paid_on": today_iso, "amount": "1250.00"},
         ).status_code
         == 201
     )
@@ -1194,7 +1205,7 @@ def test_live_outbound_webhooks_fire_across_business_events_and_support_retry(
     )
     deliveries = client.get(f"/api/v1/companies/{cid}/webhooks/{wid}/leveringer").json()
     failed_row = next(d for d in deliveries if d["status"] == "failed")
-    assert failed_row["attempts"] == 1
+    assert failed_row["attempts"] == webhook_delivery.WEBHOOK_AUTO_RETRY_MAX_ATTEMPTS
     assert failed_row["http_status"] == 502
 
     # Agent keys cannot call retry endpoint.
@@ -1217,4 +1228,4 @@ def test_live_outbound_webhooks_fire_across_business_events_and_support_retry(
     retried_body = retried.json()
     assert retried_body["status"] == "delivered"
     assert retried_body["http_status"] == 200
-    assert retried_body["attempts"] == 2
+    assert retried_body["attempts"] == webhook_delivery.WEBHOOK_AUTO_RETRY_MAX_ATTEMPTS + 1

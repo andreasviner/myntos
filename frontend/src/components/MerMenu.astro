@@ -1,0 +1,215 @@
+---
+import KronelLogo from './KronelLogo.astro';
+import { APP_MODULE_GROUPS, isActiveNavPath } from '../lib/quicknav';
+
+interface Props {
+  pathname: string;
+  inMerMenu: boolean;
+}
+
+const { pathname, inMerMenu } = Astro.props;
+const navCurrent = (href: string): 'page' | undefined =>
+  isActiveNavPath(pathname, href) ? 'page' : undefined;
+
+let itemOrder = 0;
+---
+
+<div class="nav-dropdown nav-mer" data-menu data-books-only>
+  <button
+    type="button"
+    class="nav-link nav-trigger"
+    data-menu-trigger
+    aria-controls="meny-mer"
+    aria-expanded="false"
+    data-active={inMerMenu ? 'true' : undefined}
+  >
+    Mer
+    <svg class="chevron" viewBox="0 0 12 8" aria-hidden="true" focusable="false">
+      <path
+        d="M1 1.5 6 6.5l5-5"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linecap="round"
+        stroke-linejoin="round"></path>
+    </svg>
+  </button>
+  <div class="nav-menu nav-menu-mer" id="meny-mer" hidden>
+    <div class="nav-mer-sok">
+      <svg class="nav-mer-sok-ikon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+        <circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.7"></circle>
+        <path d="m13.2 13.2 3.3 3.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+        ></path>
+      </svg>
+      <input
+        type="search"
+        class="nav-mer-input"
+        data-mer-filter
+        placeholder="Hopp til side … (mva, lønn, bank)"
+        aria-label="Filtrer sider i menyen"
+        autocomplete="off"
+      />
+      <kbd class="nav-kbd" aria-hidden="true">⌘K</kbd>
+    </div>
+    <p class="nav-mer-fav-note" data-mer-fav-note role="status" hidden></p>
+    <div class="nav-mer-grid">
+      {
+        APP_MODULE_GROUPS.map((group) => {
+          const groupActive = group.items.some((item) => isActiveNavPath(pathname, item.href));
+          return (
+            <div
+              class="nav-menu-gruppe"
+              data-mer-group
+              data-mer-group-id={group.id}
+              data-mer-default-open={groupActive ? 'true' : 'false'}
+              data-mer-open={groupActive ? 'true' : 'false'}
+            >
+              <p class="nav-menu-etikett nav-mer-desktop-label">
+                <svg
+                  class="nav-mer-group-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d={group.icon} />
+                </svg>
+                <span>{group.label}</span>
+                <span class="nav-mer-desktop-count" data-mer-desktop-count>
+                  {group.items.length}
+                </span>
+              </p>
+              <button
+                type="button"
+                class="nav-mer-gruppe-knapp"
+                data-mer-group-toggle
+                aria-expanded={groupActive ? 'true' : 'false'}
+                aria-controls={`mer-gruppe-${group.id}`}
+              >
+                <span>{group.label}</span>
+                <span class="nav-mer-gruppe-meta">
+                  <span class="nav-mer-gruppe-antall" data-mer-group-count>
+                    {group.items.length}
+                  </span>
+                  <svg
+                    class="chevron nav-mer-gruppe-pil"
+                    viewBox="0 0 12 8"
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    <path
+                      d="M1 1.5 6 6.5l5-5"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </span>
+              </button>
+              <div
+                class="nav-menu-gruppe-liste"
+                id={`mer-gruppe-${group.id}`}
+                data-mer-group-list
+              >
+                {group.items.map((item) => {
+                  const order = itemOrder++;
+                  return (
+                    <div
+                      class="nav-mer-row"
+                      data-mer-row
+                      data-mer-href={item.href}
+                      data-mer-home-group={group.id}
+                      data-mer-order={String(order)}
+                      data-mer-specialty={item.specialty}
+                      data-mer-search={`${item.label} ${item.enLabel ?? ''} ${item.group} ${item.enGroup ?? ''} ${item.keywords} ${item.enKeywords ?? ''}`}
+                    >
+                      <a
+                        class="nav-menu-handling"
+                        href={item.href}
+                        data-mer-item
+                        aria-current={navCurrent(item.href)}
+                      >
+                        {item.label}
+                      </a>
+                      <button
+                        type="button"
+                        class="nav-mer-star"
+                        data-fav-toggle={item.href}
+                        data-fav-active="false"
+                        aria-pressed="false"
+                        aria-label={`Legg til ${item.label} i favoritter`}
+                        title="Fest i hurtigmenyen"
+                      >
+                        <svg
+                          class="star-outline"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          stroke-linejoin="round"
+                          aria-hidden="true"
+                          focusable="false"
+                        >
+                          <path d="M12 3.2 14.68 8.63l6 .87-4.34 4.23 1.02 5.97L12 16.88 6.64 19.7l1.02-5.97L3.32 9.5l6-.87L12 3.2Z" />
+                        </svg>
+                        <svg
+                          class="star-filled"
+                          viewBox="0 0 24 24"
+                          fill="currentColor"
+                          aria-hidden="true"
+                          focusable="false"
+                        >
+                          <path d="M12 3.2 14.68 8.63l6 .87-4.34 4.23 1.02 5.97L12 16.88 6.64 19.7l1.02-5.97L3.32 9.5l6-.87L12 3.2Z" />
+                        </svg>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })
+      }
+    </div>
+    <details class="nav-mer-specialty" data-mer-specialty hidden>
+      <summary>
+        <svg
+          class="nav-mer-specialty-chev"
+          viewBox="0 0 12 8"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path
+            d="M1 1.5 6 6.5l5-5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"></path>
+        </svg>
+        <span>Flere spesialverktøy</span>
+        <span class="nav-mer-specialty-count" data-mer-specialty-count>0</span>
+      </summary>
+      <div class="nav-mer-specialty-grid" data-mer-specialty-grid></div>
+    </details>
+    <p class="nav-menu-tom" data-mer-empty hidden>Ingen sider passer med søket.</p>
+    <a
+      class="nav-mer-kronel"
+      href="https://kronel.no"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      <KronelLogo class="nav-mer-kronel-logo" />
+      <span class="nav-mer-kronel-copy">
+        <strong>Vil du ha regnskap helt uten KI?</strong>
+        <span>Prøv søsterprogrammet vårt, Kronel.no (100 % gratis og manuelt)</span>
+      </span>
+      <span class="nav-mer-kronel-arrow" aria-hidden="true">↗</span>
+    </a>
+  </div>
+</div>

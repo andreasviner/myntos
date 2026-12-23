@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -432,6 +433,9 @@ async def reverse_cash_flow(
     created_by_user_id: int | None = None,
     replacing: bool = False,
     allow_mvaj: bool = False,
+    reversal_date_override: date | None = None,
+    fx_reversal_mode: Literal["nytt_aar", "rett"] = "nytt_aar",
+    description_override: str | None = None,
 ) -> Transaction:
     """Reverse a posted entry.
 
@@ -570,12 +574,21 @@ async def reverse_cash_flow(
             "ikke i betalingsregisteret"
         )
     if journal_code == "KORT":
-        raise CannotReverseHereError(
-            "firmakortbilag reverseres under Firmakort, med en begrunnelse"
+        from myntos.domain.firmakort.models import CardTransaction
+
+        linked_card_tx = await db.scalar(
+            select(CardTransaction.id).where(
+                CardTransaction.company_id == company.id,
+                CardTransaction.matched_transaction_pk == original.id,
+            )
         )
+        if linked_card_tx is not None:
+            raise CannotReverseHereError(
+                "firmakortbilag reverseres under Firmakort, med en begrunnelse"
+            )
     if journal_code == "LAGER":
         raise CannotReverseHereError(
-            "lagerbilag reverseres under Lager, ikke i betalingsregisteret"
+            "varetellings- og lagerbilag reverseres under Lager, med en begrunnelse"
         )
     if original.reverses_transaction_pk is not None:
         raise AlreadyReversedError("et reverseringsbilag kan ikke reverseres på nytt")
@@ -585,16 +598,32 @@ async def reverse_cash_flow(
     if already is not None:
         raise AlreadyReversedError("bilaget er allerede reversert")
 
-    financial_year = await ensure_financial_year(
-        db, company, original.financial_year, on=original.gl_posting_date
-    )
+    if reversal_date_override is not None:
+        if reversal_date_override < original.gl_posting_date:
+            raise CannotReverseHereError(
+                f"reverseringsdato ({reversal_date_override:%d.%m.%Y}) kan ikke være før "
+                f"bilagsdatoen ({original.gl_posting_date:%d.%m.%Y})"
+            )
+        rev_date = reversal_date_override
+    elif original.voucher_type == FX_REVALUATION_VOUCHER_TYPE:
+        rev_date = (
+            original.gl_posting_date
+            if fx_reversal_mode == "rett"
+            else date(original.gl_posting_date.year + 1, 1, 1)
+        )
+    else:
+        rev_date = original.gl_posting_date
+    financial_year = await ensure_financial_year(db, company, rev_date.year, on=rev_date)
     reversal = posting.build_reversal(
         original,
         transaction_id=await _next_voucher_number(db, original.journal_id, financial_year.year),
-        gl_posting_date=original.gl_posting_date,
-        period=original.period,
+        gl_posting_date=rev_date,
+        period=rev_date.month,
         financial_year=financial_year.year,
+        description=description_override,
     )
+    if rev_date != original.gl_posting_date:
+        reversal.transaction_date = rev_date
     reversal.reverses_transaction_pk = original.id
     # Set here rather than in posting.build_reversal, for the same reason the
     # link above is: build_reversal mirrors the voucher's *contents*, and who

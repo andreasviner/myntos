@@ -7,7 +7,7 @@ with zero app-store review) and standard Shopify OAuth 2.0 when platform
 Two sync granularities:
 - ``daily_orders`` (default): aggregates paid/refunded orders by Europe/Oslo calendar
   day with exact per-line VAT rates from ``tax_lines`` (25 %, 15 %, 12 %, 0 % / export),
-  shipping lines, gift cards (``2900``), and payment gateway splits.
+  discount allocations, shipping lines, gift cards (``2900``), and payment gateway splits.
 - ``payouts``: imports Shopify Payments payout settlements with gross sales, refunds,
   and VAT-exempt transaction fees (``7770``).
 """
@@ -15,9 +15,8 @@ Two sync granularities:
 from __future__ import annotations
 
 import dataclasses
-from collections import defaultdict
-from datetime import date
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from datetime import date, timedelta
+from decimal import InvalidOperation
 from typing import Any
 from urllib.parse import urlencode
 
@@ -25,13 +24,23 @@ import httpx
 
 from myntos.core.clock import oslo_today
 from myntos.core.config import Settings
+from myntos.domain.koblinger.adapters._shopify_parsing import (
+    PAID_FINANCIAL_STATUSES,
+    aggregate_orders_by_day,
+    build_refund_event,
+    extract_shopify_next_url,
+    extract_standalone_refund_events,
+    order_is_paid_sale,
+)
 from myntos.domain.koblinger.adapters.base import (
     BaseConnectorAdapter,
     ConnectionTestResult,
+    ConnectorEventBatch,
     ConnectorFieldSpec,
     ConnectorManifest,
     FieldOption,
     fetch_bounded_bytes,
+    fetch_bounded_response,
     normalize_shopify_domain,
     oslo_date_range_to_utc,
     parse_decimal_json,
@@ -48,7 +57,6 @@ from myntos.domain.koblinger.canonical import (
     CanonicalSaleLine,
     ConnectorCategory,
     EventKind,
-    SaleLineCategory,
     quantize_money,
 )
 from myntos.domain.koblinger.errors import (
@@ -59,41 +67,10 @@ from myntos.domain.koblinger.errors import (
 )
 
 _SHOPIFY_API_VERSION = "2025-01"
-
-
-def _shopify_gateway_method(gateway: str) -> str:
-    g = gateway.lower()
-    if "vipps" in g:
-        return "vipps"
-    if "klarna" in g:
-        return "klarna"
-    if "gift" in g or "gavekort" in g:
-        return "gavekort"
-    if "cash" in g or "kontant" in g:
-        return "kontant"
-    return "bankkort"
-
-
-def _safe_decimal(raw: Any, default: str = "0") -> Decimal:
-    if raw is None or isinstance(raw, bool):
-        return Decimal(default)
-    try:
-        dec = raw if isinstance(raw, Decimal) else Decimal(str(raw).strip())
-    except InvalidOperation as err:
-        raise ValueError(f"ugyldig tallverdi: {raw!r}") from err
-    if not dec.is_finite():
-        raise ValueError(f"ugyldig tallverdi: {raw!r}")
-    return dec
-
-
-def _shopify_rate_pct(tax_lines: list[dict[str, Any]]) -> Decimal:
-    if not tax_lines:
-        return Decimal("0")
-    total_rate = sum(
-        (_safe_decimal(tl.get("rate"), "0") * Decimal("100") for tl in tax_lines),
-        start=Decimal("0"),
-    )
-    return total_rate.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+_SHOPIFY_PAGE_LIMIT = 250
+_SHOPIFY_MAX_PAGES = 40
+_SHOPIFY_LATE_PAYMENT_LOOKBACK_DAYS = 30
+_SHOPIFY_MAX_BACKFILL_DAYS = 14
 
 
 class ShopifyAdapter(BaseConnectorAdapter):
@@ -203,6 +180,63 @@ class ShopifyAdapter(BaseConnectorAdapter):
     def _headers(self, token: str) -> dict[str, str]:
         return {"X-Shopify-Access-Token": token, "Accept": "application/json"}
 
+    async def _fetch_paginated_resource(
+        self,
+        *,
+        domain: str,
+        path: str,
+        token: str,
+        http_client: httpx.AsyncClient,
+        params: dict[str, Any],
+        collection_key: str,
+        auth_error: str,
+        sync_error_prefix: str,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Follow Shopify ``Link: <...>; rel="next"`` pagination up to a safe page cap."""
+        items: list[dict[str, Any]] = []
+        next_url: str = f"https://{domain}{path}"
+        next_params: dict[str, Any] | None = dict(params)
+        seen_urls: set[str] = set()
+        truncated = False
+
+        for page in range(1, _SHOPIFY_MAX_PAGES + 1):
+            kwargs: dict[str, Any] = {"headers": self._headers(token)}
+            if next_params is not None:
+                kwargs["params"] = next_params
+            status_code, raw_body, resp_headers = await fetch_bounded_response(
+                http_client,
+                "GET",
+                next_url,
+                provider_name="Shopify",
+                **kwargs,
+            )
+            if status_code in {401, 403}:
+                raise ConnectorAuthError(auth_error)
+            if status_code >= 400:
+                raise ConnectorSyncError(f"{sync_error_prefix} ga HTTP {status_code}")
+
+            payload = parse_decimal_json(raw_body, provider_name="Shopify")
+            raw_batch = payload.get(collection_key) if isinstance(payload, dict) else []
+            if isinstance(raw_batch, list):
+                items.extend(entry for entry in raw_batch if isinstance(entry, dict))
+
+            candidate_next = extract_shopify_next_url(
+                resp_headers.get("link"),
+                expected_domain=domain,
+                expected_path=path,
+            )
+            if not candidate_next:
+                break
+            if candidate_next in seen_urls or page >= _SHOPIFY_MAX_PAGES:
+                truncated = True
+                break
+            seen_urls.add(candidate_next)
+            next_url = candidate_next
+            # Shopify forbids filter query params when paging via page_info URL.
+            next_params = None
+
+        return items, truncated
+
     async def test_connection(
         self,
         *,
@@ -245,182 +279,47 @@ class ShopifyAdapter(BaseConnectorAdapter):
         single_order_id: str | None = None,
         since: date | None = None,
         until: date | None = None,
+        extra_days: set[date] | None = None,
     ) -> list[CanonicalCommerceEvent]:
-        by_day: dict[date, list[dict[str, Any]]] = defaultdict(list)
-        for order in orders:
-            if order.get("cancelled_at") or order.get("test"):
-                continue
-            created = order.get("processed_at") or order.get("created_at")
-            if not created:
-                continue
-            trading_day = to_oslo_date(created)
-            if since is not None and trading_day < since:
-                continue
-            if until is not None and trading_day > until:
-                continue
-            by_day[trading_day].append(order)
+        return aggregate_orders_by_day(
+            orders,
+            shop_domain=shop_domain,
+            provider_slug=self.manifest.slug,
+            single_order_id=single_order_id,
+            since=since,
+            until=until,
+            extra_days=extra_days,
+        )
 
-        events: list[CanonicalCommerceEvent] = []
-        for trading_day in sorted(by_day):
-            day_orders = by_day[trading_day]
-            # Bucket sales by (category, vat_rate_pct, is_export) -> gross amount
-            sale_buckets: dict[tuple[SaleLineCategory, Decimal, bool], Decimal] = defaultdict(
-                lambda: ZERO
-            )
-            payment_buckets: dict[str, Decimal] = defaultdict(lambda: ZERO)
-            gross_sales = ZERO
-            refunds = ZERO
-            currencies: set[str] = set()
-            warnings: list[str] = []
+    def _build_refund_event(
+        self,
+        *,
+        shop_domain: str,
+        refund: dict[str, Any],
+        order: dict[str, Any] | None = None,
+    ) -> CanonicalCommerceEvent | None:
+        return build_refund_event(
+            shop_domain=shop_domain,
+            refund=refund,
+            order=order,
+            provider_slug=self.manifest.slug,
+        )
 
-            for order in day_orders:
-                curr = str(order.get("currency") or "NOK").upper()
-                currencies.add(curr)
-                ship_country = str(
-                    ((order.get("shipping_address") or {}).get("country_code"))
-                    or ((order.get("billing_address") or {}).get("country_code"))
-                    or "NO"
-                ).upper()
-                is_export = ship_country != "NO"
-                taxes_included = bool(order.get("taxes_included", True))
-
-                # Line items
-                for item in order.get("line_items") or []:
-                    qty = _safe_decimal(item.get("quantity"), "1")
-                    price = quantize_money(str(item.get("price") or "0.00"))
-                    discount = quantize_money(str(item.get("total_discount") or "0.00"))
-                    line_base = ((price * qty) - discount).quantize(
-                        Decimal("0.01"), rounding=ROUND_HALF_UP
-                    )
-                    tax_lines = item.get("tax_lines") or []
-                    line_tax = sum(
-                        (quantize_money(str(tl.get("price", "0.00"))) for tl in tax_lines),
-                        start=ZERO,
-                    )
-                    gross = line_base if taxes_included else (line_base + line_tax)
-                    if gross == ZERO:
-                        continue
-                    is_gc = bool(item.get("gift_card"))
-                    category = SaleLineCategory.GIFT_CARD if is_gc else SaleLineCategory.PRODUCT
-                    rate_pct = Decimal("0") if is_gc else _shopify_rate_pct(tax_lines)
-                    sale_buckets[(category, rate_pct, is_export and rate_pct == ZERO)] += gross
-                    gross_sales += gross
-
-                # Shipping lines
-                for ship in order.get("shipping_lines") or []:
-                    ship_price = quantize_money(
-                        str(ship.get("discounted_price") or ship.get("price") or "0.00")
-                    )
-                    ship_tax_lines = ship.get("tax_lines") or []
-                    ship_tax = sum(
-                        (quantize_money(str(tl.get("price", "0.00"))) for tl in ship_tax_lines),
-                        start=ZERO,
-                    )
-                    ship_gross = ship_price if taxes_included else (ship_price + ship_tax)
-                    if ship_gross == ZERO:
-                        continue
-                    rate_pct = _shopify_rate_pct(ship_tax_lines)
-                    sale_buckets[
-                        (SaleLineCategory.SHIPPING, rate_pct, is_export and rate_pct == ZERO)
-                    ] += ship_gross
-                    gross_sales += ship_gross
-
-                # Refunds attached to order
-                order_refund_total = ZERO
-                for refund in order.get("refunds") or []:
-                    for rli in refund.get("refund_line_items") or []:
-                        sub = quantize_money(str(rli.get("subtotal", "0.00")))
-                        r_tax = quantize_money(str(rli.get("total_tax", "0.00")))
-                        # Shopify refund_line_items.subtotal is net of tax; add total_tax for gross.
-                        r_gross = sub + r_tax
-                        if r_gross == ZERO:
-                            continue
-                        orig_item = rli.get("line_item") or {}
-                        rate_pct = _shopify_rate_pct(orig_item.get("tax_lines") or [])
-                        sale_buckets[
-                            (SaleLineCategory.PRODUCT, rate_pct, is_export and rate_pct == ZERO)
-                        ] -= r_gross
-                        order_refund_total += r_gross
-                        refunds += r_gross
-
-                # Payments (order total minus refunded total)
-                order_total = quantize_money(str(order.get("total_price", "0.00")))
-                net_order_payment = order_total - order_refund_total
-                gateways = order.get("payment_gateway_names") or ["shopify_payments"]
-                method = _shopify_gateway_method(str(gateways[0]))
-                payment_buckets[method] += net_order_payment
-
-            if len(currencies) > 1:
-                warnings.append(
-                    f"Dagssalget inneholder flere valutaer ({', '.join(sorted(currencies))})."
-                )
-            currency = next(iter(currencies)) if len(currencies) == 1 else "MIXED"
-
-            sales_lines = tuple(
-                CanonicalSaleLine(
-                    gross_amount=amt,
-                    vat_rate_pct=rate_pct,
-                    is_export=is_exp,
-                    category=cat,
-                    description=(
-                        "Shopify gavekort"
-                        if cat is SaleLineCategory.GIFT_CARD
-                        else f"Shopify {'frakt' if cat is SaleLineCategory.SHIPPING else 'salg'} "
-                        f"({rate_pct.normalize():f} % mva)"
-                    ),
-                )
-                for (cat, rate_pct, is_exp), amt in sorted(
-                    sale_buckets.items(), key=lambda x: (x[0][0].value, -x[0][1])
-                )
-                if amt != ZERO
-            )
-            payment_lines = tuple(
-                CanonicalPaymentLine(
-                    method=method,
-                    amount=amt,
-                    description=f"Shopify {method} ({trading_day:%d.%m.%Y})",
-                )
-                for method, amt in sorted(payment_buckets.items())
-                if amt != ZERO
-            )
-            net_amount = sum((p.amount for p in payment_lines), start=ZERO)
-            if single_order_id is not None:
-                ext_id = f"shopify_order_{shop_domain}_{single_order_id}"
-                ref = f"SH-{single_order_id}"[:35]
-                desc = f"Shopify ordre #{single_order_id} ({trading_day:%d.%m.%Y})"
-                meta: dict[str, Any] = {
-                    "shop_domain": shop_domain,
-                    "order_id": single_order_id,
-                    "order_count": len(day_orders),
-                }
-            else:
-                ext_id = f"shopify_day_{shop_domain}_{trading_day.isoformat()}"
-                ref = f"SH-{trading_day:%Y%m%d}"
-                desc = f"Shopify dagssalg {trading_day:%d.%m.%Y} ({len(day_orders)} ordrer)"
-                meta = {"shop_domain": shop_domain, "order_count": len(day_orders)}
-            events.append(
-                CanonicalCommerceEvent(
-                    external_event_id=ext_id,
-                    kind=EventKind.DAILY_SALES,
-                    provider=self.manifest.slug,
-                    event_date=trading_day,
-                    reference=ref,
-                    description=desc,
-                    currency=currency,
-                    gross_sales=gross_sales,
-                    refunds=refunds,
-                    fees=ZERO,
-                    net_amount=net_amount,
-                    transaction_count=len(day_orders),
-                    sales_lines=sales_lines,
-                    fee_lines=(),
-                    payment_lines=payment_lines,
-                    warnings=tuple(warnings),
-                    needs_review=bool(warnings) or currency != "NOK",
-                    raw_metadata=meta,
-                )
-            )
-        return events
+    def _extract_standalone_refund_events(
+        self,
+        orders: list[dict[str, Any]],
+        *,
+        shop_domain: str,
+        since: date | None = None,
+        until: date | None = None,
+    ) -> list[CanonicalCommerceEvent]:
+        return extract_standalone_refund_events(
+            orders,
+            shop_domain=shop_domain,
+            provider_slug=self.manifest.slug,
+            since=since,
+            until=until,
+        )
 
     async def _fetch_payouts(
         self,
@@ -430,28 +329,30 @@ class ShopifyAdapter(BaseConnectorAdapter):
         since: date,
         until: date,
         http_client: httpx.AsyncClient,
-    ) -> list[CanonicalCommerceEvent]:
-        status_code, body = await fetch_bounded_bytes(
-            http_client,
-            "GET",
-            f"https://{domain}/admin/api/{_SHOPIFY_API_VERSION}/shopify_payments/payouts.json",
-            provider_name="Shopify",
-            headers=self._headers(token),
+    ) -> ConnectorEventBatch:
+        payout_path = f"/admin/api/{_SHOPIFY_API_VERSION}/shopify_payments/payouts.json"
+        payouts, truncated = await self._fetch_paginated_resource(
+            domain=domain,
+            path=payout_path,
+            token=token,
+            http_client=http_client,
             params={
                 "status": "paid",
                 "date_min": since.isoformat(),
                 "date_max": until.isoformat(),
+                "limit": _SHOPIFY_PAGE_LIMIT,
             },
+            collection_key="payouts",
+            auth_error="Shopify avviste tilgang til Shopify Payments payouts",
+            sync_error_prefix="Shopify payouts",
         )
-        if status_code in {401, 403}:
-            raise ConnectorAuthError("Shopify avviste tilgang til Shopify Payments payouts")
-        if status_code >= 400:
-            raise ConnectorSyncError(f"Shopify payouts ga HTTP {status_code}")
-
-        parsed = parse_decimal_json(body, provider_name="Shopify")
         events: list[CanonicalCommerceEvent] = []
-        for payout in (parsed.get("payouts") if isinstance(parsed, dict) else None) or []:
-            pid = str(payout["id"])
+        seen_ids: set[str] = set()
+        for payout in payouts:
+            pid = str(payout.get("id") or "").strip()
+            if not pid or pid in seen_ids:
+                continue
+            seen_ids.add(pid)
             currency = str(payout.get("currency") or "NOK").upper()
             payout_date = to_oslo_date(payout.get("date") or oslo_today().isoformat())
             summary = payout.get("summary") or {}
@@ -467,6 +368,11 @@ class ShopifyAdapter(BaseConnectorAdapter):
                 warnings.append(
                     f"Beregnet netto ({net_sales - fees} {currency}) avviker fra "
                     f"utbetalingen ({net_payout} {currency})."
+                )
+            if truncated:
+                warnings.append(
+                    "Shopify nådde maks sidegrense ved henting av utbetalinger; "
+                    "synkroniser på nytt eller del opp perioden for å sikre fullstendig import."
                 )
             events.append(
                 CanonicalCommerceEvent(
@@ -518,7 +424,7 @@ class ShopifyAdapter(BaseConnectorAdapter):
                     raw_metadata={"shop_domain": domain, "payout_id": pid},
                 )
             )
-        return events
+        return ConnectorEventBatch(events, truncated=truncated)
 
     async def fetch_events(
         self,
@@ -538,40 +444,137 @@ class ShopifyAdapter(BaseConnectorAdapter):
                 domain=domain, token=token, since=since, until=until, http_client=http_client
             )
 
+        orders_path = f"/admin/api/{_SHOPIFY_API_VERSION}/orders.json"
         start_utc, end_utc = oslo_date_range_to_utc(since, until)
-        status_code, raw_body = await fetch_bounded_bytes(
-            http_client,
-            "GET",
-            f"https://{domain}/admin/api/{_SHOPIFY_API_VERSION}/orders.json",
-            provider_name="Shopify",
-            headers=self._headers(token),
+
+        # 1. All paid/refunded orders created in [since, until] across every Link page.
+        created_orders, created_truncated = await self._fetch_paginated_resource(
+            domain=domain,
+            path=orders_path,
+            token=token,
+            http_client=http_client,
             params={
                 "status": "any",
                 "financial_status": "paid,partially_refunded,refunded",
                 "created_at_min": start_utc.isoformat(),
                 "created_at_max": end_utc.isoformat(),
-                "limit": 250,
+                "limit": _SHOPIFY_PAGE_LIMIT,
             },
+            collection_key="orders",
+            auth_error="Shopify avviste tilgang til ordrer (read_orders)",
+            sync_error_prefix="Shopify orders",
         )
-        if status_code in {401, 403}:
-            raise ConnectorAuthError("Shopify avviste tilgang til ordrer (read_orders)")
-        if status_code >= 400:
-            raise ConnectorSyncError(f"Shopify orders ga HTTP {status_code}")
-        payload = parse_decimal_json(raw_body, provider_name="Shopify")
-        orders = payload.get("orders") if isinstance(payload, dict) else []
-        if not isinstance(orders, list):
-            orders = []
-        events = self._aggregate_orders_by_day(orders, shop_domain=domain, since=since, until=until)
-        if len(orders) >= 250:
+
+        # 2. All paid/refunded orders UPDATED in [since, until]. Captures both
+        # late-paid orders (created earlier, paid during this window) and refunds
+        # or cancellations on older already-booked orders.
+        updated_orders, updated_truncated = await self._fetch_paginated_resource(
+            domain=domain,
+            path=orders_path,
+            token=token,
+            http_client=http_client,
+            params={
+                "status": "any",
+                "financial_status": "paid,partially_refunded,refunded",
+                "updated_at_min": start_utc.isoformat(),
+                "updated_at_max": end_utc.isoformat(),
+                "limit": _SHOPIFY_PAGE_LIMIT,
+            },
+            collection_key="orders",
+            auth_error="Shopify avviste tilgang til oppdaterte ordrer (read_orders)",
+            sync_error_prefix="Shopify oppdaterte ordrer",
+        )
+
+        truncated = created_truncated or updated_truncated
+
+        # 3. For any paid order updated in this window whose original trading day
+        # fell before ``since`` (within the late-payment lookback window), fetch
+        # the full set of paid orders created on that prior day so the recalculated
+        # daily aggregate is complete (preventing partial-day corruption while
+        # letting sync.py emit exact incremental deltas for late-paid orders).
+        # Skip orders that were only updated by a refund in [since, until] or
+        # cancelled: their standalone refunds are already emitted below without
+        # needing to re-emit already-booked prior days.
+        lookback_floor = since - timedelta(days=_SHOPIFY_LATE_PAYMENT_LOOKBACK_DAYS)
+        prior_days_all: set[date] = set()
+        for order in updated_orders:
+            if not order_is_paid_sale(order) or order.get("cancelled_at"):
+                continue
+            has_window_refund = any(
+                since <= to_oslo_date(ref_ts) <= until
+                for r in (order.get("refunds") or [])
+                if isinstance(r, dict)
+                and (ref_ts := r.get("created_at") or order.get("updated_at"))
+            )
+            if has_window_refund:
+                continue
+            created_ts = order.get("processed_at") or order.get("created_at")
+            if not created_ts:
+                continue
+            order_day = to_oslo_date(created_ts)
+            if lookback_floor <= order_day < since:
+                prior_days_all.add(order_day)
+
+        sorted_prior_days = sorted(prior_days_all, reverse=True)
+        if len(sorted_prior_days) > _SHOPIFY_MAX_BACKFILL_DAYS:
+            truncated = True
+        backfill_days = set(sorted_prior_days[:_SHOPIFY_MAX_BACKFILL_DAYS])
+
+        backfill_orders: list[dict[str, Any]] = []
+        for prior_day in sorted(backfill_days):
+            day_start_utc, day_end_utc = oslo_date_range_to_utc(prior_day, prior_day)
+            day_orders, day_truncated = await self._fetch_paginated_resource(
+                domain=domain,
+                path=orders_path,
+                token=token,
+                http_client=http_client,
+                params={
+                    "status": "any",
+                    "financial_status": "paid,partially_refunded,refunded",
+                    "created_at_min": day_start_utc.isoformat(),
+                    "created_at_max": day_end_utc.isoformat(),
+                    "limit": _SHOPIFY_PAGE_LIMIT,
+                },
+                collection_key="orders",
+                auth_error="Shopify avviste tilgang til ordrer (read_orders)",
+                sync_error_prefix="Shopify orders",
+            )
+            backfill_orders.extend(day_orders)
+            if day_truncated:
+                truncated = True
+
+        # Deduplicate by order ID; merge updated_orders last so latest status/refunds win.
+        merged_by_id: dict[str, dict[str, Any]] = {}
+        anon_orders: list[dict[str, Any]] = []
+        for order in [*backfill_orders, *created_orders, *updated_orders]:
+            oid = str(order.get("id") or "").strip()
+            if oid:
+                merged_by_id[oid] = order
+            else:
+                anon_orders.append(order)
+        all_orders = [*merged_by_id.values(), *anon_orders]
+
+        events = self._aggregate_orders_by_day(
+            all_orders,
+            shop_domain=domain,
+            since=since,
+            until=until,
+            extra_days=backfill_days,
+        )
+        refund_events = self._extract_standalone_refund_events(
+            all_orders, shop_domain=domain, since=since, until=until
+        )
+        combined: list[CanonicalCommerceEvent] = [*events, *refund_events]
+        if truncated:
             trunc_warn = (
-                "Shopify returnerte maks antall ordrer (250) i én henting; "
+                "Shopify nådde maks sidegrense i en henting; "
                 "kontroller at dagsoppgjøret er fullstendig før bokføring."
             )
-            events = [
+            combined = [
                 dataclasses.replace(ev, warnings=(*ev.warnings, trunc_warn), needs_review=True)
-                for ev in events
+                for ev in combined
             ]
-        return events
+        return ConnectorEventBatch(combined, truncated=truncated)
 
     def verify_and_parse_webhook(
         self,
@@ -595,9 +598,22 @@ class ShopifyAdapter(BaseConnectorAdapter):
             # staging per-order webhooks would double-book revenue.
             return []
         topic = (headers.get("x-shopify-topic") or "").strip().lower()
-        if topic and (
-            not topic.startswith("orders/") or topic in {"orders/cancelled", "orders/delete"}
-        ):
+        domain = str(config.get("shop_domain") or "shopify")
+        if topic == "refunds/create":
+            try:
+                refund_payload = parse_decimal_json(raw_body, provider_name="Shopify")
+            except ConnectorSyncError as err:
+                raise InvalidConnectorConfigError("ugyldig JSON i Shopify webhook") from err
+            if not isinstance(refund_payload, dict) or not refund_payload.get("id"):
+                return []
+            try:
+                ev = self._build_refund_event(shop_domain=domain, refund=refund_payload, order=None)
+            except (ValueError, InvalidOperation, KeyError, TypeError) as err:
+                raise InvalidConnectorConfigError(
+                    "ugyldig refusjonsdata i Shopify webhook"
+                ) from err
+            return [ev] if ev is not None else []
+        if topic and (not topic.startswith("orders/") or topic == "orders/delete"):
             return []
         try:
             order = parse_decimal_json(raw_body, provider_name="Shopify")
@@ -606,14 +622,21 @@ class ShopifyAdapter(BaseConnectorAdapter):
         if not isinstance(order, dict) or not order.get("id"):
             return []
         fin_status = str(order.get("financial_status") or "").strip().lower()
-        if fin_status not in {"paid", "partially_refunded", "refunded"}:
+        if fin_status not in PAID_FINANCIAL_STATUSES:
             return []
-        domain = str(config.get("shop_domain") or "shopify")
+        if topic == "orders/cancelled":
+            # Cancelled paid orders must still emit their refunds without staging a new sale.
+            try:
+                return self._extract_standalone_refund_events([order], shop_domain=domain)
+            except (ValueError, InvalidOperation, KeyError, TypeError) as err:
+                raise InvalidConnectorConfigError("ugyldig ordredata i Shopify webhook") from err
         order_id = str(order["id"]).strip()
         try:
-            return self._aggregate_orders_by_day(
+            order_events = self._aggregate_orders_by_day(
                 [order], shop_domain=domain, single_order_id=order_id
             )
+            refund_events = self._extract_standalone_refund_events([order], shop_domain=domain)
+            return [*order_events, *refund_events]
         except (ValueError, InvalidOperation, KeyError, TypeError) as err:
             raise InvalidConnectorConfigError("ugyldig ordredata i Shopify webhook") from err
 

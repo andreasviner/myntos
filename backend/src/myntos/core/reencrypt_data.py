@@ -19,8 +19,11 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.config import get_settings
 from myntos.core.field_crypto import FieldCipher, resolve_field_cipher
 from myntos.db.session import dispose_engine, get_session_factory
+from myntos.domain.lonn import pii as payroll_pii
+from myntos.domain.webhooks import crypto as webhook_crypto
 
 # Allowlisted (table, column, aad) triples matching every EncryptedText column.
 ENCRYPTED_COLUMNS: tuple[tuple[str, str, str], ...] = (
@@ -69,48 +72,90 @@ class FieldReencryptSummary:
     scanned: int = 0
     already_current: int = 0
     reencrypted: int = 0
+    payroll_pii_scanned: int = 0
+    payroll_pii_already_current: int = 0
+    payroll_pii_reencrypted: int = 0
+    webhooks_scanned: int = 0
+    webhooks_already_current: int = 0
+    webhooks_reencrypted: int = 0
 
 
 async def reencrypt_fields(
     session: AsyncSession,
     *,
-    cipher: FieldCipher,
+    cipher: FieldCipher | None,
     apply: bool = False,
+    include_payroll_pii: bool = True,
+    include_webhooks: bool = True,
 ) -> FieldReencryptSummary:
-    """Encrypt legacy plaintext values or rotate ciphertexts to ``cipher.primary_kid``."""
+    """Encrypt legacy plaintext values or rotate ciphertexts across all encrypted stores.
+
+    Covers:
+    1. Every :class:`~myntos.core.field_crypto.EncryptedText` column in ``ENCRYPTED_COLUMNS``.
+    2. Employee fødselsnummer ciphertext & HMACs (``reencrypt_employee_pii``).
+    3. Webhook signing secrets (``reencrypt_webhook_secrets``).
+    """
     summary = FieldReencryptSummary()
-    for table, column, aad in ENCRYPTED_COLUMNS:
-        # Table and column names come exclusively from ENCRYPTED_COLUMNS above.
-        rows = (
-            await session.execute(
-                text(f"SELECT id, {column} FROM {table} WHERE {column} IS NOT NULL")  # noqa: S608
-            )
-        ).all()
-        for row_id, raw_value in rows:
-            summary.scanned += 1
-            if not isinstance(raw_value, str) or not cipher.needs_reencrypt(raw_value):
-                summary.already_current += 1
-                continue
-            plaintext = cipher.decrypt(raw_value, aad=aad)
-            sealed = cipher.encrypt(plaintext, aad=aad)
-            if apply:
+    if cipher is not None:
+        for table, column, aad in ENCRYPTED_COLUMNS:
+            # Table and column names come exclusively from ENCRYPTED_COLUMNS above.
+            rows = (
                 await session.execute(
-                    text(f"UPDATE {table} SET {column} = :val WHERE id = :id"),  # noqa: S608
-                    {"val": sealed, "id": row_id},
+                    text(f"SELECT id, {column} FROM {table} WHERE {column} IS NOT NULL")  # noqa: S608
                 )
-            summary.reencrypted += 1
+            ).all()
+            for row_id, raw_value in rows:
+                summary.scanned += 1
+                if not isinstance(raw_value, str) or not cipher.needs_reencrypt(raw_value):
+                    summary.already_current += 1
+                    continue
+                plaintext = cipher.decrypt(raw_value, aad=aad)
+                sealed = cipher.encrypt(plaintext, aad=aad)
+                if apply:
+                    await session.execute(
+                        text(f"UPDATE {table} SET {column} = :val WHERE id = :id"),  # noqa: S608
+                        {"val": sealed, "id": row_id},
+                    )
+                summary.reencrypted += 1
+
+    settings = get_settings()
+    if include_payroll_pii and payroll_pii.is_pii_encryption_configured(settings):
+        pii_res = await payroll_pii.reencrypt_employee_pii(session, settings=settings, apply=apply)
+        summary.payroll_pii_scanned = pii_res.scanned
+        summary.payroll_pii_already_current = pii_res.already_current
+        summary.payroll_pii_reencrypted = pii_res.reencrypted
+
+    if include_webhooks and (
+        settings.webhook_encryption_key
+        or settings.totp_encryption_key
+        or settings.government_token_key
+    ):
+        wh_res = await webhook_crypto.reencrypt_webhook_secrets(
+            session, settings=settings, apply=apply
+        )
+        summary.webhooks_scanned = wh_res.scanned
+        summary.webhooks_already_current = wh_res.already_current
+        summary.webhooks_reencrypted = wh_res.reencrypted
+
     if apply:
         await session.commit()
     return summary
 
 
 async def _run(args: argparse.Namespace) -> int:
+    settings = get_settings()
     cipher = resolve_field_cipher()
-    if cipher is None:
+    has_pii = payroll_pii.is_pii_encryption_configured(settings)
+    has_wh = bool(
+        settings.webhook_encryption_key
+        or settings.totp_encryption_key
+        or settings.government_token_key
+    )
+    if cipher is None and not has_pii and not has_wh:
         print(
-            "Error: no field encryption key configured "
+            "Error: no encryption key configured "
             "(set DATA_ENCRYPTION_KEY, STORAGE_ENCRYPTION_KEY, "
-            "PAYROLL_PII_ENCRYPTION_KEY, or GOVERNMENT_TOKEN_KEY).",
+            "PAYROLL_PII_ENCRYPTION_KEY, WEBHOOK_ENCRYPTION_KEY, or GOVERNMENT_TOKEN_KEY).",
             file=sys.stderr,
         )
         return 2
@@ -123,8 +168,14 @@ async def _run(args: argparse.Namespace) -> int:
 
     mode = "APPLIED" if args.apply else "DRY-RUN"
     print(
-        f"[{mode}] scanned={summary.scanned} already_current={summary.already_current} "
-        f"reencrypted={summary.reencrypted}"
+        f"[{mode}] fields(scanned={summary.scanned} current={summary.already_current} "
+        f"reencrypted={summary.reencrypted}) "
+        f"payroll_pii(scanned={summary.payroll_pii_scanned} "
+        f"current={summary.payroll_pii_already_current} "
+        f"reencrypted={summary.payroll_pii_reencrypted}) "
+        f"webhooks(scanned={summary.webhooks_scanned} "
+        f"current={summary.webhooks_already_current} "
+        f"reencrypted={summary.webhooks_reencrypted})"
     )
     return 0
 

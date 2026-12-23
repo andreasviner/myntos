@@ -166,16 +166,21 @@ bokkeeping law is a hard constraint, not a feature area.
     the new work and at least one cohesive neighboring slice into focused
     modules as part of your edit so oversized files shrink naturally over time.
 
-12. **Never silently force values against the user's explicit wishes; ask for
-    clarification first.** When a user's explicit input conflicts with company
-    settings or Norwegian accounting rules (for example, writing 0 % VAT or
-    «ikke mva-registrert» for a VAT-registered company, where legitimate 0 %
-    cases like code `5` exempt sales, code `6` outside the VAT Act, or code
-    `52` export abroad exist, or requesting 25 % VAT on an unregistered
-    company), never silently rewrite their choice into the opposite (such as
-    forcing 25 % when they wrote 0 %). Leave the conflicting field unselected
-    or flagged for confirmation, explain the conflict and lawful options, and
-    let the user decide before saving or posting.
+12. **Never silently force values: prefer safe statutory defaults + 1-tap
+    clarification prompts over passive warnings.** When user input or a
+    scanned document conflicts with company settings or has a Norwegian
+    accounting ambiguity (for example: 0 % VAT on a VAT-registered company,
+    import VAT or invoices > 1 000 kr addressed to a private person without
+    org.nr., car costs where receipts omit white vs green plates, restaurant
+    entertainment with the 592 kr/person cliff, customer vs employee gifts,
+    private outlays vs company bank, unpaid credit invoices vs paid cash flow,
+    or missing legal forms like «AS» on buyer names), never silently rewrite
+    the field into the riskier or opposite value, and do not leave beginners
+    to decode a passive warning banner. Pre-fill the legally safe default (or
+    leave conflicting VAT unselected) and offer a structured 1-tap option
+    prompt (`SuggestionOption` with `action`, `type_code`, `tax_code`,
+    `account_number`, `collapse_composite`, `navigate_href`, or invoice
+    `clarifications`) so the user can pick the lawful option in one click.
 
 ## Checks before you call something done
 

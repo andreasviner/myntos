@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from myntos.core.formatting import format_kroner
+from myntos.core.formatting import format_decimal, format_kroner
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.core.i18n import Language
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, truncate
@@ -100,6 +100,7 @@ class PayslipData:
     benefit_lines: tuple[PayslipBenefitLine, ...] = ()
     deduction_lines: tuple[PayslipDeductionLine, ...] = ()
     extra_forskuddstrekk: Decimal = ZERO
+    taxable_holiday_pay: Decimal = ZERO
 
 
 def _fmt_kr(value: Decimal, *, language: Language = "nb") -> str:
@@ -195,9 +196,8 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
             f"Employee No.: {data.employee_number}" if en else f"Ansattnr.: {data.employee_number}"
         )
     if data.fte_percent is not None:
-        emp_meta.append(
-            f"FTE: {data.fte_percent:.1f}%" if en else f"Stillingsprosent: {data.fte_percent:.1f} %"
-        )
+        fte_str = format_decimal(data.fte_percent, decimal_sep="." if en else ",", max_decimals=1)
+        emp_meta.append(f"FTE: {fte_str}%" if en else f"Stillingsprosent: {fte_str} %")
     if emp_meta:
         page.text(MARGIN, y, "   ".join(emp_meta), size=8.5)
     if data.employee_bank_account:
@@ -399,7 +399,11 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
             (vl.amount for vl in data.variable_lines if not vl.is_net_deduction and not vl.taxable),
             ZERO,
         )
-        holiday_taxable = data.holiday_pay_payout if data.skattekort_type == "kildeskatt" else ZERO
+        holiday_taxable = (
+            data.holiday_pay_payout
+            if data.skattekort_type == "kildeskatt"
+            else data.taxable_holiday_pay
+        )
         tax_basis = max(
             ZERO,
             data.gross_salary
@@ -521,7 +525,11 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
     page.line(MARGIN, y, RIGHT_X, width=0.5, grey=0.75)
     y -= 16
 
-    rate_pct = (data.feriepenger_rate * Decimal("100")).quantize(Decimal("0.1"))
+    rate_pct = format_decimal(
+        data.feriepenger_rate * Decimal("100"),
+        decimal_sep="." if en else ",",
+        max_decimals=1,
+    )
     cur_lbl = "This period" if en else "Denne perioden"
     ytd_lbl = "Year to date" if en else "Hittil i år"
     summary_rows: list[tuple[str, str, str]] = [

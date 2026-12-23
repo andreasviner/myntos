@@ -13,7 +13,7 @@
  * than a guess, and the page says which field it was.
  */
 
-const SPACES = /[\s   ]/g;
+import { parseNorwegianAmount } from './number_parse';
 
 /**
  * `decimals` is 2 for money. A count of feed in kilos, or a value per kilo
@@ -21,23 +21,10 @@ const SPACES = /[\s   ]/g;
  * backend still says how many it accepts.
  */
 export function normaliseAmount(raw: string, decimals = 2): string | null {
-  let text = raw.replace(SPACES, '').replace('−', '-');
-  if (text === '') return '0';
-  let negative = false;
-  if (text.startsWith('-')) {
-    negative = true;
-    text = text.slice(1);
-  }
-  if (text.includes(',') && text.includes('.')) {
-    // Whichever comes last is the decimal mark.
-    text =
-      text.lastIndexOf(',') > text.lastIndexOf('.')
-        ? text.replaceAll('.', '').replace(',', '.')
-        : text.replaceAll(',', '');
-  } else if (text.includes(',')) {
-    if (text.split(',').length > 2) return null;
-    text = text.replace(',', '.');
-  }
-  if (!new RegExp(`^\\d+(\\.\\d{1,${decimals}})?$`).test(text)) return null;
-  return negative ? `-${text}` : text;
+  return parseNorwegianAmount(raw, {
+    decimals,
+    emptyAsZero: true,
+    allowThousandsDot: true,
+    stripCurrency: true,
+  });
 }

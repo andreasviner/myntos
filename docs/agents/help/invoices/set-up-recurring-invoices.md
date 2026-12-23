@@ -128,8 +128,12 @@ effects.
   theme and header logo placement (`/faktura/#epost-utseende`, or the PDF style
   override when no separate email style is set), and embed the uploaded company
   logo directly in the email header.
-- Month-end dates clamp safely (for example, 31 January advances to 28 or 29
-  February).
+- Month-end dates clamp safely and return to their anchor day in longer months
+  (for example, a monthly schedule anchored on 31 January advances to 28 or 29
+  February and then back to 31 March).
+- If an automated schedule was paused or failed across multiple overdue
+  periods, any skipped overdue period dates are recorded explicitly on the run
+  entry under «Historikk» rather than dropped silently.
 - AI agents with an API key can create and edit draft templates and preview
   them, while enabling automatic sending or triggering an immediate send always
   waits for human approval under «Godkjenning».

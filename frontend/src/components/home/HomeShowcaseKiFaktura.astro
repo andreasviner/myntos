@@ -1,0 +1,423 @@
+---
+/**
+ * Scene 1 (/ki/) og Scene 4 (/faktura/) for HomeInteractiveShowcase.
+ * Speiler ekte KiInput, inline FakturaReviewCard, hovedboksvar med mva-CTA,
+ * og ren KI-utfylling med PDF-forhåndsvisning.
+ */
+---
+
+<!-- SCENE 1: /ki/ -->
+<div class="his-scene-panel" id="his-panel-ki" role="tabpanel" aria-labelledby="his-tab-ki">
+  <div class="his-stage-wrap his-stage-wrap--chat his-chat-panel">
+    <div class="his-chat-messages" id="his-ki-messages" aria-live="polite">
+      <div class="his-chat-welcome" id="his-ki-welcome">
+        <span class="his-chat-welcome-pill">Myntos KI</span>
+        <h3>Jeg har lest hele regnskapet ditt. Spør meg om hva som helst.</h3>
+        <p>KI kan utføre oppgavene i regnskapet for deg og svare på alt fra tallene dine.</p>
+      </div>
+
+      <!-- Tur 1: Send faktura -->
+      <div class="his-chat-msg his-chat-msg--user" id="his-ki-user-msg" hidden>
+        <div class="his-chat-bubble" id="his-ki-user-text">
+          Send faktura til Bryggen Kjøkkenstudio AS for 18 timer snekkerarbeid à 750 kr
+        </div>
+      </div>
+
+      <div class="his-chat-msg" id="his-ki-assistant-block" hidden>
+        <div class="his-think" id="his-ki-think" data-active="true">
+          <span class="his-think-dot" aria-hidden="true"></span>
+          <span id="his-ki-think-label">Slår opp Bryggen Kjøkkenstudio AS i Enhetsregisteret …</span>
+        </div>
+
+        <article class="his-compact-card" id="his-ki-compact-card" hidden>
+          <div class="his-compact-card__badge-row">
+            <span class="his-compact-badge">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+                <path
+                  d="M8 1.75L9.45 5.8L13.5 7.25L9.45 8.7L8 12.75L6.55 8.7L2.5 7.25L6.55 5.8L8 1.75Z"
+                  stroke="currentColor"
+                  stroke-width="1.45"
+                  stroke-linejoin="round"
+                ></path>
+              </svg>
+              <span>Fylt ut med KI</span>
+            </span>
+          </div>
+
+          <header class="his-compact-card__head">
+            <div class="his-compact-card__identity">
+              <span class="his-compact-avatar" aria-hidden="true" data-no-translate>BK</span>
+              <div>
+                <h3 class="his-compact-card__title" data-no-translate>Bryggen Kjøkkenstudio AS</h3>
+                <p class="his-compact-card__sub">Org.nr 928 410 212 · Forfall 25.10.2026</p>
+              </div>
+            </div>
+            <div class="his-compact-card__amount" data-no-translate>16 875,00 kr</div>
+          </header>
+
+          <div class="his-compact-card__body">
+            <ul class="his-compact-lines">
+              <li class="his-compact-line">
+                <div>
+                  <span class="his-compact-line__desc">Timearbeid snekker</span>
+                  <span class="his-compact-line__meta">18 tim × 750,00 kr · 25 % mva</span>
+                </div>
+                <span class="his-num" data-no-translate>13 500,00 kr</span>
+              </li>
+            </ul>
+
+            <dl class="his-compact-rows">
+              <div class="his-compact-row">
+                <dt class="his-compact-row__label">Merverdiavgift (25 %)</dt>
+                <dd class="his-compact-row__value his-num" data-no-translate>3 375,00 kr</dd>
+              </div>
+              <div class="his-compact-row">
+                <dt class="his-compact-row__label">Sendes med</dt>
+                <dd class="his-compact-row__value" data-no-translate>Peppol EHF · KID 104284</dd>
+              </div>
+            </dl>
+
+            <div class="his-compact-callout">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+                <circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.65"></circle>
+                <path
+                  d="M6.8 10.2 9 12.4l4.4-4.6"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                ></path>
+              </svg>
+              <span>Kontrollert etter norske fakturaregler</span>
+            </div>
+          </div>
+
+          <div class="his-compact-more" aria-hidden="true">
+            <span class="his-compact-more__summary">
+              <span>Alle detaljer</span>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M4 6l4 4 4-4"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                ></path>
+              </svg>
+            </span>
+          </div>
+
+          <footer class="his-compact-card__footer">
+            <span class="his-compact-edit-btn" aria-hidden="true">
+              <svg viewBox="0 0 20 20" width="14" height="14" fill="none">
+                <path
+                  d="M13.9 3.6a1.85 1.85 0 0 1 2.6 2.6L7.3 15.4 3.5 16.5l1.1-3.8 9.3-9.1Z"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                ></path>
+              </svg>
+              <span>Rediger</span>
+            </span>
+            <div class="his-compact-card__footer-right">
+              <button type="button" class="his-btn his-btn-ghost">Forhåndsvis</button>
+              <button type="button" class="his-btn his-btn-primary" id="his-ki-issue-btn">
+                Utsted og send som EHF
+              </button>
+            </div>
+          </footer>
+
+          <div class="his-compact-card__secondary-row" aria-hidden="true">
+            <span class="his-compact-sec-link">Utsted uten å sende</span>
+            <span class="his-compact-sec-link">Last ned PDF-utkast</span>
+            <span class="his-compact-sec-link">Forkast utkast</span>
+          </div>
+        </article>
+
+        <div class="his-inline-receipt" id="his-ki-receipt" hidden>
+          <div class="his-inline-receipt__slim-row">
+            <span class="his-inline-receipt__badge">✓ Sendt via EHF</span>
+            <strong class="his-inline-receipt__title">Faktura #1042 · Bryggen Kjøkkenstudio AS</strong>
+            <span class="his-num his-inline-receipt__amount" data-no-translate>16 875,00 kr</span>
+          </div>
+          <p class="his-inline-receipt__sub">Bokført som bilag #216 · KID 104284</p>
+        </div>
+      </div>
+
+      <!-- Tur 2: KI leser rett fra regnskapet + MVA CTA -->
+      <div class="his-chat-msg his-chat-msg--user" id="his-ki-user-msg-2" hidden>
+        <div class="his-chat-bubble" id="his-ki-user-text-2">
+          Hvor mye har vi brukt på materialer i år, og hva skylder vi i mva nå?
+        </div>
+      </div>
+
+      <div class="his-chat-msg" id="his-ki-assistant-block-2" hidden>
+        <div class="his-think" id="his-ki-think-2" data-active="true">
+          <span class="his-think-dot" aria-hidden="true"></span>
+          <span id="his-ki-think-label-2">Leser hovedbok og mva-kontoer for 2026 …</span>
+        </div>
+
+        <div class="his-ledger-reply" id="his-ki-ledger-reply" hidden>
+          <p class="his-ledger-lead">
+            Hittil i 2026 har Snekker Solberg AS bokført <strong data-no-translate>142 680,00 kr</strong> på
+            materialer (19 bilag). Med faktura #1042 ligger 5. termin an til
+            <strong data-no-translate>29 725,00 kr</strong> å betale i mva (frist 10. desember).
+          </p>
+          <table class="his-ledger-table">
+            <tbody>
+              <tr>
+                <td>4000 Råvarer og materialer (19 bilag)</td>
+                <td class="his-num" data-no-translate>142 680,00 kr</td>
+              </tr>
+              <tr>
+                <td>Utgående / inngående mva (5. termin inkl. #1042)</td>
+                <td class="his-num" data-no-translate>40 375 / -10 650 kr</td>
+              </tr>
+              <tr class="his-ledger-total">
+                <td><strong>Foreløpig mva å betale (5. termin)</strong></td>
+                <td class="his-num" data-no-translate><strong>29 725,00 kr</strong></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="his-mva-cta">
+            <div class="his-mva-cta__copy">
+              <strong>Alt er klart for 5. termin mva-melding.</strong>
+              <span>Vil du levere den nå?</span>
+            </div>
+            <button type="button" class="his-btn his-btn-primary his-btn-small" id="his-ki-mva-cta-btn">
+              Lever mva-melding →
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <form class="his-ki-input-box" id="his-ki-composer" autocomplete="off">
+      <textarea
+        id="his-ki-prompt-input"
+        rows="1"
+        placeholder="Spør om fakturaer, bilag, mva eller frister …"
+        aria-label="Melding til Myntos KI"
+      ></textarea>
+      <div class="his-ki-input-bar">
+        <span class="his-ki-input-attach" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20.5 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.7-7.7"></path>
+          </svg>
+          <span>Legg ved fil</span>
+        </span>
+
+        <div class="his-ki-level" aria-hidden="true">
+          <span class="his-ki-level-title">KI-nivå</span>
+          <span class="his-ki-level-options" data-no-translate>
+            <span class="his-ki-level-opt is-selected">Lite</span>
+            <span class="his-ki-level-opt">Medium</span>
+            <span class="his-ki-level-opt">Smart</span>
+            <span class="his-ki-level-opt">Ultra</span>
+          </span>
+        </div>
+
+        <span class="his-ki-input-actions">
+          <button type="submit" class="his-btn his-btn-primary his-btn-small" id="his-ki-send-btn">
+            Send
+          </button>
+        </span>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- SCENE 4: /faktura/ -->
+<div class="his-scene-panel" id="his-panel-faktura" role="tabpanel" aria-labelledby="his-tab-faktura" hidden>
+  <div class="his-stage-wrap his-stage-wrap--faktura">
+    <div class="his-card his-inv-ki-card" id="his-inv-ki-card">
+      <div class="his-card-head his-inv-ki-head">
+        <div>
+          <h3 class="his-card-title">Ny faktura</h3>
+          <p class="his-inv-ki-sub">Lim inn kundens e-post eller beskriv salget med egne ord.</p>
+        </div>
+        <span class="his-badge" data-tone="ok">EHF aktivert</span>
+      </div>
+
+      <div class="his-inv-ki-block">
+        <div class="his-inv-ki-label">
+          <svg class="his-inv-ki-sparkle" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M8 1.75L9.45 5.8L13.5 7.25L9.45 8.7L8 12.75L6.55 8.7L2.5 7.25L6.55 5.8L8 1.75Z"
+              stroke="currentColor"
+              stroke-width="1.45"
+              stroke-linejoin="round"
+            ></path>
+          </svg>
+          <span>Fyll ut med KI</span>
+        </div>
+
+        <div class="his-ki-input-box his-inv-ki-composer" id="his-inv-ki-composer">
+          <textarea
+            id="his-inv-ki-input"
+            rows="3"
+            placeholder="Faktura til Bygg AS for 10 timer rådgivning levert 14. oktober, 1 500 kroner timen. Deres ref: Ola Nordmann"
+            aria-label="Beskriv salget for KI"
+          ></textarea>
+          <div class="his-ki-input-bar">
+            <span class="his-ki-input-attach" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20.5 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.7-7.7"></path>
+              </svg>
+              <span>Legg ved fil</span>
+            </span>
+
+            <div class="his-ki-level" aria-hidden="true">
+              <span class="his-ki-level-title">KI-nivå</span>
+              <span class="his-ki-level-options" data-no-translate>
+                <span class="his-ki-level-opt is-selected">Lite</span>
+                <span class="his-ki-level-opt">Medium</span>
+                <span class="his-ki-level-opt">Smart</span>
+                <span class="his-ki-level-opt">Ultra</span>
+              </span>
+            </div>
+
+            <span class="his-ki-input-actions">
+              <button type="button" class="his-btn his-btn-primary his-btn-small" id="his-inv-fill-btn">
+                Fyll ut fakturaen
+              </button>
+            </span>
+          </div>
+        </div>
+
+        <div class="his-think" id="his-inv-ki-think" data-active="true" style="margin-top: 0.7rem;" hidden>
+          <span class="his-think-dot" aria-hidden="true"></span>
+          <span id="his-inv-ki-think-label">Slår opp Fjordhytta AS i Enhetsregisteret og kontrollerer fakturaregler …</span>
+        </div>
+      </div>
+
+      <div class="his-inv-ki-foot">
+        <span class="his-inv-ki-hint">Alt som fylles inn av KI, merkes tydelig før utstedelse.</span>
+        <span class="his-manual-fill" aria-hidden="true">Fyll inn manuelt</span>
+      </div>
+    </div>
+
+    <div id="his-inv-review-stage" hidden>
+      <article class="his-compact-card" id="his-inv-review-card">
+        <div class="his-compact-card__badge-row">
+          <span class="his-compact-badge">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+              <path
+                d="M8 1.75L9.45 5.8L13.5 7.25L9.45 8.7L8 12.75L6.55 8.7L2.5 7.25L6.55 5.8L8 1.75Z"
+                stroke="currentColor"
+                stroke-width="1.45"
+                stroke-linejoin="round"
+              ></path>
+            </svg>
+            <span>Fylt ut med KI</span>
+          </span>
+        </div>
+
+        <header class="his-compact-card__head">
+          <div class="his-compact-card__identity">
+            <span class="his-compact-avatar" aria-hidden="true" data-no-translate>FH</span>
+            <div>
+              <h3 class="his-compact-card__title" data-no-translate>Fjordhytta AS</h3>
+              <p class="his-compact-card__sub">Org.nr 924 815 630 · Forfall 28.10.2026</p>
+            </div>
+          </div>
+          <div class="his-compact-card__amount" data-no-translate>18 875,00 kr</div>
+        </header>
+
+        <div class="his-compact-card__body">
+          <ul class="his-compact-lines">
+            <li class="his-compact-line">
+              <div>
+                <span class="his-compact-line__desc">Montering av kjøkken</span>
+                <span class="his-compact-line__meta">14 tim × 850,00 kr · 25 % mva</span>
+              </div>
+              <span class="his-num" data-no-translate>11 900,00 kr</span>
+            </li>
+            <li class="his-compact-line">
+              <div>
+                <span class="his-compact-line__desc">Eikelister og beslag</span>
+                <span class="his-compact-line__meta">1 stk × 3 200,00 kr · 25 % mva</span>
+              </div>
+              <span class="his-num" data-no-translate>3 200,00 kr</span>
+            </li>
+          </ul>
+
+          <dl class="his-compact-rows">
+            <div class="his-compact-row">
+              <dt class="his-compact-row__label">Merverdiavgift (25 %)</dt>
+              <dd class="his-compact-row__value his-num" data-no-translate>3 775,00 kr</dd>
+            </div>
+            <div class="his-compact-row">
+              <dt class="his-compact-row__label">Deres ref.</dt>
+              <dd class="his-compact-row__value" data-no-translate>Kari Bakke</dd>
+            </div>
+            <div class="his-compact-row">
+              <dt class="his-compact-row__label">Sendes med</dt>
+              <dd class="his-compact-row__value" data-no-translate>Peppol EHF · KID 104318</dd>
+            </div>
+          </dl>
+
+          <div class="his-compact-callout">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+              <circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.65"></circle>
+              <path
+                d="M6.8 10.2 9 12.4l4.4-4.6"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              ></path>
+            </svg>
+            <span id="his-inv-review-callout">Kontrollert etter norske fakturaregler</span>
+          </div>
+        </div>
+
+        <div class="his-compact-more" aria-hidden="true">
+          <span class="his-compact-more__summary">
+            <span>Alle detaljer</span>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M4 6l4 4 4-4"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              ></path>
+            </svg>
+          </span>
+        </div>
+
+        <footer class="his-compact-card__footer">
+          <span class="his-compact-edit-btn" aria-hidden="true">
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none">
+              <path
+                d="M13.9 3.6a1.85 1.85 0 0 1 2.6 2.6L7.3 15.4 3.5 16.5l1.1-3.8 9.3-9.1Z"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              ></path>
+            </svg>
+            <span>Rediger</span>
+          </span>
+
+          <div class="his-compact-card__footer-right">
+            <button type="button" class="his-btn his-btn-ghost" id="his-inv-preview-btn">
+              Forhåndsvis
+            </button>
+            <button type="button" class="his-btn his-btn-primary" id="his-inv-issue-btn">
+              Utsted og send som EHF
+            </button>
+          </div>
+        </footer>
+
+        <div class="his-compact-card__secondary-row" aria-hidden="true">
+          <span class="his-compact-sec-link">Utsted uten å sende</span>
+          <span class="his-compact-sec-link">Last ned PDF-utkast</span>
+        </div>
+      </article>
+    </div>
+  </div>
+</div>

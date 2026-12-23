@@ -15,6 +15,7 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
+from myntos.core.clock import oslo_today
 from myntos.domain.fravaer import service
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.posting import ZERO
@@ -63,7 +64,7 @@ async def list_vacation_balances(
     ``ledger:read``; keys need ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    target_year = year if year is not None else date.today().year
+    target_year = year if year is not None else oslo_today().year
     views = await service.get_vacation_balances(db, context.company, target_year)
     return VacationBalanceListResponse(
         company_id=context.company.id,
@@ -148,7 +149,7 @@ async def list_absence_records(
         from_date=from_date,
         to_date=to_date,
     )
-    today = date.today()
+    today = oslo_today()
     pending_count = sum(1 for r in rows if r.status == "sokt")
     active_sick_count = sum(
         1
@@ -424,7 +425,7 @@ async def list_sick_leave_followups(
     § 8-12). Needs ``ledger:read``; keys need ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    ref_date = as_of if as_of is not None else date.today()
+    ref_date = as_of if as_of is not None else oslo_today()
     cases = await service.get_sick_leave_followups(db, context.company, as_of=ref_date)
 
     overdue = sum(1 for case in cases for m in case.milestones if m.status == "forfalt")

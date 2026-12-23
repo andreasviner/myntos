@@ -5,9 +5,8 @@ from __future__ import annotations
 import calendar
 from collections.abc import Sequence
 from datetime import date
-from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import oslo_today
@@ -20,16 +19,11 @@ from myntos.domain.lonn.models import (
     Employee,
     EmployeeBenefit,
     EmployeeDeduction,
-    PayrollRun,
-    PayrollRunLine,
-    PayrollRunStatus,
-    PayrollVariableKind,
 )
-from myntos.domain.lonn.skattetrekk import SkattekortType, TaxCardInput
+from myntos.domain.lonn.skattetrekk import TaxCardInput
 from myntos.domain.reise.models import TravelClaim
 
 from ._common import (
-    _NON_OTP_VARIABLE_KINDS,
     ComputedBenefitLine,
     ComputedDeductionLine,
     ComputedRunLine,
@@ -37,13 +31,38 @@ from ._common import (
     PayrollPreview,
     VariableLineInput,
     _active_employment_for_period,
+    _active_employments_for_period,
     _default_payday,
     _validate_override_extra_tax_amount,
     _validate_override_extra_tax_min_percent,
     _validate_override_target_forskuddstrekk,
 )
+from ._holiday_pay import (
+    age_59_feriepenger_catchup_warnings,
+    compute_accrued_aga_released,
+    compute_holiday_pay_state,
+    negative_net_pay_warnings,
+    resolve_holiday_pay_split,
+)
+from ._monthly_tax import (
+    compute_regular_and_extra_taxable,
+    prior_monthly_tabelltrekk_totals,
+    summarize_variable_lines,
+)
+from ._preview_rules import (
+    _prior_year_accrued_feriepenger as _prior_year_accrued_feriepenger,
+)
+from ._preview_rules import (
+    _ytd_totals_for_year as _ytd_totals_for_year,
+)
+from ._preview_rules import (
+    existing_period_run_statuses,
+    holiday_pay_paid_in_year,
+    latest_ended_employment_before,
+    resolve_default_base_salary_for_employments,
+    resolve_effective_tax_card,
+)
 from .employees import list_employees
-from .feriepenger import standing_feriepenger_adjustments_by_employee
 from .settings import get_settings_for_company
 from .voucher_plan import (
     _build_travel_voucher_lines,
@@ -52,131 +71,6 @@ from .voucher_plan import (
     _load_travel_claims_for_payroll,
     _validate_variable_lines,
 )
-
-
-async def _ytd_totals_for_year(
-    db: AsyncSession, company: Company, year: int, *, max_month: int | None = None
-) -> tuple[dict[int, dict[str, Decimal]], Decimal]:
-    """Return per-employee YTD figures and company-wide YTD AGA basis for posted runs."""
-    run_filters = [
-        PayrollRun.company_id == company.id,
-        PayrollRun.year == year,
-        PayrollRun.status == PayrollRunStatus.BOKFORT.value,
-    ]
-    if max_month is not None:
-        run_filters.append(PayrollRun.month <= max_month)
-    rows = (
-        await db.execute(
-            select(
-                PayrollRunLine.employee_id,
-                func.coalesce(func.sum(PayrollRunLine.gross_salary), ZERO),
-                func.coalesce(func.sum(PayrollRunLine.taxable_benefits), ZERO),
-                func.coalesce(func.sum(PayrollRunLine.travel_taxable), ZERO),
-                func.coalesce(func.sum(PayrollRunLine.forskuddstrekk), ZERO),
-                func.coalesce(func.sum(PayrollRunLine.feriepenger_basis), ZERO),
-                func.coalesce(func.sum(PayrollRunLine.feriepenger_accrued), ZERO),
-                func.coalesce(func.sum(PayrollRunLine.aga_basis), ZERO),
-            )
-            .join(PayrollRun, PayrollRun.id == PayrollRunLine.payroll_run_id)
-            .where(*run_filters)
-            .group_by(PayrollRunLine.employee_id)
-        )
-    ).all()
-
-    by_emp: dict[int, dict[str, Decimal]] = {}
-    company_aga_basis = ZERO
-    for emp_id, gross, benefits_tax, travel_tax, tax, fp_basis, fp_accrued, aga_basis in rows:
-        by_emp[int(emp_id)] = {
-            "gross": Decimal(str(gross)),
-            "taxable_benefits": Decimal(str(benefits_tax)),
-            "travel_taxable": Decimal(str(travel_tax)),
-            "forskuddstrekk": Decimal(str(tax)),
-            "feriepenger_basis": Decimal(str(fp_basis)),
-            "feriepenger_accrued": Decimal(str(fp_accrued)),
-            "aga_basis": Decimal(str(aga_basis)),
-        }
-        company_aga_basis += Decimal(str(aga_basis))
-
-    adj_up_to = (
-        date(year, max_month, calendar.monthrange(year, max_month)[1])
-        if max_month is not None
-        else None
-    )
-    fp_adjustments = await standing_feriepenger_adjustments_by_employee(
-        db, company, year=year, up_to=adj_up_to
-    )
-    for emp_id, (fp_delta, _aga_delta) in fp_adjustments.items():
-        if emp_id in by_emp:
-            by_emp[emp_id]["feriepenger_accrued"] = quantize_money(
-                by_emp[emp_id]["feriepenger_accrued"] + fp_delta
-            )
-    return by_emp, company_aga_basis
-
-
-async def _prior_year_accrued_feriepenger(
-    db: AsyncSession, company: Company, prior_year: int
-) -> dict[int, tuple[Decimal, Decimal]]:
-    """Return remaining unpaid ``{employee_id: (feriepenger, aga)}`` for ``prior_year``.
-
-    Subtracts holiday pay already paid out in posted ``prior_year + 1`` runs
-    (e.g. an offboarding payout or an earlier June settlement) so holiday pay
-    and accrued AGA on 2780 are never released twice.
-    """
-    rows = (
-        await db.execute(
-            select(
-                PayrollRunLine.employee_id,
-                func.coalesce(func.sum(PayrollRunLine.feriepenger_accrued), ZERO),
-                func.coalesce(func.sum(PayrollRunLine.aga_feriepenger_accrued), ZERO),
-            )
-            .join(PayrollRun, PayrollRun.id == PayrollRunLine.payroll_run_id)
-            .where(
-                PayrollRun.company_id == company.id,
-                PayrollRun.year == prior_year,
-                PayrollRun.status == PayrollRunStatus.BOKFORT.value,
-            )
-            .group_by(PayrollRunLine.employee_id)
-        )
-    ).all()
-    paid_rows = (
-        await db.execute(
-            select(
-                PayrollRunLine.employee_id,
-                func.coalesce(func.sum(PayrollRunLine.holiday_pay_payout), ZERO),
-            )
-            .join(PayrollRun, PayrollRun.id == PayrollRunLine.payroll_run_id)
-            .where(
-                PayrollRun.company_id == company.id,
-                PayrollRun.year == prior_year + 1,
-                PayrollRun.status == PayrollRunStatus.BOKFORT.value,
-            )
-            .group_by(PayrollRunLine.employee_id)
-        )
-    ).all()
-    already_paid: dict[int, Decimal] = {
-        int(emp_id): Decimal(str(paid)) for emp_id, paid in paid_rows
-    }
-
-    fp_adjustments = await standing_feriepenger_adjustments_by_employee(
-        db, company, year=prior_year
-    )
-    remaining: dict[int, tuple[Decimal, Decimal]] = {}
-    for emp_id, fp_raw, aga_fp_raw in rows:
-        eid = int(emp_id)
-        adj_fp, adj_aga = fp_adjustments.get(eid, (ZERO, ZERO))
-        accrued_fp = max(ZERO, quantize_money(Decimal(str(fp_raw)) + adj_fp))
-        accrued_aga = max(ZERO, quantize_money(Decimal(str(aga_fp_raw)) + adj_aga))
-        paid_fp = already_paid.get(eid, ZERO)
-        rem_fp = max(ZERO, accrued_fp - paid_fp)
-        if accrued_fp > ZERO and paid_fp > ZERO:
-            ratio = rem_fp / accrued_fp
-            rem_aga = quantize_money(accrued_aga * ratio)
-        elif rem_fp == ZERO:
-            rem_aga = ZERO
-        else:
-            rem_aga = accrued_aga
-        remaining[eid] = (rem_fp, rem_aga)
-    return remaining
 
 
 async def _compute_payroll_preview(
@@ -213,7 +107,42 @@ async def _compute_payroll_preview(
             f"{year:04d}-{month:02d}"
         )
 
-    employees = await list_employees(db, company, include_inactive=False)
+    period_start = date(year, month, 1)
+    period_end = date(year, month, calendar.monthrange(year, month)[1])
+    period_str = f"{year:04d}-{month:02d}"
+
+    holiday_state = await compute_holiday_pay_state(
+        db, company, up_to_year=year, exclude_run_id=allow_run_id
+    )
+    prior_fp_map = holiday_state.remaining_map_for_year(year - 1) if is_june_settlement else {}
+    paid_for_prior_year = (
+        holiday_state.paid_for_earning_year_map(year - 1) if is_june_settlement else {}
+    )
+    paid_in_year = (
+        await holiday_pay_paid_in_year(db, company, year=year, exclude_run_id=allow_run_id)
+        if is_june_settlement
+        else {}
+    )
+
+    if is_june_settlement:
+        all_company_employees = await list_employees(db, company, include_inactive=True)
+        employees = [
+            emp
+            for emp in all_company_employees
+            if emp.is_active
+            or prior_fp_map.get(emp.id, (ZERO, ZERO))[0] > ZERO
+            or (
+                (
+                    latest_end := latest_ended_employment_before(
+                        emp.employments, period_start=period_start
+                    )
+                )
+                is not None
+                and latest_end.year >= year - 1
+            )
+        ]
+    else:
+        employees = await list_employees(db, company, include_inactive=False)
     if not employees:
         raise InvalidPayrollDataError(
             "selskapet har ingen aktive ansatte. Registrer minst en ansatt først."
@@ -255,9 +184,6 @@ async def _compute_payroll_preview(
     for claim, emp in resolved_claims:
         claims_by_emp.setdefault(emp.id, []).append(claim)
 
-    period_start = date(year, month, 1)
-    period_end = date(year, month, calendar.monthrange(year, month)[1])
-
     # Load active recurring benefits (naturalytelser) and deductions (utleggstrekk/fagforening)
     # overlapping [period_start, period_end] for this company.
     all_benefits = list(
@@ -293,8 +219,13 @@ async def _compute_payroll_preview(
             deductions_by_emp.setdefault(ded.employee_id, []).append(ded)
 
     ytd_by_emp, ytd_company_aga_basis = await _ytd_totals_for_year(db, company, year)
-    prior_fp_map = (
-        await _prior_year_accrued_feriepenger(db, company, year - 1) if is_june_settlement else {}
+    prior_monthly_tabell = await prior_monthly_tabelltrekk_totals(
+        db,
+        company,
+        year=year,
+        month=month,
+        holiday_state=holiday_state,
+        exclude_run_id=allow_run_id,
     )
 
     zone = settings_row.aga_zone
@@ -309,32 +240,82 @@ async def _compute_payroll_preview(
             "a-meldingen kan sendes til Skatteetaten."
         )
 
+    warnings.extend(await age_59_feriepenger_catchup_warnings(db, company, year=year))
+    if is_june_settlement:
+        warnings.extend(await age_59_feriepenger_catchup_warnings(db, company, year=year - 1))
+
+    has_posted_run, has_draft_run = await existing_period_run_statuses(
+        db, company, year=year, month=month, exclude_run_id=allow_run_id
+    )
+    if has_posted_run:
+        warnings.append(
+            f"Det finnes allerede en bokført lønnskjøring for {period_str}. "
+            "Kontroller at ordinær lønn ikke kjøres dobbelt, og bekreft med "
+            "allow_duplicate=true hvis dette er en ekstra kjøring eller korreksjon."
+        )
+    elif has_draft_run:
+        warnings.append(
+            f"Det finnes allerede et utkast til lønnskjøring for {period_str}. "
+            "Oppdater eksisterende utkast i stedet for å opprette et nytt."
+        )
+
     computed_lines: list[ComputedRunLine] = []
     running_zone_1a_basis = ytd_company_aga_basis
     today_year = oslo_today().year
     used_provisional_benefit_rates = False
+    used_provisional_grunnbelop = False
 
     for emp in employees:
-        employment = _active_employment_for_period(emp.employments, period_start, period_end)
+        active_employments = _active_employments_for_period(
+            emp.employments, period_start, period_end
+        )
+        employment = active_employments[0] if active_employments else None
         line_ov = override_map.get(emp.id)
         emp_vars = var_by_emp.get(emp.id, [])
         emp_claims = claims_by_emp.get(emp.id, [])
         emp_benefits_raw = benefits_by_emp.get(emp.id, [])
         emp_deductions_raw = deductions_by_emp.get(emp.id, [])
+        prior_fp, _prior_aga_fp = prior_fp_map.get(emp.id, (ZERO, ZERO))
+        has_june_unpaid_fp = is_june_settlement and prior_fp > ZERO
         if (
             employment is None
             and line_ov is None
             and not emp_vars
             and not emp_claims
             and not emp_benefits_raw
+            and not has_june_unpaid_fp
         ):
+            if is_june_settlement:
+                latest_end = latest_ended_employment_before(
+                    emp.employments, period_start=period_start
+                )
+                emp_fp_rate = (
+                    emp.feriepenger_rate
+                    if emp.feriepenger_rate is not None
+                    else settings_row.default_feriepenger_rate
+                )
+                if (
+                    latest_end is not None
+                    and latest_end.year >= year - 1
+                    and emp_fp_rate > ZERO
+                    and paid_in_year.get(emp.id, ZERO) == ZERO
+                    and paid_for_prior_year.get(emp.id, ZERO) == ZERO
+                ):
+                    warnings.append(
+                        f"{emp.full_name} sluttet {latest_end.isoformat()} og er ikke med i "
+                        f"junikjøringen fordi det ikke er registrert utestående feriepenger fra "
+                        f"{year - 1} i Myntos. Kontroller om vedkommende har feriepenger til gode "
+                        "som ikke ble utbetalt ved sluttoppgjør."
+                    )
             continue
 
-        base = (
-            quantize_money(line_ov.base_salary)
-            if (line_ov is not None and line_ov.base_salary is not None)
-            else (employment.monthly_salary if employment is not None else ZERO)
-        )
+        if line_ov is not None and line_ov.base_salary is not None:
+            base = quantize_money(line_ov.base_salary)
+        else:
+            base, proration_warnings = resolve_default_base_salary_for_employments(
+                emp, active_employments, period_start=period_start, period_end=period_end
+            )
+            warnings.extend(proration_warnings)
         bonus = quantize_money(line_ov.bonus) if line_ov is not None else ZERO
         other_taxable = quantize_money(line_ov.other_taxable) if line_ov is not None else ZERO
         vacation_deduction = (
@@ -368,81 +349,53 @@ async def _compute_payroll_preview(
                 f"kjøring for {emp.full_name}"
             )
 
-        prior_fp, prior_aga_fp = prior_fp_map.get(emp.id, (ZERO, ZERO))
         if line_ov is not None and line_ov.holiday_pay_payout is not None:
             if line_ov.holiday_pay_payout < ZERO:
                 raise InvalidPayrollDataError(
                     f"feriepengeutbetaling for {emp.full_name} kan ikke være negativ"
                 )
             holiday_pay_payout = quantize_money(line_ov.holiday_pay_payout)
+        elif (
+            line_ov is not None
+            and line_ov.holiday_pay_prior_year_part is not None
+            and line_ov.holiday_pay_same_year_part is not None
+        ):
+            if (
+                line_ov.holiday_pay_prior_year_part < ZERO
+                or line_ov.holiday_pay_same_year_part < ZERO
+            ):
+                raise InvalidPayrollDataError(
+                    f"feriepengeutbetaling for {emp.full_name} kan ikke være negativ"
+                )
+            holiday_pay_payout = quantize_money(
+                line_ov.holiday_pay_prior_year_part + line_ov.holiday_pay_same_year_part
+            )
         elif is_june_settlement:
             holiday_pay_payout = prior_fp
         else:
             holiday_pay_payout = ZERO
 
-        var_timelonn = sum(
-            (vl.amount for vl in emp_vars if vl.kind == PayrollVariableKind.TIMELONN.value),
-            ZERO,
-        )
-        var_taxable_timelonn = sum(
-            (
-                vl.amount
-                for vl in emp_vars
-                if vl.kind == PayrollVariableKind.TIMELONN.value and vl.taxable
-            ),
-            ZERO,
-        )
-        var_extra_earnings = sum(
-            (
-                vl.amount
-                for vl in emp_vars
-                if vl.kind
-                in (
-                    PayrollVariableKind.OVERTID.value,
-                    PayrollVariableKind.BONUS.value,
-                    PayrollVariableKind.PROVISJON.value,
-                    PayrollVariableKind.TILLEGG.value,
-                    PayrollVariableKind.STYREHONORAR.value,
-                    PayrollVariableKind.FRILANSER.value,
-                    PayrollVariableKind.KAAR.value,
-                )
-            ),
-            ZERO,
-        )
-        var_taxable_extra = sum(
-            (
-                vl.amount
-                for vl in emp_vars
-                if vl.kind
-                in (
-                    PayrollVariableKind.OVERTID.value,
-                    PayrollVariableKind.BONUS.value,
-                    PayrollVariableKind.PROVISJON.value,
-                    PayrollVariableKind.TILLEGG.value,
-                    PayrollVariableKind.STYREHONORAR.value,
-                    PayrollVariableKind.FRILANSER.value,
-                    PayrollVariableKind.KAAR.value,
-                )
-                and vl.taxable
-            ),
-            ZERO,
-        )
-        var_gross_deductions = sum(
-            (
-                vl.amount
-                for vl in emp_vars
-                if vl.kind == PayrollVariableKind.TREKK.value and not vl.is_net_deduction
-            ),
-            ZERO,
-        )
-        net_deduction = sum(
-            (
-                vl.amount
-                for vl in emp_vars
-                if vl.kind == PayrollVariableKind.TREKK.value and vl.is_net_deduction
-            ),
-            ZERO,
-        )
+        if employment is None and is_june_settlement and holiday_pay_payout > ZERO:
+            warnings.append(
+                f"{emp.full_name} har avsluttet arbeidsforholdet, men er tatt med i "
+                f"feriepengeoppgjøret med utestående feriepenger fra {year - 1} "
+                f"({holiday_pay_payout:.2f} kr)."
+            )
+
+        if (
+            is_june_settlement
+            and holiday_pay_payout > ZERO
+            and base > ZERO
+            and vacation_deduction == ZERO
+        ):
+            warnings.append(
+                f"{emp.full_name} får utbetalt feriepenger ({holiday_pay_payout:.2f} kr) "
+                f"samtidig med fastlønn ({base:.2f} kr) uten ferietrekk (trekk i lønn for "
+                "ferie). Kontroller om det skal legges inn ferietrekk for feriedager i juni."
+            )
+
+        var_totals = summarize_variable_lines(emp_vars)
+        net_deduction = var_totals.net_deduction
         travel_tax_free = sum((c.tax_free_amount for c in emp_claims), ZERO)
         travel_taxable = sum((c.taxable_amount for c in emp_claims), ZERO)
 
@@ -497,10 +450,10 @@ async def _compute_payroll_preview(
             base
             + bonus
             + other_taxable
-            + var_timelonn
-            + var_extra_earnings
+            + var_totals.timelonn
+            + var_totals.extra_earnings
             - vacation_deduction
-            - var_gross_deductions
+            - var_totals.gross_deductions
         )
 
         # Compute recurring post-tax garnishments/deductions (capped at remaining debt).
@@ -526,46 +479,104 @@ async def _compute_payroll_preview(
                 )
         garnishment_deduction = sum((dl.amount for dl in computed_deductions), ZERO)
 
-        card_type = SkattekortType(emp.skattekort_type)
-        if card_type is SkattekortType.MANGLER:
-            warnings.append(
-                f"{emp.full_name} mangler registrert skattekort: det trekkes 50 % skatt "
-                "(skattebetalingsloven § 5-5)."
-            )
+        resolved_card = resolve_effective_tax_card(emp, year=year, month=month)
+        if resolved_card.warning is not None:
+            warnings.append(resolved_card.warning)
 
         emp_ytd = ytd_by_emp.get(emp.id, {})
-        prior_frikort = (
-            emp.skattekort_frikort_brukt
-            if emp.skattekort_year is None or emp.skattekort_year == year
-            else ZERO
-        )
+        prior_same_year_taxable_hp = holiday_state.same_year_taxable_paid.get((emp.id, year), ZERO)
         frikort_used_so_far = (
-            prior_frikort
+            resolved_card.frikort_brukt
             + emp_ytd.get("gross", ZERO)
             + emp_ytd.get("taxable_benefits", ZERO)
             + emp_ytd.get("travel_taxable", ZERO)
+            + prior_same_year_taxable_hp
         )
         card_input = TaxCardInput(
-            skattekort_type=card_type,
-            tabellnummer=emp.skattekort_tabell,
-            prosent=emp.skattekort_prosent,
-            frikort_belop=emp.skattekort_frikort_belop,
+            skattekort_type=resolved_card.card_type,
+            tabellnummer=resolved_card.tabellnummer,
+            prosent=resolved_card.prosent,
+            frikort_belop=resolved_card.frikort_belop,
             frikort_brukt=frikort_used_so_far,
         )
-        withholding = skattetrekk.compute_withholding(
-            regular_gross=max(
-                ZERO,
-                base
-                + var_taxable_timelonn
-                + taxable_benefits
-                - vacation_deduction
-                - var_gross_deductions,
+        # Feriepenger accrual: earned on feriepenger-eligible wages (never on prior-year
+        # holiday pay payout, travel reimbursements, naturalytelser, or ineligible lines).
+        # Computed before holiday-pay split resolution so current-year accrual includes
+        # this run (e.g. a leaver's final month in June or November).
+        # ``is None``, not ``or``: a 0 % override is falsy and would fall back to the default.
+        emp_base_fp_rate = (
+            emp.feriepenger_rate
+            if emp.feriepenger_rate is not None
+            else settings_row.default_feriepenger_rate
+        )
+        fp_rate = feriepenger.effective_feriepenger_rate(
+            emp_base_fp_rate, birth_date=emp.birth_date, year=year
+        )
+        fp_basis = max(
+            ZERO,
+            base
+            + bonus
+            + other_taxable
+            - vacation_deduction
+            + var_totals.fp_earnings
+            - var_totals.fp_deductions,
+        )
+        fp_calc = feriepenger.compute_feriepenger_accrual(
+            fp_basis,
+            rate=fp_rate,
+            ytd_feriepenger_basis=emp_ytd.get("feriepenger_basis", ZERO),
+            year=year,
+        )
+        if fp_calc.supplement_amount > ZERO and feriepenger.is_grunnbelop_provisional(year):
+            used_provisional_grunnbelop = True
+
+        hp_split = resolve_holiday_pay_split(
+            holiday_state,
+            employee=emp,
+            year=year,
+            is_june_settlement=is_june_settlement,
+            payout=holiday_pay_payout,
+            current_run_fp_accrued=fp_calc.total_accrued,
+            explicit_earning_year=line_ov.holiday_pay_earning_year if line_ov is not None else None,
+            explicit_prior_part=(
+                line_ov.holiday_pay_prior_year_part if line_ov is not None else None
             ),
-            extra_taxable=bonus + other_taxable + var_taxable_extra + travel_taxable,
-            holiday_pay_payout=holiday_pay_payout,
+            explicit_same_year_part=(
+                line_ov.holiday_pay_same_year_part if line_ov is not None else None
+            ),
+        )
+        if hp_split.warning is not None:
+            warnings.append(hp_split.warning)
+        tax_free_hp = hp_split.prior_year_part
+        taxable_hp = hp_split.same_year_part
+        regular_gross, extra_taxable = compute_regular_and_extra_taxable(
+            base_salary=base,
+            bonus=bonus,
+            other_taxable=other_taxable,
+            vacation_deduction=vacation_deduction,
+            taxable_benefits=taxable_benefits,
+            travel_taxable=travel_taxable,
+            var_totals=var_totals,
+        )
+        prior_month = prior_monthly_tabell.get(emp.id)
+        if prior_month is not None:
+            prior_reg, prior_tbl_tax, prior_is_halved = prior_month.withholding_args(
+                halv_skatt=halv_skatt
+            )
+        else:
+            prior_reg, prior_tbl_tax, prior_is_halved = ZERO, ZERO, False
+
+        withholding = skattetrekk.compute_withholding(
+            regular_gross=regular_gross,
+            extra_taxable=extra_taxable,
+            holiday_pay_payout=tax_free_hp,
+            taxable_holiday_pay=taxable_hp,
             card=card_input,
             year=year,
             halv_skatt=halv_skatt,
+            prior_month_regular_gross=prior_reg,
+            prior_month_table_tax=prior_tbl_tax,
+            prior_month_table_tax_is_halved=prior_is_halved,
         )
         # Voluntary extra tax withholding (skattebetalingsloven § 5-5 andre ledd):
         # standing employee settings are skipped automatically when taxable_basis <= 0
@@ -611,79 +622,31 @@ async def _compute_payroll_preview(
             )
         net_pay = cash_before_tax - forskuddstrekk
 
-        # Feriepenger accrual: earned on feriepenger-eligible wages (never on prior-year
-        # holiday pay payout, travel reimbursements, naturalytelser, or ineligible lines).
-        # ``is None``, not ``or``: a 0 % override is falsy and would fall back to the default.
-        emp_base_fp_rate = (
-            emp.feriepenger_rate
-            if emp.feriepenger_rate is not None
-            else settings_row.default_feriepenger_rate
-        )
-        fp_rate = feriepenger.effective_feriepenger_rate(
-            emp_base_fp_rate, birth_date=emp.birth_date, year=year
-        )
-        var_fp_earnings = sum(
-            (
-                vl.amount
-                for vl in emp_vars
-                if vl.kind != PayrollVariableKind.TREKK.value and vl.feriepenger_eligible
-            ),
-            ZERO,
-        )
-        var_fp_deductions = sum(
-            (
-                vl.amount
-                for vl in emp_vars
-                if vl.kind == PayrollVariableKind.TREKK.value
-                and not vl.is_net_deduction
-                and vl.feriepenger_eligible
-            ),
-            ZERO,
-        )
-        fp_basis = max(
-            ZERO,
-            base + bonus + other_taxable - vacation_deduction + var_fp_earnings - var_fp_deductions,
-        )
-        fp_calc = feriepenger.compute_feriepenger_accrual(
-            fp_basis,
-            rate=fp_rate,
-            ytd_feriepenger_basis=emp_ytd.get("feriepenger_basis", ZERO),
-            year=year,
-        )
-
-        # OTP: calculated on positive employment gross salary (excl. holiday pay, travel claims,
-        # naturalytelser, and non-employee honoraria like styrehonorar/frilanser/kaar).
-        non_otp_var_earnings = sum(
-            (vl.amount for vl in emp_vars if vl.kind in _NON_OTP_VARIABLE_KINDS),
-            ZERO,
-        )
-        otp_basis = max(ZERO, gross_salary - non_otp_var_earnings)
+        # OTP (innskuddspensjonsloven § 5-5 / OTP-loven): calculated on positive
+        # employment gross salary (excl. holiday pay, travel claims, naturalytelser,
+        # and non-employee honoraria like styrehonorar/frilanser/kaar) and capped at
+        # 12G per employee per calendar year. In June holiday-pay settlement months
+        # where vacation_deduction offsets base_salary, gross_salary is 0 so monthly
+        # OTP naturally accrues over the 11 salary months excl. feriepenger.
+        raw_otp_basis = max(ZERO, gross_salary - var_totals.non_otp_earnings)
+        if year in feriepenger.GRUNNBELOP_BY_YEAR:
+            otp_cap = feriepenger.twelve_g_cap(year)
+            remaining_otp_under_cap = max(
+                ZERO, quantize_money(otp_cap - emp_ytd.get("otp_basis", ZERO))
+            )
+            otp_basis = min(raw_otp_basis, remaining_otp_under_cap)
+            if otp_basis < raw_otp_basis and feriepenger.is_grunnbelop_provisional(year):
+                used_provisional_grunnbelop = True
+        else:
+            otp_basis = raw_otp_basis
         otp_amount = quantize_money(otp_basis * otp_rate)
 
         # AGA: payable on AGA-liable gross salary + holiday pay payout + employer OTP +
         # taxable travel excess + non-cash taxable benefits (naturalytelser).
-        non_aga_var_earnings = sum(
-            (
-                vl.amount
-                for vl in emp_vars
-                if vl.kind != PayrollVariableKind.TREKK.value and not vl.aga_liable
-            ),
-            ZERO,
-        )
-        non_aga_var_gross_deductions = sum(
-            (
-                vl.amount
-                for vl in emp_vars
-                if vl.kind == PayrollVariableKind.TREKK.value
-                and not vl.is_net_deduction
-                and not vl.aga_liable
-            ),
-            ZERO,
-        )
         aga_basis = (
             gross_salary
-            - non_aga_var_earnings
-            + non_aga_var_gross_deductions
+            - var_totals.non_aga_earnings
+            + var_totals.non_aga_gross_deductions
             + holiday_pay_payout
             + otp_amount
             + travel_taxable
@@ -701,14 +664,30 @@ async def _compute_payroll_preview(
         # Accrued AGA on newly accrued feriepenger (2780 / 5401).
         aga_fp_accrued = quantize_money(fp_calc.total_accrued * nominal_aga_rate)
 
-        # In June settlement, determine accrued AGA released from 2780.
-        if is_june_settlement and holiday_pay_payout > ZERO:
-            if prior_fp > ZERO and holiday_pay_payout == prior_fp and prior_aga_fp > ZERO:
-                prior_aga_released = prior_aga_fp
-            else:
-                prior_aga_released = quantize_money(holiday_pay_payout * nominal_aga_rate)
-        else:
-            prior_aga_released = ZERO
+        # Release accrued AGA from 2780 whenever holiday pay is paid out (June OR
+        # non-June, e.g. leaver final settlement) so 5400/5401 is never double-expensed.
+        prior_aga_released = compute_accrued_aga_released(
+            holiday_state,
+            employee_id=emp.id,
+            year=year,
+            holiday_pay_payout=holiday_pay_payout,
+            prior_year_part=ZERO if hp_split.requires_year_choice else hp_split.prior_year_part,
+            same_year_part=ZERO if hp_split.requires_year_choice else hp_split.same_year_part,
+            line_feriepenger_accrued=fp_calc.total_accrued,
+            line_aga_feriepenger_accrued=aga_fp_accrued,
+            nominal_aga_rate=nominal_aga_rate,
+        )
+
+        persisted_prior_part = (
+            None
+            if (holiday_pay_payout <= ZERO or hp_split.requires_year_choice)
+            else hp_split.prior_year_part
+        )
+        persisted_same_part = (
+            None
+            if (holiday_pay_payout <= ZERO or hp_split.requires_year_choice)
+            else hp_split.same_year_part
+        )
 
         computed_lines.append(
             ComputedRunLine(
@@ -716,9 +695,9 @@ async def _compute_payroll_preview(
                 employment_id=employment.id if employment is not None else None,
                 employee_name=emp.full_name,
                 fnr_masked=emp.fnr_masked,
-                skattekort_type=emp.skattekort_type,
-                skattekort_tabell=emp.skattekort_tabell,
-                skattekort_prosent=emp.skattekort_prosent,
+                skattekort_type=resolved_card.card_type.value,
+                skattekort_tabell=resolved_card.tabellnummer,
+                skattekort_prosent=resolved_card.prosent,
                 base_salary=base,
                 bonus=bonus,
                 other_taxable=other_taxable,
@@ -740,6 +719,10 @@ async def _compute_payroll_preview(
                 otp_basis=otp_basis,
                 otp_amount=otp_amount,
                 prior_year_accrued_aga_released=prior_aga_released,
+                taxable_holiday_pay=taxable_hp,
+                holiday_pay_prior_year_part=persisted_prior_part,
+                holiday_pay_same_year_part=persisted_same_part,
+                requires_holiday_pay_year_choice=hp_split.requires_year_choice,
                 travel_tax_free=travel_tax_free,
                 travel_taxable=travel_taxable,
                 net_deduction=net_deduction,
@@ -751,10 +734,18 @@ async def _compute_payroll_preview(
             )
         )
 
+    warnings.extend(negative_net_pay_warnings(computed_lines))
+
     if used_provisional_benefit_rates:
         warnings.append(
             f"Satser for naturalytelser (firmabil/EKOM) for {year} er ikke bekreftet ennå; "
             f"foreløpige {benefits.LATEST_CONFIRMED_BENEFIT_YEAR}-satser er brukt."
+        )
+    if used_provisional_grunnbelop:
+        g_val = feriepenger.grunnbelop(year)
+        warnings.append(
+            f"Grunnbeløpet (1G) for {year} er foreløpig ({g_val:.2f} kr) frem til "
+            f"trygdeoppgjøret 1. mai {year}."
         )
 
     if not computed_lines:
@@ -780,7 +771,6 @@ async def _compute_payroll_preview(
             "ingen ansatte har aktivt arbeidsforhold med lønn for den valgte perioden"
         )
 
-    period_str = f"{year:04d}-{month:02d}"
     travel_voucher_lines = await _build_travel_voucher_lines(
         db,
         company=company,
@@ -827,6 +817,7 @@ async def _compute_payroll_preview(
         voucher_lines=voucher_lines,
         travel_claims=[_linked_claim_info(c) for c, _ in resolved_claims],
         warnings=warnings,
+        holiday_pay_year_required=any(ln.requires_holiday_pay_year_choice for ln in computed_lines),
     )
     return preview, resolved_claims
 

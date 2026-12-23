@@ -14,7 +14,7 @@ credit notes sent as EHF over Peppol arrive automatically in Myntos under
 «Innboks» (alongside any invoices emailed to the company's `@myntos.no`
 address). A new e-invoice normally appears automatically within
 seconds of the access point receiving it, and Myntos also checks by itself
-every 15 minutes as a backup. Booking an incoming EHF posts a voucher in the
+every 30 minutes as a backup. Booking an incoming EHF posts a voucher in the
 books and archives a readable PDF in the bilag archive, while keeping the
 original received EHF XML unchanged under bokføringsloven § 13.
 
@@ -113,7 +113,7 @@ ever need to book it later.
 ## Good to know
 
 - E-invoices arrive automatically as soon as the access point receives them,
-  with an automatic backup check every 15 minutes. If a supplier invoice has not
+  with an automatic backup check every 30 minutes. If a supplier invoice has not
   appeared yet, verify that receiving is turned on under «Innstillinger for
   selskapet» → «E-faktura» and check again shortly.
 - Pressing «Bokfør som ubetalt leverandørfaktura» posts a voucher in the books;

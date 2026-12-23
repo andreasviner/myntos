@@ -23,6 +23,13 @@
 		reverse_proxy backend:8000
 	}
 
+	# Proxy fallback OAuth 2.1 / MCP /authorize requests (used by older MCP clients)
+	# to the backend redirector, which forwards them to /oauth-godkjenn/ with query intact.
+	@backendAuthorize path /authorize
+	handle @backendAuthorize {
+		reverse_proxy backend:8000
+	}
+
 	# Static Astro frontend (`dist/client`).
 	handle {
 		root * /srv

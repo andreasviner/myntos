@@ -169,6 +169,18 @@ describe('frontend i18n runtime', () => {
   it('contains no em dashes in EN_COMMON or any route translation bundle', async () => {
     const samplePaths = [
       '/',
+      '/funksjoner/',
+      '/personvern/',
+      '/databehandleravtale/',
+      '/status/',
+      '/bankpriser/',
+      '/kid-og-ocr/',
+      '/voec-og-importmva/',
+      '/llms/',
+      '/ordbok/',
+      '/kalkulator/',
+      '/gratis-regnskapsprogram/',
+      '/sammenlign/',
       '/logg-inn/',
       '/organisasjon/',
       '/kontantstrom/',

@@ -45,8 +45,11 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
    recipients (including hourly/overtime/variable lines and any travel
    allowances included in posted payroll runs), negative `Forskuddstrekk`, and
    AGA totals (including any NAV refund AGA reduction booked in the month).
-3. Click «Send a-melding til Skatteetaten» to submit directly (or click «Last
-   ned A02 XML» to inspect or upload manually).
+   Changing «År» or «Måned» immediately clears the preview and disables the
+   submit button until you click «Forhåndsvis periode» again.
+3. Click «Send a-melding for <måned> <år>» (for example «Send a-melding for
+   desember 2026») to submit the previewed period directly (or click «Last ned
+   A02 XML» to inspect or upload manually).
 4. Under «Innsendte a-meldinger og betalingsinformasjon (A03)», Myntos
    automatically polls Skatteetaten right after submission (and when viewing a
    pending «Sendt (venter på A03)» month) to fetch the A03 receipt. You can
@@ -59,9 +62,12 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
      «Måned», «Innsendt dato», and an optional «Merknad (valgfritt)» (and
      optionally expand «Oppgi beløp manuelt (valgfritt)» if you did not run
      that month's payroll in Myntos), and click «Lagre merking». Nothing is sent
-     to Skatteetaten, the month clears from «Over fristen» on «Frister», and you
-     can click «Angre merking» later if you need to send a replacement A-melding
-     from Myntos.
+     to Skatteetaten and the month clears from «Over fristen» on «Frister». If
+     you later need to send a replacement A-melding from Myntos for a month
+     already sent from another program, withdrawing the mark requires the
+     previous program's `meldingsId` (from A07/Altinn) so Skatteetaten replaces
+     the earlier filing instead of counting both A-meldinger, unless you confirm
+     the mark was added by mistake and never sent to Skatteetaten.
    - Every accepted or filed-elsewhere A-melding card also offers one-click
      **«Før forskuddstrekk»** (`2600`) and **«Før arbeidsgiveravgift»** (`2770`)
      links that pre-fill the payment form under «Bokfør» (`/kontantstrom/`).
@@ -99,7 +105,7 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «Virksomhetsnummer (underenhet / bedriftsnummer) mangler i lønnsinnstillingene.» | Underenhet orgnr is blank | Go to «Lønn» → «Lønnsinnstillinger», enter the 9-digit underenhet orgnr, and click «Lagre lønnsinnstillinger» |
-| «Send a-melding til Skatteetaten» is disabled | Altinn system user is not approved for «A-melding» | Open «Innstillinger for selskapet» → «Altinn-tilkobling» and approve the system user, or use «Last ned A02 XML» |
+| «Send a-melding for <måned> <år>» is disabled or hidden | Either «År»/«Måned» was changed without clicking «Forhåndsvis periode» again, or the Altinn system user is not approved for «A-melding» | Click «Forhåndsvis periode» for the chosen month, or open «Innstillinger for selskapet» → «Altinn-tilkobling» and approve the system user, or use «Last ned A02 XML» |
 | Red difference under «Avstemming mot regnskapet (A07)» | Reported A07 totals do not match posted `LONN` entries | Check whether a payroll run was posted or reversed after the last A-melding, and send a replacement A-melding for that month |
 | «A07-rapporten gjelder organisasjonsnummer …, ikke dette selskapet.» | The uploaded A07 file was exported for another company | Export the A07 report for the active company's organisation number in Altinn and upload it again |
 | Historical salary figures from A07 did not appear in the ledger or on payslips | A07 only carries multi-month cumulative totals and never posts payroll runs or vouchers | Import historical accounting data via «Tidligere program» (SAF-T) or «Inngående balanse»; use A07 import for employees, `arbeidsforhold_id`, settings, and reconciliation snapshots |

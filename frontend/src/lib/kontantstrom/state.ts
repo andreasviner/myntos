@@ -77,6 +77,7 @@ export interface KontantstromActions {
   chosenDimensions(holder: ParentNode): number[];
   openSplit(lines?: LineValues[]): void;
   closeSplit(): void;
+  readCompositeLineValues(): LineValues[];
   compositeLines(): CompositeEntry['lines'] | string;
   applyType(): void;
   fillAccounts(entry: CashFlowType | undefined): void;
@@ -158,6 +159,7 @@ export interface KontantstromContext {
   content: HTMLDivElement;
   typeSelect: HTMLSelectElement;
   taxSelect: HTMLSelectElement;
+  amountLabelText: HTMLSpanElement;
   paymentMethodSelect: HTMLSelectElement;
   partialVatDetails: HTMLDetailsElement;
   vatAmountInput: HTMLInputElement;
@@ -234,6 +236,8 @@ export interface KontantstromContext {
 
   // Mutable state
   splitting: boolean;
+  splitBySuggestion: boolean;
+  splitByAnswer: boolean;
   catalogue: CompanyCatalogue;
   company: Company;
   parties: Party[];
@@ -274,6 +278,8 @@ export interface KontantstromContext {
   lastDescriptionPlaceholder: string;
   pendingDirectionReadingId: string | null;
   directionConfirmed: boolean;
+  /** True right after a 1-tap `add_pages` press until the file picker settles. */
+  pendingAddPagesReread: boolean;
   entryFocusers: Map<number, () => HTMLTableRowElement>;
   currentRows: RegisterRow[];
   loadedRawEntries: CashFlowEntry[];
@@ -298,6 +304,7 @@ export function createKontantstromContext(): KontantstromContext {
     content: el<HTMLDivElement>('#content'),
     typeSelect: el<HTMLSelectElement>('#type-select'),
     taxSelect: el<HTMLSelectElement>('#tax-select'),
+    amountLabelText: el<HTMLSpanElement>('#amount-label-text'),
     paymentMethodSelect: el<HTMLSelectElement>('#payment-method-select'),
     partialVatDetails: el<HTMLDetailsElement>('#partial-vat-details'),
     vatAmountInput: el<HTMLInputElement>('#vat-amount-input'),
@@ -373,6 +380,8 @@ export function createKontantstromContext(): KontantstromContext {
     previewUrls: createPdfUrlRegistry(),
 
     splitting: false,
+    splitBySuggestion: false,
+    splitByAnswer: false,
     catalogue: undefined as unknown as CompanyCatalogue,
     company: undefined as unknown as Company,
     parties: [],
@@ -413,6 +422,7 @@ export function createKontantstromContext(): KontantstromContext {
     lastDescriptionPlaceholder: descriptionPlaceholder(null),
     pendingDirectionReadingId: null,
     directionConfirmed: false,
+    pendingAddPagesReread: false,
     entryFocusers: new Map<number, () => HTMLTableRowElement>(),
     currentRows: [],
     loadedRawEntries: [],
@@ -511,7 +521,7 @@ export function selectedType(ctx: KontantstromContext): CashFlowType | undefined
 /** What to call an entry whose description was left empty. */
 export function describedByType(ctx: KontantstromContext): string {
   if (ctx.splitting) {
-    const first = ctx.lineList.querySelector<HTMLSelectElement>('select.line-type');
+    const first = ctx.lineList.querySelector<HTMLSelectElement>('select.line-type-select');
     const type = ctx.catalogue.types.find((entry) => entry.code === first?.value);
     return type?.label ?? 'Sammensatt bilag';
   }

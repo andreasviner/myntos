@@ -553,3 +553,218 @@ async def test_dispatch_event_and_dns_rebinding_protection(
         assert blocked[0].http_status is None
 
     assert not called_on_rebind
+
+
+@pytest.mark.asyncio
+async def test_webhook_auto_retry_exponential_backoff_and_history_pruning(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Transient errors retry with exponential backoff; permanent errors stop; history trims."""
+    from datetime import timedelta
+
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from myntos.api.v1.saft_innlesing import get_import_sessions
+    from myntos.core.clock import utc_now
+    from myntos.domain.webhooks.models import WebhookDelivery
+
+    _set_webhook_key(monkeypatch)
+    _, company = _setup_company(client, email="wh-retry@example.no")
+    cid = company["id"]
+
+    ep = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/webhooks",
+        json={
+            "name": "Retry Hook",
+            "url": "https://hooks.example.com/retry",
+            "events": ["faktura.utstedt"],
+        },
+    ).json()["endpoint"]
+    ep_id = int(ep["id"])
+
+    app = cast(FastAPI, client.app)
+    sessions_factory: async_sessionmaker[AsyncSession] = app.dependency_overrides[
+        get_import_sessions
+    ]()
+
+    # 1. Transient 503 -> timeout -> 200 succeeds on attempt 3 with exponential backoff delays.
+    async with sessions_factory() as db:
+        d_transient = (
+            await webhook_service.dispatch_event(
+                db,
+                company_id=cid,
+                event_type="faktura.utstedt",
+                resource_type="sales_document",
+                resource_id=101,
+                deliver_now=False,
+            )
+        )[0]
+        await db.commit()
+        transient_id = d_transient.id
+
+    seq = iter([httpx.Response(503), "timeout", httpx.Response(200)])
+    slept: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        slept.append(delay)
+
+    def flaky_handler(_request: httpx.Request) -> httpx.Response:
+        nxt = next(seq)
+        if nxt == "timeout":
+            raise httpx.ReadTimeout("slow receiver")
+        assert isinstance(nxt, httpx.Response)
+        return nxt
+
+    await webhook_service.deliver_queued_by_ids(
+        sessions_factory,
+        [transient_id],
+        transport=httpx.MockTransport(flaky_handler),
+        max_attempts=4,
+        backoff_delays=(1.0, 4.0, 16.0),
+        sleep_fn=fake_sleep,
+    )
+    assert slept == [1.0, 4.0]
+    async with sessions_factory() as db:
+        row = await db.get(WebhookDelivery, transient_id)
+        assert row is not None
+        assert row.status == "delivered"
+        assert row.attempts == 3
+        assert row.http_status == 200
+        assert row.delivered_at is not None
+
+    # 2. Persistent 500 stops bounded at max_attempts (status="failed").
+    async with sessions_factory() as db:
+        d_exhaust = (
+            await webhook_service.dispatch_event(
+                db,
+                company_id=cid,
+                event_type="faktura.utstedt",
+                resource_type="sales_document",
+                resource_id=102,
+                deliver_now=False,
+            )
+        )[0]
+        await db.commit()
+        exhaust_id = d_exhaust.id
+
+    slept_exhaust: list[float] = []
+
+    async def fake_sleep_exhaust(delay: float) -> None:
+        slept_exhaust.append(delay)
+
+    await webhook_service.deliver_queued_by_ids(
+        sessions_factory,
+        [exhaust_id],
+        transport=httpx.MockTransport(lambda _r: httpx.Response(500)),
+        max_attempts=4,
+        backoff_delays=(1.0, 4.0, 16.0),
+        sleep_fn=fake_sleep_exhaust,
+    )
+    assert slept_exhaust == [1.0, 4.0, 16.0]
+    async with sessions_factory() as db:
+        row = await db.get(WebhookDelivery, exhaust_id)
+        assert row is not None
+        assert row.status == "failed"
+        assert row.attempts == 4
+        assert row.error_code == "http_500"
+
+    # 3. Permanent 400 error is NOT retried automatically (attempts == 1).
+    async with sessions_factory() as db:
+        d_perm = (
+            await webhook_service.dispatch_event(
+                db,
+                company_id=cid,
+                event_type="faktura.utstedt",
+                resource_type="sales_document",
+                resource_id=103,
+                deliver_now=False,
+            )
+        )[0]
+        await db.commit()
+        perm_id = d_perm.id
+
+    slept_perm: list[float] = []
+
+    async def fake_sleep_perm(delay: float) -> None:
+        slept_perm.append(delay)
+
+    await webhook_service.deliver_queued_by_ids(
+        sessions_factory,
+        [perm_id],
+        transport=httpx.MockTransport(lambda _r: httpx.Response(400)),
+        max_attempts=4,
+        backoff_delays=(1.0, 4.0, 16.0),
+        sleep_fn=fake_sleep_perm,
+    )
+    assert slept_perm == []
+    async with sessions_factory() as db:
+        row = await db.get(WebhookDelivery, perm_id)
+        assert row is not None
+        assert row.status == "failed"
+        assert row.attempts == 1
+        assert row.error_code == "http_400"
+
+    # 4. History trimming: drops finalized rows > 90 days AND trims per-endpoint overflow,
+    # while never deleting actively queued rows.
+    now = utc_now()
+    async with sessions_factory() as db:
+        db.add_all(
+            [
+                WebhookDelivery(
+                    company_id=cid,
+                    endpoint_id=ep_id,
+                    event_type="faktura.utstedt",
+                    event_id="evt-old-95d",
+                    payload_json="{}",
+                    status="delivered",
+                    attempts=1,
+                    created_at=now - timedelta(days=95),
+                ),
+                WebhookDelivery(
+                    company_id=cid,
+                    endpoint_id=ep_id,
+                    event_type="faktura.utstedt",
+                    event_id="evt-old-queued",
+                    payload_json="{}",
+                    status="queued",
+                    attempts=0,
+                    created_at=now - timedelta(days=95),
+                ),
+            ]
+        )
+        for idx in range(5):
+            db.add(
+                WebhookDelivery(
+                    company_id=cid,
+                    endpoint_id=ep_id,
+                    event_type="faktura.utstedt",
+                    event_id=f"evt-recent-{idx}",
+                    payload_json="{}",
+                    status="delivered",
+                    attempts=1,
+                    created_at=now - timedelta(minutes=10 - idx),
+                )
+            )
+        await db.commit()
+
+        pruned = await webhook_service.prune_old_deliveries(
+            db, retention_days=90, max_per_endpoint=3, now=now
+        )
+        await db.commit()
+        assert pruned >= 5
+
+        remaining = list(
+            await db.scalars(
+                select(WebhookDelivery)
+                .where(WebhookDelivery.endpoint_id == ep_id)
+                .order_by(WebhookDelivery.created_at.desc(), WebhookDelivery.id.desc())
+            )
+        )
+        remaining_ids = {r.event_id for r in remaining}
+        assert "evt-old-95d" not in remaining_ids
+        assert "evt-old-queued" in remaining_ids
+        finalized_remaining = [r for r in remaining if r.status != "queued"]
+        assert len(finalized_remaining) <= 3

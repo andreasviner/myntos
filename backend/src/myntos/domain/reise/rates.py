@@ -8,21 +8,28 @@ without a company.
 
 - **Kilometergodtgjørelse** (private car, including EV):
   - Skatteetaten tax-free (trekkfri): ``3.50 kr/km`` (2026 & 2027)
-  - Statens reiseregulativ: ``5.30 kr/km`` (excess ``1.80 kr/km`` is taxable
-    and subject to employer national insurance / AGA; Statens særavtale extended
-    through 2027-12-31)
+  - Statens reiseregulativ: ``5.30 kr/km`` (2026, excess ``1.80 kr/km``) /
+    ``5.71 kr/km`` (2027 per PM-2026-11, excess ``2.21 kr/km``; excess is
+    taxable and subject to employer national insurance / AGA)
   - Tax-free supplements: passenger ``+1.00 kr/km`` per passenger,
     trailer/equipment ``+1.00 kr/km``, forest/construction road ``+1.00 kr/km``
-- **Diett / kostgodtgjørelse & nattillegg (2026 → 2027):**
-  - Day trip 6 to 12 hours: tax-free ``200 kr``, Statens ``397 kr`` (excess ``197 kr``)
-  - Day trip > 12 hours: tax-free ``400 kr``, Statens ``736 kr`` (excess ``336 kr``)
+- **Diett / kostgodtgjørelse & nattillegg (2026 → 2027, PM-2026-11):**
+  - Day trip 6 to 12 hours: tax-free ``200 kr``, Statens ``397 kr`` (2026,
+    excess ``197 kr``) / ``422 kr`` (2027, excess ``222 kr``)
+  - Day trip > 12 hours: tax-free ``400 kr``, Statens ``736 kr`` (2026,
+    excess ``336 kr``) / ``782 kr`` (2027, excess ``382 kr``)
   - Overnight hotel (no meals): tax-free ``693 kr/døgn`` (2026) / ``712 kr/døgn``
-    (2027), Statens ``1 012 kr/døgn`` (excess ``319 kr`` in 2026, ``300 kr`` in 2027)
+    (2027), Statens ``1 012 kr/døgn`` (2026, excess ``319 kr``) /
+    ``1 080 kr/døgn`` (2027, excess ``368 kr``)
   - Overnight hybel without cooking / pensjonat / brakke: tax-free ``400 kr/døgn``
   - Overnight hybel with cooking or private: tax-free ``107 kr/døgn`` (2026) /
     ``110 kr/døgn`` (2027)
   - Long-haul truck driver (langtransport): tax-free ``400 kr/døgn``
   - Unsubstantiated overnight (ulegitimert nattillegg, domestic): ``452 kr/natt``
+  - Foreign travel kompensasjonstillegg (§ 12, trips > 12h abroad): ``674 kr/døgn``
+    (2026) / ``704 kr/døgn`` (2027 per PM-2026-10 effective 1 Jan 2027; country
+    per-diem table remains provisional for 2027 until the full PM-2026-10
+    appendix is imported)
   - Meal deductions (måltidstrekk): ``-20 %`` breakfast, ``-30 %`` lunch,
     ``-50 %`` dinner on the applicable diett rate
 - **ENK kjørebok:** ``3.50 kr/km`` (+ tax-free supplements), strictly capped at
@@ -47,6 +54,9 @@ from myntos.domain.reise.errors import InvalidTravelClaimError, UnsupportedRateY
 
 FIRST_RATE_YEAR = 2026
 LATEST_CONFIRMED_YEAR = 2027
+# Statens utenlandsdietter are currently verified for 2026 only; later years fall
+# back to the 2026 foreign table and must be flagged provisional=True.
+LATEST_CONFIRMED_FOREIGN_YEAR = 2026
 ENK_ANNUAL_KM_CAP = Decimal("6000.00")
 ENK_APPROACHING_KM_THRESHOLD = Decimal("5000.00")
 
@@ -98,6 +108,7 @@ class TravelRateTable:
     enk_km_cap: Decimal
     diett: dict[DiettType, DiettRate]
     nattillegg_ulegitimert: Decimal
+    kompensasjonstillegg_utland: Decimal
     meal_deduction_breakfast: Decimal
     meal_deduction_lunch: Decimal
     meal_deduction_dinner: Decimal
@@ -105,6 +116,11 @@ class TravelRateTable:
     @property
     def km_excess(self) -> Decimal:
         return self.km_statens - self.km_tax_free
+
+    @property
+    def foreign_provisional(self) -> bool:
+        """Whether Statens utenlandsdietter for ``self.year`` uses a fallback table."""
+        return self.provisional or self.year not in FOREIGN_DIETT_BY_YEAR
 
 
 @dataclass(frozen=True)
@@ -201,6 +217,7 @@ RATES_2026 = TravelRateTable(
         ),
     },
     nattillegg_ulegitimert=Decimal("452.00"),
+    kompensasjonstillegg_utland=Decimal("674.00"),
     meal_deduction_breakfast=Decimal("0.20"),
     meal_deduction_lunch=Decimal("0.30"),
     meal_deduction_dinner=Decimal("0.50"),
@@ -210,13 +227,30 @@ RATES_2027 = replace(
     RATES_2026,
     year=2027,
     provisional=False,
+    km_statens=Decimal("5.71"),
+    # PM-2026-10 (effective 1 Jan 2027) raises § 12 kompensasjonstillegg for
+    # foreign travel > 12h to 704 kr/døgn; the country/city diett appendix is
+    # still flagged provisional via foreign_provisional until imported.
+    kompensasjonstillegg_utland=Decimal("704.00"),
     diett={
         **RATES_2026.diett,
+        DiettType.DAG_6_12: DiettRate(
+            code=DiettType.DAG_6_12,
+            label="Dagsreise 6 til 12 timer",
+            tax_free=Decimal("200.00"),
+            statens=Decimal("422.00"),
+        ),
+        DiettType.DAG_OVER_12: DiettRate(
+            code=DiettType.DAG_OVER_12,
+            label="Dagsreise over 12 timer",
+            tax_free=Decimal("400.00"),
+            statens=Decimal("782.00"),
+        ),
         DiettType.OVER_HOTELL: DiettRate(
             code=DiettType.OVER_HOTELL,
             label="Overnatting på hotell (uten måltider)",
             tax_free=Decimal("712.00"),
-            statens=Decimal("1012.00"),
+            statens=Decimal("1080.00"),
         ),
         DiettType.OVER_HYBEL_MED_KOK: DiettRate(
             code=DiettType.OVER_HYBEL_MED_KOK,
@@ -359,15 +393,33 @@ FOREIGN_DIETT_2026: tuple[ForeignDiettRate, ...] = (
     ),
 )
 
+FOREIGN_DIETT_BY_YEAR: dict[int, tuple[ForeignDiettRate, ...]] = {
+    2026: FOREIGN_DIETT_2026,
+}
+
 FOREIGN_DIETT_BY_CODE: dict[str, ForeignDiettRate] = {
     entry.code: entry for entry in FOREIGN_DIETT_2026
 }
 
 
-def foreign_diett_rate(code: str) -> ForeignDiettRate:
+def foreign_rates_provisional(year: int) -> bool:
+    """Whether foreign travel per-diem rates for ``year`` fall back to an earlier year."""
+    if year < FIRST_RATE_YEAR:
+        raise UnsupportedRateYearError(
+            f"Myntos har bekreftede reise- og kjøregodtgjørelsessatser fra og med "
+            f"{FIRST_RATE_YEAR} (kan ikke beregne satser for {year})"
+        )
+    return year not in FOREIGN_DIETT_BY_YEAR
+
+
+def foreign_diett_rate(code: str, *, year: int | None = None) -> ForeignDiettRate:
     """Resolve one foreign per-diem destination code or raise ``InvalidTravelClaimError``."""
     cleaned = code.strip().upper()
-    entry = FOREIGN_DIETT_BY_CODE.get(cleaned)
+    if year is not None and year in FOREIGN_DIETT_BY_YEAR:
+        entries = FOREIGN_DIETT_BY_YEAR[year]
+        entry = next((item for item in entries if item.code == cleaned), None)
+    else:
+        entry = FOREIGN_DIETT_BY_CODE.get(cleaned)
     if entry is None:
         raise InvalidTravelClaimError(
             f"ukjent utenlandsdestinasjon «{code}». Bruk en gyldig kode fra "
@@ -380,14 +432,24 @@ def foreign_diett_rate(code: str) -> ForeignDiettRate:
 def list_foreign_diett_rates(
     year: int, *, search: str | None = None
 ) -> tuple[TravelRateTable, list[ForeignDiettRate]]:
-    """Return the statutory rate table for ``year`` and matching foreign per-diem entries."""
+    """Return the rate table for ``year`` and matching foreign per-diem entries.
+
+    Foreign per-diem rates are versioned independently from domestic rates
+    (:data:`LATEST_CONFIRMED_FOREIGN_YEAR`). When ``year`` has no confirmed
+    foreign table yet (for example 2027 using 2026 utenlandsdietter), the
+    returned :class:`TravelRateTable` always carries ``provisional=True`` so
+    callers never present fallback foreign rates as confirmed.
+    """
     table = rates_for_year(year)
+    if year not in FOREIGN_DIETT_BY_YEAR and not table.provisional:
+        table = replace(table, provisional=True)
+    source = FOREIGN_DIETT_BY_YEAR.get(year, FOREIGN_DIETT_BY_YEAR[LATEST_CONFIRMED_FOREIGN_YEAR])
     query = (search or "").strip().casefold()
     if not query:
-        return table, list(FOREIGN_DIETT_2026)
+        return table, list(source)
     matched = [
         entry
-        for entry in FOREIGN_DIETT_2026
+        for entry in source
         if query in entry.code.casefold()
         or query in entry.country.casefold()
         or (entry.city is not None and query in entry.city.casefold())
@@ -428,7 +490,8 @@ def calculate_kjoring(
 
     Supplements (passengers, trailer/equipment, forest/construction road) are
     always tax-free. Under ``statens_sats``, only the excess above
-    ``km_tax_free`` (1.80 kr/km in 2026) is taxable and AGA-liable.
+    ``km_tax_free`` (1.80 kr/km in 2026, 2.21 kr/km in 2027) is taxable and
+    AGA-liable.
     """
     if not isinstance(km, Decimal):
         raise InvalidTravelClaimError("kilometer må være et desimaltall")
@@ -478,7 +541,7 @@ def calculate_diett(
         raise InvalidTravelClaimError("antall døgn/dager må være mellom 1 og 365")
 
     if country_code is not None and country_code.strip():
-        foreign_entry = foreign_diett_rate(country_code)
+        foreign_entry = foreign_diett_rate(country_code, year=rates.year)
         base_tax_free, base_statens = foreign_entry.rate_for_diett_type(diett_type, rates)
     else:
         entry = rates.diett[diett_type]

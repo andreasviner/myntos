@@ -36,7 +36,9 @@ and nothing else: not the other companies the inviter keeps.
 3. In «E-postadresse», type the colleague's address. The invitation works
    only for that address; a forwarded link does not let anyone else in.
 4. In «Rolle», choose one:
-   - «Leser: ser regnskapet, kan ikke føre»
+   - «Ansatt: kun timelister og ansattportal (intet innsyn i regnskap eller regnskaps-KI)»
+   - «Leser: ser regnskapet, inkludert lønn og sykefravær, kan ikke føre»
+   - «Revisor: kan lese regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og se hendelsesloggen»
    - «Medlem: kan føre bilag» (chosen unless changed)
    - «Administrator: kan også styre selskaper og medlemmer»
    - «Eier: kan alt, inkludert abonnement»

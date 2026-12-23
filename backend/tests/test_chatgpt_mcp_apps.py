@@ -381,6 +381,7 @@ def test_mcp_unpaid_invoices_purchases_vat_and_company_isolation(client: TestCli
         f"/api/v1/companies/{company_a}/faktura",
         json={
             "buyer_name": "Kunde Overdue AS",
+            "buyer_orgnr": "910000012",
             "buyer_address_line": "Storgata 1",
             "buyer_postal_code": "0155",
             "buyer_city": "Oslo",
@@ -408,6 +409,7 @@ def test_mcp_unpaid_invoices_purchases_vat_and_company_isolation(client: TestCli
         f"/api/v1/companies/{company_a}/faktura",
         json={
             "buyer_name": "Kunde Betalt AS",
+            "buyer_orgnr": "910000020",
             "buyer_address_line": "Storgata 2",
             "buyer_postal_code": "0155",
             "buyer_city": "Oslo",

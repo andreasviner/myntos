@@ -159,21 +159,24 @@ When the person uploads or hands you unknown export files, inspect them before
 choosing a route (nothing is stored or posted):
 
 1. `GET /api/v1/companies/{company_id}/import/formater` returns the complete
-   catalogue of supported accounting programs (`programs[]`: slug, name,
-   country, supported export formats, bilag attachment strategy, export
-   instructions) and export formats (`export_formats[]`). Needs `read`.
+   catalogue of supported accounting programs (`programs[]`: `slug`, `name`,
+   `region`, `recommended_format`, `supported_formats`, `has_complete_export`,
+   `export_guide`) and export formats (`formats[]`: `code`, `label`,
+   `extensions`, `target_route`, `description`). Needs `read`.
 2. `POST /api/v1/companies/{company_id}/import/gjenkjenn` accepts one or more
    files as `multipart/form-data` (`files` fields, preview, needs `write`, no
    approval wait). It inspects file headers, ZIP central directories, Excel
    sheets, CSV columns, SIE4/GBAT10 headers, and PDF cover pages and returns
    per-file detections:
-   - `export_type` and `export_type_label` (e.g. `kronel_dump`, `myntos_dump`,
-     `saft_xml`, `saft_zip`, `fiken_complete_zip`, `visma_complete_zip`, `tripletex_csv_dump`,
-     `tripletex_csv_file`, `tripletex_printout_pdf`, `sie4`, `gbat10`,
-     `journal_csv`, `journal_xlsx`, `saldobalanse_csv`, `saldobalanse_xlsx`,
-     `parties_csv`, `parties_xlsx`, `products_csv`, `products_xlsx`,
-     `invoices_csv`, `invoices_xlsx`, `expenses_csv`, `expenses_xlsx`,
-     `bilag_zip`, `bank_camt053`, `ehf_invoice`, `unsupported`).
+   - `export_type` and `export_type_label` (`kronel_dump`, `myntos_dump`,
+     `saft_xml`, `saft_zip`, `complete_export_zip`, `tripletex_csv_dump`,
+     `tripletex_printout_pdf`, `sie4`, `gbat10`, `journal_csv`,
+     `journal_xlsx`, `saldobalanse_csv`, `saldobalanse_xlsx`, `parties_csv`,
+     `parties_xlsx`, `products_csv`, `products_xlsx`, `invoices_csv`,
+     `invoices_xlsx`, `expenses_csv`, `expenses_xlsx`, `bilag_zip`,
+     `bank_camt`, `ehf_invoice`, `mva_melding_xml`, `a07_avstemming`,
+     `unsupported`).
+   - `ledger_format` (optional `format` override to pass to `POST …/saft/innlesing`).
    - `program_slug` and `program_name` (when identified).
    - `years`, `orgnr`, and `orgnr_matches` (compared against the company's
      org.nr.).
@@ -186,8 +189,8 @@ choosing a route (nothing is stored or posted):
      - `products` → `POST /api/v1/companies/{company_id}/utvidet/migrering/produkter-csv`
      - `invoices_csv` → `POST /api/v1/companies/{company_id}/utvidet/migrering/fakturaer-csv`
      - `expenses_csv` → `POST /api/v1/companies/{company_id}/utvidet/migrering/utgifter-csv`
-     - `bank` / `ehf` / `unsupported` → guide the user to Bank, Innkommende,
-       or ask for a supported export.
+     - `bank` / `ehf` / `mva` / `amelding` / `unsupported` → guide the user to
+       Bank, Innkommende, MVA, A-melding, or ask for a supported export.
 
 ## Steps: bringing the books over
 

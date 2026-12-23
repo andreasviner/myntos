@@ -20,9 +20,7 @@ from myntos.domain.lonn.models import (
     PayrollRunLine,
     PayrollRunStatus,
     PayrollVariableKind,
-    PayrollVariableLine,
 )
-from myntos.domain.reise.models import TravelClaim
 from myntos.domain.timer.errors import (
     InvalidTimerDataError,
     TimesheetAlreadyTransferredError,
@@ -181,161 +179,84 @@ def _build_payroll_variable_lines(
     return lines
 
 
+async def _posted_base_salary_employee_ids(
+    db: AsyncSession, *, company: Company, year: int, month: int
+) -> set[int]:
+    """Return employee IDs that already received posted base salary in ``(year, month)``."""
+    return set(
+        await db.scalars(
+            select(PayrollRunLine.employee_id)
+            .join(PayrollRun, PayrollRun.id == PayrollRunLine.payroll_run_id)
+            .where(
+                PayrollRun.company_id == company.id,
+                PayrollRun.year == year,
+                PayrollRun.month == month,
+                PayrollRun.status == PayrollRunStatus.BOKFORT.value,
+                PayrollRunLine.base_salary > ZERO,
+            )
+        )
+    )
+
+
 async def _append_variable_lines_to_draft_run(
     db: AsyncSession,
     *,
     company: Company,
     run: PayrollRun,
     new_var_lines: Sequence[lonn_service.VariableLineInput],
-) -> None:
-    """Append variable lines to an existing ``utkast`` PayrollRun and recompute its totals."""
-    overrides: list[lonn_service.LineOverrideInput] = [
-        lonn_service.LineOverrideInput(
-            employee_id=ln.employee_id,
-            base_salary=ln.base_salary,
-            bonus=ln.bonus,
-            other_taxable=ln.other_taxable,
-            vacation_deduction=ln.vacation_deduction,
-            holiday_pay_payout=ln.holiday_pay_payout,
-        )
-        for ln in run.lines
-    ]
-    all_vars: list[lonn_service.VariableLineInput] = [
-        lonn_service.VariableLineInput(
-            employee_id=vl.employee_id,
-            kind=vl.kind,
-            description=vl.description,
-            hours=vl.hours,
-            rate=vl.rate,
-            amount=vl.amount,
-            feriepenger_eligible=vl.feriepenger_eligible,
-            is_net_deduction=vl.is_net_deduction,
-        )
-        for ln in run.lines
-        for vl in ln.variable_lines
-    ]
+    zero_base_employee_ids: set[int] | None = None,
+) -> PayrollRun:
+    """Append variable lines to an existing ``utkast`` PayrollRun via ``update_payroll_run_draft``.
+
+    Delegates to :func:`lonn_service.update_payroll_run_draft` so every existing
+    tax override (``extra_tax_override_amount``, ``extra_tax_override_min_percent``,
+    ``target_forskuddstrekk_override``), salary/bonus override, custom pay-code
+    metadata, benefit, garnishment, and travel claim on the draft is preserved
+    intact.
+    """
+    all_vars: list[lonn_service.VariableLineInput] = []
+    for ln in run.lines:
+        for vl in ln.variable_lines:
+            uses_hours_rate = vl.hours is not None and vl.rate is not None
+            all_vars.append(
+                lonn_service.VariableLineInput(
+                    employee_id=vl.employee_id,
+                    kind=vl.kind,
+                    description=vl.description,
+                    hours=vl.hours if uses_hours_rate else None,
+                    rate=vl.rate if uses_hours_rate else None,
+                    amount=None if uses_hours_rate else vl.amount,
+                    feriepenger_eligible=vl.feriepenger_eligible,
+                    is_net_deduction=vl.is_net_deduction,
+                    pay_code_id=vl.pay_code_id,
+                    gl_account=vl.gl_account,
+                    aga_liable=vl.aga_liable,
+                    taxable=vl.taxable,
+                    amelding_beskrivelse=vl.amelding_beskrivelse,
+                )
+            )
     all_vars.extend(new_var_lines)
 
-    # Include any travel claims already attached to this draft during recalculation.
-    linked_claims = list(
-        await db.scalars(
-            select(TravelClaim).where(
-                TravelClaim.company_id == company.id,
-                TravelClaim.payroll_run_id == run.id,
-            )
-        )
+    # For supplementary drafts created after an ordinary run for the same month
+    # was already posted, prevent newly added employees from pulling a duplicate
+    # fixed monthly salary into the draft.
+    existing_emp_ids = {ln.employee_id for ln in run.lines}
+    extra_patches: list[lonn_service.DraftLineOverridePatch] | None = None
+    if zero_base_employee_ids:
+        missing_paid = sorted(zero_base_employee_ids - existing_emp_ids)
+        if missing_paid:
+            extra_patches = [
+                lonn_service.DraftLineOverridePatch(employee_id=eid, base_salary=ZERO)
+                for eid in missing_paid
+            ]
+
+    return await lonn_service.update_payroll_run_draft(
+        db,
+        company=company,
+        payroll_run_id=run.id,
+        overrides=extra_patches,
+        variable_lines=all_vars,
     )
-    claim_ids = [c.id for c in linked_claims]
-    for claim in linked_claims:
-        claim.payroll_run_id = None
-    try:
-        preview = await lonn_service.preview_payroll_run(
-            db,
-            company=company,
-            year=run.year,
-            month=run.month,
-            payday=run.payday,
-            is_june_settlement=run.is_june_settlement,
-            halv_skatt=run.halv_skatt,
-            overrides=overrides,
-            variable_lines=all_vars,
-            travel_claim_ids=claim_ids,
-        )
-    finally:
-        for claim in linked_claims:
-            claim.payroll_run_id = run.id
-
-    existing_by_emp = {ln.employee_id: ln for ln in run.lines}
-    for computed in preview.lines:
-        row = existing_by_emp.get(computed.employee_id)
-        if row is None:
-            row = PayrollRunLine(
-                company_id=company.id,
-                payroll_run_id=run.id,
-                employee_id=computed.employee_id,
-                employment_id=computed.employment_id,
-                employee_name=computed.employee_name,
-                skattekort_type=computed.skattekort_type,
-                skattekort_tabell=computed.skattekort_tabell,
-                skattekort_prosent=computed.skattekort_prosent,
-                base_salary=computed.base_salary,
-                bonus=computed.bonus,
-                other_taxable=computed.other_taxable,
-                vacation_deduction=computed.vacation_deduction,
-                holiday_pay_payout=computed.holiday_pay_payout,
-                gross_salary=computed.gross_salary,
-                forskuddstrekk=computed.forskuddstrekk,
-                net_pay=computed.net_pay,
-                feriepenger_basis=computed.feriepenger_basis,
-                feriepenger_rate=computed.feriepenger_rate,
-                feriepenger_accrued=computed.feriepenger_accrued,
-                aga_basis=computed.aga_basis,
-                aga_amount=computed.aga_amount,
-                aga_feriepenger_accrued=computed.aga_feriepenger_accrued,
-                otp_basis=computed.otp_basis,
-                otp_amount=computed.otp_amount,
-                travel_tax_free=computed.travel_tax_free,
-                travel_taxable=computed.travel_taxable,
-                net_deduction=computed.net_deduction,
-            )
-            run.lines.append(row)
-            existing_by_emp[computed.employee_id] = row
-        else:
-            row.base_salary = computed.base_salary
-            row.bonus = computed.bonus
-            row.other_taxable = computed.other_taxable
-            row.vacation_deduction = computed.vacation_deduction
-            row.holiday_pay_payout = computed.holiday_pay_payout
-            row.gross_salary = computed.gross_salary
-            row.forskuddstrekk = computed.forskuddstrekk
-            row.net_pay = computed.net_pay
-            row.feriepenger_basis = computed.feriepenger_basis
-            row.feriepenger_rate = computed.feriepenger_rate
-            row.feriepenger_accrued = computed.feriepenger_accrued
-            row.aga_basis = computed.aga_basis
-            row.aga_amount = computed.aga_amount
-            row.aga_feriepenger_accrued = computed.aga_feriepenger_accrued
-            row.otp_basis = computed.otp_basis
-            row.otp_amount = computed.otp_amount
-            row.travel_tax_free = computed.travel_tax_free
-            row.travel_taxable = computed.travel_taxable
-            row.net_deduction = computed.net_deduction
-
-    run.total_gross = preview.total_gross
-    run.total_holiday_pay_payout = preview.total_holiday_pay_payout
-    run.total_vacation_deduction = preview.total_vacation_deduction
-    run.total_forskuddstrekk = preview.total_forskuddstrekk
-    run.total_net = preview.total_net
-    run.total_aga = preview.total_aga
-    run.total_feriepenger_accrued = preview.total_feriepenger_accrued
-    run.total_aga_feriepenger_accrued = preview.total_aga_feriepenger_accrued
-    run.total_otp = preview.total_otp
-    run.total_travel_tax_free = preview.total_travel_tax_free
-    run.total_travel_taxable = preview.total_travel_taxable
-    run.total_net_deduction = preview.total_net_deduction
-    await db.flush()
-
-    for vl in new_var_lines:
-        target_line = existing_by_emp[vl.employee_id]
-        assert vl.amount is not None  # noqa: S101 - always populated by _build_payroll_variable_lines
-        db.add(
-            PayrollVariableLine(
-                company_id=company.id,
-                payroll_run_id=run.id,
-                payroll_run_line_id=target_line.id,
-                employee_id=vl.employee_id,
-                kind=vl.kind,
-                description=vl.description,
-                hours=vl.hours,
-                rate=vl.rate,
-                amount=vl.amount,
-                feriepenger_eligible=(
-                    True if vl.feriepenger_eligible is None else vl.feriepenger_eligible
-                ),
-                is_net_deduction=vl.is_net_deduction,
-            )
-        )
-    await db.flush()
 
 
 async def transfer_timesheet_to_payroll(
@@ -426,21 +347,77 @@ async def transfer_timesheet_to_payroll(
             raise PayrollRunStateError(
                 "kan bare overføre timelister til en lønnskjøring med status «utkast»"
             )
-        await _append_variable_lines_to_draft_run(
-            db, company=company, run=run, new_var_lines=new_var_lines
+        paid_base_ids = await _posted_base_salary_employee_ids(
+            db, company=company, year=run.year, month=run.month
+        )
+        run = await _append_variable_lines_to_draft_run(
+            db,
+            company=company,
+            run=run,
+            new_var_lines=new_var_lines,
+            zero_base_employee_ids=paid_base_ids,
         )
     else:
         target_year = year if year is not None else period.period_end.year
         target_month = month if month is not None else period.period_end.month
-        run = await lonn_service.create_payroll_run_draft(
-            db,
-            company=company,
-            user_id=user.id,
-            year=target_year,
-            month=target_month,
-            variable_lines=new_var_lines,
+        # Serialize per company before looking up an existing draft for this month
+        # so repeated «Overfør til lønn» clicks accumulate into one draft instead
+        # of creating duplicate runs with full monthly salaries.
+        await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+        existing_draft_id = await db.scalar(
+            select(PayrollRun.id)
+            .where(
+                PayrollRun.company_id == company.id,
+                PayrollRun.year == target_year,
+                PayrollRun.month == target_month,
+                PayrollRun.status == PayrollRunStatus.UTKAST.value,
+            )
+            .order_by(PayrollRun.id.desc())
+            .limit(1)
         )
-        created_new_draft = True
+        paid_base_ids = await _posted_base_salary_employee_ids(
+            db, company=company, year=target_year, month=target_month
+        )
+        if existing_draft_id is not None:
+            run = await lonn_service.get_payroll_run(db, company, int(existing_draft_id))
+            run = await _append_variable_lines_to_draft_run(
+                db,
+                company=company,
+                run=run,
+                new_var_lines=new_var_lines,
+                zero_base_employee_ids=paid_base_ids,
+            )
+        else:
+            has_posted_month = bool(
+                await db.scalar(
+                    select(PayrollRun.id)
+                    .where(
+                        PayrollRun.company_id == company.id,
+                        PayrollRun.year == target_year,
+                        PayrollRun.month == target_month,
+                        PayrollRun.status == PayrollRunStatus.BOKFORT.value,
+                    )
+                    .limit(1)
+                )
+            )
+            # If the month's ordinary run is already posted, create a supplementary
+            # draft with base_salary=0 for every employee already paid base salary
+            # so transferring late hours never duplicates fixed monthly salaries.
+            supplementary_overrides = [
+                lonn_service.LineOverrideInput(employee_id=eid, base_salary=ZERO)
+                for eid in sorted(paid_base_ids)
+            ]
+            run = await lonn_service.create_payroll_run_draft(
+                db,
+                company=company,
+                user_id=user.id,
+                year=target_year,
+                month=target_month,
+                overrides=supplementary_overrides,
+                variable_lines=new_var_lines,
+                allow_duplicate=has_posted_month,
+            )
+            created_new_draft = True
 
     # Atomic conditional stamp on both period and entries so concurrent transfers cannot double-pay.
     period_upd = await db.execute(

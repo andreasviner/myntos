@@ -110,7 +110,7 @@ myntos/
 ## Getting started
 
 Prerequisites: **Python ≥ 3.12**, **[uv](https://docs.astral.sh/uv/getting-started/installation/)**,
-**Node ≥ 22**, **[pnpm](https://pnpm.io/installation)**. The backend connects to
+**Node ≥ 22.23.4**, **[pnpm](https://pnpm.io/installation)**. The backend connects to
 any PostgreSQL instance named by `DATABASE_URL` (managed in an EEA region in
 production), and the test suite runs against in-memory SQLite without an
 external database.
@@ -228,8 +228,8 @@ conventions used in this codebase.
 ## License
 
 **Source-available under the [Elastic License 2.0](LICENSE), not open
-source.** Copyright © 2026 Andreas Lindeman. In short, and the license text
-decides:
+source.** Copyright © 2026 Lindeman Technologies AS (Org. no. 938 193 045).
+In short, and the license text decides:
 
 - You may read, run, modify and self-host Myntos, for your own books or your
   company's, free of charge and without any agreement with us.

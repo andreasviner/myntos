@@ -452,7 +452,7 @@ The page is `/tidligere-program/`.
   reconciliation of the melding against 2700 and 2710. After the fix all 44
   of that export's terms with VAT reconcile to 0.00, including one where
   kreditnotaer outweighed sales and the output VAT is negative, as Fiken
-  settled it. Tripletex writes none of this, and the Reime Gard pilot is
+  settled it. Tripletex writes none of this, and the pilot farm is
   unchanged.
 - **A line with several codes becomes a line per code** (`vat_parts`), on the
   same account, party and dimensions, each with its code's base as its amount
@@ -921,7 +921,7 @@ account, party, VAT, and immutability invariants apply identically.
   Because `bilag_attachment` is append-only (bokføringsloven § 13), `_match_vouchers`
   in `domain/skatt_ekstra/migrering/` resolves structured voucher paths first
   (Fiken's `bilag/<year>/<nr>-...`, `bilag/<year>/<nr>/...`, and Myntos dumps
-  `bilag/<year>/<tx_id>_...` — authoritative per year, never falling through when
+  `bilag/<year>/<tx_id>_...`; authoritative per year, never falling through when
   a voucher is missing), never matches filenames inside non-voucher folders
   (`lønnsslipp/`, `ehf/`, `innboks/`, `bank/`, `mva/`, `skatt/`, etc.), strips
   full ISO and European calendar dates before filename matching, enforces strict
@@ -949,7 +949,7 @@ account, party, VAT, and immutability invariants apply identically.
   `Transaction`/`TransactionLine`/`TransactionLineAnalysis` ORM rows in
   `voucher_import/poster.py`, discards the year's parsed objects before loading
   the next year, and extends proven pre-2022 VAT rates afterward via
-  `ledger_service.extend_observed_tax_rates` — keeping memory flat across
+  `ledger_service.extend_observed_tax_rates`; keeping memory flat across
   multi-decade imports while preserving one atomic database transaction. When
   `fra_aar` filters SAF-T members in a ZIP, `export_archive.has_documents`
   still receives all SAF-T members so skipped annual XMLs are never mistaken

@@ -244,12 +244,23 @@ def test_sales_invoices_xlsx_and_unregistered_company_forces_zero_vat(
 def test_sales_invoices_issue_mode_with_payments_and_error_isolation(
     client: TestClient,
 ) -> None:
-    company = _setup_company(client, email="inv-issue@example.no")
+    from datetime import date, timedelta
+
+    today = date.today()
+    inv_day = today - timedelta(days=10)
+    paid_day = today - timedelta(days=3)
+    due_day = today + timedelta(days=4)
+    session = register(client, email="inv-issue@example.no")
+    company = make_company(
+        client,
+        session["memberships"][0]["organization_id"],
+        first_financial_year=inv_day.year,
+    )
     cid = company["id"]
 
-    inv_date = f"{THIS_YEAR}-01-05"
-    paid_date = f"{THIS_YEAR}-01-12"
-    due_date = f"{THIS_YEAR}-01-19"
+    inv_date = inv_day.isoformat()
+    paid_date = paid_day.isoformat()
+    due_date = due_day.isoformat()
     # Invoice A: valid, with Betalt_dato -> issued + payment recorded
     # Invoice B: invalid orgnr -> error isolated, does not abort A or C
     # Invoice C: valid, unpaid -> issued only

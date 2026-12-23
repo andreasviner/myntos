@@ -23,6 +23,7 @@ import type {
   DismissedFinding,
   RevisorFinding,
 } from './api';
+import { osloToday } from './format';
 import { isKiLevel, KI_LEVEL_NAMES } from './kiinput';
 
 /**
@@ -41,22 +42,7 @@ export const DEFAULT_CHOICE: AnalysisChoice = { periode: 'i-ar', sammenlign: tru
 
 // --- Dates ---------------------------------------------------------------------------
 
-const OSLO_DAY = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Europe/Oslo',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-
-/**
- * Today in Norway, as `YYYY-MM-DD`. Not the browser's calendar: the backend
- * reads «I år» in Oslo, and a laptop on another clock on New Year's Eve would
- * otherwise ask for one year and be answered with the other.
- */
-export function osloToday(now: Date = new Date()): string {
-  const parts = Object.fromEntries(OSLO_DAY.formatToParts(now).map((part) => [part.type, part.value]));
-  return `${parts.year}-${parts.month}-${parts.day}`;
-}
+export { osloToday };
 
 function ymd(iso: string): [number, number, number] {
   const [year, month, day] = iso.split('-').map(Number);

@@ -24,12 +24,12 @@ from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from myntos.amelding.errors import InvalidAmeldingDataError
 from myntos.core.config import Settings
 from myntos.core.i18n import is_english
-from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.models import Company, Transaction
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.lonn import aga, benefits, pii
 from myntos.domain.lonn import service as lonn_service
@@ -42,7 +42,7 @@ from myntos.domain.lonn.models import (
     PayrollRunStatus,
     PayrollVariableKind,
 )
-from myntos.domain.reise.models import ItemKind, TravelClaim
+from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind, TravelClaim
 
 # Matches Skatteetaten's A02 XSD pattern for arbeidsforholdId.
 _ARBEIDSFORHOLD_ID_RE = re.compile(r"^[0-9a-zA-Z_.-]{1,64}$")
@@ -183,6 +183,26 @@ def _diett_a02_beskrivelse(diett_type: str | None) -> str:
     return "reiseKostMedOvernatting"
 
 
+def _has_reportable_travel_allowance(claim: TravelClaim) -> bool:
+    """Whether ``claim`` contains A-melding reportable mileage, diett, or nattillegg."""
+    return any(
+        item.item_kind in (ItemKind.KJORING.value, ItemKind.DIETT.value, ItemKind.NATTILLEGG.value)
+        and (item.tax_free_amount > ZERO or item.taxable_amount > ZERO)
+        for item in claim.items
+    )
+
+
+def _match_direct_claim_employee(claim: TravelClaim, employees: list[Employee]) -> Employee | None:
+    """Match a direct-paid travel claim to an employee by ``employee_id`` or unique full name."""
+    if claim.employee_id is not None:
+        return next((e for e in employees if e.id == claim.employee_id), None)
+    needle = claim.claimant_name.strip().casefold()
+    if not needle:
+        return None
+    matches = [e for e in employees if e.full_name.strip().casefold() == needle]
+    return matches[0] if len(matches) == 1 else None
+
+
 async def build_amelding(
     db: AsyncSession,
     *,
@@ -235,6 +255,33 @@ async def build_amelding(
                 .order_by(TravelClaim.claim_number, TravelClaim.id)
             )
         )
+    # Include tax-free travel allowances paid directly via /reise/{id}/utbetal
+    # outside a payroll run (kontantprinsippet: reported in the payout month).
+    payout_tx = aliased(Transaction)
+    direct_travel_claims = list(
+        await db.scalars(
+            select(TravelClaim)
+            .options(selectinload(TravelClaim.items))
+            .join(payout_tx, payout_tx.id == TravelClaim.payout_transaction_pk)
+            .where(
+                TravelClaim.company_id == company.id,
+                TravelClaim.payroll_run_id.is_(None),
+                TravelClaim.claim_type.in_((ClaimType.REISEREGNING.value, ClaimType.UTLEGG.value)),
+                TravelClaim.status == ClaimStatus.UTBETALT.value,
+                TravelClaim.reversal_transaction_pk.is_(None),
+                TravelClaim.payout_reversal_transaction_pk.is_(None),
+                payout_tx.gl_posting_date >= period_start,
+                payout_tx.gl_posting_date <= period_end,
+            )
+            .order_by(TravelClaim.claim_number, TravelClaim.id)
+        )
+    )
+    has_holiday_payouts = any(ln.holiday_pay_payout > ZERO for run in runs for ln in run.lines)
+    holiday_state = (
+        await lonn_service.compute_holiday_pay_state(db, company, up_to_year=year)
+        if has_holiday_payouts
+        else None
+    )
     nav_claims = list(
         await db.scalars(
             select(NavRefundClaim)
@@ -303,6 +350,34 @@ async def build_amelding(
     for claim in linked_travel_claims:
         if claim.employee_id is not None:
             claims_by_emp.setdefault(claim.employee_id, []).append(claim)
+    for claim in direct_travel_claims:
+        if not _has_reportable_travel_allowance(claim):
+            continue
+        matched_emp = _match_direct_claim_employee(claim, all_employees)
+        if matched_emp is not None:
+            claims_by_emp.setdefault(matched_emp.id, []).append(claim)
+        else:
+            findings.append(
+                AmeldingFinding(
+                    code="ukoblet_reiseregning_utbetalt",
+                    blocking=False,
+                    message=(
+                        (
+                            f"Travel claim no. {claim.claim_number} ({claim.claimant_name}) was "
+                            f"paid out in {period} with reportable mileage or per-diem allowances "
+                            "but is not linked to an employee, so it could not be included in "
+                            "the A-melding."
+                        )
+                        if en
+                        else (
+                            f"Reiseregning nr. {claim.claim_number} ({claim.claimant_name}) ble "
+                            f"utbetalt i {period} med oppgavepliktig kjøregodtgjørelse eller "
+                            "diett, men er ikke koblet til en ansatt og ble derfor ikke tatt med "
+                            "i a-meldingen."
+                        )
+                    ),
+                )
+            )
 
     recipients: list[AmeldingInntektsmottaker] = []
     for emp in all_employees:
@@ -347,7 +422,11 @@ async def build_amelding(
                 occupation_code=e.occupation_code,
                 fte_percent=e.fte_percent,
                 hours_per_week=e.hours_per_week,
-                remuneration_type=e.remuneration_type,
+                remuneration_type=(
+                    e.salary_type
+                    if e.remuneration_type == "fastloenn" and e.salary_type != "fastloenn"
+                    else e.remuneration_type
+                ),
                 working_time_scheme=e.working_time_scheme,
             )
             for e in active_employments
@@ -436,18 +515,38 @@ async def build_amelding(
             inntekter.append(AmeldingInntekt("trekkILoennForFerie", -sum_vac_ded, True, True, True))
         if sum_holiday > ZERO:
             # Prior-year holiday pay triggers AGA, does not accrue new feriepenger,
-            # and is exempt from withholding tax EXCEPT for kildeskatt (PAYE 25%).
+            # and is exempt from withholding tax EXCEPT for kildeskatt (PAYE 25 %).
+            # Same-year holiday pay (earned and paid out in the same calendar year,
+            # e.g. final settlement on leaving) is ALWAYS taxable (trekkpliktig=True).
             # Use the snapshotted tax-card type on the posted payroll run lines so
             # later tax-card updates never alter historical A-melding taxability.
-            holiday_lines = [ln for ln in emp_lines if ln.holiday_pay_payout > ZERO]
-            is_kildeskatt = (
-                any(ln.skattekort_type == "kildeskatt" for ln in holiday_lines)
-                if holiday_lines
-                else emp.skattekort_type == "kildeskatt"
-            )
-            inntekter.append(
-                AmeldingInntekt("feriepenger", sum_holiday, True, False, is_kildeskatt)
-            )
+            holiday_tax_free = ZERO
+            holiday_taxable = ZERO
+            for ln in emp_lines:
+                if ln.holiday_pay_payout <= ZERO:
+                    continue
+                if ln.skattekort_type == "kildeskatt":
+                    holiday_taxable += ln.holiday_pay_payout
+                elif (
+                    ln.holiday_pay_prior_year_part is not None
+                    or ln.holiday_pay_same_year_part is not None
+                ):
+                    holiday_tax_free += ln.holiday_pay_prior_year_part or ZERO
+                    holiday_taxable += ln.holiday_pay_same_year_part or ZERO
+                elif holiday_state is not None:
+                    prior_part, same_year_part = holiday_state.per_run_line_split.get(
+                        (ln.payroll_run_id, emp.id), (ln.holiday_pay_payout, ZERO)
+                    )
+                    holiday_tax_free += prior_part
+                    holiday_taxable += same_year_part
+                else:
+                    holiday_tax_free += ln.holiday_pay_payout
+            if holiday_tax_free > ZERO:
+                inntekter.append(
+                    AmeldingInntekt("feriepenger", holiday_tax_free, True, False, False)
+                )
+            if holiday_taxable > ZERO:
+                inntekter.append(AmeldingInntekt("feriepenger", holiday_taxable, True, False, True))
 
         # Travel claim allowances (kilometergodtgjoerelseBil, diett, nattillegg).
         # Receipt outlays (utlegg) are documented expense reimbursements and are not
@@ -588,7 +687,7 @@ async def build_amelding(
                 ),
             )
         )
-    elif not runs:
+    elif not runs and not any(r.inntekter for r in recipients):
         findings.append(
             AmeldingFinding(
                 code="ingen_bokfort_lonnskjoring",

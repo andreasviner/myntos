@@ -169,9 +169,11 @@ describe('attestering helpers', () => {
     expect(parseOptionalAmountInput('')).toEqual({ value: null, error: null });
     expect(parseOptionalAmountInput('   ')).toEqual({ value: null, error: null });
     expect(parseOptionalAmountInput('10 000,50')).toEqual({ value: '10000.50', error: null });
+    expect(parseOptionalAmountInput('10.000')).toEqual({ value: '10000', error: null });
     expect(parseOptionalAmountInput('25000')).toEqual({ value: '25000', error: null });
     expect(parseOptionalAmountInput('-500').error).not.toBeNull();
-    expect(parseOptionalAmountInput('10.123').error).not.toBeNull();
+    expect(parseOptionalAmountInput('10,123').error).not.toBeNull();
+    expect(parseOptionalAmountInput('10.1234').error).not.toBeNull();
     expect(parseOptionalAmountInput('abc').error).not.toBeNull();
   });
 });

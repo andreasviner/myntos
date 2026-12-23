@@ -6,6 +6,11 @@ import { ANSATT_BASE_URL, ApiError, MYNTOS_BASE_URL, api, type Company, type Ses
 import { setClientErrorReportingEnabled } from './clienterrors';
 import { LANG_EVENT, syncLanguageFromSession, t, withLangParam } from './i18n';
 import {
+  hidePortalLogoutError,
+  performPortalLogout,
+  showPortalLogoutError,
+} from './logout';
+import {
   activeCompany,
   clearActiveCompany,
   companyChangedInOtherTab,
@@ -125,23 +130,63 @@ function paintPortalCompanyLogo(company: Company | null): void {
     .catch(() => undefined);
 }
 
+const REDIRECT_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const ENCODED_SLASH_PREFIX_RE = /^\/(?:%2f|%5c)/i;
+
 /**
  * Validate a relative `?neste=` redirect target or internal link path.
  *
- * Uses the URL parser rather than string prefixes because browsers normalize
- * backslashes and strip ASCII control characters, turning `/\evil.example` or
- * `/\t/evil.example` into cross-origin navigations.
+ * Rejects control characters, whitespace padding, backslashes, protocol-relative
+ * prefixes (`//`), encoded slash prefixes (`/%2f`, `/%5c`), and dot-segment
+ * collapses (such as `/a/..//evil.example`) that otherwise resolve to `//host`
+ * on the same origin and become open redirects when assigned to `location`.
  */
-export function safeNext(value: string | null | undefined, fallback = '/'): string {
-  if (!value || !value.startsWith('/')) return fallback;
-  let url: URL;
+export function safeRedirectPath(raw: unknown, fallback = '/'): string {
+  if (typeof raw !== 'string' || raw.length === 0) return fallback;
+  if (
+    raw !== raw.trim() ||
+    REDIRECT_CONTROL_RE.test(raw) ||
+    raw.includes('\\') ||
+    !raw.startsWith('/') ||
+    raw.startsWith('//') ||
+    ENCODED_SLASH_PREFIX_RE.test(raw)
+  ) {
+    return fallback;
+  }
+  const baseOrigin =
+    typeof window !== 'undefined' &&
+    window.location !== undefined &&
+    typeof window.location.origin === 'string' &&
+    /^https?:\/\//i.test(window.location.origin)
+      ? window.location.origin
+      : NEXT_BASE;
+  let base: URL;
+  let parsed: URL;
   try {
-    url = new URL(value, NEXT_BASE);
+    base = new URL(baseOrigin);
+    parsed = new URL(raw, base);
   } catch {
     return fallback;
   }
-  if (url.origin !== NEXT_BASE) return fallback;
-  return url.pathname + url.search + url.hash;
+  if (
+    parsed.origin !== base.origin ||
+    !parsed.pathname.startsWith('/') ||
+    parsed.pathname.startsWith('//') ||
+    parsed.pathname.includes('\\') ||
+    ENCODED_SLASH_PREFIX_RE.test(parsed.pathname)
+  ) {
+    return fallback;
+  }
+  const resolved = parsed.pathname + parsed.search + parsed.hash;
+  if (!resolved.startsWith('/') || resolved.startsWith('//') || resolved.includes('\\')) {
+    return fallback;
+  }
+  return resolved;
+}
+
+/** Backwards-compatible alias for `safeRedirectPath`. */
+export function safeNext(value: string | null | undefined, fallback = '/'): string {
+  return safeRedirectPath(value, fallback);
 }
 
 export function canInCompany(company: Company | null | undefined, perm: string): boolean {
@@ -376,15 +421,24 @@ export function paintChrome(ctx: PortalContext): void {
   portalLinksListener = updatePortalLinks;
   document.addEventListener(LANG_EVENT, portalLinksListener);
 
-  const logoutBtn = document.getElementById('btn-logout');
+  const logoutBtn = document.getElementById('btn-logout') as HTMLButtonElement | null;
   if (logoutBtn) {
-    logoutBtn.onclick = async () => {
-      try {
-        await api.logout();
-      } finally {
-        clearPortalSessionState();
-        window.location.replace('/logg-inn/');
+    const runLogout = async () => {
+      logoutBtn.disabled = true;
+      hidePortalLogoutError();
+      const res = await performPortalLogout();
+      if (!res.ok) {
+        logoutBtn.disabled = false;
+        showPortalLogoutError(res.message, () => {
+          void runLogout();
+        });
+        return;
       }
+      clearPortalSessionState();
+      window.location.replace('/logg-inn/');
+    };
+    logoutBtn.onclick = () => {
+      void runLogout();
     };
   }
 

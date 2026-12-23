@@ -11,7 +11,7 @@ import re
 from collections import defaultdict
 from datetime import date
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qsl, quote, urlencode, urlparse
 
 import httpx
 
@@ -19,8 +19,10 @@ from myntos.core.config import Settings
 from myntos.domain.koblinger.adapters.base import (
     BaseConnectorAdapter,
     ConnectionTestResult,
+    ConnectorEventBatch,
     ConnectorFieldSpec,
     ConnectorManifest,
+    compute_expires_at,
     fetch_bounded_bytes,
     oslo_date_range_to_utc,
     parse_decimal_json,
@@ -46,7 +48,41 @@ from myntos.domain.koblinger.errors import (
 )
 
 _SUMUP_API_BASE = "https://api.sumup.com"
+_SUMUP_API_HOST = "api.sumup.com"
+_SUMUP_PAGE_LIMIT = 500
+_SUMUP_MAX_PAGES = 20
 _MERCHANT_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _extract_sumup_next_params(links: Any) -> list[tuple[str, str]] | None:
+    """Extract validated query params from SumUp's ``links`` array for ``rel="next"``."""
+    if not isinstance(links, list):
+        return None
+    for entry in links:
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get("rel") or "").strip().lower() != "next":
+            continue
+        href = str(entry.get("href") or "").strip()
+        if not href:
+            continue
+        if href.startswith(("http://", "https://")):
+            parsed = urlparse(href)
+            if (
+                parsed.scheme != "https"
+                or (parsed.hostname or "").lower() != _SUMUP_API_HOST
+                or parsed.port is not None
+            ):
+                raise ConnectorSyncError("SumUp returnerte en ugyldig pagineringslenke")
+            query_str = parsed.query
+        elif "?" in href:
+            _, _, query_str = href.partition("?")
+        else:
+            query_str = href.lstrip("?")
+        params = parse_qsl(query_str, keep_blank_values=False)
+        if params:
+            return params
+    return None
 
 
 def _validate_merchant_code(raw: str) -> str:
@@ -63,6 +99,7 @@ def _validate_merchant_code(raw: str) -> str:
 class SumUpAdapter(BaseConnectorAdapter):
     """Translates SumUp payouts and transaction history into canonical settlement events."""
 
+    supports_oauth_refresh = True
     manifest = ConnectorManifest(
         slug="sumup",
         name="SumUp",
@@ -190,28 +227,57 @@ class SumUpAdapter(BaseConnectorAdapter):
             else f"{_SUMUP_API_BASE}/v0.1/me/transactions/history"
         )
         start_utc, end_utc = oslo_date_range_to_utc(since, until)
-        status_code, raw_body = await fetch_bounded_bytes(
-            http_client,
-            "GET",
-            tx_url,
-            provider_name="SumUp",
-            headers=headers,
-            params={
-                "oldest_time": start_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "newest_time": end_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "limit": 500,
-            },
-        )
-        if status_code in {401, 403}:
-            raise ConnectorAuthError("SumUp avviste tilgang til transaksjonshistorikk")
-        if status_code >= 400:
-            raise ConnectorSyncError(f"SumUp transactions ga HTTP {status_code}")
+        items: list[dict[str, Any]] = []
+        seen_item_ids: set[str] = set()
+        seen_queries: set[tuple[tuple[str, str], ...]] = set()
+        next_params: list[tuple[str, str]] = [
+            ("oldest_time", start_utc.strftime("%Y-%m-%dT%H:%M:%SZ")),
+            ("newest_time", end_utc.strftime("%Y-%m-%dT%H:%M:%SZ")),
+            ("limit", str(_SUMUP_PAGE_LIMIT)),
+        ]
+        truncated = False
 
-        payload = parse_decimal_json(raw_body, provider_name="SumUp")
-        items = payload.get("items") if isinstance(payload, dict) else []
-        if not isinstance(items, list):
-            items = []
-        truncated = len(items) >= 500
+        for page in range(1, _SUMUP_MAX_PAGES + 1):
+            status_code, raw_body = await fetch_bounded_bytes(
+                http_client,
+                "GET",
+                tx_url,
+                provider_name="SumUp",
+                headers=headers,
+                params=next_params,
+            )
+            if status_code in {401, 403}:
+                raise ConnectorAuthError("SumUp avviste tilgang til transaksjonshistorikk")
+            if status_code >= 400:
+                raise ConnectorSyncError(f"SumUp transactions ga HTTP {status_code}")
+
+            payload = parse_decimal_json(raw_body, provider_name="SumUp")
+            batch = payload.get("items") if isinstance(payload, dict) else []
+            if not isinstance(batch, list):
+                batch = []
+            for entry in batch:
+                if not isinstance(entry, dict):
+                    continue
+                item_id = str(entry.get("id") or entry.get("transaction_code") or "").strip()
+                if item_id:
+                    if item_id in seen_item_ids:
+                        continue
+                    seen_item_ids.add(item_id)
+                items.append(entry)
+
+            links = payload.get("links") if isinstance(payload, dict) else None
+            candidate_params = _extract_sumup_next_params(links)
+            if not candidate_params:
+                if links is None and len(batch) >= _SUMUP_PAGE_LIMIT:
+                    truncated = True
+                break
+            query_key = tuple(candidate_params)
+            if query_key in seen_queries or page >= _SUMUP_MAX_PAGES:
+                truncated = True
+                break
+            seen_queries.add(query_key)
+            next_params = candidate_params
+
         by_day: dict[date, list[dict[str, Any]]] = defaultdict(list)
         for item in items:
             if not isinstance(item, dict):
@@ -249,7 +315,7 @@ class SumUpAdapter(BaseConnectorAdapter):
             warnings: list[str] = []
             if truncated:
                 warnings.append(
-                    "SumUp returnerte maks antall transaksjoner (500) i perioden; "
+                    "SumUp nådde maks sidegrense i perioden; "
                     "kontroller at dagsoppgjøret er fullstendig før bokføring."
                 )
             if len(currencies) > 1:
@@ -313,7 +379,7 @@ class SumUpAdapter(BaseConnectorAdapter):
                     raw_metadata={"transaction_count": len(day_items)},
                 )
             )
-        return events
+        return ConnectorEventBatch(events, truncated=truncated)
 
     def build_oauth_authorize_url(
         self,
@@ -376,4 +442,50 @@ class SumUpAdapter(BaseConnectorAdapter):
         creds: dict[str, Any] = {"api_key": token}
         if body.get("refresh_token"):
             creds["refresh_token"] = str(body["refresh_token"]).strip()
+        expires_at = compute_expires_at(body.get("expires_in"))
+        if expires_at is not None:
+            creds["expires_at"] = expires_at
+        return creds
+
+    async def refresh_oauth_token(
+        self,
+        *,
+        settings: Settings,
+        credentials: dict[str, Any],
+        config: dict[str, Any],
+        http_client: httpx.AsyncClient,
+    ) -> dict[str, Any]:
+        del config
+        client_id = settings.sumup_client_id.strip()
+        client_secret = settings.sumup_client_secret.get_secret_value().strip()
+        if not client_id or not client_secret:
+            raise ConnectorOAuthNotConfiguredError("SumUp OAuth er ikke konfigurert")
+        refresh_token = require_non_empty(credentials, "refresh_token", label="refresh_token")
+        status_code, raw_body = await fetch_bounded_bytes(
+            http_client,
+            "POST",
+            f"{_SUMUP_API_BASE}/token",
+            provider_name="SumUp",
+            data={
+                "grant_type": "refresh_token",
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "refresh_token": refresh_token,
+            },
+        )
+        if status_code in {400, 401, 403}:
+            raise ConnectorAuthError("SumUp avviste fornyelse av OAuth-token (koble til på nytt)")
+        if status_code >= 400:
+            raise ConnectorSyncError(f"SumUp OAuth-fornyelse ga HTTP {status_code}")
+        body = parse_decimal_json(raw_body, provider_name="SumUp")
+        if not isinstance(body, dict):
+            raise ConnectorAuthError("SumUp returnerte ugyldig OAuth-svar")
+        token = str(body.get("access_token") or "").strip()
+        if not token:
+            raise ConnectorAuthError("SumUp returnerte ingen access_token")
+        rotated_refresh = str(body.get("refresh_token") or "").strip() or refresh_token
+        creds: dict[str, Any] = {"api_key": token, "refresh_token": rotated_refresh}
+        expires_at = compute_expires_at(body.get("expires_in"))
+        if expires_at is not None:
+            creds["expires_at"] = expires_at
         return creds

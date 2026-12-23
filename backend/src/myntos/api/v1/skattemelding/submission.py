@@ -6,6 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 
 from myntos.api.deps import (
     KEY_READ,
@@ -19,6 +20,7 @@ from myntos.api.files import file_response
 from myntos.core.clock import utc_now
 from myntos.core.formatting import filename_orgnr
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.integrations.altinn.instances import AltinnInstanceError, InstanceRef
@@ -179,8 +181,10 @@ async def submit_filing(
     company = context.company
     require_non_test_company(company, feature="Innsending av skattemelding til Skatteetaten")
     orgnr = require_company_orgnr(company, feature="Skattemelding for næringsdrivende (AS/ENK)")
+    # Lock company row so concurrent submissions for the same year serialize cleanly.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     filing = await service.get_filing(db, company, filing_id, lock=True)
-    if filing.status != SkattemeldingStatus.VALIDERT.value:
+    if filing.status != SkattemeldingStatus.VALIDERT.value or filing.altinn_instance_id is not None:
         raise SkattemeldingNotSubmittableError(
             "denne skattemeldingen kan ikke sendes: "
             + (
@@ -192,6 +196,20 @@ async def submit_filing(
     if not payload.bekreftet or payload.skattemessig_resultat != filing.skattemessig_resultat:
         raise SkattemeldingConfirmationRequiredError(
             "bekreft det skattemessige resultatet i skattemeldingen du kontrollerte før den sendes"
+        )
+    existing_filings = await service.filings_for(db, company, filing.year)
+    already_filed = service.latest_filed(existing_filings)
+    if already_filed is not None and not payload.erstatning:
+        if already_filed.content_hash == filing.content_hash:
+            raise SkattemeldingNotSubmittableError(
+                f"skattemeldingen for {filing.year} er allerede sendt med de samme tallene. "
+                "Gjør endringer i regnskapet eller grunnlaget og bekreft erstatningsmelding "
+                "hvis du skal sende en ny"
+            )
+        raise SkattemeldingNotSubmittableError(
+            f"skattemeldingen for {filing.year} er allerede sendt til Skatteetaten. "
+            "Bekreft eksplisitt erstatningsmelding (erstatning=true) for å erstatte den "
+            "tidligere innsendingen"
         )
     # The revisor as the check had it: for a deleted company that was the
     # person's answer, which the register cannot give again.
@@ -257,8 +275,14 @@ async def submit_filing(
     except AltinnInstanceError as error:
         safe_err = _redact_text(str(error))
         logger.exception("skattemelding instance failed for company %s: %s", company.id, safe_err)
-        return _failed(filing, f"opprettelse av instans: {safe_err}")
+        response = _failed(filing, f"opprettelse av instans: {safe_err}")
+        await db.commit()
+        return response
+    # Persist altinn_instance_id immediately so a crash mid-upload never loses
+    # track of the live Altinn instance or lets this filing be resubmitted blindly.
     filing.altinn_instance_id = instance.ref.path
+    await db.commit()
+
     queued_attachments = await service.list_attachments(db, company=company, year=filing.year)
     try:
         await client.upload_envelope(
@@ -283,26 +307,38 @@ async def submit_filing(
     except AltinnInstanceError as error:
         safe_err = _redact_text(str(error))
         logger.exception("skattemelding submission failed for company %s: %s", company.id, safe_err)
-        return _failed(filing, safe_err)
+        response = _failed(filing, safe_err)
+        await db.commit()
+        return response
+    except Exception as error:
+        filing.status = SkattemeldingStatus.FEILET.value
+        filing.error = _redact_text(str(error))[:1000]
+        await db.commit()
+        raise
 
+    # Commit SENDT/HOS_REVISOR immediately after Altinn accepts the submission,
+    # before polling Skatteetaten's answer, so a crash or error can never roll back.
+    committed_filing_id = filing.id
     filing.status = (
         SkattemeldingStatus.HOS_REVISOR if filing.has_auditor else SkattemeldingStatus.SENDT
     ).value
     filing.submitted_at = utc_now()
     filing.submitted_by_user_id = user.id
     filing.submitted_by_name = filer
-    await db.flush()
+    await db.commit()
 
     # From here on it is filed, and nothing may undo the row that says so; the
     # MVA-melding's reasoning. A miss is the ordinary case: Skatteetaten
     # answers a while after Altinn accepts.
     try:
-        async with db.begin_nested():
-            answer = await client.feedback(instance.ref, altinn_token=altinn_token)
-            await _store_answer(db, storage, filing, answer)
+        answer = await client.feedback(instance.ref, altinn_token=altinn_token)
+        await _store_answer(db, storage, filing, answer)
+        await db.commit()
     except Exception:  # nothing may undo the filing
-        logger.exception("skattemelding answer not stored yet for filing %s", filing.id)
-    await db.flush()
+        await db.rollback()
+        await db.refresh(company)
+        logger.exception("skattemelding answer not stored yet for filing %s", committed_filing_id)
+    filing = await service.get_filing(db, company, committed_filing_id)
     return _filing_response(filing, is_enk=er_enk)
 
 
@@ -343,13 +379,19 @@ async def fetch_feedback(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     require_non_test_company(context.company, feature="Tilbakemelding på skattemelding fra Altinn")
-    filing = await service.get_filing(db, context.company, filing_id)
-    if not SkattemeldingStatus(filing.status).is_filed or filing.altinn_instance_id is None:
+    company = context.company
+    er_enk = service.is_enk(company)
+    filing = await service.get_filing(db, company, filing_id, lock=True)
+    # Inspect any filing with a stored altinn_instance_id (including feilet or
+    # interrupted validert rows): if Altinn's reply timed out after accepting
+    # the submission, querying Altinn reconciles and promotes the local filing.
+    if filing.altinn_instance_id is None:
         raise SkattemeldingNotSubmittableError(
             "denne skattemeldingen er ikke sendt, så Skatteetaten har ikke svart på den"
         )
     if filing.status == SkattemeldingStatus.MOTTATT.value:
-        return _filing_response(filing)
+        return _filing_response(filing, is_enk=er_enk)
+    was_filed = SkattemeldingStatus(filing.status).is_filed
     client = _call_client()
     _, government_token = await _call_government_login_for(
         db, user, missing=_NO_LOGIN, purpose="skattemelding"
@@ -362,12 +404,29 @@ async def fetch_feedback(
     except (AltinnError, AltinnInstanceError) as error:
         logger.exception(
             "skattemelding feedback fetch failed for company %s filing %s",
-            context.company.id,
+            company.id,
             filing.id,
         )
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error)) from error
+
+    if not was_filed:
+        confirmed_submitted = (
+            answer.content is not None or answer.waits_for_revisor or answer.instance.process_ended
+        )
+        if not confirmed_submitted:
+            # Altinn confirms the instance was never submitted; keep local status.
+            return _filing_response(filing, is_enk=er_enk)
+        filing.submitted_at = filing.submitted_at or utc_now()
+        filing.submitted_by_user_id = filing.submitted_by_user_id or user.id
+        filing.submitted_by_name = filing.submitted_by_name or await _filer_name(db, user)
+        filing.error = None
+        if answer.content is None and not answer.waits_for_revisor:
+            filing.status = SkattemeldingStatus.SENDT.value
+
     await _store_answer(db, storage, filing, answer)
-    return _filing_response(filing, is_enk=service.is_enk(context.company))
+    await db.commit()
+    filing = await service.get_filing(db, company, filing_id)
+    return _filing_response(filing, is_enk=er_enk)
 
 
 @router.get(

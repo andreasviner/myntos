@@ -356,3 +356,19 @@ def _failed_submission(filing: AksjonaerFiling, detail: str) -> JSONResponse:
             "filing": _filing_response(filing).model_dump(mode="json"),
         },
     )
+
+
+def _uncertain_submission(filing: AksjonaerFiling, detail: str) -> JSONResponse:
+    """Return HTTP 502 while keeping ``sendt`` status when Skatteetaten's reply was lost."""
+    from myntos.api.errors import localized_error_detail
+
+    filing.status = AksjonaerFilingStatus.SENDT.value
+    filing.error = detail[:1000]
+    return JSONResponse(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        content={
+            "detail": localized_error_detail("aksjonaer_remote", detail),
+            "code": "aksjonaer_remote",
+            "filing": _filing_response(filing).model_dump(mode="json"),
+        },
+    )

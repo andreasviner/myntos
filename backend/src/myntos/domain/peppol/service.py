@@ -30,16 +30,19 @@ import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from typing import Literal
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
 from myntos import ext
 from myntos.core.clock import as_utc, utc_now
 from myntos.domain.faktura.errors import InvoiceNotFoundError
-from myntos.domain.faktura.models import SalesDocument
+from myntos.domain.faktura.models import DocumentType, SalesDocument
+from myntos.domain.identity.errors import NotForIntegrationKeysError
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.test_company import require_non_test_company
@@ -52,11 +55,13 @@ from myntos.domain.peppol.errors import (
     NotSendableError,
     ReceivingAlreadyClaimedError,
     TransmissionNotFoundError,
+    TransmissionNotUncertainError,
 )
 from myntos.domain.peppol.incoming_service import (
     _resolve_or_create_supplier,
     attach_incoming_ehf_documents,
     book_incoming,
+    check_single_rate_ehf_booking,
     dismiss_incoming,
     get_incoming,
     incoming_exists,
@@ -437,6 +442,235 @@ async def require_ehf_monthly_quota(
     return quota
 
 
+UNCERTAIN_FAILURE_CATEGORIES: frozenset[str] = frozenset(
+    {"send_timeout", "send_uncertain", "send_in_progress"}
+)
+UNCERTAIN_REMOTE_ID_PREFIXES: tuple[str, ...] = (
+    "timeout-uncertain-",
+    "uncertain-",
+    "sending-",
+)
+
+
+def is_uncertain_transmission(transmission: PeppolTransmission) -> bool:
+    """Whether ``transmission`` is a local placeholder or uncertain send Ademico does not know."""
+    return transmission.failure_category in UNCERTAIN_FAILURE_CATEGORIES or (
+        transmission.remote_document_id.startswith(UNCERTAIN_REMOTE_ID_PREFIXES)
+    )
+
+
+@dataclass(frozen=True)
+class ReservedSend:
+    """Snapshot of a reserved outgoing EHF send, safe to hold across a DB commit before I/O."""
+
+    transmission_id: int
+    document_id: int
+    document_number: str | None
+    document_type: DocumentType
+    xml: str
+    buyer_orgnr: str
+    recipient: str
+
+
+async def reserve_send(
+    db: AsyncSession,
+    *,
+    company: Company,
+    document_pk: int,
+    forbid_credit_note: bool = False,
+) -> ReservedSend:
+    """Validate and claim a unique live transmission row before slow Ademico network I/O.
+
+    Locks the invoice briefly, checks registration and monthly quota, and inserts
+    a ``PENDING`` placeholder row (claiming ``uq_peppol_transmission_live``).
+    The caller MUST commit immediately afterwards so the database connection and
+    row lock are released before uploading to Ademico.
+    """
+    sendable = await prepare_send(db, company=company, document_pk=document_pk)
+    require_verified(sendable.registration)
+    await require_ehf_monthly_quota(db, company_id=company.id)
+    if forbid_credit_note and sendable.document.document_type is DocumentType.KREDITNOTA:
+        raise NotForIntegrationKeysError(
+            "en integrasjonsnøkkel sender bare fakturaer, ikke kreditnotaer. En person må sende "
+            "kreditnotaen selv, innlogget i Myntos."
+        )
+    recipient = f"0192:{sendable.buyer_orgnr}"
+    placeholder_id = f"sending-{sendable.document.id}-{uuid4().hex[:12]}"
+    transmission = await record_transmission(
+        db,
+        company=company,
+        document=sendable.document,
+        remote_document_id=placeholder_id,
+        recipient=recipient,
+        status=TransmissionStatus.PENDING,
+        failure_category="send_in_progress",
+        failure_message="Sender til Peppol-tilgangspunkt...",
+    )
+    return ReservedSend(
+        transmission_id=transmission.id,
+        document_id=sendable.document.id,
+        document_number=sendable.document.document_number,
+        document_type=sendable.document.document_type,
+        xml=sendable.xml,
+        buyer_orgnr=sendable.buyer_orgnr,
+        recipient=recipient,
+    )
+
+
+async def complete_reserved_send(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    transmission_id: int,
+    remote_document_id: str,
+    status: TransmissionStatus,
+    failure_category: str | None,
+    failure_message: str | None,
+) -> PeppolTransmission:
+    """Finalize a reserved transmission after Ademico returned a real ``transmissionId``."""
+    transmission = await db.scalar(
+        select(PeppolTransmission)
+        .where(
+            PeppolTransmission.id == transmission_id,
+            PeppolTransmission.company_id == company_id,
+        )
+        .with_for_update()
+    )
+    if transmission is None:  # pragma: no cover - row was committed in phase 1
+        raise TransmissionNotFoundError("finner ikke EHF-sendingen")
+    transmission.remote_document_id = remote_document_id
+    transmission.status = status
+    transmission.failure_category = failure_category
+    transmission.failure_message = failure_message
+    transmission.status_checked_at = None
+    await db.flush()
+    return transmission
+
+
+async def fail_reserved_send(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    transmission_id: int,
+    failure_category: str,
+    failure_message: str,
+) -> PeppolTransmission | None:
+    """Mark a reserved send as ``FAILED`` after a definitive pre-send refusal so retry works."""
+    transmission = await db.scalar(
+        select(PeppolTransmission)
+        .where(
+            PeppolTransmission.id == transmission_id,
+            PeppolTransmission.company_id == company_id,
+        )
+        .with_for_update()
+    )
+    if transmission is None:
+        return None
+    transmission.status = TransmissionStatus.FAILED
+    transmission.failure_category = failure_category[:32]
+    transmission.failure_message = failure_message[:1000]
+    transmission.status_checked_at = utc_now()
+    await db.flush()
+    return transmission
+
+
+async def discard_reserved_send(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    transmission_id: int,
+) -> None:
+    """Remove an unused placeholder when the recipient is not on Peppol and nothing went."""
+    transmission = await db.scalar(
+        select(PeppolTransmission)
+        .where(
+            PeppolTransmission.id == transmission_id,
+            PeppolTransmission.company_id == company_id,
+        )
+        .with_for_update()
+    )
+    if transmission is not None:
+        await db.delete(transmission)
+        await db.flush()
+
+
+async def mark_reserved_send_uncertain(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    transmission_id: int,
+    document_id: int,
+    failure_category: str = "send_uncertain",
+    failure_message: str,
+) -> PeppolTransmission | None:
+    """Keep a reserved send ``PENDING`` with an uncertain marker so blind retries stay blocked."""
+    transmission = await db.scalar(
+        select(PeppolTransmission)
+        .where(
+            PeppolTransmission.id == transmission_id,
+            PeppolTransmission.company_id == company_id,
+        )
+        .with_for_update()
+    )
+    if transmission is None:
+        return None
+    prefix = "timeout-uncertain" if failure_category == "send_timeout" else "uncertain"
+    transmission.status = TransmissionStatus.PENDING
+    transmission.remote_document_id = f"{prefix}-{document_id}-{transmission.id}"
+    transmission.failure_category = failure_category[:32]
+    transmission.failure_message = failure_message[:1000]
+    transmission.status_checked_at = None
+    await db.flush()
+    return transmission
+
+
+async def settle_uncertain_transmission(
+    db: AsyncSession,
+    *,
+    company: Company,
+    transmission_id: int,
+    outcome: Literal["delivered", "failed"],
+    note: str | None = None,
+) -> PeppolTransmission:
+    """Resolve an uncertain Peppol transmission once the user has confirmed with the customer.
+
+    Setting ``outcome='delivered'`` marks the send delivered and clears the
+    uncertainty warning. Setting ``outcome='failed'`` marks it failed (recording
+    the optional note), which frees the unique live transmission index so the
+    invoice can be sent again safely.
+    """
+    transmission = await db.scalar(
+        select(PeppolTransmission)
+        .where(
+            PeppolTransmission.id == transmission_id,
+            PeppolTransmission.company_id == company.id,
+        )
+        .with_for_update()
+    )
+    if transmission is None:
+        raise TransmissionNotFoundError("finner ikke EHF-sendingen")
+    if transmission.status != TransmissionStatus.PENDING or not is_uncertain_transmission(
+        transmission
+    ):
+        raise TransmissionNotUncertainError(
+            "bare usikre EHF-sendinger som venter på avklaring kan avklares manuelt"
+        )
+    if outcome == "delivered":
+        transmission.status = TransmissionStatus.DELIVERED
+        transmission.failure_category = None
+        transmission.failure_message = None
+    else:
+        clean_note = (note or "").strip()[:1000] or None
+        transmission.status = TransmissionStatus.FAILED
+        transmission.failure_category = "manual_failed"
+        transmission.failure_message = (
+            clean_note or "Avklart som ikke levert etter kontroll med kunden"
+        )
+    transmission.status_checked_at = utc_now()
+    await db.flush()
+    return transmission
+
+
 async def record_transmission(
     db: AsyncSession,
     *,
@@ -530,11 +764,20 @@ async def pending_transmission_ids(
             PeppolTransmission.status == TransmissionStatus.PENDING,
             PeppolTransmission.sent_at >= sent_after,
             PeppolTransmission.sent_at < sent_before,
+            or_(
+                PeppolTransmission.failure_category.is_(None),
+                PeppolTransmission.failure_category.not_in(UNCERTAIN_FAILURE_CATEGORIES),
+            ),
+            ~PeppolTransmission.remote_document_id.startswith("timeout-uncertain-"),
+            ~PeppolTransmission.remote_document_id.startswith("uncertain-"),
+            ~PeppolTransmission.remote_document_id.startswith("sending-"),
         )
         .order_by(PeppolTransmission.sent_at)
         .limit(limit)
     )
-    return list(rows)
+    return [
+        remote_id for remote_id in rows if not remote_id.startswith(UNCERTAIN_REMOTE_ID_PREFIXES)
+    ]
 
 
 async def record_delivery(
@@ -557,6 +800,7 @@ __all__ = [
     "_resolve_or_create_supplier",
     "attach_incoming_ehf_documents",
     "book_incoming",
+    "check_single_rate_ehf_booking",
     "dismiss_incoming",
     "get_incoming",
     "incoming_exists",

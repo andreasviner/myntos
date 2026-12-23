@@ -22,6 +22,7 @@ import {
 import { el, setStatus, show } from '../dom';
 import { formatDecimalInput, formatPriceInput, todayIso } from '../format';
 import { t } from '../i18n';
+import { normalizeNorwegianDecimal } from '../number_parse';
 import { normalizePdfStyle, pdfStyleLabel } from '../pdfstyle';
 import { productToInvoiceLine } from '../produkter';
 import { focusLineField, value } from './dom';
@@ -574,10 +575,10 @@ export function buildRecurringPayloads(
   }
 
   const discMode = value(ctx.dom.recurringForm, 'document_discount_mode');
-  const rawDiscVal = value(ctx.dom.recurringForm, 'document_discount_value')
-    .trim()
-    .replace(/\s+/g, '')
-    .replace(',', '.');
+  const rawDiscVal = normalizeNorwegianDecimal(
+    value(ctx.dom.recurringForm, 'document_discount_value'),
+    { decimals: discMode === 'percent' ? 4 : 2, allowThousandsDot: discMode !== 'percent' },
+  );
   let discountPercent = '0';
   let discountAmount = '0.00';
   if (discMode === 'percent' && rawDiscVal !== '') discountPercent = rawDiscVal;

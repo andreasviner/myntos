@@ -19,6 +19,7 @@ Two details are deliberate:
 """
 
 import contextlib
+import os
 import shutil
 import sqlite3
 import uuid
@@ -27,6 +28,12 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+
+# Disable .env auto-discovery BEFORE importing any myntos.* module: importing
+# myntos.main creates the default app at import time, which would otherwise
+# read live production .env database and mail settings before session fixtures
+# run.
+os.environ.setdefault("MYNTOS_ENV_FILE", "")
 
 import httpx
 import pytest
@@ -272,6 +279,7 @@ def test_settings() -> Iterator[None]:
         "INBOUND_EMAIL_WEBHOOK_SECRET",
         "SERVER_ERROR_NOTIFY_TO",
         "DEVELOPER_MAIL",
+        "ERROR_WATCHER_STATE_FILE",
         "CLOUDFLARE_ACCOUNT_ID",
         "CLOUDFLARE_EMAIL_TOKEN",
         "SMTP_HOST",
@@ -293,10 +301,11 @@ def test_settings() -> Iterator[None]:
     patcher.setenv("INVITATION_UNVERIFIED_MAX_PER_HOUR", "0")
     for name in ("ADEMICO_OAUTH2_TOKEN_URL", "ADEMICO_OAUTH2_SCOPE"):
         patcher.delenv(name, raising=False)
-    # Never start background Ademico, ZTL, KI billing, notification, or status check loops
-    # inside unrelated tests.
+    # Never start background Ademico, ZTL, KI billing, auto-purring, notification, or status
+    # check loops inside unrelated tests.
     patcher.setenv("PEPPOL_SWEEP_INTERVAL_SECONDS", "0")
     patcher.setenv("ZTL_SWEEP_INTERVAL_SECONDS", "0")
+    patcher.setenv("AUTO_PURRING_SWEEP_INTERVAL_SECONDS", "0")
     patcher.setenv("NOTIFICATION_SWEEP_INTERVAL_SECONDS", "0")
     patcher.setenv("STATUS_CHECK_INTERVAL_SECONDS", "0")
     patcher.setenv("PUSH_EXPO_ENABLED", "false")
@@ -321,6 +330,7 @@ def test_settings() -> Iterator[None]:
         "ZTL_TEST_SECRET_KEY_ID",
         "ZTL_API_BASE_URL",
         "ZTL_OIDC_BASE_URL",
+        "ZTL_ONBOARDING_BASE_URL",
         "ZTL_OAUTH_SCOPE",
         "ZTL_WEBHOOK_SIGNING_SECRET",
         "ZTL_WEBHOOK_BEARER_TOKEN",

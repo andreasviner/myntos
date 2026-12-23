@@ -69,6 +69,20 @@ function translateShiftReason(raw: string): string {
 
 const PATTERNS: readonly PatternRule[] = [
   {
+    pattern: /^Legg til (.+) i favoritter$/,
+    replace: (_m, label) => {
+      const hit = EXACT[label.trim()];
+      return `Pin ${hit ?? label} to favorites`;
+    },
+  },
+  {
+    pattern: /^Fjern (.+) fra favoritter$/,
+    replace: (_m, label) => {
+      const hit = EXACT[label.trim()];
+      return `Remove ${hit ?? label} from favorites`;
+    },
+  },
+  {
     pattern: /^Tilkoblet e-post \((\d+)\)$/,
     replace: 'Connected email ($1)',
   },
@@ -722,8 +736,10 @@ const EXACT: Record<string, string> = {
   Databehandleravtale: 'Data processing agreement',
   Datadeling: 'Data sharing',
   Ansvarsfraskrivelse: 'Disclaimer',
-  'Myntos er en tjeneste fra Lindeman Technologies. © 2026.':
-    'Myntos is a service by Lindeman Technologies. © 2026.',
+  'Myntos er en tjeneste fra Lindeman Technologies AS (org.nr. 938 193 045). © 2026.':
+    'Myntos is a service by Lindeman Technologies AS (org. no. 938 193 045). © 2026.',
+  'Myntos er en tjeneste fra Lindeman Technologies AS (org.nr. 938 193 045). © 2026–2027.':
+    'Myntos is a service by Lindeman Technologies AS (org. no. 938 193 045). © 2026–2027.',
   'Kildekoden er offentlig': 'The source code is publicly available',
   'About Myntos (in English)': 'About Myntos',
 
@@ -1034,6 +1050,11 @@ const EXACT: Record<string, string> = {
   Valutakurs: 'Exchange rate',
   Beløp: 'Amount',
   'Beløp inkl. mva': 'Amount incl. VAT',
+  'MVA-beløp (kr)': 'VAT amount (NOK)',
+  'Kode 14 (ren mva · 25 %): hele beløpet du skriver inn føres som 100 % fradragsberettiget inngående mva (konto 2710). Brukes bare på selve innførselsmva-linjen fra tollpass eller speditør.':
+    'Code 14 (VAT only · 25%): the entire amount you enter is posted as 100% deductible input VAT (account 2710). Use only for the import VAT line from customs or a freight forwarder.',
+  'Kode 15 (ren mva · 15 %): hele beløpet du skriver inn føres som 100 % fradragsberettiget inngående mva (konto 2710). Brukes bare på selve innførselsmva-linjen fra tollpass eller speditør (matvarer).':
+    'Code 15 (VAT only · 15%): the entire amount you enter is posted as 100% deductible input VAT (account 2710). Use only for the import VAT line from customs or a freight forwarder (food).',
   'Beløp eks. mva': 'Amount excl. VAT',
   'Eks. mva': 'Excl. VAT',
   'Inkl. mva': 'Incl. VAT',
@@ -1807,8 +1828,15 @@ const EXACT: Record<string, string> = {
   'Forhåndsvisning av utkast': 'Draft preview',
   'Forhåndsvisning av bilag': 'Document preview',
   Fakturalinjer: 'Invoice lines',
+  'Ny faktura': 'New invoice',
+  'Del opp i flere linjer': 'Split into multiple lines',
+  'Delvis avvist': 'Partially rejected',
   'Nettleseren kan ikke vise PDF direkte inne i vinduet. Bruk «Last ned PDF» over for å åpne utkastet.':
     'Your browser cannot display PDFs directly inside this window. Use "Download PDF" above to open the draft.',
+  Favoritter: 'Favorites',
+  'Fest i hurtigmenyen': 'Pin to quick bar',
+  'Flere spesialverktøy': 'More specialty tools',
+  'Prosjekt (valgfritt)': 'Project (optional)',
 };
 
 export const EN_COMMON: TranslationBundle = {

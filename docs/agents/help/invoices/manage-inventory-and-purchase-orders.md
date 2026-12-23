@@ -64,6 +64,12 @@ FIFO), supplier purchase orders with printable PDFs and goods receipt
    post a balanced voucher in journal `LAGER` (shrinkage debits `4300` and
    credits `1460`; surplus debits `1460` and credits `4300`).
 4. Press «Fullfør varetelling» to inspect the variance table and voucher number.
+   If account `1460` holds stock outside the stock module so the resulting
+   `1460` adjustment differs from the counted variance, Myntos stops and asks
+   for explicit confirmation before adjusting `1460`.
+5. If a posted stocktake voucher was wrong, reverse it under Lager with a
+   written reason rather than from «Bilag» (the reversal unwinds both the
+   `1460`/`4300` ledger voucher and the stocktake movements together).
 
 ## If something stops them
 
@@ -71,6 +77,7 @@ FIFO), supplier purchase orders with printable PDFs and goods receipt
 | --- | --- | --- |
 | «Du har lesetilgang» | Their role is «Leser» | Ask an «Administrator» or «Eier» for «Medlem» or higher |
 | «Perioden … er låst» on stocktaking | «Telledato» is inside a locked accounting month | Unlock the month under «Periodelås» or pick an open date |
+| «Telleavviket for de talte varene er …» | Account `1460` holds stock not matching the counted items in the stock module | Verify whether all stock is registered in «Lager» before confirming reconciliation of `1460` |
 | «Ikke nok beholdning på …» | Transfer exceeds live stock at source warehouse | Check live stock or register incoming goods first |
 
 ## Related

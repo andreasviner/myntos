@@ -8,8 +8,9 @@ from fastapi import APIRouter
 from sqlalchemy import select
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
+from myntos.domain.faktura.vat import percent
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import kontoplan, landbruk, vatstatus
 from myntos.domain.ledger.cashflow import requires_bilag as cashflow_requires_bilag
@@ -18,7 +19,9 @@ from myntos.domain.ledger.chart import (
     AGA_PAYABLE_ACCOUNT,
     CREDIT_CARD_ACCOUNT,
     EXEMPT_SALES_ACCOUNT,
+    KNOWN_ACCOUNTS,
     LANDBRUK_ACCOUNTS,
+    LANDBRUK_ACCOUNTS_BY_NUMBER,
     SALARY_PAYABLE_ACCOUNT,
     STANDARD_TAX_CODES,
 )
@@ -65,7 +68,7 @@ async def catalogue(user: CurrentUser) -> CatalogueResponse:
             TaxCodeResponse(
                 code=seed.code,
                 description=seed.description,
-                rate_percent=seed.rate * 100,
+                rate_percent=percent(seed.rate),
                 kind=kind_of(seed.code),
             )
             for seed in STANDARD_TAX_CODES
@@ -117,7 +120,7 @@ async def company_catalogue(
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     company = context.company
-    on_date = dato or utc_now().date()
+    on_date = dato or oslo_today()
     registered = vatstatus.registered_on(company, on_date)
     allowed = vatstatus.allowed_tax_codes_on(company, on_date)
     segments = landbruk.segments_for(company)
@@ -203,13 +206,25 @@ async def company_catalogue(
                 requires_bilag=cashflow_requires_bilag(entry.code),
             )
         )
+    standard_extra = [
+        CatalogueAccountResponse(
+            number=seed.number,
+            description=seed.description,
+            account_type=seed.account_type,
+        )
+        for number, seed in sorted(KNOWN_ACCOUNTS.items())
+        if number not in known
+        and number not in accounts
+        and number not in kontoplan.LOCKED_ACCOUNTS
+        and (number not in LANDBRUK_ACCOUNTS_BY_NUMBER or landbruk.SEGMENT in segments)
+    ]
     return CompanyCatalogueResponse(
         types=types,
         tax_codes=[
             TaxCodeResponse(
                 code=seed.code,
                 description=seed.description,
-                rate_percent=seed.rate * 100,
+                rate_percent=percent(seed.rate),
                 kind=kind_of(seed.code),
             )
             for seed in STANDARD_TAX_CODES
@@ -224,5 +239,6 @@ async def company_catalogue(
             for number, account in sorted(accounts.items())
             if number not in kontoplan.LOCKED_ACCOUNTS
         ],
+        standard_accounts=standard_extra,
         segments=sorted(segments),
     )

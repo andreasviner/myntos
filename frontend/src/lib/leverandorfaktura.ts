@@ -14,6 +14,7 @@ import type {
 } from './api';
 import type { FxRevaluationKind } from './api_valuta_oppgjor';
 import { kroner } from './format';
+import { parseNorwegianNumber } from './number_parse';
 
 export interface CurrencyOption {
   code: string;
@@ -57,9 +58,9 @@ export function formatExchangeRate(rate: string): string {
 }
 
 export function estimateNokFromForeign(foreignAmount: string, exchangeRate: string): string | null {
-  const f = Number(foreignAmount.trim().replace(/\s+/g, '').replace(',', '.'));
-  const r = Number(exchangeRate.trim().replace(/\s+/g, '').replace(',', '.'));
-  if (!Number.isFinite(f) || !Number.isFinite(r) || f <= 0 || r <= 0) return null;
+  const f = parseNorwegianNumber(foreignAmount, { decimals: 4 });
+  const r = parseNorwegianNumber(exchangeRate, { decimals: 8, allowThousandsDot: false });
+  if (f === null || r === null || f <= 0 || r <= 0) return null;
   return (Math.round(f * r * 100) / 100).toFixed(2);
 }
 
@@ -78,9 +79,9 @@ export function estimateSupplierPaymentFxDiff(
   actualPaidNok: string,
   isCreditNote: boolean,
 ): PaymentFxPreview {
-  const s = Number(settledNok.trim().replace(/\s+/g, '').replace(',', '.'));
-  const p = Number(actualPaidNok.trim().replace(/\s+/g, '').replace(',', '.'));
-  if (!Number.isFinite(s) || !Number.isFinite(p) || s <= 0 || p <= 0) {
+  const s = parseNorwegianNumber(settledNok, { decimals: 2 });
+  const p = parseNorwegianNumber(actualPaidNok, { decimals: 2 });
+  if (s === null || p === null || s <= 0 || p <= 0) {
     return { kind: 'none', amount: '0.00', account: null };
   }
   const sOre = Math.round(s * 100);

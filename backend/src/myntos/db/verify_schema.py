@@ -63,10 +63,12 @@ _SAFE_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 @dataclass(frozen=True)
 class LiveColumn:
-    """Column nullability and default presence reflected from a live database."""
+    """Column nullability, default presence, and numeric precision/scale from a live DB."""
 
     nullable: bool
     has_default: bool
+    numeric_precision: int | None = None
+    numeric_scale: int | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,7 @@ class SchemaDrift:
     missing_tables: tuple[str, ...] = ()
     missing_columns: tuple[str, ...] = ()
     nullability_mismatches: tuple[str, ...] = ()
+    type_mismatches: tuple[str, ...] = ()
     unexpected_not_null_columns: tuple[str, ...] = ()
     alembic_mismatches: tuple[str, ...] = ()
 
@@ -87,6 +90,7 @@ class SchemaDrift:
             self.missing_tables
             or self.missing_columns
             or self.nullability_mismatches
+            or self.type_mismatches
             or self.unexpected_not_null_columns
             or self.alembic_mismatches
         )
@@ -110,11 +114,14 @@ class SchemaDrift:
         if self.nullability_mismatches:
             lines.append("  Nullability mismatches:")
             lines.extend(f"    - {item}" for item in self.nullability_mismatches)
+        if self.type_mismatches:
+            lines.append("  Numeric precision/scale mismatches (DB column narrower than model):")
+            lines.extend(f"    - {item}" for item in self.type_mismatches)
         if self.unexpected_not_null_columns:
             lines.append("  Extra NOT NULL columns without default (would break INSERTs):")
             lines.extend(f"    - {item}" for item in self.unexpected_not_null_columns)
         lines.append(
-            "Hint: Never edit an already-applied migration in place — create a new "
+            "Hint: Never edit an already-applied migration in place: create a new "
             "Alembic revision and run migrations before restarting the service."
         )
         return "\n".join(lines)
@@ -126,15 +133,31 @@ def fetch_live_columns(connection: Connection) -> dict[str, dict[str, LiveColumn
     if connection.dialect.name == "postgresql":
         rows = connection.execute(
             sa.text(
-                "SELECT table_name, column_name, is_nullable, column_default "
+                "SELECT table_name, column_name, is_nullable, column_default, "
+                "data_type, numeric_precision, numeric_scale "
                 "FROM information_schema.columns "
                 "WHERE table_schema = current_schema()"
             )
         ).all()
-        for table_name, column_name, is_nullable, column_default in rows:
+        for (
+            table_name,
+            column_name,
+            is_nullable,
+            column_default,
+            data_type,
+            numeric_precision,
+            numeric_scale,
+        ) in rows:
+            is_numeric = str(data_type or "").lower() in {"numeric", "decimal"}
             live.setdefault(str(table_name), {})[str(column_name)] = LiveColumn(
                 nullable=(str(is_nullable).upper() == "YES"),
                 has_default=(column_default is not None),
+                numeric_precision=(
+                    int(numeric_precision) if is_numeric and numeric_precision is not None else None
+                ),
+                numeric_scale=(
+                    int(numeric_scale) if is_numeric and numeric_scale is not None else None
+                ),
             )
         return live
 
@@ -142,9 +165,17 @@ def fetch_live_columns(connection: Connection) -> dict[str, dict[str, LiveColumn
     for table_name in inspector.get_table_names():
         table_cols: dict[str, LiveColumn] = {}
         for col in inspector.get_columns(table_name):
+            col_type = col.get("type")
+            precision: int | None = None
+            scale: int | None = None
+            if isinstance(col_type, sa.Numeric) and col_type.precision is not None:
+                precision = int(col_type.precision)
+                scale = int(col_type.scale) if col_type.scale is not None else 0
             table_cols[str(col["name"])] = LiveColumn(
                 nullable=bool(col.get("nullable", True)),
                 has_default=(col.get("default") is not None),
+                numeric_precision=precision,
+                numeric_scale=scale,
             )
         live[table_name] = table_cols
     return live
@@ -207,6 +238,7 @@ def find_schema_drift(
     missing_tables: list[str] = []
     missing_columns: list[str] = []
     nullability_mismatches: list[str] = []
+    type_mismatches: list[str] = []
     unexpected_not_null_columns: list[str] = []
 
     total_columns = 0
@@ -230,6 +262,22 @@ def find_schema_drift(
                     f"{table_name}.{column.name} "
                     f"(model nullable={expected_nullable}, db nullable={live_col.nullable})"
                 )
+            if isinstance(column.type, sa.Numeric) and column.type.precision is not None:
+                model_p = int(column.type.precision)
+                model_s = int(column.type.scale) if column.type.scale is not None else 0
+                if live_col.numeric_precision is not None:
+                    live_p = live_col.numeric_precision
+                    live_s = live_col.numeric_scale or 0
+                    if (
+                        live_p < model_p
+                        or live_s < model_s
+                        or (live_p - live_s) < (model_p - model_s)
+                    ):
+                        type_mismatches.append(
+                            f"{table_name}.{column.name} "
+                            f"(model Numeric({model_p}, {model_s}), "
+                            f"db Numeric({live_p}, {live_s}))"
+                        )
 
         for live_col_name, live_col in sorted(live_cols.items()):
             if (
@@ -247,6 +295,7 @@ def find_schema_drift(
         missing_tables=tuple(missing_tables),
         missing_columns=tuple(missing_columns),
         nullability_mismatches=tuple(nullability_mismatches),
+        type_mismatches=tuple(type_mismatches),
         unexpected_not_null_columns=tuple(unexpected_not_null_columns),
         alembic_mismatches=tuple(alembic_mismatches),
     )

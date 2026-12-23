@@ -57,7 +57,7 @@ Code:
 - Frontend:
   - `/organisasjon/#bankintegrasjon` (`organisasjon.astro` → `Tilkoblinger` tab
     directly below `Altinn-tilkobling`, via `OrgBankIntegration.astro` +
-    `frontend/src/lib/org_bank_integration.ts`): calm two-step onboarding flow —
+    `frontend/src/lib/org_bank_integration.ts`): calm two-step onboarding flow  - 
     Step 1 is a single **«Koble til bank»** button (`ais_only: true`, silent API
     registration via `POST /onboarding/registration` + BankID consent at the
     user's bank, grayed out on free tiers), and Step 2 is a quiet upgrade strip
@@ -168,7 +168,7 @@ Background sweeps run automatically inside the FastAPI lifespan loop every
   attempts that time out to `EXPIRED`).
 - Runs unattended AIS transaction syncs (`psu=None`) only for consents where
   `auto_sync_enabled=True`, capped at `ZTL_AUTO_SYNC_MAX_PER_DAY` (default `2`
-  per Oslo calendar day per connected account — keeping `entries` + `balances`
+  per Oslo calendar day per connected account; keeping `entries` + `balances`
   safely inside PSD2 RTS Art. 36(5)'s 4/24h limit) and anchored on Oslo
   wall-clock slots (`ZTL_AUTO_SYNC_TIMES_OSLO`, default `00:15,12:15` so
   midnight `00:00` payments settle before the overnight sync runs, never firing

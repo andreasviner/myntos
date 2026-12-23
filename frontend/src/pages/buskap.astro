@@ -397,7 +397,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listFinancialYears,
     postCount,
     reviewCount,
-    updateFarmTaxCard,
     withdrawCount,
     type Company,
     type CountCategory,
@@ -407,9 +406,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type CountLineInput,
     type CountState,
     type CountValuation,
-    type FarmTaxCardState,
   } from '../lib/api';
   import { normaliseAmount } from '../lib/amount';
+  import { YearRequestGuard } from '../lib/anlegg_year_guard';
+  import { mountBuskapTaxCard } from '../lib/buskap_tax_card';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import {
@@ -420,7 +420,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     encodeCategory,
     yearToOpen,
   } from '../lib/farm';
-  import { companyOrgnrLabel, formatDecimalInput, isoDate, kroner, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -432,13 +432,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const postButton = el<HTMLButtonElement>('#post');
   const yearSelect = el<HTMLSelectElement>('#year');
 
-  let company: Company;
+  let company: Company | null = null;
   let year = 0;
-  let state: CountState;
+  let state: CountState | null = null;
+  let loadedYear: number | null = null;
   // Om skjemaet erstatter en ført telling. Settes bare av «Rett tellingen».
   let correcting = false;
-  // Linjene slik de ble kontrollert; det er disse som føres.
+  // Linjene og året slik de ble kontrollert; det er disse som føres.
   let reviewed: CountLineInput[] = [];
+  let reviewedYear: number | null = null;
+  const loadGuard = new YearRequestGuard();
+  const reviewGuard = new YearRequestGuard();
+
+  const taxCardController = mountBuskapTaxCard({
+    getCompany: () => company,
+    mayWrite: () => company !== null && canInCompany(company, 'ledger:write'),
+    matchesActiveYear: (candidate) => loadGuard.matchesLoadedYear(candidate),
+  });
 
   const KINDS: CountKind[] = ['buskap', 'egenprodusert', 'innkjopt'];
 
@@ -480,7 +490,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     for (const kind of KINDS) {
       const group = document.createElement('optgroup');
       group.label = KIND_LABELS[kind];
-      const categories = state.categories.filter((c: CountCategory) => c.kind === kind);
+      const categories = (state?.categories ?? []).filter((c: CountCategory) => c.kind === kind);
       for (const c of categories) {
         const option = document.createElement('option');
         option.value = c.code;
@@ -533,7 +543,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     remove.className = 'btn btn-ghost btn-small';
     remove.textContent = 'Fjern';
     remove.addEventListener('click', () => tr.remove());
-    const first = state.categories[0]?.code ?? 'annet:buskap';
+    const first = state?.categories[0]?.code ?? 'annet:buskap';
     const parts: HTMLElement[] = [
       categorySelect(line?.category ? encodeCategory(line.category, line.kind ?? null) : first),
       input('quantity', line?.quantity ? decimal(line.quantity) : '', 'Antall', true),
@@ -611,6 +621,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function fillForm(lines: CountLine[]): void {
+    if (state === null) return;
     openingRows.replaceChildren();
     closingRows.replaceChildren();
     const copied = state.opening_source === 'forrige_telling';
@@ -629,6 +640,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function renderState(): void {
+    if (company === null || state === null) return;
     const mayWrite = canInCompany(company, 'ledger:write');
     if (state.refusal !== null) setStatus(pageStatus, state.refusal[0]!.toUpperCase() + state.refusal.slice(1) + '.');
     else setStatus(pageStatus, '');
@@ -684,197 +696,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
   }
 
-  const skStatus = el<HTMLParagraphElement>('#sk-status');
-  const skForm = el<HTMLFormElement>('#skattekort-form');
-
-  function formatEditable(raw: string): string {
-    return formatDecimalInput(raw);
-  }
-
-  function renderSummaryPairs(target: HTMLElement, rows: [string, string][]): void {
-    target.replaceChildren(
-      ...rows.flatMap(([label, value]) => {
-        const dt = document.createElement('dt');
-        dt.textContent = label;
-        const dd = document.createElement('dd');
-        dd.textContent = value;
-        return [dt, dd];
-      }),
-    );
-  }
-
-  function renderTaxCard(card: FarmTaxCardState): void {
-    const mayWrite = canInCompany(company, 'ledger:write');
-    show(el('#skattekort'), true);
-    el<HTMLAnchorElement>('#sk-skatt-link').href = `/skattemelding/#${card.year}`;
-
-    if (!card.allowed) {
-      el('#sk-refusal').textContent =
-        card.refusal ?? 'Jordbrukskonto, tømmerkonto og jordbruksfradrag gjelder bare enkeltpersonforetak (ENK).';
-      show(el('#sk-refusal'), true);
-      show(skForm, false);
-      return;
-    }
-
-    show(el('#sk-refusal'), false);
-    show(skForm, true);
-
-    el<HTMLInputElement>('#sk-driftsenhet').value = card.driftsenhet;
-    el<HTMLInputElement>('#sk-kommune').value = card.kommunenummer ?? '';
-
-    const jk = card.jordbrukskonto;
-    const jkCheck = el<HTMLInputElement>('#sk-jk-aktiv');
-    jkCheck.checked = jk.aktiv;
-    el<HTMLInputElement>('#sk-jk-ib').value = formatEditable(jk.inngaaende_saldo);
-    el<HTMLInputElement>('#sk-jk-overfort').value = formatEditable(jk.overfoert_fra_drift);
-    el<HTMLInputElement>('#sk-jk-sats').value = formatEditable(jk.valgt_sats);
-    el('#sk-jk-hint').textContent =
-      `Lovfestet sats for ${card.year}: minst ${formatDecimalInput(jk.lovfestet_sats)} % ved positivt grunnlag ` +
-      `(tillatt ${formatDecimalInput(jk.min_sats)}–${formatDecimalInput(jk.max_sats)} %). Regnskapsresultat: ${kroner(card.regnskapsresultat)}.`;
-    renderSummaryPairs(el('#sk-jk-summary'), [
-      ['Grunnlag på jordbrukskonto', kroner(jk.grunnlag)],
-      [
-        jk.fradragsfoering !== '0.00' ? 'Fradragsføring' : 'Inntektsføring',
-        jk.fradragsfoering !== '0.00' ? kroner(jk.fradragsfoering) : kroner(jk.inntektsfoering),
-      ],
-      ['Utgående saldo', kroner(jk.utgaaende_saldo)],
-      ['Skattemessig effekt på resultatet', kroner(jk.skattemessig_effekt)],
-    ]);
-
-    const tk = card.toemmerkonto;
-    const tkCheck = el<HTMLInputElement>('#sk-tk-aktiv');
-    tkCheck.checked = tk.aktiv;
-    el<HTMLInputElement>('#sk-tk-ib').value = formatEditable(tk.inngaaende_saldo);
-    el<HTMLInputElement>('#sk-tk-overfort').value = formatEditable(tk.overfoert_fra_skogbruk);
-    el<HTMLInputElement>('#sk-tk-sats').value = formatEditable(tk.valgt_sats);
-    el('#sk-tk-hint').textContent =
-      `Tillatt sats ved dette grunnlaget: ${formatDecimalInput(tk.min_sats)}–${formatDecimalInput(tk.max_sats)} % ` +
-      '(minst 20 % ved grunnlag fra 30 000 kr; 100 % hvis positivt grunnlag er under 30 000 kr).';
-    renderSummaryPairs(el('#sk-tk-summary'), [
-      ['Grunnlag på tømmerkonto', kroner(tk.grunnlag)],
-      [
-        tk.fradragsfoering !== '0.00' ? 'Fradragsføring' : 'Inntektsføring',
-        tk.fradragsfoering !== '0.00' ? kroner(tk.fradragsfoering) : kroner(tk.inntektsfoering),
-      ],
-      ['Utgående saldo', kroner(tk.utgaaende_saldo)],
-      ['Skattemessig effekt på resultatet', kroner(tk.skattemessig_effekt)],
-    ]);
-
-    const jf = card.jordbruksfradrag;
-    el<HTMLInputElement>('#sk-jf-vilkaar').checked = jf.vilkaar_oppfylt;
-    el<HTMLInputElement>('#sk-jf-grunnlag').value =
-      jf.grunnlag_overstyrt === null ? '' : formatEditable(jf.grunnlag_overstyrt);
-    el<HTMLInputElement>('#sk-jf-ektefelle').value = formatEditable(jf.ektefelle_andel_prosent);
-    el('#sk-jf-hint').textContent =
-      `${jf.satser.kilde}: bunnfradrag ${kroner(jf.satser.bunnfradrag)} + ${formatDecimalInput(jf.satser.tilleggssats_prosent)} % av overskytende, ` +
-      `maksimalt ${kroner(jf.satser.maksimalt_fradrag)}. Beregnet grunnlag fra regnskapet: ${kroner(jf.grunnlag_fra_regnskap)}.`;
-    const jfRows: [string, string][] = [
-      ['Grunnlag for beregning', kroner(jf.grunnlag)],
-      ['Estimert jordbruksfradrag totalt', kroner(jf.totalt_fradrag)],
-      [`Innehavers andel (${formatDecimalInput(jf.innehaver_andel_prosent)} %)`, kroner(jf.innehaver_fradrag)],
-    ];
-    if (Number(jf.ektefelle_andel_prosent) !== 0) {
-      jfRows.push([
-        `Ektefelles andel (${formatDecimalInput(jf.ektefelle_andel_prosent)} %)`,
-        kroner(jf.ektefelle_fradrag),
-      ]);
-    }
-    renderSummaryPairs(el('#sk-jf-summary'), jfRows);
-
-    for (const input of skForm.querySelectorAll<HTMLInputElement>('input')) {
-      input.disabled = !mayWrite;
-    }
-    show(el('#sk-actions'), mayWrite);
-  }
-
-  skForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    setStatus(skStatus, '');
-
-    const parseMoney = (selector: string, label: string): string | null => {
-      const raw = el<HTMLInputElement>(selector).value.trim();
-      const norm = normaliseAmount(raw === '' ? '0' : raw, 2);
-      if (norm === null) {
-        setStatus(skStatus, `Ugyldig beløp i feltet «${label}».`);
-        return null;
-      }
-      return norm;
-    };
-
-    const parseOptionalMoney = (selector: string, label: string): string | null | undefined => {
-      const raw = el<HTMLInputElement>(selector).value.trim();
-      if (raw === '') return null;
-      const norm = normaliseAmount(raw, 2);
-      if (norm === null) {
-        setStatus(skStatus, `Ugyldig beløp i feltet «${label}».`);
-        return undefined;
-      }
-      return norm;
-    };
-
-    const jkIb = parseMoney('#sk-jk-ib', 'Inngående saldo (jordbrukskonto)');
-    if (jkIb === null) return;
-    const jkOverfort = parseMoney('#sk-jk-overfort', 'Overført fra årets jordbruksdrift');
-    if (jkOverfort === null) return;
-    const jkSats = parseOptionalMoney('#sk-jk-sats', 'Sats for jordbrukskonto');
-    if (jkSats === undefined) return;
-
-    const tkIb = parseMoney('#sk-tk-ib', 'Inngående saldo (tømmerkonto)');
-    if (tkIb === null) return;
-    const tkOverfort = parseMoney('#sk-tk-overfort', 'Overført fra skogbruk');
-    if (tkOverfort === null) return;
-    const tkSats = parseOptionalMoney('#sk-tk-sats', 'Sats for tømmerkonto');
-    if (tkSats === undefined) return;
-
-    const jfGrunnlag = parseOptionalMoney('#sk-jf-grunnlag', 'Overstyrt grunnlag');
-    if (jfGrunnlag === undefined) return;
-    const ektefelle = parseMoney('#sk-jf-ektefelle', 'Ektefelleandel (%)');
-    if (ektefelle === null) return;
-
-    const kommune = el<HTMLInputElement>('#sk-kommune').value.trim();
-    const saveBtn = el<HTMLButtonElement>('#sk-save');
-    saveBtn.disabled = true;
-
-    updateFarmTaxCard(company.id, {
-      aar: year,
-      driftsenhet: el<HTMLInputElement>('#sk-driftsenhet').value.trim() || null,
-      kommunenummer: kommune === '' ? null : kommune,
-      jordbrukskonto_aktiv: el<HTMLInputElement>('#sk-jk-aktiv').checked,
-      jordbruk_inngaaende_saldo: jkIb,
-      jordbruk_overfoert_fra_drift: jkOverfort,
-      jordbruk_sats: jkSats,
-      toemmerkonto_aktiv: el<HTMLInputElement>('#sk-tk-aktiv').checked,
-      toemmer_inngaaende_saldo: tkIb,
-      toemmer_overfoert_fra_skogbruk: tkOverfort,
-      toemmer_sats: tkSats,
-      jordbruksfradrag_vilkaar_oppfylt: el<HTMLInputElement>('#sk-jf-vilkaar').checked,
-      jordbruksfradrag_grunnlag_overstyrt: jfGrunnlag,
-      ektefelle_andel_prosent: ektefelle,
-    })
-      .then((updated) => {
-        renderTaxCard(updated);
-        setStatus(skStatus, `Skattekortet for ${year} er lagret og inngår i skattemeldingen.`, 'ok');
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          skStatus,
-          error instanceof ApiError ? error.message : 'Vi fikk ikke lagret skattekortet.',
-        );
-      })
-      .finally(() => {
-        saveBtn.disabled = false;
-      });
-  });
-
-  async function load(): Promise<void> {
+  async function load(): Promise<boolean> {
+    if (company === null) return false;
+    const token = loadGuard.begin(year);
+    const targetYear = token.year;
+    state = null;
+    loadedYear = null;
+    reviewed = [];
+    reviewedYear = null;
+    postButton.disabled = true;
     const [countState, taxCard] = await Promise.all([
-      getCountState(company.id, year),
-      getFarmTaxCard(company.id, year).catch(() => null),
+      getCountState(company.id, targetYear),
+      getFarmTaxCard(company.id, targetYear).catch(() => null),
     ]);
+    if (!loadGuard.isCurrent(token)) return false;
     state = countState;
+    loadedYear = targetYear;
     renderState();
-    if (taxCard !== null) renderTaxCard(taxCard);
-    else show(el('#skattekort'), false);
+    if (taxCard !== null) taxCardController.render(taxCard);
+    else taxCardController.hide();
+    return true;
   }
 
   function showReview(visible: boolean): void {
@@ -884,20 +725,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el<HTMLFormElement>('#count-form').addEventListener('submit', (event) => {
     event.preventDefault();
+    if (company === null || state === null || !loadGuard.matchesLoadedYear(loadedYear)) return;
     setStatus(formStatus, '');
     const lines = collect();
     if (typeof lines === 'string') {
       setStatus(formStatus, lines);
       return;
     }
+    const token = reviewGuard.begin(loadedYear!);
+    const targetYear = token.year;
     const button = el<HTMLButtonElement>('#check');
     button.disabled = true;
-    reviewCount(company.id, year, lines)
+    reviewCount(company.id, targetYear, lines)
       .then((review) => {
+        if (!reviewGuard.isCurrent(token) || !loadGuard.matchesLoadedYear(targetYear)) return;
         reviewed = lines;
+        reviewedYear = targetYear;
         el('#review-intro').textContent = correcting
-          ? `Dette erstatter den førte tellingen. Bilaget reverseres, og dette føres per ${review.counted_on ? isoDate(review.counted_on) : `31.12.${year}`}.`
-          : `Dette føres som ett bilag per ${review.counted_on ? isoDate(review.counted_on) : `31.12.${year}`} i journalen for telling.`;
+          ? `Dette erstatter den førte tellingen. Bilaget reverseres, og dette føres per ${review.counted_on ? isoDate(review.counted_on) : `31.12.${targetYear}`}.`
+          : `Dette føres som ett bilag per ${review.counted_on ? isoDate(review.counted_on) : `31.12.${targetYear}`} i journalen for telling.`;
         el('#review-lines').replaceChildren(...review.closing.map(lineRow));
         el('#review-accounts').replaceChildren(
           ...review.accounts.map((a) => {
@@ -921,34 +767,53 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         showReview(true);
       })
       .catch((error: unknown) => {
+        if (!reviewGuard.isCurrent(token)) return;
         setStatus(formStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke kontrollert tellingen.');
       })
       .finally(() => {
-        button.disabled = false;
+        if (reviewGuard.isCurrent(token)) button.disabled = false;
       });
   });
 
   el('#back').addEventListener('click', () => showReview(false));
 
   postButton.addEventListener('click', () => {
+    if (
+      company === null ||
+      reviewedYear === null ||
+      !loadGuard.matchesLoadedYear(reviewedYear) ||
+      !reviewGuard.matchesLoadedYear(reviewedYear)
+    ) {
+      return;
+    }
+    const targetYear = reviewedYear;
     postButton.disabled = true;
-    postCount(company.id, year, reviewed, correcting)
+    postCount(company.id, targetYear, reviewed, correcting)
       .then(async (posted) => {
+        if (!loadGuard.matchesLoadedYear(targetYear)) return;
         correcting = false;
+        reviewed = [];
+        reviewedYear = null;
         show(el('#review'), false);
         setStatus(pageStatus, posted.voucher_no ? `Tellingen er ført som bilag ${posted.voucher_no}.` : 'Tellingen er lagret. Den endret ingen verdier, så det ble ikke noe bilag.', 'ok');
         await load().catch(() => undefined);
       })
       .catch((error: unknown) => {
+        if (!loadGuard.matchesLoadedYear(targetYear)) return;
         postButton.disabled = false;
         setStatus(reviewStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke ført tellingen.');
       });
   });
 
-  el('#add-opening').addEventListener('click', () => addRow(openingRows, 'inngaende'));
-  el('#add-closing').addEventListener('click', () => addRow(closingRows, 'utgaende'));
+  el('#add-opening').addEventListener('click', () => {
+    if (state !== null) addRow(openingRows, 'inngaende');
+  });
+  el('#add-closing').addEventListener('click', () => {
+    if (state !== null) addRow(closingRows, 'utgaende');
+  });
 
   el('#correct').addEventListener('click', () => {
+    if (state === null || !loadGuard.matchesLoadedYear(loadedYear)) return;
     correcting = true;
     const standing = state.standing;
     fillForm(standing === null ? [] : [...standing.opening, ...standing.closing]);
@@ -956,6 +821,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#withdraw').addEventListener('click', () => {
+    if (company === null || state === null || !loadGuard.matchesLoadedYear(loadedYear)) return;
+    const targetYear = loadedYear!;
     // En bekreftelse holder: tilbaketrekkingen er en reversering, og en ny telling kan føres etterpå.
     if (
       !window.confirm(
@@ -966,25 +833,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       )
     )
       return;
-    withdrawCount(company.id, year)
+    withdrawCount(company.id, targetYear)
       .then(async () => {
+        if (!loadGuard.matchesLoadedYear(targetYear)) return;
         correcting = false;
         setStatus(pageStatus, 'Tellingen er trukket tilbake, og bilaget er reversert.', 'ok');
-        await load();
-        fillForm([]);
+        const applied = await load();
+        if (applied) fillForm([]);
       })
       .catch((error: unknown) => {
+        if (!loadGuard.matchesLoadedYear(targetYear)) return;
         setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke trukket tilbake tellingen.');
       });
   });
 
   yearSelect.addEventListener('change', () => {
-    year = Number(yearSelect.value);
+    const nextYear = Number(yearSelect.value);
+    year = nextYear;
+    loadGuard.setActiveYear(nextYear);
+    reviewGuard.setActiveYear(nextYear);
     correcting = false;
+    reviewed = [];
+    reviewedYear = null;
+    state = null;
+    loadedYear = null;
+    postButton.disabled = true;
+    el<HTMLButtonElement>('#check').disabled = false;
+    taxCardController.clearStatus();
     showReview(false);
     load()
-      .then(() => fillForm([]))
+      .then((applied) => {
+        if (applied) fillForm([]);
+      })
       .catch((error: unknown) => {
+        if (loadGuard.getActiveYear() !== nextYear) return;
         setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet året.');
       });
   });
@@ -1015,6 +897,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return;
       }
       year = opened;
+      loadGuard.setActiveYear(year);
+      reviewGuard.setActiveYear(year);
       yearSelect.replaceChildren(
         ...years.map((y) => {
           const option = document.createElement('option');
@@ -1025,8 +909,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       );
       yearSelect.value = String(year);
       show(el('#year-pick'), true);
-      await load();
-      fillForm([]);
+      const applied = await load();
+      if (applied) fillForm([]);
       if (window.location.hash === '#skattekort') {
         el('#skattekort').scrollIntoView({ behavior: 'smooth', block: 'start' });
       }

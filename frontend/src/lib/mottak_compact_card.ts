@@ -19,11 +19,18 @@ import {
   splitAccountLabel,
 } from './compact_card';
 import { buildDocumentIconSvg, createCompactRow } from './compact_card_dom';
+import {
+  renderCompactCompositeLines,
+  summarizeCompositeLines,
+  type CompactCompositeLineView,
+  type CompositeLineDraft,
+} from './composite_lines';
 import { el, setStatus, show } from './dom';
 import { t, translateText } from './i18n';
 import { safeInternalPath } from './links';
 import type { MottakAccountPickerController } from './mottak_account_picker';
 import { normalizeSuggestionNotes } from './mottak_ai_panel';
+import { parseNorwegianNumber } from './number_parse';
 
 export interface CompactNoteItem {
   severity: NoteSeverity;
@@ -44,6 +51,7 @@ export interface MottakCompactSnapshot {
   accountLabel: string;
   taxCode: string;
   taxCodes: readonly TaxCode[];
+  compositeLines?: readonly CompactCompositeLineView[];
   attachmentLabel: string;
   bookingModeLabel: string;
   calloutText: string | null;
@@ -69,15 +77,30 @@ export function canShowMottakCompactCard(options: {
   amount: string;
   occurredOn: string;
   hasAccountOrType: boolean;
+  taxCode?: string;
   currency?: string;
   supplierModeNeedsInfo?: boolean;
+  composite?: {
+    lineCount: number;
+    allComplete: boolean;
+    netDirection: 'inn' | 'ut' | null;
+    netAmount: string;
+  };
 }): boolean {
   if (options.status !== 'ny' || !options.mayWrite) return false;
   if (options.currency && options.currency.toUpperCase() !== 'NOK') return false;
-  if (!options.hasAccountOrType || options.occurredOn.trim() === '') return false;
+  if (options.occurredOn.trim() === '') return false;
   if (options.supplierModeNeedsInfo) return false;
-  const numeric = Number(options.amount.trim().replace(/\s+/g, '').replace(',', '.'));
-  return Number.isFinite(numeric) && numeric > 0;
+  if (options.composite !== undefined) {
+    if (options.composite.lineCount < 2 || !options.composite.allComplete) return false;
+    if (options.composite.netDirection === null) return false;
+    const netNum = parseNorwegianNumber(options.composite.netAmount, { decimals: 2 });
+    return netNum !== null && netNum > 0;
+  }
+  if (!options.hasAccountOrType) return false;
+  if (options.taxCode !== undefined && options.taxCode.trim() === '') return false;
+  const numeric = parseNorwegianNumber(options.amount, { decimals: 2 });
+  return numeric !== null && numeric > 0;
 }
 
 /** Build the compact subtitle line for an incoming EHF or email/uploaded bill. */
@@ -87,6 +110,7 @@ export function mottakCompactSubtitle(options: {
   dueDateIso?: string | null;
   bookingMode: 'supplier_invoice' | 'paid';
   paymentMethod?: string;
+  compositeLineCount?: number;
 }): string {
   const parts: string[] = [];
   if (options.source === 'ehf') {
@@ -95,6 +119,14 @@ export function mottakCompactSubtitle(options: {
     parts.push(t('Opplastet', 'Uploaded'));
   } else {
     parts.push(t('E-post', 'Email'));
+  }
+  if (options.compositeLineCount !== undefined && options.compositeLineCount >= 2) {
+    parts.push(
+      t(
+        `Sammensatt bilag (${options.compositeLineCount} linjer)`,
+        `Composite voucher (${options.compositeLineCount} lines)`,
+      ),
+    );
   }
   if (options.bookingMode === 'supplier_invoice' && options.dueDateIso) {
     const due = compactDate(options.dueDateIso, { omitYear: true });
@@ -262,6 +294,7 @@ export function createMottakCompactController(
   const titleEl = el<HTMLHeadingElement>(`#${prefix}-compact-title`);
   const subEl = el<HTMLParagraphElement>(`#${prefix}-compact-sub`);
   const amountEl = el<HTMLDivElement>(`#${prefix}-compact-amount`);
+  const linesEl = el<HTMLUListElement>(`#${prefix}-compact-lines`);
   const rowsEl = el<HTMLDListElement>(`#${prefix}-compact-rows`);
   const warnEl = el<HTMLDivElement>(`#${prefix}-compact-warn`);
   const warnText = el<HTMLSpanElement>(`#${prefix}-compact-warn-text`);
@@ -291,24 +324,34 @@ export function createMottakCompactController(
 
     rowsEl.replaceChildren();
 
-    const acct = splitAccountLabel(snapshot.accountNumber, snapshot.accountLabel);
-    const acctWrap = document.createElement('span');
-    acctWrap.className = 'compact-row__value';
-    if (acct.code !== '') {
-      const codeSpan = document.createElement('span');
-      codeSpan.className = 'compact-row__code';
-      codeSpan.textContent = acct.code;
-      acctWrap.append(codeSpan);
-    }
-    acctWrap.append(document.createTextNode(acct.name));
-    rowsEl.append(createCompactRow(t('Konto', 'Account'), acctWrap));
+    const isComposite =
+      snapshot.compositeLines !== undefined && snapshot.compositeLines.length >= 2;
+    if (isComposite) {
+      renderCompactCompositeLines(linesEl, snapshot.compositeLines!);
+      show(linesEl, true);
+    } else {
+      linesEl.replaceChildren();
+      show(linesEl, false);
 
-    const vatText = formatCompactBookingVat({
-      grossAmount: snapshot.amount,
-      taxCode: snapshot.taxCode,
-      taxCodes: snapshot.taxCodes,
-    });
-    rowsEl.append(createCompactRow(t('MVA', 'VAT'), vatText));
+      const acct = splitAccountLabel(snapshot.accountNumber, snapshot.accountLabel);
+      const acctWrap = document.createElement('span');
+      acctWrap.className = 'compact-row__value';
+      if (acct.code !== '') {
+        const codeSpan = document.createElement('span');
+        codeSpan.className = 'compact-row__code';
+        codeSpan.textContent = acct.code;
+        acctWrap.append(codeSpan);
+      }
+      acctWrap.append(document.createTextNode(acct.name));
+      rowsEl.append(createCompactRow(t('Konto', 'Account'), acctWrap));
+
+      const vatText = formatCompactBookingVat({
+        grossAmount: snapshot.amount,
+        taxCode: snapshot.taxCode,
+        taxCodes: snapshot.taxCodes,
+      });
+      rowsEl.append(createCompactRow(t('MVA', 'VAT'), vatText));
+    }
 
     const fileBtn = document.createElement('button');
     fileBtn.type = 'button';
@@ -501,6 +544,7 @@ export interface MottakSnapshotInputs {
   taxSelect: HTMLSelectElement;
   mailPartySelect: HTMLSelectElement;
   postingPreviewEl: HTMLElement;
+  compositeDraftLines?: readonly CompositeLineDraft[];
 }
 
 const EMPTY_SNAPSHOT: MottakCompactSnapshot = {
@@ -563,14 +607,30 @@ export function buildMottakCompactSnapshot(inputs: MottakSnapshotInputs): Mottak
 
   const ehfDoc = isEhf ? inputs.selectedEhf : null;
   const mailDoc = !isEhf ? inputs.selectedMail : null;
+  const mailDesc = !isEhf ? el<HTMLInputElement>('#mail-book-desc').value.trim() : '';
+  const compSummary =
+    !isEhf && inputs.compositeDraftLines && inputs.compositeDraftLines.length >= 2
+      ? summarizeCompositeLines(inputs.compositeDraftLines, inputs.catalogue, mailDesc)
+      : null;
+
   const eligible = canShowMottakCompactCard({
     status: doc.status,
     mayWrite: inputs.mayWrite,
-    amount,
+    amount: compSummary ? compSummary.netAmount : amount,
     occurredOn,
     hasAccountOrType: accountNumber !== '' || accountLabel !== '',
+    taxCode: compSummary ? undefined : taxCode,
     currency: ehfDoc?.currency ?? 'NOK',
     supplierModeNeedsInfo,
+    composite:
+      compSummary === null
+        ? undefined
+        : {
+            lineCount: compSummary.lines.length,
+            allComplete: compSummary.allComplete,
+            netDirection: compSummary.netDirection,
+            netAmount: compSummary.netAmount,
+          },
   });
 
   const mailPartyOption = inputs.mailPartySelect.selectedOptions[0]?.textContent?.trim() ?? '';
@@ -633,16 +693,19 @@ export function buildMottakCompactSnapshot(inputs: MottakSnapshotInputs): Mottak
       dueDateIso: dueDate || null,
       bookingMode: mode,
       paymentMethod,
+      compositeLineCount: compSummary?.lines.length,
     }),
-    amount,
-    direction:
-      ehfDoc?.document_type === 'kreditnota' || (!isEhf && mode === 'paid' && isIncome)
+    amount: compSummary ? compSummary.netAmount : amount,
+    direction: compSummary
+      ? (compSummary.netDirection ?? 'ut')
+      : ehfDoc?.document_type === 'kreditnota' || (!isEhf && mode === 'paid' && isIncome)
         ? 'inn'
         : 'ut',
-    accountNumber,
-    accountLabel,
-    taxCode,
+    accountNumber: compSummary ? '' : accountNumber,
+    accountLabel: compSummary ? '' : accountLabel,
+    taxCode: compSummary ? '' : taxCode,
     taxCodes: inputs.catalogue.tax_codes,
+    compositeLines: compSummary?.lines,
     attachmentLabel: ehfDoc
       ? `EHF ${ehfDoc.invoice_number}`
       : mailDoc?.filename ?? t('Vedlegg', 'Attachment'),

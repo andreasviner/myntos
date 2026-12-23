@@ -36,6 +36,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 
+from myntos.core.clock import oslo_today
 from myntos.saft.errors import InvalidSaftFileError
 from myntos.saft.formats.common import (
     MAX_CSV_ROWS,
@@ -316,7 +317,7 @@ def parse_gbat10(
             )
             for acct in sorted(by_year_accounts[year])
         )
-        end_date = date(year, 12, 31) if year < date.today().year else max(dates)
+        end_date = date(year, 12, 31) if year < oslo_today().year else max(dates)
         balances = SaftBalances(
             audit_file_version="GBAT10",
             software=software or "GBAT10",

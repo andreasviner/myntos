@@ -59,7 +59,7 @@ from myntos.domain.ledger.chart import (
     RECEIVABLES_ACCOUNT,
     SUPPLIER_PAYMENT_VOUCHER_TYPE,
 )
-from myntos.domain.ledger.errors import ChartIncompleteError
+from myntos.domain.ledger.errors import ChartIncompleteError, InactiveAccountError
 from myntos.domain.ledger.models import Company, Transaction, TransactionLine
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.leverandor import service as leverandor_service
@@ -234,9 +234,14 @@ async def _settle_customer_invoices(
     )
     journal = await ledger_service._cash_journal(db, company)
     accounts = await ledger_service._accounts_by_number(db, company)
-    for number in (BANK_ACCOUNT, RECEIVABLES_ACCOUNT):
+    bank_gl = (await bank_service._payment_account_for_line(db, line)) or BANK_ACCOUNT
+    for number in (bank_gl, RECEIVABLES_ACCOUNT):
         if number not in accounts:
             raise ChartIncompleteError(f"kontoplanen mangler konto {number}")
+    if not accounts[bank_gl].is_active:
+        raise InactiveAccountError(
+            f"konto {bank_gl} er deaktivert. Aktiver den i kontoplanen, eller velg en annen konto"
+        )
 
     numbers = ", ".join(doc.document_number or str(doc.id) for doc in docs)
     default_desc = f"Innbetaling faktura {numbers}"
@@ -244,7 +249,7 @@ async def _settle_customer_invoices(
 
     voucher_lines: list[TransactionLine] = [
         TransactionLine(
-            account=accounts[BANK_ACCOUNT],
+            account=accounts[bank_gl],
             description=voucher_desc,
             debit=line.amount,
             credit=ZERO,
@@ -394,9 +399,14 @@ async def _settle_supplier_invoices(
     )
     journal = await ledger_service._cash_journal(db, company)
     accounts = await ledger_service._accounts_by_number(db, company)
-    for number in (BANK_ACCOUNT, PAYABLES_ACCOUNT):
+    bank_gl = (await bank_service._payment_account_for_line(db, line)) or BANK_ACCOUNT
+    for number in (bank_gl, PAYABLES_ACCOUNT):
         if number not in accounts:
             raise ChartIncompleteError(f"kontoplanen mangler konto {number}")
+    if not accounts[bank_gl].is_active:
+        raise InactiveAccountError(
+            f"konto {bank_gl} er deaktivert. Aktiver den i kontoplanen, eller velg en annen konto"
+        )
 
     numbers = ", ".join(inv.invoice_number for inv in invs)
     default_desc = (
@@ -410,7 +420,7 @@ async def _settle_supplier_invoices(
     if is_credit_note:
         voucher_lines.append(
             TransactionLine(
-                account=accounts[BANK_ACCOUNT],
+                account=accounts[bank_gl],
                 description=voucher_desc,
                 debit=line.amount,
                 credit=ZERO,
@@ -447,7 +457,7 @@ async def _settle_supplier_invoices(
             )
         voucher_lines.append(
             TransactionLine(
-                account=accounts[BANK_ACCOUNT],
+                account=accounts[bank_gl],
                 description=voucher_desc,
                 debit=ZERO,
                 credit=line.amount,
@@ -473,5 +483,8 @@ async def _settle_supplier_invoices(
     await db.flush()
     await bank_service._link(
         db, line, transaction, kind=bank_service.MATCH_CREATED, user_id=created_by_user_id
+    )
+    await bank_service._mark_matching_psd2_instruction_settled(
+        db, company=company, line=line, transaction=transaction
     )
     return line, transaction

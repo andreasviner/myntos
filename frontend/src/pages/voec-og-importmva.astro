@@ -95,17 +95,19 @@ const schema = [
 
     <section class="voec-callout voec-callout-warn" aria-labelledby="voec-kort-tittel">
       <h2 id="voec-kort-tittel">Kort oppsummert: VOEC gjelder bare forbrukere</h2>
-      <p>
-        <strong>VOEC</strong> (VAT On E-Commerce) er Skatteetatens ordning der utenlandske
-        markedsplasser krever inn 25 % norsk mva i kassen på varer under <strong>3 000 kr per
-        vare</strong> solgt til privatpersoner. Næringsdrivende er unntatt fra ordningen og har
-        <strong>ikke lov til å kreve mva-fradrag</strong> for VOEC-mva på mva-meldingen.
-      </p>
-      <p>
-        Ble ordren likevel belastet med VOEC-mva, fører du hele beløpet med
-        <strong>mva-kode 0</strong> som vanlig driftskostnad (du beholder skattefradraget på hele
-        beløpet).
-      </p>
+      <div class="voec-callout-body">
+        <p>
+          <strong>VOEC</strong> (VAT On E-Commerce) er Skatteetatens ordning der utenlandske
+          markedsplasser krever inn 25 % norsk mva i kassen på varer under <strong>3 000 kr per
+          vare</strong> solgt til privatpersoner. Næringsdrivende er unntatt fra ordningen og har
+          <strong>ikke lov til å kreve mva-fradrag</strong> for VOEC-mva på mva-meldingen.
+        </p>
+        <p>
+          Ble ordren likevel belastet med VOEC-mva, fører du hele beløpet med
+          <strong>mva-kode 0</strong> som vanlig driftskostnad (du beholder skattefradraget på hele
+          beløpet).
+        </p>
+      </div>
     </section>
 
     <div class="voec-grid">
@@ -255,7 +257,11 @@ const schema = [
     margin: 0 0 0.55rem;
   }
   .voec-callout {
-    padding: 1.1rem 1.35rem;
+    display: grid;
+    grid-template-columns: minmax(16rem, 23rem) minmax(0, 1fr);
+    gap: 0.75rem 2.5rem;
+    align-items: start;
+    padding: 1.25rem 1.5rem;
     border-radius: var(--radius);
     border: 1px solid var(--border);
     background: var(--surface);
@@ -265,16 +271,22 @@ const schema = [
     background: var(--gold-soft);
   }
   .voec-callout h2 {
-    margin: 0 0 0.45rem;
+    margin: 0;
     font-size: 1.08rem;
+    text-wrap: balance;
   }
-  .voec-callout p {
-    margin: 0 0 0.55rem;
-    max-width: 60ch;
-    line-height: 1.6;
+  .voec-callout-body p {
+    margin: 0 0 0.6rem;
+    line-height: 1.62;
   }
-  .voec-callout p:last-child {
+  .voec-callout-body p:last-child {
     margin-bottom: 0;
+  }
+  @media (max-width: 52rem) {
+    .voec-callout {
+      grid-template-columns: 1fr;
+      gap: 0.55rem;
+    }
   }
   .voec-grid {
     display: grid;

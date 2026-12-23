@@ -2036,7 +2036,7 @@ def _run_spreadsheet_a07_mva_saft_compliance(
 
     session = register(client, email="saft-imports-e2e@example.no")
     org_id = session["memberships"][0]["organization_id"]
-    year = THIS_YEAR
+    year = 2026  # overlap year accepting both SAF-T v1.30 and v1.40
     company_orgnr = "910000020"
     cust_no_orgnr = "910000039"
     supp_orgnr = "910000047"

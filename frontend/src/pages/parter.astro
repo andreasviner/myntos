@@ -26,7 +26,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     Hold oversikt over kunder og leverandører til faktura, reskontro og SAF-T-eksport.
   </p>
 
-  <p class="status" id="page-status" hidden></p>
+  <p class="status" id="page-status" role="status" aria-live="polite" hidden></p>
   <div class="loading-box" id="loading">
     <Loader variant="screen" label="Henter kunder og leverandører …" />
   </div>
@@ -34,7 +34,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   <div class="split" id="content" hidden>
     <div class="card form-card" id="form-card">
       <h2 class="card-title" id="form-title">Legg til</h2>
-      <p class="status" id="form-status" hidden></p>
+      <p class="status" id="form-status" role="status" aria-live="polite" hidden></p>
       <form id="party-form" novalidate>
         <div class="direction" role="group" aria-label="Type">
           <label>
@@ -70,6 +70,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
           <span class="field-hint">
             Kontrollsifferet sjekkes. Privatpersoner og utenlandske selskaper har ikke noe.
+          </span>
+        </label>
+        <label class="field" id="party-customer-type-wrap">
+          <span>Kundetype <span class="muted">(for kunder uten org.nr.)</span></span>
+          <select name="is_business" id="party-is-business">
+            <option value="">Ikke angitt (standard: bedrift)</option>
+            <option value="false">Privatperson / forbruker</option>
+            <option value="true">Bedrift / næringsdrivende</option>
+          </select>
+          <span class="field-hint" id="party-is-business-hint">
+            Kunder med norsk org.nr. regnes alltid som bedrifter. Velg «Privatperson» for
+            medlemmer, leietakere og forbrukere uten org.nr.
           </span>
         </label>
         <label class="check-inline" id="form-vat-wrap">
@@ -198,7 +210,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </button>
           </div>
         </div>
-        <p class="status" id="register-status" role="status" hidden></p>
+        <p class="status" id="register-status" role="status" aria-live="polite" hidden></p>
 
         <div class="party-filters" id="party-filters">
           <input
@@ -494,12 +506,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Party,
     type RegisterCheckItem,
   } from '../lib/api';
-  import { registerStatusBadge } from '../lib/avstemming';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { countryDisplayName, populateCountrySelect } from '../lib/countries';
   import { el, setStatus, show } from '../lib/dom';
   import { documentsButtonLabel, documentsFor, replaceFiled } from '../lib/dokumentarkiv';
   import { buildDocumentPanel } from '../lib/dokumentpanel';
+  import { t } from '../lib/i18n';
+  import {
+    customerClassificationBadge,
+    customerTypeSelectValue,
+    filterParties,
+    parseCustomerTypeSelect,
+    renderRegisterDetails,
+  } from '../lib/parter_page';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -518,6 +537,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const partyPostalCodeInput = el<HTMLInputElement>('#party-postal-code');
   const partyCityInput = el<HTMLInputElement>('#party-city');
   const partyCountrySelect = el<HTMLSelectElement>('#party-country');
+  const partyCustomerTypeWrap = el<HTMLLabelElement>('#party-customer-type-wrap');
+  const partyIsBusinessSelect = el<HTMLSelectElement>('#party-is-business');
   const partyInvoiceLangSelect = el<HTMLSelectElement>('#party-invoice-language');
   const invoiceRefBox = el<HTMLDetailsElement>('#party-invoice-ref');
   const partyDefaultRefInput = el<HTMLInputElement>('#party-default-reference');
@@ -551,14 +572,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   /**
-   * A supplier is never invoiced, so the reference box is not theirs. Hidden,
-   * not disabled: an unanswerable question is worse than no question.
+   * A supplier is never invoiced, so the customer-type and reference boxes are
+   * not theirs. Hidden, not disabled: an unanswerable question is worse than no question.
    */
   function syncInvoiceRefBox(): void {
-    show(invoiceRefBox, formPartyType() === 'kunde');
+    const isCustomer = formPartyType() === 'kunde';
+    const hasOrgnr = partyOrgnrInput.value.trim() !== '';
+    show(invoiceRefBox, isCustomer);
+    show(partyCustomerTypeWrap, isCustomer && !hasOrgnr);
   }
 
   function resetInvoiceRefBox(): void {
+    partyIsBusinessSelect.value = '';
     partyDefaultRefInput.value = '';
     partyDefaultOrderRefInput.value = '';
     partyRefRequiredInput.checked = false;
@@ -569,6 +594,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   for (const radio of form.querySelectorAll<HTMLInputElement>('input[name="party_type"]')) {
     radio.addEventListener('change', syncInvoiceRefBox);
   }
+  partyOrgnrInput.addEventListener('input', syncInvoiceRefBox);
 
   function cell(value: string, className?: string): HTMLTableCellElement {
     const td = document.createElement('td');
@@ -580,47 +606,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function blank(value: FormDataEntryValue | null): string | null {
     const text = String(value ?? '').trim();
     return text === '' ? null : text;
-  }
-
-  function renderRegisterDetails(container: HTMLElement, result: RegisterCheckItem): void {
-    container.replaceChildren();
-    const badgeInfo = registerStatusBadge(result);
-    const badge = document.createElement('span');
-    badge.className = `reg-badge tone-${badgeInfo.tone}`;
-    badge.textContent = badgeInfo.label;
-    container.append(badge);
-
-    if (result.registered_name !== null) {
-      const meta = document.createElement('p');
-      meta.className = 'reg-meta';
-      const vatText =
-        result.registered_in_vat_register === true
-          ? 'Mva-registrert'
-          : result.registered_in_vat_register === false
-            ? 'Ikke i mva-registeret'
-            : '';
-      meta.textContent = [result.registered_name, result.organisation_form, vatText]
-        .filter((part) => part !== null && part !== '')
-        .join(' / ');
-      container.append(meta);
-    } else if (result.unavailable_message !== null) {
-      const meta = document.createElement('p');
-      meta.className = 'reg-meta';
-      meta.textContent = result.unavailable_message;
-      container.append(meta);
-    }
-
-    if (result.warnings.length > 0) {
-      const ul = document.createElement('ul');
-      ul.className = 'reg-warnings';
-      for (const warning of result.warnings) {
-        const li = document.createElement('li');
-        if (warning.severity === 'hoy') li.className = 'warn-hoy';
-        li.textContent = `${warning.title}: ${warning.message}`;
-        ul.append(li);
-      }
-      container.append(ul);
-    }
   }
 
   /**
@@ -680,30 +665,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     };
   }
 
-  function filteredParties(parties: Party[]): Party[] {
-    const query = el<HTMLInputElement>('#party-search').value.trim().toLowerCase();
-    const kind = el<HTMLSelectElement>('#party-type-filter').value;
-    return parties.filter((party) => {
-      if (kind !== '' && party.party_type !== kind) return false;
-      if (query !== '') {
-        const hay = `${party.name} ${party.party_id} ${party.orgnr ?? ''} ${party.city ?? ''}`.toLowerCase();
-        if (!hay.includes(query)) return false;
-      }
-      return true;
-    });
-  }
-
   function render(parties: Party[]): void {
     currentParties = parties;
-    const visible = filteredParties(parties);
+    const visible = filterParties(
+      parties,
+      el<HTMLInputElement>('#party-search').value,
+      el<HTMLSelectElement>('#party-type-filter').value,
+    );
     body.replaceChildren();
     for (const party of visible) {
       const row = document.createElement('tr');
       const badge = document.createElement('span');
       badge.className = 'badge';
-      badge.textContent = party.party_type === 'kunde' ? 'Kunde' : 'Leverandør';
+      badge.textContent =
+        party.party_type === 'kunde' ? t('Kunde', 'Customer') : t('Leverandør', 'Supplier');
       const type = document.createElement('td');
       type.append(badge);
+      const classBadge = customerClassificationBadge(party);
+      if (classBadge !== null) {
+        const cb = document.createElement('span');
+        cb.className = 'reg-badge tone-muted';
+        cb.style.marginLeft = '0.35rem';
+        cb.textContent = classBadge.label;
+        cb.title = classBadge.title;
+        type.append(cb);
+      }
       if (party.invoice_language === 'en') {
         const langBadge = document.createElement('span');
         langBadge.className = 'reg-badge tone-muted';
@@ -907,6 +893,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     partyPostalCodeInput.value = party.postal_code ?? '';
     partyCityInput.value = party.city ?? '';
     populateCountrySelect(partyCountrySelect, party.country || 'NO');
+    partyIsBusinessSelect.value = customerTypeSelectValue(party.is_business);
     partyInvoiceLangSelect.value = party.invoice_language ?? '';
     partyDefaultRefInput.value = party.default_buyer_reference ?? '';
     partyDefaultOrderRefInput.value = party.default_order_reference ?? '';
@@ -987,6 +974,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           default_buyer_reference: blank(partyDefaultRefInput.value),
           default_order_reference: blank(partyDefaultOrderRefInput.value),
           reference_required: partyRefRequiredInput.checked,
+          is_business: parseCustomerTypeSelect(partyIsBusinessSelect.value, orgnr !== null),
         }
       : {};
 

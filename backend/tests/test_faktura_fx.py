@@ -342,12 +342,19 @@ def test_nok_vat_restatement_rounding_absorption_and_saft_export(client: TestCli
     xml = client.get(f"/api/v1/companies/{company['id']}/faktura/{inv['id']}/ehf").text
     assert '<cbc:TaxAmount currencyID="NOK">96.15</cbc:TaxAmount>' in xml
 
-    # SAF-T 1.30 export carries <CurrencyCode>EUR</CurrencyCode>, <CurrencyAmount>, <ExchangeRate>
-    # and passes the official Norwegian SAF-T 1.30 XSD!
+    # SAF-T export (1.30 up to 2026, 1.40 from 2027) carries <CurrencyCode>EUR</CurrencyCode>,
+    # <CurrencyAmount>, <ExchangeRate> and passes the official Norwegian SAF-T XSD!
     year = date.fromisoformat(inv["issue_date"]).year
+    saft_version = "1.30" if year <= 2026 else "1.40"
+    saft_xsd = (
+        Path(__file__).parent
+        / "fixtures"
+        / "saft"
+        / f"Norwegian_SAF-T_Financial_Schema_v_{saft_version}.xsd"
+    )
     saft_resp = client.get(
         f"/api/v1/companies/{company['id']}/saft/fil",
-        params={"aar": year, "versjon": "1.30"},
+        params={"aar": year, "versjon": saft_version},
     )
     assert saft_resp.status_code == 200, saft_resp.text
     saft_xml = saft_resp.text
@@ -356,7 +363,7 @@ def test_nok_vat_restatement_rounding_absorption_and_saft_export(client: TestCli
     assert "<CurrencyAmount>33.33</CurrencyAmount>" in saft_xml
     assert "<ExchangeRate>11.5432" in saft_xml
 
-    schema = etree.XMLSchema(etree.parse(str(SAFT_XSD)))
+    schema = etree.XMLSchema(etree.parse(str(saft_xsd)))
     parsed = etree.fromstring(saft_xml.encode("utf-8"))
     assert schema.validate(parsed), schema.error_log
 
@@ -826,6 +833,14 @@ def test_credit_note_refund_nok_and_fx_with_cap_and_reversal(client: TestClient)
         ],
     )
     fx_inv = issue(client, company["id"], fx_draft["id"]).json()
+    # Customer pays EUR 500 before the invoice is credited and refunded.
+    fx_paid = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura/{fx_inv['id']}/innbetalinger",
+        json={"paid_on": _today_iso(), "paid_nok": "5750.00", "payment_method": "bank"},
+    )
+    assert fx_paid.status_code == 201, fx_paid.text
     fx_cn = write(
         client,
         "POST",

@@ -1303,6 +1303,7 @@ const EXACT: Record<string, string> = {
   // Dynamic JS UI strings across all 10 pages & helper modules
   // =========================================================================
   // --- faktura.astro & peppol.ts & purring.ts ---
+  'Avklaring fra KI': 'AI clarification',
   'Betalingspåminnelse har alltid 0,00 kr i purregebyr.':
     'A payment reminder always has a 0.00 NOK reminder fee.',
   'Beskriv salget under «Linjer», eller skriv linjene selv.':
@@ -2049,6 +2050,19 @@ const EXACT: Record<string, string> = {
     'Pre-selected when you create a new recurring invoice with automatic sending.',
   'Lagre og aktiver faste fakturaer': 'Save and enable recurring invoices',
   'Gå til Faste fakturaer →': 'Go to Recurring invoices →',
+  Forhåndsbetalt: 'Prepaid',
+  Fakturabeløp: 'Invoice amount',
+  'Kundetype for kunder uten org.nr.': 'Customer type for customers without org. no.',
+  'Bruk kundens innstilling (standard: bedrift)': 'Use customer setting (default: business)',
+  'Privatperson / forbruker': 'Private consumer',
+  'Bedrift / næringsdrivende': 'Business customer',
+  'Kunder med org.nr. faktureres alltid som bedrift. Velg «Privatperson» for foreningsmedlemmer, leietakere og forbrukere uten org.nr.':
+    'Customers with an org. no. are always invoiced as businesses. Select "Private consumer" for club members, tenants, and consumers without an org. no.',
+  Kundetype: 'Customer type',
+  '(for kunder uten org.nr.)': '(for customers without org. no.)',
+  'Ikke angitt (standard: bedrift)': 'Not specified (default: business)',
+  'Kunder med norsk org.nr. regnes alltid som bedrifter. Velg «Privatperson» for medlemmer, leietakere og forbrukere uten org.nr.':
+    'Customers with a Norwegian org. no. are always treated as businesses. Select "Private consumer" for members, tenants, and consumers without an org. no.',
 };
 
 const PATTERNS: readonly PatternRule[] = [

@@ -18,6 +18,7 @@ import { ApiError } from '../api';
 import { el, setStatus, show } from '../dom';
 import { kroner } from '../format';
 import { t } from '../i18n';
+import { normalizeNorwegianDecimal } from '../number_parse';
 import type { Psd2PaymentReadiness } from '../psd2_pay_flow';
 import { canInCompany } from '../session';
 
@@ -243,7 +244,7 @@ export function signedKroner(raw: string): string {
 }
 
 export function normalizeDecimal(raw: string): string {
-  return raw.trim().replace(/\s+/g, '').replace(',', '.');
+  return normalizeNorwegianDecimal(raw, { decimals: 4 });
 }
 
 /** 0 % feriepenger is legal only outside ferieloven, so say so the moment it is picked

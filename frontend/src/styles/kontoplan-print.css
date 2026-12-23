@@ -1,0 +1,138 @@
+/* Clean dark-mode-safe print layout for /kontoplan/ (feedback #43). */
+
+.print-only {
+  display: none;
+}
+
+.kontoplan-print-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+@media print {
+  @page {
+    margin: 16mm 14mm;
+  }
+
+  html:has(.kontoplan-page),
+  body:has(.kontoplan-page) {
+    background: #ffffff !important;
+    color: #111111 !important;
+    font-size: 9.5pt;
+    line-height: 1.4;
+  }
+
+  body:has(.kontoplan-page) .site-header,
+  body:has(.kontoplan-page) .site-footer,
+  body:has(.kontoplan-page) .favorites-bar,
+  body:has(.kontoplan-page) .feedback-fab,
+  body:has(.kontoplan-page) .skip-link,
+  body:has(.kontoplan-page) .selskap-byttet,
+  body:has(.kontoplan-page) .tilkobling-feil,
+  body:has(.kontoplan-page) .test-company-banner,
+  .kontoplan-page .no-print,
+  .kontoplan-page .page-guide,
+  .kontoplan-page .lead,
+  .kontoplan-page #add-card,
+  .kontoplan-page #landbruk-card,
+  .kontoplan-page .status,
+  .kontoplan-page .loading-box {
+    display: none !important;
+  }
+
+  .kontoplan-page .print-only {
+    display: block !important;
+  }
+
+  body:has(.kontoplan-page) .page,
+  body:has(.kontoplan-page) .page-wide {
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .kontoplan-page .page-head {
+    margin-bottom: 0.8rem;
+    padding-bottom: 0.55rem;
+    border-bottom: 1pt solid #c8d2ce;
+  }
+
+  .kontoplan-page .page-head h1 {
+    font-size: 16pt;
+    color: #111111 !important;
+  }
+
+  .kontoplan-page .eyebrow,
+  .kontoplan-page .orgnr,
+  .kontoplan-page .print-meta,
+  .kontoplan-page .card-hint,
+  .kontoplan-page .chosen {
+    color: #3f4a46 !important;
+  }
+
+  .kontoplan-page .print-meta {
+    margin: 0.2rem 0 0;
+    font-size: 9pt;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .kontoplan-page .card {
+    background: #ffffff !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .kontoplan-page .table-scroll {
+    overflow: visible !important;
+    border: none !important;
+    background: #ffffff !important;
+  }
+
+  .kontoplan-page table.data {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 8.8pt;
+  }
+
+  .kontoplan-page table.data thead {
+    display: table-header-group;
+  }
+
+  .kontoplan-page table.data tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .kontoplan-page table.data th,
+  .kontoplan-page table.data td {
+    padding: 0.32rem 0.45rem;
+    border-bottom: 0.5pt solid #d2dad6;
+    color: #111111 !important;
+    background: transparent !important;
+  }
+
+  .kontoplan-page table.data th {
+    font-weight: 700;
+    border-bottom: 1pt solid #9fb0aa;
+    text-align: left;
+  }
+
+  .kontoplan-page table.data td:first-child {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  /* Hide interactive action column on paper. */
+  .kontoplan-page table.data th:last-child,
+  .kontoplan-page table.data td:last-child {
+    display: none !important;
+  }
+
+  .kontoplan-page table.data tr[data-active='false'] td {
+    color: #66736e !important;
+  }
+}

@@ -4,11 +4,21 @@ Uses Maskinporten + Altinn 3 systembruker (:data:`SCOPE`, Altinn resources
 ``ske-innrapportering-amelding`` and ``ske-avstemmingsinformasjon-amelding``).
 
 Endpoints:
-- ``POST /innsending/{periode}/{opplysningspliktig}`` with ``idempotencyKey`` header:
-  submits the canonical A02 XML (or JSON) payload and returns ``forsendelsesId``.
-- ``GET /forsendelser/{forsendelsesId}``: retrieves A03 processing status,
-  validation messages, and ``betalingsinformasjon`` (KID, account ``76940524802``,
-  forskuddstrekk & AGA due dates).
+- Innrapportering A-melding API (``skatteetaten/innrapportering-amelding-api``
+  v0.1.2, hosted at ``https://innrapporteringamelding.api.skatteetaten.no/v1``
+  in production and ``https://innrapporteringamelding.api.skatteetaten-test.no/v1``
+  in test):
+  ``POST /innsending/{periode}/{opplysningspliktig}`` with ``idempotencyKey``
+  header and OpenAPI 3.0.3 JSON body; returns ``Leveransebekreftelse``
+  (``dialogId``, ``forsendelseId``, ``meldingsId``).
+- A-melding tilbakemelding API (``skatteetaten/amelding-tilbakemelding-api``
+  v0.1.0, hosted at ``https://ameldingtilbakemelding.api.skatteetaten.no/v1``
+  in production and ``https://ameldingtilbakemelding.api.skatteetaten-test.no/v1``
+  in test):
+  ``GET /forsendelser/{forsendelseId}`` (discovered via Dialogporten
+  transmissions on ``dialogId``) retrieves ``A-meldingTilbakemelding`` status,
+  ``avvik``, and ``innbetalingsinformasjon`` (KID, account ``76940524802``,
+  due dates).
 - Avstemmingsrapport A-melding API (``skatteetaten/avstemmingsrapport-amelding-api``
   v1.0.2, hosted at ``https://ameldingavstemmingsrapport.api.skatteetaten.no/v1``
   in production and ``https://ameldingavstemmingsrapport.api.skatteetaten-test.no/v1``
@@ -23,6 +33,10 @@ Neither employee fødselsnummer nor raw XML/A03/A07 personal payloads are ever l
 
 from __future__ import annotations
 
+from .a03_parser import (
+    extract_dialog_a03_forsendelse_id,
+    parse_a03_feedback,
+)
 from .a07_parser import (
     _as_dict_list,
     _clean_aga_zone,
@@ -72,7 +86,11 @@ from .types import (
     _AVSTEMMING_TEST_BASE_URL,
     _BASE_PATH,
     _HTTP_TIMEOUT,
+    _INNRAPPORTERING_PROD_BASE_URL,
+    _INNRAPPORTERING_TEST_BASE_URL,
     _ORGNR_DIGITS_RE,
+    _TILBAKEMELDING_PROD_BASE_URL,
+    _TILBAKEMELDING_TEST_BASE_URL,
     _VALID_AGA_ZONES,
     _VALID_EMPLOYMENT_TYPES,
     _XML_LIST_TAGS,
@@ -98,7 +116,9 @@ from .types import (
     _sleep,
     avstemming_base_url,
     base_url,
+    innrapportering_base_url,
     is_configured,
+    tilbakemelding_base_url,
 )
 
 __all__ = [
@@ -111,6 +131,8 @@ __all__ = [
     "_AVSTEMMING_TEST_BASE_URL",
     "_BASE_PATH",
     "_HTTP_TIMEOUT",
+    "_INNRAPPORTERING_PROD_BASE_URL",
+    "_INNRAPPORTERING_TEST_BASE_URL",
     "_NB_MONTHS",
     "_ORGNR_DIGITS_RE",
     "_PDF_AMOUNT_TOKEN_RE",
@@ -118,6 +140,8 @@ __all__ = [
     "_PDF_NON_AMOUNT_PREFIX_RE",
     "_PDF_NON_PERIOD_LINE_RE",
     "_PDF_PAYMENT_METADATA_KEYWORDS",
+    "_TILBAKEMELDING_PROD_BASE_URL",
+    "_TILBAKEMELDING_TEST_BASE_URL",
     "_VALID_AGA_ZONES",
     "_VALID_EMPLOYMENT_TYPES",
     "_XML_LIST_TAGS",
@@ -162,13 +186,17 @@ __all__ = [
     "_xml_element_to_data",
     "avstemming_base_url",
     "base_url",
+    "extract_dialog_a03_forsendelse_id",
     "fetch_a03_feedback",
     "fetch_a07_detailed",
     "fetch_a07_reconciliation",
+    "innrapportering_base_url",
     "is_configured",
+    "parse_a03_feedback",
     "parse_a07_detailed_json",
     "parse_a07_file",
     "parse_a07_xml",
     "parse_amelding_pdf_text",
     "submit_amelding",
+    "tilbakemelding_base_url",
 ]

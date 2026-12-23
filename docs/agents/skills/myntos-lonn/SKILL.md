@@ -197,13 +197,17 @@ Send a one-sentence `Myntos-Note` header on every write.
    immediately for keys with `write` scope). Supports `year`, `month`, optional
    `payday`, `is_june_settlement` (June only), `halv_skatt` (Nov/Dec only),
    per-employee `overrides` (`base_salary`, `bonus`, `other_taxable`,
-   `vacation_deduction`, `holiday_pay_payout`, plus optional per-run voluntary
-   extra tax `extra_tax_amount` and `extra_tax_min_percent`, where `"0"` or
-   `null` explicitly disables standing extra tax for that run only, or
-   `target_forskuddstrekk` to set a direct total withholding amount in NOK
-   which must be at least the employee's statutory skattekort under
-   skattebetalingsloven § 5-5 and supersedes standing extra tax for that run),
-   `variable_lines` (`timelonn`,
+   `vacation_deduction`, `holiday_pay_payout`, plus optional holiday-pay
+   earning-year attribution `holiday_pay_earning_year` (`"prior"`, `"current"`,
+   or explicit integer year) or exact split `holiday_pay_prior_year_part` +
+   `holiday_pay_same_year_part` when paying out holiday pay for a migrated
+   company without prior-year runs in Myntos or for an employee leaving in the
+   same year, plus optional per-run voluntary extra tax `extra_tax_amount` and
+   `extra_tax_min_percent`, where `"0"` or `null` explicitly disables standing
+   extra tax for that run only, or `target_forskuddstrekk` to set a direct
+   total withholding amount in NOK which must be at least the employee's
+   statutory skattekort under skattebetalingsloven § 5-5 and supersedes
+   standing extra tax for that run), `variable_lines` (`timelonn`,
    `overtid`, `bonus`, `provisjon`, `tillegg`, `styrehonorar`, `frilanser`,
    `kaar`, `trekk` with exact `hours * rate` or `amount`, optional `pay_code_id`,
    `feriepenger_eligible`, and `is_net_deduction`), and `travel_claim_ids`
@@ -215,9 +219,16 @@ Send a one-sentence `Myntos-Note` header on every write.
    overridden per run. Each line returns combined `forskuddstrekk` (posted to
    `2600` and reported in A-melding) and `extra_forskuddstrekk` (the voluntary
    portion above the statutory skattekort). Active
-   `naturalytelser` and `trekk` on the payday are applied automatically. **Show
-   the figures, voucher lines, and next-business-day forskuddstrekk due date to
-   the person and wait for a yes.**
+   `naturalytelser` and `trekk` on the payday are applied automatically. OTP
+   is capped at the statutory 12G annual limit per employee
+   (innskuddspensjonsloven § 5-5), and accrued AGA on `2780` is released for
+   all holiday-pay payouts both in June and outside June. If a line returns
+   `requires_holiday_pay_year_choice: true` (and preview/draft has
+   `holiday_pay_year_required: true`), ask the person which earning year the
+   holiday pay belongs to before posting, because posting refuses unresolved
+   ambiguity with 422 `invalid_payroll_data`. **Show the figures, voucher
+   lines, and next-business-day forskuddstrekk due date to the person and wait
+   for a yes.**
 3. `POST /api/v1/companies/{company_id}/lonn/kjoringer`: save a draft
    (`utkast`), persisting `variable_lines` and linking `travel_claim_ids` so
    included claims cannot be paid twice. May answer 202 `approval_pending`.
@@ -320,7 +331,7 @@ reversing every past month:
 | 409 `duplicate_employee` | Employee with that `fnr` already exists on this company | Read `GET /api/v1/companies/{company_id}/lonn/ansatte?include_inactive=true` and update instead |
 | 409 `payroll_run_state` | Tried to edit or delete a posted run, post a non-draft, or reverse an unposted/already reversed run | Use `POST …/reverser` for posted runs |
 | 409 `period_locked` / `closed_financial_year` | The month or year of `payday` is locked or closed | Ask an admin to unlock the month under «Periodelås og hendelseslogg» before posting or reversing |
-| 422 `invalid_payroll_data` | Invalid fnr/orgnr/STYRk-08 code, negative amount, `halv_skatt` outside Nov/Dec, or `is_june_settlement` outside June | Fix the field named in `detail` |
+| 422 `invalid_payroll_data` | Invalid fnr/orgnr/STYRk-08 code, negative amount, `halv_skatt` outside Nov/Dec, `is_june_settlement` outside June, or unresolved holiday-pay earning year | Fix the field named in `detail` (set `holiday_pay_earning_year` or explicit prior/same-year split if prompted) |
 | 502 `skattekort_remote` | Skatteetaten or Maskinporten rejected the tax-card fetch | Read `detail`; retry later or register tax cards manually |
 | 503 `payroll_pii_not_available` | Deployment lacks `PAYROLL_PII_ENCRYPTION_KEY` | Inform the person that employee PII encryption is not configured on this installation |
 | 503 `skattekort_not_available` | Skattekort API unconfigured or systembruker missing `ske-skattekort-til-arbeidsgiver` | Use manual tax-card entry or ask an admin to approve Altinn systembruker |

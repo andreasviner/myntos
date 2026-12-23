@@ -20,11 +20,13 @@ nothing else.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query, Response, status
@@ -210,7 +212,9 @@ async def download_year(
             },
         )
     orgnr = require_company_orgnr(context.company, feature="SAF-T Financial XML")
-    content = export.build_xml(snapshot.audit, version)
+    # Offload CPU-bound XML tree serialization off the event loop (snapshot.audit
+    # is an immutable dataclass tree with zero ORM/session references).
+    content = await asyncio.to_thread(export.build_xml, snapshot.audit, version)
     name = export.filename(orgnr, created_at)
     return file_response(
         content,
@@ -425,7 +429,25 @@ async def download_section_7_5_letter(
             disposition="attachment",
             fallback="paragraf-7-5.txt",
         )
-    pdf_bytes = repatriation.render_section_7_5_pdf(context.company)
+
+    @dataclass(frozen=True)
+    class _LetterCompany:
+        name: str
+        orgnr: str | None
+        address_line: str | None
+        postal_code: str | None
+        city: str | None
+
+    company_snap = _LetterCompany(
+        name=context.company.name,
+        orgnr=context.company.orgnr,
+        address_line=context.company.address_line,
+        postal_code=context.company.postal_code,
+        city=context.company.city,
+    )
+    pdf_bytes = await asyncio.to_thread(
+        repatriation.render_section_7_5_pdf, cast(Any, company_snap)
+    )
     return file_response(
         pdf_bytes,
         media_type="application/pdf",
@@ -473,7 +495,9 @@ async def download_excel_workbook(
         software_version=__version__,
         created_at=utc_now(),
     )
-    content = xlsx_export.build_workbook(snapshot.audit)
+    # Offload CPU-bound 7-sheet OOXML + ZIP compression off the event loop
+    # (snapshot.audit is a pure frozen dataclass tree with zero ORM objects).
+    content = await asyncio.to_thread(xlsx_export.build_workbook, snapshot.audit)
     name = xlsx_export.workbook_filename(
         context.company.orgnr, target_year, company_id=context.company.id
     )

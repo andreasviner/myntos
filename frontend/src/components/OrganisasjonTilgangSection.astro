@@ -87,9 +87,11 @@ import { DEFAULT_MODE, MODES, RIGHTS } from '../lib/agentkeys';
             <option value="ansatt">
               Ansatt: kun timelister og ansattportal (intet innsyn i regnskap eller regnskaps-KI)
             </option>
-            <option value="viewer">Leser: ser regnskapet, kan ikke føre</option>
+            <option value="viewer">
+              Leser: ser regnskapet, inkludert lønn og sykefravær, kan ikke føre
+            </option>
             <option value="revisor">
-              Revisor: kan lese regnskapet, eksportere SAF-T og se hendelsesloggen
+              Revisor: kan lese regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og se hendelsesloggen
             </option>
             <option value="member" selected>Medlem: kan føre bilag</option>
             <option value="admin">Administrator: kan også styre selskaper og medlemmer</option>

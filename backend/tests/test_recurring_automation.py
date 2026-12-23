@@ -34,8 +34,8 @@ from myntos.domain.faktura.recurring.placeholders import render_placeholders, up
 from myntos.domain.peppol.models import PeppolRegistration
 from myntos.integrations import ademico, peppol_smp
 from myntos.storage.local import LocalDocumentStorage
-from tests.conftest import agent_header, write
-from tests.test_faktura_api import signed_in_company
+from tests.conftest import agent_header, register, verify_latest_email, write
+from tests.test_faktura_api import make_company, signed_in_company
 
 
 def _session_factory(database_url: str) -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
@@ -126,7 +126,7 @@ def test_placeholders_and_upcoming_schedule() -> None:
     )
     assert rendered_en == "Retainer Q2 2026 (April 2026, Q2) due 2026-04-15"
 
-    # Month-end clamping (Jan 31 -> Feb 28 -> Mar 28) and final run marker.
+    # Month-end clamping with anchor_day (Jan 31 -> Feb 28 -> Mar 31) and final run marker.
     runs = upcoming_schedule(
         start_date=date(2026, 1, 31),
         interval=RecurringInterval.MAANEDLIG,
@@ -138,7 +138,7 @@ def test_placeholders_and_upcoming_schedule() -> None:
     assert [r.issue_date for r in runs] == [
         date(2026, 1, 31),
         date(2026, 2, 28),
-        date(2026, 3, 28),
+        date(2026, 3, 31),
     ]
     assert [r.is_final for r in runs] == [False, False, True]
 
@@ -148,7 +148,9 @@ def test_live_preview_and_pdf_render_without_side_effects(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _configure_fake_eea_smtp(monkeypatch)
-    company = signed_in_company(client)
+    company = make_company(
+        client, register(client)["memberships"][0]["organization_id"], first_financial_year=2026
+    )
     cid = company["id"]
     customer = _customer(client, cid, name="Kvam Tech AS", orgnr="915933149")
 
@@ -774,7 +776,9 @@ def test_recurring_preview_reply_to_warning_and_html_design_switch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _configure_fake_eea_smtp(monkeypatch)
-    company = signed_in_company(client)
+    company = make_company(
+        client, register(client)["memberships"][0]["organization_id"], first_financial_year=2026
+    )
     cid = company["id"]
     customer = _customer(client, cid, name="Design Kunde AS", orgnr="915933149")
 
@@ -841,6 +845,7 @@ def test_bcc_email_preview_execute_portal_and_wire_privacy(
 
     captured = _configure_fake_eea_smtp(monkeypatch)
     company = signed_in_company(client)
+    verify_latest_email(client)
     cid = company["id"]
     _complete_recurring_setup(client, cid)
     customer = _customer(client, cid, name="BCC Kunde AS", orgnr=None)
@@ -1014,7 +1019,9 @@ def test_recurring_inherits_company_default_bcc_and_allows_template_override(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    company = signed_in_company(client)
+    company = make_company(
+        client, register(client)["memberships"][0]["organization_id"], first_financial_year=2026
+    )
     cid = company["id"]
     buyer = _customer(client, cid, name="Default BCC Kunde AS", orgnr=None)
     captured = _configure_fake_eea_smtp(monkeypatch)

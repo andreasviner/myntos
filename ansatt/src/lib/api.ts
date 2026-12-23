@@ -12,9 +12,11 @@ import {
   MYNTOS_BASE_URL,
   TIMELISTER_BASE_URL,
   WrongCompanyError,
+  clearPendingIdempotencyKeys,
   json,
   request,
   requestBlob,
+  type RequestOptions,
 } from './api_core';
 import {
   currentLanguage,
@@ -29,9 +31,11 @@ export {
   MYNTOS_BASE_URL,
   TIMELISTER_BASE_URL,
   WrongCompanyError,
+  clearPendingIdempotencyKeys,
   json,
   request,
   requestBlob,
+  type RequestOptions,
 };
 export {
   streamEmployeeChat,

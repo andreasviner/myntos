@@ -17,6 +17,7 @@ from myntos.core.clock import oslo_today
 from myntos.domain.koblinger.adapters.base import (
     BaseConnectorAdapter,
     ConnectionTestResult,
+    ConnectorEventBatch,
     ConnectorFieldSpec,
     ConnectorManifest,
     FieldOption,
@@ -42,6 +43,8 @@ _KLARNA_BASE = {
     "eu": "https://api.klarna.com",
     "playground": "https://api.playground.klarna.com",
 }
+_KLARNA_PAGE_SIZE = 100
+_KLARNA_MAX_PAGES = 20
 
 
 class KlarnaAdapter(BaseConnectorAdapter):
@@ -161,28 +164,68 @@ class KlarnaAdapter(BaseConnectorAdapter):
         pw = require_non_empty(credentials, "api_password", label="Klarna API-passord")
         base = self._base_url(config)
 
-        status_code, raw_body = await fetch_bounded_bytes(
-            http_client,
-            "GET",
-            f"{base}/settlements/v1/payouts",
-            provider_name="Klarna",
-            auth=(user, pw),
-            params={
-                "start_date": f"{since.isoformat()}T00:00:00.000Z",
-                "end_date": f"{until.isoformat()}T23:59:59.999Z",
-                "size": 100,
-            },
-        )
-        if status_code in {401, 403}:
-            raise ConnectorAuthError("Klarna avviste tilgang til utbetalinger")
-        if status_code >= 400:
-            raise ConnectorSyncError(f"Klarna payouts ga HTTP {status_code}")
+        raw_payouts: list[dict[str, Any]] = []
+        seen_refs: set[str] = set()
+        offset = 0
+        truncated = False
 
-        payload = parse_decimal_json(raw_body, provider_name="Klarna")
-        raw_payouts = (payload.get("payouts") or []) if isinstance(payload, dict) else []
-        truncated = isinstance(raw_payouts, list) and len(raw_payouts) >= 100
+        for page in range(1, _KLARNA_MAX_PAGES + 1):
+            status_code, raw_body = await fetch_bounded_bytes(
+                http_client,
+                "GET",
+                f"{base}/settlements/v1/payouts",
+                provider_name="Klarna",
+                auth=(user, pw),
+                params={
+                    "start_date": f"{since.isoformat()}T00:00:00.000Z",
+                    "end_date": f"{until.isoformat()}T23:59:59.999Z",
+                    "size": _KLARNA_PAGE_SIZE,
+                    "offset": offset,
+                },
+            )
+            if status_code in {401, 403}:
+                raise ConnectorAuthError("Klarna avviste tilgang til utbetalinger")
+            if status_code >= 400:
+                raise ConnectorSyncError(f"Klarna payouts ga HTTP {status_code}")
+
+            payload = parse_decimal_json(raw_body, provider_name="Klarna")
+            batch = (payload.get("payouts") or []) if isinstance(payload, dict) else []
+            if not isinstance(batch, list) or not batch:
+                break
+            for entry in batch:
+                if not isinstance(entry, dict):
+                    continue
+                ref_key = str(entry.get("payment_reference") or "").strip()
+                if not ref_key or ref_key in seen_refs:
+                    continue
+                seen_refs.add(ref_key)
+                raw_payouts.append(entry)
+
+            pagination = payload.get("pagination") if isinstance(payload, dict) else None
+            has_more = False
+            if isinstance(pagination, dict):
+                if pagination.get("next"):
+                    has_more = True
+                else:
+                    raw_total = pagination.get("total")
+                    if raw_total is not None and not isinstance(raw_total, bool):
+                        try:
+                            if offset + len(batch) < int(raw_total):
+                                has_more = True
+                        except (ValueError, TypeError):
+                            pass
+            elif len(batch) >= _KLARNA_PAGE_SIZE:
+                has_more = True
+
+            if not has_more:
+                break
+            if page >= _KLARNA_MAX_PAGES:
+                truncated = True
+                break
+            offset += len(batch)
+
         events: list[CanonicalCommerceEvent] = []
-        for payout in raw_payouts if isinstance(raw_payouts, list) else []:
+        for payout in raw_payouts:
             ref = str(payout.get("payment_reference") or "").strip()
             if not ref:
                 continue
@@ -203,7 +246,7 @@ class KlarnaAdapter(BaseConnectorAdapter):
             warnings: list[str] = []
             if truncated:
                 warnings.append(
-                    "Klarna returnerte maks antall utbetalinger (100) i én henting; "
+                    "Klarna nådde maks sidegrense i en henting; "
                     "kontroller at alle utbetalinger i perioden er kommet med."
                 )
             if computed_net != reported_net:
@@ -258,4 +301,4 @@ class KlarnaAdapter(BaseConnectorAdapter):
                     raw_metadata={"payment_reference": ref},
                 )
             )
-        return events
+        return ConnectorEventBatch(events, truncated=truncated)

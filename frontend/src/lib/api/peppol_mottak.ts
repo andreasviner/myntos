@@ -1,5 +1,6 @@
 import { activeCompanyId } from '../tenant';
 import type { InvoiceSuggestion } from './bilag_ai';
+import type { CompositeEntry } from './cashflow';
 import { API_BASE_URL, json, request, VIEWABLE_FILE_TYPES, WrongCompanyError } from './core';
 import type { KiLevel } from './ki';
 
@@ -153,6 +154,8 @@ export interface IncomingEhfDetail extends IncomingEhfSummary {
   order_reference: string | null;
   note: string | null;
   ehf_sha256: string;
+  prepaid_amount?: string;
+  payable_amount?: string | null;
   credited_invoice_number: string | null;
   delivery_date: string | null;
   allowances_charges: IncomingEhfAllowanceCharge[];
@@ -171,7 +174,9 @@ export interface BookIncomingEhfPayload {
   party_id?: number | null;
   create_supplier?: boolean;
   account_number?: string | null;
+  project_id?: number | null;
   dimension_value_ids?: number[];
+  extra_mail_ids?: number[];
   as_supplier_invoice?: boolean;
   due_date?: string | null;
   payment_reference?: string | null;
@@ -332,6 +337,7 @@ export interface AddAllowedSenderResponse {
 
 export interface IncomingMailSummary {
   id: number;
+  message_id?: string | null;
   source_kind: MailDocumentSource;
   sender_email: string;
   sender_name: string | null;
@@ -383,13 +389,16 @@ export interface IncomingMailDetail extends IncomingMailSummary {
 export interface BookIncomingMailPayload {
   type_code?: string | null;
   occurred_on: string;
-  gross_amount: string;
+  gross_amount?: string | null;
+  lines?: CompositeEntry['lines'] | null;
   description?: string | null;
   tax_code?: string | null;
-  payment_method?: 'bank' | 'kontant';
+  payment_method?: 'bank' | 'kredittkort' | 'kontant';
   party_id?: number | null;
   account_number?: string | null;
+  project_id?: number | null;
   dimension_value_ids?: number[];
+  extra_mail_ids?: number[];
   as_supplier_invoice?: boolean;
   invoice_number?: string | null;
   due_date?: string | null;
@@ -505,6 +514,23 @@ export const fetchIncomingMailBlob = async (
     return null;
   }
 };
+
+export interface AttachInboxDocumentsResponse {
+  voucher_id: number;
+  voucher_no: string;
+  attached_count: number;
+  mail_ids: number[];
+}
+
+export const attachInboxDocumentsToVoucher = (
+  companyId: number,
+  payload: { voucher_id: number; mail_ids: number[] },
+): Promise<AttachInboxDocumentsResponse> =>
+  json<AttachInboxDocumentsResponse>(
+    `/api/v1/companies/${companyId}/mottak/koble-bilag`,
+    'POST',
+    payload,
+  );
 
 export const bookIncomingMail = (
   companyId: number,

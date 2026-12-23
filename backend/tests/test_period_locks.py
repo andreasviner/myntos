@@ -291,7 +291,12 @@ def test_locked_month_blocks_every_posting_and_reversal_path(client: TestClient)
         },
     )
     assert draft_today.status_code == 201, draft_today.text
-    if today.month > 3:
+    if (today.year, today.month) > (2026, 3):
+        if today.year > 2026:
+            open_year = _post_cashflow(
+                client, cid, on=today.isoformat(), description="Åpner inneværende regnskapsår"
+            )
+            assert open_year.status_code == 201, open_year.text
         lock_today = write(
             client,
             "POST",

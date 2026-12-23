@@ -9,9 +9,10 @@ In Myntos a company (*selskap*) is one set of books for either a Norwegian
 business identified by its nine-digit *organisasjonsnummer* (orgnr, written
 `923 609 016` for people and `923609016` on the wire), a private individual
 without an orgnr (*privatperson uten org.nr.*: `orgnr: null`, `is_private: true`,
-`organisation_form: "PRIVAT"`), or a blank practice test company
+`organisation_form: "PRIVAT"`), or a practice test company
 (*testforetak*: `is_test: true`, synthetic `999xxxxxx` orgnr, up to 3 per
-account). Your key works in exactly one set of books, and
+account, optionally pre-filled with synthetic sample data via
+`seed_sample_data: true`). Your key works in exactly one set of books, and
 everything else you do happens inside it. For a business, most of what is stored
 about the company is a copy of Enhetsregisteret, the national business register,
 and two of those facts decide what every invoice may say: whether the company is
@@ -66,7 +67,7 @@ person.
 
    | Field | Means | On the page |
    | --- | --- | --- |
-   | `name`, `orgnr`, `is_private`, `is_test` | Name, organisasjonsnummer (`null` for a private individual; synthetic `999xxxxxx` for a test company), whether these books belong to a private individual, and whether this is a blank practice test company (`is_test: true`, where external sends and government filings are blocked) | «Navn», «Organisasjonsnummer» («Privatperson (uten org.nr.)» when `null`; «Testforetak» badge when `is_test`) |
+   | `name`, `orgnr`, `is_private`, `is_test` | Name, organisasjonsnummer (`null` for a private individual; synthetic `999xxxxxx` for a test company), whether these books belong to a private individual, and whether this is a practice test company (`is_test: true`, where external sends and government filings are blocked) | «Navn», «Organisasjonsnummer» («Privatperson (uten org.nr.)» when `null`; «Testforetak» badge when `is_test`) |
    | `address_line`, `postal_code`, `city` | The seller's address, printed on invoices (required for private individuals) | «Adresse» |
    | `organisation_form` | `AS`, `ENK` (sole trader), `NUF`, `PRIVAT` (private individual without orgnr), … | «Organisasjonsform» |
    | `vat_registered` | In Merverdiavgiftsregisteret. If false, invoices after any `vat_registered_until` date may not charge VAT | «Merverdiavgift»: «Registrert» / «Ikke registrert» |

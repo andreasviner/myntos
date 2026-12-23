@@ -4,7 +4,7 @@ and year-end unrealized FX revaluation (valutavurdering, regnskapsloven § 5-9).
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -149,7 +149,7 @@ def test_foreign_currency_supplier_invoice_auto_fetches_rate_and_books_saft(
     inv = created.json()
     # 120.00 * 11.4525 = 1374.30 NOK; line 1 = 1145.25 (reverse-charge VAT 286.31), line 2 = 229.05.
     assert inv["currency"] == "EUR"
-    assert inv["exchange_rate"] == "11.452500"
+    assert inv["exchange_rate"] == "11.4525"
     assert inv["exchange_rate_date"] == "2026-03-02"
     assert inv["gross_amount"] == "120.00"
     assert inv["net_total"] == "120.00"
@@ -345,7 +345,7 @@ def test_foreign_currency_supplier_payment_gain_loss_zeroes_2400_and_reopens_on_
             "party_id": supplier["id"],
             "invoice_number": "BT-100",
             "invoice_date": "2026-02-01",
-            "due_date": "2026-12-31",
+            "due_date": (date.today() + timedelta(days=30)).isoformat(),
             "currency": "EUR",
             "exchange_rate": "11.50",
             "type_code": "datakostnad",

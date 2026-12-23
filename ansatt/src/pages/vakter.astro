@@ -98,13 +98,14 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     fmtHours,
   } from '../lib/format';
   import { t } from '../lib/i18n';
+  import { refreshAfterWrite } from '../lib/async_guards';
   import { requirePortalContext } from '../lib/session';
 
   let company: Company | null = null;
   let pendingSwapShiftId: number | null = null;
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-  function showBanner(msg: string, kind: 'ok' | 'err' = 'ok') {
+  function showBanner(msg: string, kind: 'ok' | 'warn' | 'err' = 'ok') {
     const el = $('vakt-banner');
     el.className = `notice notice-${kind}`;
     el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
@@ -178,13 +179,15 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           btn.textContent = t('Lagrer …', 'Saving …');
           try {
             await api.claimShift(cid, Number(btn.dataset.claim));
-            showBanner('Vakten er nå tildelt deg!');
-            await refresh();
           } catch (err) {
             showBanner(err instanceof Error ? err.message : 'Kunne ikke ta vakten.', 'err');
             btn.disabled = false;
             btn.textContent = idle;
+            return;
           }
+          const okMsg = 'Vakten er nå tildelt deg!';
+          showBanner(okMsg);
+          await refreshAfterWrite(refresh, showBanner, okMsg);
         };
       });
     }
@@ -216,15 +219,18 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     try {
       const reason = $<HTMLTextAreaElement>('swap-reason').value.trim() || null;
       await api.requestShiftSwap(company.id, pendingSwapShiftId, reason);
-      ($<HTMLDialogElement>('swap-dialog')).close();
-      showBanner('Forespørsel om vaktbytte er sendt til leder.');
-      await refresh();
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Kunne ikke be om bytte.', 'err');
-    } finally {
       btn.disabled = false;
       btn.textContent = idle;
+      return;
     }
+    ($<HTMLDialogElement>('swap-dialog')).close();
+    btn.disabled = false;
+    btn.textContent = idle;
+    const okMsg = 'Forespørsel om vaktbytte er sendt til leder.';
+    showBanner(okMsg);
+    await refreshAfterWrite(refresh, showBanner, okMsg);
   };
 
   async function init() {

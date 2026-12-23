@@ -62,6 +62,7 @@ from tests.conftest import (
     RecordingMailer,
     agent_header,
     register,
+    verify_latest_email,
     write,
 )
 from tests.test_faktura_api import create_draft, issue, make_company
@@ -145,10 +146,19 @@ def _setup_company(
     email: str = "portal@example.no",
     orgnr: str = ORGNR_A,
     name: str = "Fjord Leveranse AS",
+    verify_email: bool = True,
 ) -> tuple[int, int]:
     session = register(client, email, full_name="Kari Nordmann")
+    if verify_email:
+        verify_latest_email(client, email=email)
     org_id = int(session["memberships"][0]["organization_id"])
-    company = make_company(client, org_id, orgnr=orgnr, name=name)
+    company = make_company(
+        client,
+        org_id,
+        orgnr=orgnr,
+        name=name,
+        first_financial_year=(TODAY - timedelta(days=60)).year,
+    )
     return org_id, int(company["id"])
 
 
@@ -465,10 +475,14 @@ def test_public_quote_accept_and_decline_updates_quote_atomically(
     assert pub_q.json()["can_respond"] is True
     assert pub_q.json()["seller_bank_account"] is None
 
-    # Customer accepts online.
+    # Customer accepts online with the quote's current content_fingerprint.
     accepted = portal_client.post(
         f"/api/v1/vis-dokument/{link_ok['token']}/svar",
-        json={"action": "aksepter", "signer_name": "Ola Kjøper"},
+        json={
+            "action": "aksepter",
+            "signer_name": "Ola Kjøper",
+            "expected_fingerprint": pub_q.json()["content_fingerprint"],
+        },
     )
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["status"] == "akseptert"
@@ -826,6 +840,25 @@ def test_auto_purring_plan_respects_14_day_law_and_inkasso_export(
     inv_18d = _issue_invoice(portal_client, cid, buyer_name="Kunde 18 dager", days_overdue=18)
     inv_35d = _issue_invoice(portal_client, cid, buyer_name="=CMD|Kunde 35 dager", days_overdue=35)
 
+    # Progressive escalation: an older overdue invoice with zero prior reminders
+    # must start at purring rather than jumping straight to inkassovarsel.
+    initial_preview = portal_client.get(f"/api/v1/companies/{cid}/utsendelse/purreplan/forfalte")
+    assert initial_preview.status_code == 200, initial_preview.text
+    initial_by_id = {item["document_id"]: item for item in initial_preview.json()["items"]}
+    assert initial_by_id[inv_35d["id"]]["recommended_kind"] == "purring"
+
+    # Once inv_35d has a prior notice (sent 20 days ago), inkassovarsel becomes due.
+    prior_notice = write(
+        portal_client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{inv_35d['id']}/purringer",
+        json={
+            "kind": "betalingspaminnelse",
+            "sent_date": (TODAY - timedelta(days=20)).isoformat(),
+        },
+    )
+    assert prior_notice.status_code == 201, prior_notice.text
+
     preview = portal_client.get(f"/api/v1/companies/{cid}/utsendelse/purreplan/forfalte")
     assert preview.status_code == 200, preview.text
     items_by_id = {item["document_id"]: item for item in preview.json()["items"]}
@@ -882,7 +915,7 @@ def test_auto_purring_plan_respects_14_day_law_and_inkasso_export(
     # inv_35d has inkassovarsel sent today -> deadline 14 days ahead, not yet passed!
     assert cases_by_id[inv_35d["id"]]["has_inkassovarsel"] is True
     assert cases_by_id[inv_35d["id"]]["ready_for_inkasso"] is False
-    assert len(cases_by_id[inv_35d["id"]]["reminders"]) == 1
+    assert len(cases_by_id[inv_35d["id"]]["reminders"]) == 2
     # CSV uses UTF-8 BOM, semicolon delimiter, and neutralizes leading '=' formula!
     csv_text = bundle["csv_content"]
     assert csv_text.startswith("\ufeffFakturanr;Kundenavn;")

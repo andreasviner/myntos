@@ -1,4 +1,5 @@
 ---
+import '../styles/kontoplan-print.css';
 import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
@@ -8,6 +9,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   description="Kontoene i regnskapet, og hvilken post i næringsspesifikasjonen hver av dem havner i."
   width="wide"
 >
+  <div class="kontoplan-page">
   <header class="page-head">
     <div>
       <p class="eyebrow">Kontoplan</p>
@@ -15,8 +17,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           til her finnes ikke i de andre selskapene på kontoen. */}
       <h1 data-session-company></h1>
       <p class="muted orgnr" id="orgnr"></p>
+      <p class="print-only print-meta" id="print-meta"></p>
     </div>
-    <div class="head-actions">
+    <div class="head-actions no-print">
+      <button
+        type="button"
+        class="btn btn-ghost btn-small kontoplan-print-btn"
+        id="kontoplan-print-btn"
+      >
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <polyline points="6 9 6 2 18 2 18 9"></polyline>
+          <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+          <rect x="6" y="14" width="12" height="8"></rect>
+        </svg>
+        Skriv ut
+      </button>
       <a class="btn btn-ghost btn-small" href="/avdelinger/">Avdelinger</a>
       <div class="year-nav" role="group" aria-label="Regnskapsår">
         <button type="button" class="btn btn-ghost btn-small" id="year-prev" aria-label="Året før"
@@ -138,6 +163,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </p>
     </section>
   </div>
+  </div>
 </BaseLayout>
 
 <style>
@@ -255,7 +281,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel } from '../lib/format';
+  import { companyOrgnrLabel, osloToday } from '../lib/format';
   import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -266,7 +292,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const addStatus = el<HTMLParagraphElement>('#add-status');
 
   let company: Company;
-  let year = new Date().getFullYear();
+  let year = Number(osloToday().slice(0, 4));
   let plan: Kontoplan | null = null;
   // Den ene raden som er åpen for redigering, og hva som redigeres i den.
   let editing: { id: number; what: 'navn' | 'post' } | null = null;
@@ -413,6 +439,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function render(): void {
     if (plan === null) return;
     el('#year').textContent = String(year);
+    const todayIso = osloToday();
+    el('#print-meta').textContent = t(
+      `Regnskapsår ${year} · Utskrevet ${todayIso}`,
+      `Financial year ${year} · Printed ${todayIso}`,
+    );
     show(el('#closed-note'), plan.closed);
     const listNote = el('#list-note');
     listNote.textContent =
@@ -588,7 +619,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- Landbruk ---------------------------------------------------------------
 
-  /** Hvor tillegget står, og hvorfor, i én setning. */
+  /** Hvor tillegget står, og hvorfor, i en setning. */
   function landbrukState(state: Landbruk): string {
     const code = state.industry_code ?? 'ingen';
     if (state.enabled && state.source === 'naeringskode') {
@@ -664,6 +695,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el('#year-prev').addEventListener('click', () => changeYear(-1));
   el('#year-next').addEventListener('click', () => changeYear(1));
+  el('#kontoplan-print-btn').addEventListener('click', () => window.print());
 
   void loadSession().then(async (session) => {
     if (session === null) {

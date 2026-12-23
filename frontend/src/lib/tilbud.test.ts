@@ -3,12 +3,15 @@ import { describe, expect, it } from 'vitest';
 import type { Product, QuoteResponse, SalesTaxOption } from './api';
 import {
   addDaysIso,
+  allowedQuoteTaxOptions,
   allowedStatusActions,
   canConvertQuote,
   canDeleteQuote,
   canEditQuote,
   computeQuoteTotals,
   filterQuotes,
+  formatQuoteTaxOptionLabel,
+  mapTilbudPrefillLines,
   productToQuoteLine,
   toQuoteLinePayload,
 } from './tilbud';
@@ -149,7 +152,7 @@ describe('product conversion, date helper, transitions, and filtering', () => {
     expect(editable.product_id).toBe(42);
     expect(editable.description).toBe('Konsulenttime - Senior utvikler');
     expect(editable.unit).toBe('time');
-    expect(editable.unit_price).toBe('1450.00');
+    expect(editable.unit_price).toBe('1450');
 
     const payload = toQuoteLinePayload(editable);
     expect(payload).toEqual({
@@ -157,7 +160,7 @@ describe('product conversion, date helper, transitions, and filtering', () => {
       description: 'Konsulenttime - Senior utvikler',
       quantity: '1',
       unit: 'time',
-      unit_price: '1450.00',
+      unit_price: '1450',
       discount_percent: '0',
       tax_code: '3',
       income_account_number: '3000',
@@ -238,5 +241,38 @@ describe('product conversion, date helper, transitions, and filtering', () => {
     const expired: QuoteResponse = { ...base, id: 3, quote_number: 'T-3', status: 'sendt', is_expired: true };
     expect(filterQuotes([base, invoiced, expired], { status: 'utlopt' }).map((q) => q.id)).toEqual([3]);
     expect(filterQuotes([base, invoiced, expired], { query: 't-2' }).map((q) => q.id)).toEqual([2]);
+  });
+
+  it('filters quote VAT codes for unregistered companies and keeps unset AI tax_code unconfirmed', () => {
+    const unregistered = allowedQuoteTaxOptions(TAX_OPTIONS, false);
+    expect(unregistered.map((o) => o.tax_code)).toEqual(['0']);
+
+    const fishOption: SalesTaxOption = {
+      tax_code: '32',
+      label: '11.11 % (råfisk)',
+      income_account: '3030',
+      note: '',
+      rate_percent: '11.1100',
+    };
+    expect(formatQuoteTaxOptionLabel(fishOption)).toBe('32: 11,11 % (råfisk)');
+    expect(formatQuoteTaxOptionLabel(TAX_OPTIONS[4]!)).toBe('0: 0 % – Ikke mva-registrert');
+
+    // Rule 12: when AI leaves tax_code null (conflict), never silently force '3' (25 %).
+    const mapped = mapTilbudPrefillLines(
+      [
+        {
+          description: 'Konsulenttime',
+          quantity: '2.5',
+          unit_code: 'HUR',
+          unit_price: '1250.00',
+          tax_code: null,
+        },
+      ],
+      TAX_OPTIONS,
+      true,
+    );
+    expect(mapped[0]?.tax_code).toBe('');
+    expect(mapped[0]?.quantity).toBe('2,5');
+    expect(toQuoteLinePayload(mapped[0]!)).toBeNull();
   });
 });

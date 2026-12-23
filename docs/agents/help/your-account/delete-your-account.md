@@ -36,8 +36,9 @@ still needs; they hand those over, or delete the company, first.
   another program), delete the company first instead; its accounts are then
   kept locked for as long as the law requires:
   [Delete a company](https://myntos.no/llms/help/company-and-access/delete-a-company.md).
-- **Their password**, if the account has one. Without one (Google, Microsoft
-  or BankID only), a sign-in within the last ten minutes is the proof
+- **Their password**, if the account has one (plus a 6-digit code or recovery
+  code if two-factor authentication is enabled). Without a password (Google,
+  Microsoft or BankID only), a sign-in within the last ten minutes is the proof
   instead.
 - If they only want to leave one company's books, that is not this: on that
   company's settings page, under «Tilgang», their own row in «Medlemmer» has
@@ -70,10 +71,11 @@ still needs; they hand those over, or delete the company, first.
    the company has entries. Sort it out there (see Before they start) and
    come back.
 5. Otherwise press «Slett kontoen …».
-6. Type the password in «Passordet ditt». An account without a password sees
-   either «Du logget inn nylig, så det holder som bekreftelse.» or a button
-   such as «Logg inn på nytt med Google»; press it, then come back and finish
-   within ten minutes.
+6. Type the password in «Passordet ditt» (and, if two-factor authentication is
+   enabled, enter a 6-digit code or unused recovery code in «Engangskode
+   (2FA)»). An account without a password sees either «Du logget inn nylig, så
+   det holder som bekreftelse.» or a button such as «Logg inn på nytt med
+   Google»; press it, then come back and finish within ten minutes.
 7. Tick «Jeg forstår at kontoen ikke kan gjenopprettes.»
 8. Press «Slett kontoen for godt». («Avbryt» stops here.)
 9. «Kontoen er slettet»: they are signed out everywhere.
@@ -87,7 +89,7 @@ still needs; they hand those over, or delete the company, first.
 | «feil passord» | Wrong password. It counts towards the sign-in lockout. | Type it again. If forgotten, reset it first, then sign in and come back. |
 | «kontoen er midlertidig låst etter for mange forsøk» | Too many wrong passwords. | Wait 15 minutes. |
 | «logg ut og inn igjen for å slette kontoen. Det må gjøres innen 10 minutter etter innloggingen» | No password, and the sign-in is older than ten minutes. | Press «Logg inn på nytt med …» and finish within ten minutes. |
-| «Slett kontoen for godt» stays grey | The box is not ticked, or the password is empty, or the recent sign-in is missing. | Fill in what is missing. |
+| «Slett kontoen for godt» stays grey | The box is not ticked, or the password, 2FA code, or recent sign-in is missing. | Fill in what is missing. |
 
 ## Good to know
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import type { TaxCode } from './api';
-import { formatPostingPreview } from './mottak_posting_preview';
+import type { CompanyCatalogue, TaxCode } from './api';
+import { formatCompositePostingPreview, formatPostingPreview } from './mottak_posting_preview';
 
 const VAT_25: TaxCode = {
   code: '1',
@@ -15,6 +15,13 @@ const VAT_0: TaxCode = {
   description: 'Ingen mva',
   rate_percent: '0',
   kind: null,
+};
+
+const VAT_14: TaxCode = {
+  code: '14',
+  description: 'Mva betalt ved innførsel, høy sats (25 %)',
+  rate_percent: '25',
+  kind: 'inngaaende',
 };
 
 const VAT_86: TaxCode = {
@@ -126,5 +133,74 @@ describe('formatPostingPreview', () => {
         isIncomeAccount: false,
       }),
     ).toBeNull();
+  });
+
+  it('books code 14 (vat-only border import VAT) directly to 2710 without splitting by 1.25', () => {
+    const out = formatPostingPreview({
+      accountNumber: '2710',
+      rawAmount: '844.00',
+      taxCode: VAT_14,
+      asSupplierInvoice: false,
+      paymentMethod: 'bank',
+      isCreditNote: false,
+      isIncomeAccount: false,
+    });
+    expect(out).not.toBeNull();
+    expect(out).toContain('Debet 2710 Inngående mva');
+    expect(out).toContain('844,00');
+    expect(out).toContain('Kredit 1920 Bank');
+  });
+});
+
+describe('formatCompositePostingPreview', () => {
+  const catalogue: Pick<CompanyCatalogue, 'types'> = {
+    types: [
+      {
+        code: 'mva_innforsel',
+        label: 'Mva betalt ved innførsel (tollpass)',
+        direction: 'ut',
+        account_number: '2710',
+        default_tax_code: '14',
+        note: '',
+        reverses: null,
+        books_as: 'ut',
+      },
+      {
+        code: 'varekjop',
+        label: 'Varekjøp',
+        direction: 'ut',
+        account_number: '4000',
+        default_tax_code: '1',
+        note: '',
+        reverses: null,
+        books_as: 'ut',
+      },
+    ],
+  };
+
+  it('summarizes multi-line paid and unpaid composite bookings', () => {
+    const paid = formatCompositePostingPreview(
+      [
+        { type_code: 'mva_innforsel', gross_amount: '844.00' },
+        { type_code: 'varekjop', gross_amount: '280.00' },
+      ],
+      catalogue,
+      { asSupplierInvoice: false, paymentMethod: 'bank' },
+    );
+    expect(paid?.replace(/\u00a0/g, ' ')).toBe(
+      'Sammensatt bilag (2 linjer) · Kredit 1920 Bank (1 124,00 kr)',
+    );
+
+    const ap = formatCompositePostingPreview(
+      [
+        { type_code: 'mva_innforsel', gross_amount: '844.00' },
+        { type_code: 'varekjop', gross_amount: '280.00' },
+      ],
+      catalogue,
+      { asSupplierInvoice: true, paymentMethod: 'bank' },
+    );
+    expect(ap?.replace(/\u00a0/g, ' ')).toBe(
+      '2 linjer · Kredit 2400 Leverandørgjeld (1 124,00 kr)',
+    );
   });
 });

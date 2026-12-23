@@ -340,7 +340,7 @@ refused and left to the sweep.
    retaining dated end-user verification history (covered by `Company.verified_at`
    via Altinn/ID-porten + Enhetsregisteret) and periodic annual checks.
 4. **PROD + TEST OAuth2 credentials:** **done (2026-12-01)**. Client
-   credentials wired into `ademico.py`, PROD configured in `.env`, TEST in
+   credentials wired into `integrations/ademico/`, PROD configured in `.env`, TEST in
    `secrets/ademico-test.env`.
 
 ## Known gaps

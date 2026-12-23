@@ -29,6 +29,7 @@ from myntos import ext
 from myntos.api.deps import (
     KEY_READ,
     CurrentCompany,
+    CurrentSession,
     CurrentUser,
     DbSession,
     OutgoingMail,
@@ -36,37 +37,23 @@ from myntos.api.deps import (
     can_see_psd2,
 )
 from myntos.api.v1.companies_schemas import (
-    BankAccountResponse as BankAccountResponse,
-)
-from myntos.api.v1.companies_schemas import (
-    CompanyLogoItemResponse as CompanyLogoItemResponse,
-)
-from myntos.api.v1.companies_schemas import (
-    CompanyLogosResponse as CompanyLogosResponse,
+    BankAccountResponse,
+    CompanyLogoItemResponse,
+    CompanyLogosResponse,
+    CompanySetupResponse,
+    CompanySetupStepResponse,
+    ConfirmCompanyRequest,
+    CreateCompanyRequest,
+    UpdateCompanyRequest,
 )
 from myntos.api.v1.companies_schemas import (
     CompanyResponse as CompanyResponse,
-)
-from myntos.api.v1.companies_schemas import (
-    CompanySetupResponse as CompanySetupResponse,
-)
-from myntos.api.v1.companies_schemas import (
-    CompanySetupStepResponse as CompanySetupStepResponse,
-)
-from myntos.api.v1.companies_schemas import (
-    ConfirmCompanyRequest as ConfirmCompanyRequest,
-)
-from myntos.api.v1.companies_schemas import (
-    CreateCompanyRequest as CreateCompanyRequest,
-)
-from myntos.api.v1.companies_schemas import (
-    UpdateCompanyRequest as UpdateCompanyRequest,
 )
 from myntos.api.v1.skatt import authorized_parties_for
 from myntos.auth.company_2fa import non_2fa_compliant_company_ids
 from myntos.auth.idporten import client as idporten_client
 from myntos.auth.idporten import vault as idporten_vault
-from myntos.core.clock import as_utc, utc_now
+from myntos.core.clock import as_utc, oslo_today
 from myntos.core.config import get_settings
 from myntos.domain.bank import service as bank_service
 from myntos.domain.data_sharing import service as data_sharing_service
@@ -84,6 +71,7 @@ from myntos.domain.identity.access import (
 from myntos.domain.identity.models import CompanyMembership
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger import setup as setup_service
+from myntos.domain.ledger.demo_company_seed import seed_test_company_sample_data
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.test_company import require_non_test_company
@@ -259,7 +247,9 @@ async def _company_response_with_counts(
 
 
 @router.get("/companies")
-async def list_companies(user: CurrentUser, db: DbSession) -> list[CompanyResponse]:
+async def list_companies(
+    user: CurrentUser, session: CurrentSession, db: DbSession
+) -> list[CompanyResponse]:
     """Every set of books (selskap) the signed-in caller has access to.
 
     Returns each company's metadata (``orgnr``, ``name``, VAT status, bank
@@ -270,7 +260,7 @@ async def list_companies(user: CurrentUser, db: DbSession) -> list[CompanyRespon
     ``GET /api/v1/agent/me`` instead.
     """
     companies = await ledger_service.list_companies(db, user_id=user.id)
-    locked_2fa_ids = await non_2fa_compliant_company_ids(db, companies, user)
+    locked_2fa_ids = await non_2fa_compliant_company_ids(db, companies, user, session=session)
     accessible_companies = [
         (company, membership)
         for company, membership in companies
@@ -394,15 +384,20 @@ async def create_company(
     storage: Storage,
     mailer: OutgoingMail,
 ) -> CompanyResponse:
-    """Set up a new company's or private individual's books under one of the caller's organizations.
+    """Set up a new company's, private individual's, or test company's books.
 
     Seeds the NS 4102 chart of accounts, VAT codes, first financial year, and
     optional primary bank account, then best-effort enriches register fields
     from Brønnøysundregistrene when a 9-digit ``orgnr`` is provided. Omit
     ``orgnr`` (or pass ``is_private=true`` / ``organisation_form="PRIVAT"``)
     with ``name`` and ``address_line`` to create a private-person profile
-    without VAT or orgnr. Requires ``organization:manage``. Refusals: 409
-    ``duplicate_company`` or ``company_orgnr_required``, 422 ``invalid_orgnr``,
+    without VAT or orgnr. Pass ``is_test=true`` to create an isolated practice
+    test company (*testforetak*) with a synthetic ``999xxxxxx`` orgnr and hard
+    blocks on all external sends/filings; set ``seed_sample_data=true`` as well
+    to pre-fill synthetic customers, a supplier, products, sample vouchers, and
+    editable invoice drafts. Requires ``organization:manage``. Refusals: 409
+    ``duplicate_company``, ``company_orgnr_required``, ``test_company_limit``,
+    or ``test_company_forbidden``; 422 ``invalid_orgnr``,
     ``private_address_required``, or ``invalid_bank_account``.
     """
     membership = await identity_service.get_membership(
@@ -425,6 +420,7 @@ async def create_company(
     )
     ext.validate_company_creation(options=creation_options)
 
+    first_year = payload.first_financial_year or oslo_today().year
     company = await ledger_service.create_company(
         db,
         organization=membership.organization,
@@ -435,7 +431,7 @@ async def create_company(
         is_private=payload.is_private,
         is_test=payload.is_test,
         name=payload.name,
-        first_financial_year=payload.first_financial_year or utc_now().year,
+        first_financial_year=first_year,
         address_line=payload.address_line,
         postal_code=payload.postal_code,
         city=payload.city,
@@ -444,6 +440,13 @@ async def create_company(
         organisation_form=payload.organisation_form,
         bank_account=payload.bank_account,
     )
+    if payload.is_test and payload.seed_sample_data:
+        await seed_test_company_sample_data(
+            db,
+            company=company,
+            user_id=user.id,
+            financial_year=first_year,
+        )
     await ext.on_company_created(
         db,
         company=company,

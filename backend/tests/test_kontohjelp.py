@@ -269,6 +269,7 @@ def test_company_kontohjelp_enriches_custom_accounts_form_and_vat_status(
         "POST",
         f"/api/v1/companies/{company['id']}/kontoplan",
         json={"number": "6825", "description": "Skyhosting for klienter"},
+        params={"aar": 2026},
     )
     assert added.status_code == 201, added.text
 
@@ -484,4 +485,200 @@ def test_kontohjelp_english_and_cross_border_queries(client: TestClient) -> None
     assert any(
         a.slug == "invoices/handle-cross-border-suppliers-and-customers"
         for a in faktura_ctx.help_articles
+    )
+
+
+def test_kontohjelp_opening_balance_forening_sparekonto_and_stop_words() -> None:
+    """Norwegian opening-balance queries for associations find 2050 and ignore filler 'for'."""
+    query = (
+        "Hvordan føre startverdier i regnskapet for en forening som har både "
+        "sparekonto og brukskonto"
+    )
+    res = search_kontohjelp(query)
+    assert res.scenarios
+    assert res.scenarios[0].id == "inngaende-balanse-oppstart"
+    assert res.scenarios[0].recommended_account == "2050"
+    assert res.scenarios[0].app_path == "/inngaende-balanse/"
+    # Filler "for" must not pull in forskuddsskatt ahead of opening balance.
+    assert "forskuddsskatt-enk" not in [s.id for s in res.scenarios[:3]]
+
+    ib_ctx = context_for_route("/inngaende-balanse/")
+    assert any(s.id == "inngaende-balanse-oppstart" for s in ib_ctx.scenarios)
+
+    kp_ctx = context_for_route("/kontoplan/")
+    assert any(
+        a.slug == "chart-of-accounts/mark-an-account-as-a-bank-account"
+        for a in kp_ctx.help_articles
+    )
+
+
+# --- 2026 statutory rates, new beginner scenarios and stop-word safety --------
+
+
+def test_2026_statutory_rates_in_catalogue() -> None:
+    """Verified 2026 statutory rates and legal references must stay accurate."""
+    gaver_kunder = SCENARIOS_BY_ID["gaver-til-kunder"]
+    assert "324 kr" in gaver_kunder.summary
+    assert "316 kr" not in gaver_kunder.summary
+    assert "100 kr inkl. mva" in gaver_kunder.summary
+    assert "FSFIN § 6-21-5" in gaver_kunder.legal_ref
+
+    rep = SCENARIOS_BY_ID["representasjon-kundemiddag"]
+    assert "592 kr per person" in rep.summary
+    assert "brennevin" in rep.summary
+    assert "FSFIN § 6-21-2" in rep.legal_ref
+    assert "bokføringsforskriften § 5-11" in rep.legal_ref
+    assert "mval. § 8-3" in rep.legal_ref
+    assert "kode 0" in rep.vat_rule
+
+    hjemmekontor_enk = SCENARIOS_BY_ID["hjemmekontor-enk"]
+    assert "2 240 kr" in hjemmekontor_enk.summary
+    assert "2 250 kr" not in hjemmekontor_enk.summary
+    assert "FSFIN § 6-13-2" in hjemmekontor_enk.legal_ref
+
+    purring = SCENARIOS_BY_ID["purregebyr-forsinkelsesrente"]
+    assert "38 kr" in purring.summary
+    assert "750 kr" in purring.summary
+    assert "420 kr" in purring.summary
+    assert "460 kr" in purring.summary
+    assert "430 kr" in purring.summary
+    assert "12,50 %" in purring.summary
+    assert "12,00 %" in purring.summary
+    assert "12,25 %" in purring.summary
+    assert "FOR-2026-12-17-2976" in purring.legal_ref
+
+    overtid = SCENARIOS_BY_ID["overtidsmat"]
+    assert "200 kr per døgn" in overtid.summary
+
+    gaver_ansatte = SCENARIOS_BY_ID["gaver-til-ansatte"]
+    assert "5 000 kr" in gaver_ansatte.summary
+    assert "4 000 kr" in gaver_ansatte.summary
+    assert "8 000 kr" in gaver_ansatte.summary
+
+    tvangsmulkt = SCENARIOS_BY_ID["tvangsmulkt-og-forsinkelsesgebyr"]
+    assert tvangsmulkt.recommended_account == "7798"
+    assert tvangsmulkt.tax_deductible == "nei"
+    assert tvangsmulkt.app_path == "/frister/"
+    assert "1 380 kr" in tvangsmulkt.summary
+    assert "1 345 kr" in tvangsmulkt.summary
+    assert "1 380 kr" in tvangsmulkt.legal_ref
+    assert "Skatteloven § 6-1" in tvangsmulkt.legal_ref
+
+    sykepenger = SCENARIOS_BY_ID["sykepenger-arbeidsgiverperiode"]
+    assert sykepenger.recommended_account == "1579"
+    assert sykepenger.app_path == "/lonn/"
+    assert "16 kalenderdagene" in sykepenger.summary
+    assert "5000" in sykepenger.summary
+    assert "inntektsmelding" in sykepenger.summary
+    assert "6G" in sykepenger.summary
+    assert "48 sykepengedagene" in sykepenger.summary
+
+    sammensatt = SCENARIOS_BY_ID["sammensatt-bilag"]
+    assert sammensatt.app_path == "/kontantstrom/"
+    assert "2710" in sammensatt.summary
+    assert "kode 14" in sammensatt.summary
+    assert "4000" in sammensatt.summary
+    assert "Utleggsgebyr" in sammensatt.summary
+
+
+@pytest.mark.parametrize(
+    ("query", "org_form", "expected_top_id"),
+    [
+        ("kjøpte fra kina", None, "vareimport-utland"),
+        ("kjøpte fra aliexpress", None, "vareimport-utland"),
+        ("temu omfortolling", None, "vareimport-utland"),
+        ("kan jeg ta ut penger fra selskapet", "AS", "utbytte-as"),
+        ("kan jeg ta ut penger fra selskapet", "ENK", "privatuttak-enk"),
+        ("ta ut penger fra as", None, "utbytte-as"),
+        ("aksjonærlån", "AS", "utbytte-as"),
+        ("gjorde en feil kan jeg slette bilag", None, "reversere-rette-bilag"),
+        ("gjorde en feil kan jeg slette bilag", "AS", "reversere-rette-bilag"),
+        ("gjorde en feil kan jeg slette bilag", "ENK", "reversere-rette-bilag"),
+        ("kjøpte verktøy", None, "pc-mobil-under-30000"),
+        ("kjopte verktoy", None, "pc-mobil-under-30000"),
+        ("sammensatt bilag", None, "sammensatt-bilag"),
+        ("splitt betaling", None, "sammensatt-bilag"),
+        ("ups utleggsgebyr utlegg mva", None, "sammensatt-bilag"),
+        ("sykepenger", None, "sykepenger-arbeidsgiverperiode"),
+        ("arbeidsgiverperiode", None, "sykepenger-arbeidsgiverperiode"),
+        ("tvangsmulkt", None, "tvangsmulkt-og-forsinkelsesgebyr"),
+        ("forsinkelsesgebyr", None, "tvangsmulkt-og-forsinkelsesgebyr"),
+        ("levert årsregnskap for sent", None, "tvangsmulkt-og-forsinkelsesgebyr"),
+        ("parkeringsbot", None, "boter-parkeringsbot"),
+        ("purring inkasso", None, "purregebyr-forsinkelsesrente"),
+    ],
+)
+def test_beginner_norwegian_queries_hit_expected_scenarios(
+    query: str, org_form: str | None, expected_top_id: str
+) -> None:
+    result = search_kontohjelp(query, organisation_form=org_form)
+    assert result.scenarios, f"No scenario matched {query!r} (org={org_form})"
+    assert result.scenarios[0].id == expected_top_id
+
+
+def test_beginner_search_avoids_stop_word_and_short_token_collisions() -> None:
+    """Stop words and short tokens must not collide with unrelated scenarios."""
+    # "kjøpte fra kina" must not pull in Frakt ved salg via "innkjøpte" or "fra".
+    china = search_kontohjelp("kjøpte fra kina")
+    assert [s.id for s in china.scenarios] == ["vareimport-utland"]
+
+    # "kan jeg ta ut penger fra selskapet" in an AS must rank dividend/salary,
+    # never Kilometergodtgjørelse.
+    as_withdraw = search_kontohjelp("kan jeg ta ut penger fra selskapet", organisation_form="AS")
+    assert as_withdraw.scenarios[0].id in {"utbytte-as", "lonn-feriepenger-aga-otp"}
+    assert as_withdraw.scenarios[0].id != "km-godtgjorelse-ansatt"
+    assert {"utbytte-as", "lonn-feriepenger-aga-otp"} == {s.id for s in as_withdraw.scenarios[:2]}
+
+    # "aksjonær" must rank shareholder equity/dividend scenarios ahead of home office.
+    aksjonaer = search_kontohjelp("aksjonær", organisation_form="AS")
+    assert aksjonaer.scenarios[0].id in {"utbytte-as", "aksjekapital-innskudd"}
+    assert aksjonaer.scenarios[0].id != "hjemmekontor-as"
+
+    # Short token "lan"/"lån" must match whole words only (never "landbruk" or "utland").
+    for loan_query in ("lån", "lan"):
+        loan_res = search_kontohjelp(loan_query)
+        loan_ids = [s.id for s in loan_res.scenarios]
+        assert loan_ids[0] == "lan-avdrag-renter"
+        assert "landbruk-melk-slakt-tilskudd" not in loan_ids
+        assert "eksport-utland" not in loan_ids
+        assert "vareimport-utland" not in loan_ids
+
+    # Short token "fra" must not match "frakt" or "fradrag"; "ut" must not match "utland".
+    fra_ids = [s.id for s in search_kontohjelp("fra").scenarios]
+    assert "frakt-transport-salg" not in fra_ids
+    ut_ids = [s.id for s in search_kontohjelp("ut").scenarios]
+    assert "eksport-utland" not in ut_ids
+
+
+@pytest.mark.parametrize(
+    ("query", "org_form", "expected_top_id"),
+    [
+        ("split payment", None, "sammensatt-bilag"),
+        ("sick pay", None, "sykepenger-arbeidsgiverperiode"),
+        ("coercive fine", None, "tvangsmulkt-og-forsinkelsesgebyr"),
+        ("late filing", None, "tvangsmulkt-og-forsinkelsesgebyr"),
+        ("delete voucher", None, "reversere-rette-bilag"),
+        ("reverse voucher", None, "reversere-rette-bilag"),
+        ("bought from china", None, "vareimport-utland"),
+        ("bought tools", None, "pc-mobil-under-30000"),
+        ("shareholder loan", "AS", "utbytte-as"),
+        ("take money out", "ENK", "privatuttak-enk"),
+    ],
+)
+def test_english_beginner_synonyms_rank_expected_scenarios(
+    query: str, org_form: str | None, expected_top_id: str
+) -> None:
+    result = search_kontohjelp(query, organisation_form=org_form)
+    assert result.scenarios, f"No scenario matched {query!r}"
+    assert result.scenarios[0].id == expected_top_id
+
+
+def test_new_scenarios_are_wired_into_route_context() -> None:
+    assert any(s.id == "sammensatt-bilag" for s in context_for_route("/kontantstrom/").scenarios)
+    assert any(s.id == "reversere-rette-bilag" for s in context_for_route("/bilag/").scenarios)
+    assert any(
+        s.id == "sykepenger-arbeidsgiverperiode" for s in context_for_route("/lonn/").scenarios
+    )
+    assert any(
+        s.id == "tvangsmulkt-og-forsinkelsesgebyr" for s in context_for_route("/frister/").scenarios
     )

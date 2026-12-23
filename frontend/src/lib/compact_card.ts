@@ -5,8 +5,12 @@
 import type { TaxCode } from './api';
 import { formatDecimalInput, isoDate, kroner } from './format';
 import { currentLanguage, t } from './i18n';
+import { parseNorwegianNumber } from './number_parse';
 
-const REVERSE_CHARGE_CODES = new Set(['14', '86', '87', '88', '89', '91', '92']);
+const REVERSE_CHARGE_SERVICES_CODES = new Set(['86', '87', '88', '89']);
+const REVERSE_CHARGE_IMPORT_CODES = new Set(['81', '82', '83', '84', '85']);
+const REVERSE_CHARGE_DOMESTIC_CODES = new Set(['91', '92']);
+const VAT_ONLY_IMPORT_CODES = new Set(['14', '15']);
 
 const NB_MONTHS_SHORT = [
   'jan.',
@@ -86,8 +90,10 @@ export function formatSignedKroner(
   grossAmount: string | number,
   direction: 'inn' | 'ut',
 ): string {
-  const raw = typeof grossAmount === 'number' ? String(grossAmount) : grossAmount.trim().replace(/\s+/g, '').replace(',', '.');
-  const numeric = Number(raw);
+  const numeric =
+    typeof grossAmount === 'number'
+      ? grossAmount
+      : (parseNorwegianNumber(grossAmount, { decimals: 2 }) ?? Number.NaN);
   if (!Number.isFinite(numeric)) return '–';
   const absFormatted = kroner(Math.abs(numeric).toFixed(2));
   if (numeric === 0) return absFormatted;
@@ -108,16 +114,32 @@ export function formatCompactBookingVat(options: {
   const trimmedCode = taxCode.trim();
   const entry = taxCodes.find((c) => c.code === trimmedCode);
 
-  if (REVERSE_CHARGE_CODES.has(trimmedCode)) {
+  if (REVERSE_CHARGE_SERVICES_CODES.has(trimmedCode)) {
     return t('Kjøp av tjenester fra utlandet', 'Foreign services (reverse charge)');
+  }
+  if (REVERSE_CHARGE_IMPORT_CODES.has(trimmedCode)) {
+    return t('Innførsel av varer (omvendt avgiftsplikt)', 'Import of goods (reverse charge)');
+  }
+  if (REVERSE_CHARGE_DOMESTIC_CODES.has(trimmedCode)) {
+    return t('Omvendt avgiftsplikt', 'Reverse charge VAT');
   }
 
   const rate = entry ? Number(entry.rate_percent) : 0;
-  const cleanGross = Number(grossAmount.trim().replace(/\s+/g, '').replace(',', '.'));
+  const cleanGross = parseNorwegianNumber(grossAmount, { decimals: 2 }) ?? Number.NaN;
   const cleanCustomVat =
     customVatAmount && customVatAmount.trim() !== ''
-      ? Number(customVatAmount.trim().replace(/\s+/g, '').replace(',', '.'))
+      ? (parseNorwegianNumber(customVatAmount, { decimals: 2 }) ?? Number.NaN)
       : null;
+
+  if (VAT_ONLY_IMPORT_CODES.has(trimmedCode)) {
+    if (Number.isFinite(cleanGross) && cleanGross > 0) {
+      return t(
+        `100 % mva (kode ${trimmedCode}) · ${kroner(Math.abs(cleanGross).toFixed(2))}`,
+        `100% VAT (code ${trimmedCode}) · ${kroner(Math.abs(cleanGross).toFixed(2))}`,
+      );
+    }
+    return t(`Innførselsmva (kode ${trimmedCode})`, `Import VAT (code ${trimmedCode})`);
+  }
 
   const rateText = formatDecimalInput(entry ? entry.rate_percent : String(rate));
 

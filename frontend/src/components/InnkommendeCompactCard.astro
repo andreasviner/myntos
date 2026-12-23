@@ -50,6 +50,7 @@ const { prefix } = Astro.props;
     </header>
 
     <div class="compact-card__body">
+      <ul class="compact-lines" id={`${prefix}-compact-lines`} hidden></ul>
       <dl class="compact-rows" id={`${prefix}-compact-rows`}></dl>
 
       <div class="compact-callout compact-callout--warn" id={`${prefix}-compact-warn`} hidden>

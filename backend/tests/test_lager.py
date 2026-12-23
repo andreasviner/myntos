@@ -384,8 +384,10 @@ def test_lager_full_workflow_po_goods_receipt_transfers_stocktake_and_period_loc
     assert by_prod[p1["id"]]["inventory_value_nok"] == "3200.00"
 
     # 5. Stocktake on HOVED with shrinkage on p2 (16 vs 20 -> -4 * 25 = -100.00)
-    # and post_to_ledger=True -> posts balanced Dr 4300 / Cr 1460 for 100.00!
-    st_resp = write(
+    # and post_to_ledger=True -> reconciles 1460 from 0.00 to total company stock value
+    # (wh1: p1 3200 + p2 400 = 3600; wh2: p1 1320 -> total 4920.00). Because ledger_delta
+    # (+4920) differs from counted variance (-100), explicit confirmation is required first!
+    st_unconfirmed = write(
         lager_client,
         "POST",
         f"/api/v1/companies/{cid}/lager/varetelling",
@@ -397,6 +399,22 @@ def test_lager_full_workflow_po_goods_receipt_transfers_stocktake_and_period_loc
             "items": [{"product_id": p2["id"], "counted_qty": "16.000"}],
         },
     )
+    assert st_unconfirmed.status_code == 409, st_unconfirmed.text
+    assert st_unconfirmed.json()["code"] == "stocktake_reconciliation_confirmation_required"
+
+    st_resp = write(
+        lager_client,
+        "POST",
+        f"/api/v1/companies/{cid}/lager/varetelling",
+        json={
+            "warehouse_id": wh1["id"],
+            "counted_on": f"{THIS_YEAR}-02-28",
+            "reference": "Månedstelling februar",
+            "post_to_ledger": True,
+            "confirm_ledger_reconciliation": True,
+            "items": [{"product_id": p2["id"], "counted_qty": "16.000"}],
+        },
+    )
     assert st_resp.status_code == 201, st_resp.text
     st = st_resp.json()
     assert st["posted_to_ledger"] is True
@@ -405,14 +423,39 @@ def test_lager_full_workflow_po_goods_receipt_transfers_stocktake_and_period_loc
     assert st["total_variance_value_nok"] == "-100.00"
     assert st["lines"][0]["variance_qty"] == "-4.000"
 
-    # Verify the posted 1460/4300 voucher appears balanced in the company's trial balance!
+    # Verify the posted 1460/4300 voucher matches the company's live inventory value!
+    ov_after = lager_client.get(f"/api/v1/companies/{cid}/lager/oversikt").json()
+    assert ov_after["total_inventory_value_nok"] == "4920.00"
     tb = lager_client.get(
         f"/api/v1/companies/{cid}/regnskap/saldobalanse?fra={THIS_YEAR}-01-01&til={THIS_YEAR}-12-31"
     ).json()
     assert tb["totals"]["balanced"] is True
     acct_rows = {row["account_number"]: row for row in tb["rows"]}
-    assert acct_rows["4300"]["period_debit"] == "100.00"
-    assert acct_rows["1460"]["period_credit"] == "100.00"
+    assert acct_rows["1460"]["closing_balance"] == "4920.00"
+    assert acct_rows["4300"]["period_credit"] == "4920.00"
+
+    # A follow-up shrinkage count (p2: 12 vs 16 -> -100.00) posts Dr 4300 / Cr 1460 for 100.00,
+    # keeping 1460 aligned at 4820.00.
+    st2_resp = write(
+        lager_client,
+        "POST",
+        f"/api/v1/companies/{cid}/lager/varetelling",
+        json={
+            "warehouse_id": wh1["id"],
+            "counted_on": f"{THIS_YEAR}-02-28",
+            "reference": "Kontrolltelling februar",
+            "post_to_ledger": True,
+            "items": [{"product_id": p2["id"], "counted_qty": "12.000"}],
+        },
+    )
+    assert st2_resp.status_code == 201, st2_resp.text
+    tb2 = lager_client.get(
+        f"/api/v1/companies/{cid}/regnskap/saldobalanse?fra={THIS_YEAR}-01-01&til={THIS_YEAR}-12-31"
+    ).json()
+    acct_rows2 = {row["account_number"]: row for row in tb2["rows"]}
+    assert acct_rows2["4300"]["period_debit"] == "100.00"
+    assert acct_rows2["1460"]["period_credit"] == "100.00"
+    assert acct_rows2["1460"]["closing_balance"] == "4820.00"
 
     # 6. Lock February and verify period-lock refuses another ledger-posted stocktake in February!
     lock_resp = write(

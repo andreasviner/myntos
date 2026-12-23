@@ -8,11 +8,14 @@ monitors, and API clients.
 
 from __future__ import annotations
 
+import time
+from dataclasses import dataclass
 from datetime import date as calendar_date
 from datetime import datetime
-from typing import Literal, cast
+from typing import Final, Literal, cast
+from weakref import WeakKeyDictionary
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import NO_KEY_NEEDED, DbSession
@@ -21,6 +24,29 @@ from myntos.domain.status import service as status_service
 from myntos.domain.status.models import StatusIncident
 
 router = APIRouter(tags=["meta"])
+
+PUBLIC_STATUS_CACHE_TTL_SECONDS: Final[int] = status_service.PUBLIC_STATUS_CACHE_TTL_SECONDS
+_PUBLIC_STATUS_ERROR_CACHE_TTL_SECONDS: Final[int] = (
+    status_service._PUBLIC_STATUS_ERROR_CACHE_TTL_SECONDS
+)
+
+
+@dataclass(frozen=True)
+class _CachedPublicStatus:
+    response: PublicStatusResponse
+    expires_at: float
+    version: int
+
+
+# Keyed by FastAPI app instance via WeakKeyDictionary so production holds a
+# single entry across requests while isolated test apps stay clean and GC-safe.
+_PUBLIC_STATUS_CACHE: WeakKeyDictionary[object, _CachedPublicStatus] = WeakKeyDictionary()
+
+
+def clear_public_status_cache() -> None:
+    """Clear the in-memory public status TTL cache immediately."""
+    _PUBLIC_STATUS_CACHE.clear()
+    status_service.invalidate_public_status_cache()
 
 
 class StatusComponentView(BaseModel):
@@ -136,7 +162,7 @@ class PublicStatusResponse(BaseModel):
 
 
 @router.get("/status", openapi_extra=NO_KEY_NEEDED)
-async def get_public_status(db: DbSession) -> PublicStatusResponse:
+async def get_public_status(request: Request, db: DbSession) -> PublicStatusResponse:
     """Live service status, 90-day uptime history, public incidents, and encryption posture.
 
     Requires no credentials and returns zero customer or personal data. Unlike
@@ -144,7 +170,18 @@ async def get_public_status(db: DbSession) -> PublicStatusResponse:
     database responsiveness, storage configuration, active encryption controls,
     and recorded 90-day availability for the public ``/status/`` and
     ``/sikkerhet/`` pages, external uptime monitors, and API clients.
+
+    Responses are cached in process memory for 6 minutes (360 seconds, longer
+    than Neon's 5-minute scale-to-zero window) and invalidated immediately on
+    any operator incident change so frequent uptime polling does not keep
+    serverless PostgreSQL awake.
     """
+    now_mono = time.monotonic()
+    version_before = status_service.public_status_cache_version()
+    cached = _PUBLIC_STATUS_CACHE.get(request.app)
+    if cached is not None and cached.version == version_before and now_mono < cached.expires_at:
+        return cached.response
+
     snapshot = await status_service.build_public_status(db)
 
     def _incident_view(inc: StatusIncident) -> PublicIncidentView:
@@ -163,7 +200,7 @@ async def get_public_status(db: DbSession) -> PublicStatusResponse:
             updated_at=as_utc(inc.updated_at),
         )
 
-    return PublicStatusResponse(
+    body = PublicStatusResponse(
         status=cast(Literal["operational", "degraded", "outage", "maintenance"], snapshot.status),
         checked_at=as_utc(snapshot.checked_at),
         uptime_90d_percent=snapshot.uptime_90d_percent,
@@ -203,3 +240,14 @@ async def get_public_status(db: DbSession) -> PublicStatusResponse:
             webhook_secrets=snapshot.encryption.webhook_secrets,
         ),
     )
+    if status_service.public_status_cache_version() == version_before:
+        db_outage = any(c.id == "database" and c.status == "outage" for c in body.components)
+        ttl = (
+            _PUBLIC_STATUS_ERROR_CACHE_TTL_SECONDS if db_outage else PUBLIC_STATUS_CACHE_TTL_SECONDS
+        )
+        _PUBLIC_STATUS_CACHE[request.app] = _CachedPublicStatus(
+            response=body,
+            expires_at=time.monotonic() + ttl,
+            version=version_before,
+        )
+    return body

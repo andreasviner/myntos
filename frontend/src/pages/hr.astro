@@ -777,11 +777,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type HrChecklistItem,
     type HrChecklistPhase,
     type HrContract,
-    type HrContractType,
     type HrEquipment,
     type HrOverview,
     type HrProfile,
   } from '../lib/api_hr';
+  import {
+    readHrCertificatePayload,
+    readHrContractPayload,
+    readHrEquipmentPayload,
+    readHrProfilePayload,
+    triggerPdfDownload,
+  } from '../lib/hr_page/forms';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
@@ -825,21 +831,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (className) td.className = className;
     td.textContent = text;
     return td;
-  }
-
-  function normalizeDecimal(raw: string): string {
-    return raw.trim().replace(/\s+/g, '').replace(',', '.');
-  }
-
-  function triggerPdfDownload(blob: Blob, filename: string): void {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function populateStaticControls(): void {
@@ -1466,17 +1457,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     btn.disabled = true;
     setStatus(profileStatus, '');
     const empId = Number(el<HTMLInputElement>('#prof-emp-id').value);
-    void upsertHrProfile(company.id, empId, {
-      job_title: el<HTMLInputElement>('#prof-title').value.trim() || null,
-      department_name: el<HTMLInputElement>('#prof-dept').value.trim() || null,
-      manager_name: el<HTMLInputElement>('#prof-manager').value.trim() || null,
-      next_of_kin_name: el<HTMLInputElement>('#prof-kin-name').value.trim() || null,
-      next_of_kin_phone: el<HTMLInputElement>('#prof-kin-phone').value.trim() || null,
-      next_of_kin_relation: el<HTMLInputElement>('#prof-kin-rel').value.trim() || null,
-      probation_end_date: el<HTMLInputElement>('#prof-probation').value || null,
-      notice_period_months: Number(el<HTMLInputElement>('#prof-notice').value || '3'),
-      notes: el<HTMLTextAreaElement>('#prof-notes').value.trim() || null,
-    })
+    void upsertHrProfile(company.id, empId, readHrProfilePayload())
       .then(() => {
         show(profileForm, false);
         return refreshAll();
@@ -1497,22 +1478,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const btn = el<HTMLButtonElement>('#ct-save-btn');
     btn.disabled = true;
     setStatus(contractFormStatus, '');
-    const monthly = normalizeDecimal(el<HTMLInputElement>('#ct-monthly').value);
-    const hourly = normalizeDecimal(el<HTMLInputElement>('#ct-hourly').value);
-    void createHrContract(company.id, {
-      employee_id: Number(el<HTMLSelectElement>('#ct-emp').value),
-      contract_type: el<HTMLSelectElement>('#ct-type').value as HrContractType,
-      title: el<HTMLInputElement>('#ct-title').value.trim(),
-      start_date: el<HTMLInputElement>('#ct-start').value,
-      end_date: el<HTMLInputElement>('#ct-end').value || null,
-      workplace: el<HTMLInputElement>('#ct-workplace').value.trim(),
-      weekly_hours: normalizeDecimal(el<HTMLInputElement>('#ct-hours').value) || '37.50',
-      monthly_salary: monthly || null,
-      hourly_rate: hourly || null,
-      probation_months: Number(el<HTMLInputElement>('#ct-probation').value || '0'),
-      notice_months: Number(el<HTMLInputElement>('#ct-notice').value || '3'),
-      tariff_agreement: el<HTMLInputElement>('#ct-tariff').value.trim() || null,
-    })
+    void createHrContract(company.id, readHrContractPayload())
       .then(() => {
         contractForm.reset();
         el<HTMLInputElement>('#ct-start').value = todayIso();
@@ -1608,15 +1574,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const btn = el<HTMLButtonElement>('#cert-save-btn');
     btn.disabled = true;
     setStatus(certFormStatus, '');
-    void createHrCertificate(company.id, {
-      employee_id: Number(el<HTMLSelectElement>('#cert-emp').value),
-      name: el<HTMLInputElement>('#cert-name').value.trim(),
-      issuer: el<HTMLInputElement>('#cert-issuer').value.trim() || null,
-      issued_date: el<HTMLInputElement>('#cert-issued').value || null,
-      expires_at: el<HTMLInputElement>('#cert-expires').value || null,
-      certificate_number: el<HTMLInputElement>('#cert-number').value.trim() || null,
-      notes: el<HTMLInputElement>('#cert-notes').value.trim() || null,
-    })
+    void createHrCertificate(company.id, readHrCertificatePayload())
       .then(() => {
         certForm.reset();
         show(certForm, false);
@@ -1639,15 +1597,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const btn = el<HTMLButtonElement>('#eq-save-btn');
     btn.disabled = true;
     setStatus(equipFormStatus, '');
-    const valueRaw = normalizeDecimal(el<HTMLInputElement>('#eq-value').value);
-    void createHrEquipment(company.id, {
-      employee_id: Number(el<HTMLSelectElement>('#eq-emp').value),
-      item_name: el<HTMLInputElement>('#eq-name').value.trim(),
-      serial_number: el<HTMLInputElement>('#eq-serial').value.trim() || null,
-      handed_out_on: el<HTMLInputElement>('#eq-handed').value,
-      value_nok: valueRaw || null,
-      notes: el<HTMLInputElement>('#eq-notes').value.trim() || null,
-    })
+    void createHrEquipment(company.id, readHrEquipmentPayload())
       .then(() => {
         equipForm.reset();
         el<HTMLInputElement>('#eq-handed').value = todayIso();

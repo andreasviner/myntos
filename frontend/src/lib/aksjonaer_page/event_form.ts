@@ -12,6 +12,7 @@ import {
   computeExactLineAmount,
 } from '../aksjonaer';
 import { el, show } from '../dom';
+import { normalizeNorwegianDecimal } from '../number_parse';
 
 const CONTINUITY_SUBTYPES = new Set([
   'arv_gave_kontinuitet',
@@ -453,9 +454,9 @@ export function readEventFormPayload(eventForm: HTMLFormElement): ShareEventPayl
   const fd = new FormData(eventForm);
   const type = String(fd.get('event_type') ?? '');
   const subtype = String(fd.get('subtype') ?? '').trim() || null;
-  const dec = (name: string): string | null => {
+  const dec = (name: string, allowThousandsDot = true): string | null => {
     const raw = String(fd.get(name) ?? '').trim();
-    return raw ? raw.replace(',', '.') : null;
+    return raw ? normalizeNorwegianDecimal(raw, { allowThousandsDot }) : null;
   };
   const intVal = (name: string): number | null => {
     const raw = String(fd.get(name) ?? '').trim();
@@ -484,9 +485,9 @@ export function readEventFormPayload(eventForm: HTMLFormElement): ShareEventPayl
       shareholder_id: Number(holderSel.value),
       role: (roleSel?.value as 'mottaker' | 'avgiver') ?? 'mottaker',
       shares: Number(sharesInp?.value || '0'),
-      amount: amtInp?.value.trim() ? amtInp.value.trim().replace(',', '.') : null,
-      paid_in_premium: premInp?.value.trim() ? premInp.value.trim().replace(',', '.') : null,
-      withholding_tax: wtInp?.value.trim() ? wtInp.value.trim().replace(',', '.') : null,
+      amount: amtInp?.value.trim() ? normalizeNorwegianDecimal(amtInp.value) : null,
+      paid_in_premium: premInp?.value.trim() ? normalizeNorwegianDecimal(premInp.value) : null,
+      withholding_tax: wtInp?.value.trim() ? normalizeNorwegianDecimal(wtInp.value) : null,
       withholding_tax_rate: wtRateRaw ? Number(wtRateRaw) : null,
       withholding_tax_country: wtCountryInp?.value.trim().toUpperCase() || null,
       counterparty_national_id: cpFnrInp?.value.trim() || null,
@@ -504,12 +505,12 @@ export function readEventFormPayload(eventForm: HTMLFormElement): ShareEventPayl
     ['counterparty_share_class', strField('counterparty_share_class')],
     ['counterparty_isin', strField('counterparty_isin')?.toUpperCase() ?? null],
     ['counterparty_shares', intVal('counterparty_shares')],
-    ['counterparty_par_value', dec('counterparty_par_value')],
+    ['counterparty_par_value', dec('counterparty_par_value', false)],
     ['parent_orgnr', strField('parent_orgnr')],
     ['parent_share_class', strField('parent_share_class')],
     ['parent_isin', strField('parent_isin')?.toUpperCase() ?? null],
     ['parent_shares', intVal('parent_shares')],
-    ['parent_par_value', dec('parent_par_value')],
+    ['parent_par_value', dec('parent_par_value', false)],
     ['paid_in_capital_change', dec('paid_in_capital_change')],
     ['paid_in_premium_change', dec('paid_in_premium_change')],
     ['event_time', strField('event_time')],
@@ -525,10 +526,10 @@ export function readEventFormPayload(eventForm: HTMLFormElement): ShareEventPayl
     event_date: String(fd.get('event_date') ?? ''),
     description: String(fd.get('description') ?? '').trim() || null,
     total_shares: intVal('total_shares'),
-    par_value_after: dec('par_value_after'),
+    par_value_after: dec('par_value_after', false),
     total_amount: dec('total_amount'),
     premium_amount: dec('premium_amount'),
-    amount_per_share: dec('amount_per_share'),
+    amount_per_share: dec('amount_per_share', false),
     details: Object.keys(details).length > 0 ? details : null,
     lines,
   };

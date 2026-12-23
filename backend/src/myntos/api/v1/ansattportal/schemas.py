@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from myntos.domain.reise.models import ItemKind
+from myntos.domain.reise.models import ItemKind, TrackingSource
 from myntos.domain.reise.rates import DiettType, RateScheme
 
 # --- Schemas: Min lønn ------------------------------------------------------------------
@@ -222,6 +222,12 @@ class PortalClaimItemInput(BaseModel):
     to_place: str | None = Field(default=None, max_length=255)
     vehicle_reg: str | None = Field(default=None, max_length=32)
     km: Decimal | None = Field(default=None, gt=0)
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    odometer_start: Decimal | None = Field(default=None, ge=0)
+    odometer_end: Decimal | None = Field(default=None, ge=0)
+    tracking_source: TrackingSource = TrackingSource.MANUAL
+    project_id: int | None = None
     passengers: int = Field(default=0, ge=0, le=20)
     trailer: bool = False
     off_road: bool = False

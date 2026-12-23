@@ -10,8 +10,25 @@ import {
 import { setStatus, show } from '../dom';
 import { isoDate } from '../format';
 import { t, translateText } from '../i18n';
+import {
+  allCatalogueDirectAccounts,
+  booksAsForDirectAccount,
+  defaultTaxCodeForDirectAccount,
+  eligibleDirectAccounts,
+  matchingCategoryForAccount,
+  mountMottakAccountPicker,
+  readRecentDirectAccounts,
+  rememberRecentDirectAccount,
+  saveMottakDirectAccountPreference,
+  type CatalogueAccount,
+} from '../mottak_account_picker';
 import { isVatActiveOn } from '../oppgjor';
-import { fillTaxSelect, narrowTaxSelect, reverseChargeHint } from '../taxcodes';
+import {
+  NON_DEDUCTIBLE_REVERSE_CHARGE_CODES,
+  fillTaxSelect,
+  narrowTaxSelect,
+  reverseChargeHint,
+} from '../taxcodes';
 import { createLineAttachmentsController } from './line_create_attachments';
 import {
   findEntryType,
@@ -126,18 +143,154 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
   form.noValidate = true;
   form.hidden = true;
 
-  const typeField = node('label', undefined, 'field');
+  const typeField = node('div', undefined, 'field account-or-type-field');
+  const typeSelectId = `bank-line-type-${line.id}`;
+  const accInputId = `bank-line-acc-${line.id}`;
+  const accListId = `bank-line-acc-list-${line.id}`;
+
+  const typeHeadRow = node('div', undefined, 'field-head-row');
+  const typeLabel = node('label', t('Hva var dette?', 'What was this?'));
+  typeLabel.htmlFor = typeSelectId;
+  const accountModeBtn = node(
+    'button',
+    t('Velg konto direkte', 'Choose account directly'),
+    'field-inline-action',
+  );
+  accountModeBtn.type = 'button';
+  typeHeadRow.append(typeLabel, accountModeBtn);
+
   const typeSelect = node('select');
+  typeSelect.id = typeSelectId;
   typeSelect.required = true;
   // Bare typer som går samme vei som pengene: en inntektstype på en utbetaling
   // ville ført bilaget baklengs. Backend avviser det uansett.
   populateLineTypeSelect(typeSelect, ctx.catalogue?.types ?? [], line.direction);
-  typeField.append(node('span', t('Hva var dette?', 'What was this?')), typeSelect);
+
+  const accountWrap = node('div', undefined, 'account-combo');
+  accountWrap.hidden = true;
+  const accountInput = node('input');
+  accountInput.type = 'text';
+  accountInput.id = accInputId;
+  accountInput.setAttribute('role', 'combobox');
+  accountInput.setAttribute('aria-autocomplete', 'list');
+  accountInput.setAttribute('aria-expanded', 'false');
+  accountInput.setAttribute('aria-controls', accListId);
+  accountInput.placeholder = t(
+    'Søk kontonr. eller navn, f.eks. 8079 eller 1500',
+    'Search account no. or name, e.g. 8079 or 1500',
+  );
+  accountInput.autocomplete = 'off';
+
+  const accountToggleBtn = node('button', undefined, 'account-combo-toggle');
+  accountToggleBtn.type = 'button';
+  accountToggleBtn.setAttribute('aria-label', t('Vis kontoer i kontoplanen', 'Show chart accounts'));
+  accountToggleBtn.setAttribute('aria-expanded', 'false');
+  accountToggleBtn.tabIndex = -1;
+  accountToggleBtn.append(createChevronIcon());
+
+  const accountList = node('ul', undefined, 'account-combo-list');
+  accountList.id = accListId;
+  accountList.setAttribute('role', 'listbox');
+  accountList.setAttribute('aria-label', t('Kontoer i kontoplanen', 'Chart of accounts'));
+  accountList.hidden = true;
+  accountWrap.append(accountInput, accountToggleBtn, accountList);
+
+  typeField.append(typeHeadRow, typeSelect, accountWrap);
 
   const note = node('span', '', 'field-hint');
   const vatActiveOnLineDate = isVatActiveOn(ctx.company, line.booking_date);
   let activeLineCatalogue: CompanyCatalogue | null = ctx.catalogue;
   let dateCatalogueLoaded = false;
+
+  const effectiveTypeCode = (): string => {
+    if (!ctx.directAccountMode) return typeSelect.value;
+    const picked = accountPicker.getSelectedAccount();
+    if (picked?.number === '1500') return 'kundefordring_oppgjor';
+    if (picked?.number === '2400') return 'leverandorgjeld_oppgjor';
+    return '';
+  };
+
+  const bankDirectAccountsFor = (cat: CompanyCatalogue | null): CatalogueAccount[] =>
+    eligibleDirectAccounts(
+      allCatalogueDirectAccounts(cat, { bankDirection: line.direction }),
+      { allowIncome: true },
+    );
+
+  const accountPicker = mountMottakAccountPicker({
+    container: accountWrap,
+    input: accountInput,
+    toggleBtn: accountToggleBtn,
+    listbox: accountList,
+    getRecentAccountNumbers: () => readRecentDirectAccounts(ctx.company.id),
+    onSelect: () => {
+      updateNote();
+      delete taxSelect.dataset.userPicked;
+      populateLineTaxSelect(activeLineCatalogue, false);
+      syncPartyField(true);
+    },
+  });
+  accountPicker.setAccounts(bankDirectAccountsFor(activeLineCatalogue));
+
+  const syncAccountPickerFromCategory = (): void => {
+    const entry =
+      activeLineCatalogue?.types.find((item) => item.code === typeSelect.value) ??
+      findEntryType(ctx, typeSelect.value);
+    if (entry !== undefined) {
+      accountPicker.selectByNumber(entry.account_number, { silent: true });
+    }
+  };
+
+  const syncDirectModeUi = (): void => {
+    const direct = ctx.directAccountMode;
+    show(typeSelect, !direct);
+    show(accountWrap, direct);
+    typeSelect.required = !direct;
+    typeLabel.htmlFor = direct ? accInputId : typeSelectId;
+    typeLabel.textContent = direct
+      ? t('Konto (NS 4102)', 'Account (NS 4102)')
+      : t('Hva var dette?', 'What was this?');
+    accountModeBtn.textContent = direct
+      ? t('Bruk enkle kategorier', 'Use simple categories')
+      : t('Velg konto direkte', 'Choose account directly');
+    if (direct && accountPicker.getSelectedAccount() === null) {
+      syncAccountPickerFromCategory();
+    }
+    updateNote();
+    populateLineTaxSelect(activeLineCatalogue, Boolean(taxSelect.dataset.userPicked));
+    syncPartyField(true);
+  };
+
+  accountModeBtn.addEventListener('click', () => {
+    const next = !ctx.directAccountMode;
+    if (!next) {
+      const picked = accountPicker.getSelectedAccount();
+      if (picked !== null) {
+        if (picked.number === '1500' && line.direction === 'inn') {
+          typeSelect.value = 'kundefordring_oppgjor';
+        } else if (picked.number === '2400' && line.direction === 'ut') {
+          typeSelect.value = 'leverandorgjeld_oppgjor';
+        } else {
+          const matched = matchingCategoryForAccount(
+            picked,
+            (activeLineCatalogue?.types ?? []).filter((e) => e.direction === line.direction),
+            { isCreditNote: false },
+          );
+          if (matched !== null) typeSelect.value = matched.code;
+        }
+      }
+    } else {
+      syncAccountPickerFromCategory();
+    }
+    ctx.directAccountMode = next;
+    void saveMottakDirectAccountPreference(ctx.user, next);
+    document.dispatchEvent(new CustomEvent('myntos:bank-direct-mode'));
+    if (next) accountPicker.focus();
+  });
+
+  document.addEventListener('myntos:bank-direct-mode', () => {
+    if (!form.isConnected) return;
+    syncDirectModeUi();
+  });
 
   const taxField = node('label', undefined, 'field');
   const taxSelect = node('select');
@@ -168,19 +321,31 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
 
   const populateLineTaxSelect = (cat: CompanyCatalogue | null, keepSelected: boolean): void => {
     const rawCodes = cat?.tax_codes ?? [];
-    const subledgerTarget = subledgerTargetForType(typeSelect.value);
+    const effType = effectiveTypeCode();
+    const pickedAccount = ctx.directAccountMode ? accountPicker.getSelectedAccount() : null;
+    const subledgerTarget = subledgerTargetForType(effType);
     const noVatOnly = subledgerTarget !== null;
     const codes =
       !vatActiveOnLineDate && (cat?.vat_registered ?? false)
-        ? rawCodes.filter((code) => code.code === '0')
+        ? rawCodes.filter(
+            (code) =>
+              code.code === '0' ||
+              (ctx.company.orgnr !== null && NON_DEDUCTIBLE_REVERSE_CHARGE_CODES.has(code.code)),
+          )
         : rawCodes;
     const effectiveCodes = codes.length > 0 ? codes : rawCodes;
     const prevTax = taxSelect.value;
     fillTaxSelect(taxSelect, effectiveCodes);
     const entry =
-      cat?.types.find((item) => item.code === typeSelect.value) ??
-      findEntryType(ctx, typeSelect.value);
-    narrowTaxSelect(taxSelect, entry?.books_as ?? line.direction, noVatOnly);
+      !ctx.directAccountMode
+        ? (cat?.types.find((item) => item.code === typeSelect.value) ??
+          findEntryType(ctx, typeSelect.value))
+        : undefined;
+    const booksAs =
+      ctx.directAccountMode && pickedAccount !== null
+        ? booksAsForDirectAccount(pickedAccount)
+        : (entry?.books_as ?? line.direction);
+    narrowTaxSelect(taxSelect, booksAs, noVatOnly);
     const hasOption = (val: string): boolean =>
       Array.from(taxSelect.options).some((opt) => opt.value === val);
     if (noVatOnly) {
@@ -188,7 +353,11 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
     } else if (keepSelected && prevTax !== '' && hasOption(prevTax)) {
       taxSelect.value = prevTax;
     } else {
-      const preferred = vatActiveOnLineDate ? (entry?.default_tax_code ?? '0') : '0';
+      const preferred = vatActiveOnLineDate
+        ? ctx.directAccountMode && pickedAccount !== null && cat !== null
+          ? defaultTaxCodeForDirectAccount(pickedAccount, cat, { isCreditNote: false })
+          : (entry?.default_tax_code ?? '0')
+        : '0';
       if (hasOption(preferred)) {
         taxSelect.value = preferred;
       }
@@ -214,6 +383,18 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
   };
 
   const updateNote = (): void => {
+    if (ctx.directAccountMode) {
+      const picked = accountPicker.getSelectedAccount();
+      if (picked?.standard) {
+        note.textContent = t(
+          'Standard NS 4102-konto (aktiveres automatisk i kontoplanen ved bokføring).',
+          'Standard NS 4102 account (activated automatically in the chart of accounts on posting).',
+        );
+      } else {
+        note.textContent = '';
+      }
+      return;
+    }
     const rawNote =
       activeLineCatalogue?.types.find((entry) => entry.code === typeSelect.value)?.note ??
       ctx.catalogue?.types.find((entry) => entry.code === typeSelect.value)?.note ??
@@ -234,7 +415,7 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
     syncSubledgerPartyField(
       { partyField, partyLabel, partySelect, partyBalanceHint, partyEmptyHint },
       {
-        typeCode: typeSelect.value,
+        typeCode: effectiveTypeCode(),
         lineAmount: line.amount,
         parties: ctx.parties,
         customerOpenBalances: ctx.customerOpenBalances,
@@ -246,9 +427,7 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
     );
   };
 
-  populateLineTaxSelect(activeLineCatalogue, false);
-  updateNote();
-  syncPartyField(true);
+  syncDirectModeUi();
 
   typeSelect.addEventListener('change', () => {
     updateNote();
@@ -349,6 +528,7 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
       void getCatalogueForDate(ctx, line.booking_date)
         .then((dateCat) => {
           activeLineCatalogue = dateCat;
+          accountPicker.setAccounts(bankDirectAccountsFor(dateCat));
           populateLineTaxSelect(dateCat, Boolean(taxSelect.dataset.userPicked));
         })
         .catch(() => {
@@ -378,15 +558,15 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
       Array.from(typeSelect.options).some((opt) => opt.value === proposal.type_code)
     ) {
       typeSelect.value = proposal.type_code;
+      syncAccountPickerFromCategory();
       updateNote();
       delete taxSelect.dataset.userPicked;
       populateLineTaxSelect(activeLineCatalogue, false);
       syncPartyField(true);
     }
     if (
-      vatActiveOnLineDate &&
       proposal.tax_code &&
-      !isSubledgerSettlementType(typeSelect.value) &&
+      !isSubledgerSettlementType(effectiveTypeCode()) &&
       Array.from(taxSelect.options).some((opt) => !opt.hidden && opt.value === proposal.tax_code)
     ) {
       taxSelect.value = proposal.tax_code;
@@ -411,7 +591,22 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
     const desc = text.value.trim();
     const dimIds = readDimensionPickers(dimWrap);
     const chosenParty = partySelect.value ? Number(partySelect.value) : null;
-    const subledgerTarget = subledgerTargetForType(typeSelect.value);
+    const directMode = ctx.directAccountMode;
+    const pickedAccount = directMode ? accountPicker.getSelectedAccount() : null;
+    if (directMode && pickedAccount === null) {
+      setStatus(
+        status,
+        t(
+          'Velg en gyldig konto fra kontoplanen før du fører bilaget.',
+          'Select a valid account from the chart of accounts before posting.',
+        ),
+      );
+      accountPicker.focus();
+      return;
+    }
+
+    const effType = effectiveTypeCode();
+    const subledgerTarget = subledgerTargetForType(effType);
     if (subledgerTarget !== null && chosenParty === null) {
       const openMap =
         subledgerTarget.partyType === 'kunde'
@@ -426,9 +621,11 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
     }
     submit.disabled = true;
     status.hidden = true;
-    const isSubledger = isSubledgerSettlementType(typeSelect.value);
+    const isSubledger = isSubledgerSettlementType(effType);
     const basePayload = {
-      type_code: typeSelect.value,
+      ...(directMode
+        ? { account_number: pickedAccount!.number }
+        : { type_code: typeSelect.value }),
       description: desc,
       ...(isSubledger ? { tax_code: '0' } : taxSelect.value ? { tax_code: taxSelect.value } : {}),
       ...(chosenParty !== null ? { party_id: chosenParty } : {}),
@@ -469,6 +666,9 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
           );
         } else {
           await createFromBankLine(ctx.company.id, line.id, basePayload);
+        }
+        if (directMode && pickedAccount !== null) {
+          rememberRecentDirectAccount(ctx.company.id, pickedAccount.number);
         }
       } catch (error: unknown) {
         submit.disabled = false;

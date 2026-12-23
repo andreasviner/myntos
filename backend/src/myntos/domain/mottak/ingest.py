@@ -53,6 +53,9 @@ class IngestResult:
     outcome: str  # "accepted" | "ignored" | "rejected"
     stored: int
     skipped_attachments: int = 0
+    dropped_attachments: int = 0
+    dropped_attachment_names: tuple[str, ...] = ()
+    warning: str | None = None
     reason: str | None = None
     company_id: int | None = None
     document_ids: tuple[int, ...] = ()
@@ -429,128 +432,149 @@ async def ingest_inbound_email(
         )
         rendered_from_body = True
 
+    dropped_notice = email_parser.format_dropped_attachments_notice(
+        parsed.dropped_attachment_names,
+        dropped_count=parsed.dropped_attachment_count,
+    )
+    stored_body_excerpt = email_parser.append_dropped_attachments_notice(
+        parsed.body_excerpt, dropped_notice
+    )
+
     stored = 0
     stored_ids: list[int] = []
-    for attachment in attachments_to_store:
-        if attachment.index in existing_indices:
-            continue
-        if target_status is MailDocumentStatus.SPAM:
-            # Never spawn pypdf hint-extraction child processes on quarantined spam.
-            extracted = mottak_hints.ExtractedReceiptHints()
-        else:
-            extracted = await mottak_hints.extract_hints_for_document(
+    saved_keys: list[str] = []
+    try:
+        for attachment in attachments_to_store:
+            if attachment.index in existing_indices:
+                continue
+            if target_status is MailDocumentStatus.SPAM:
+                # Never spawn pypdf hint-extraction child processes on quarantined spam.
+                extracted = mottak_hints.ExtractedReceiptHints()
+            else:
+                extracted = await mottak_hints.extract_hints_for_document(
+                    content=attachment.content,
+                    content_type=attachment.content_type,
+                    filename=attachment.filename,
+                    subject=parsed.subject,
+                    body_excerpt=parsed.body_excerpt,
+                    sender_name=parsed.sender_name,
+                    own_orgnr=company.orgnr,
+                    today=now.date(),
+                )
+            dup_match: mottak_duplicates.DuplicateMatch | None = None
+            if target_status is MailDocumentStatus.NY:
+                dup_match = await mottak_duplicates.find_possible_duplicate(
+                    db,
+                    company=company,
+                    sha256=attachment.sha256,
+                    body_fingerprint=body_fingerprint if rendered_from_body else None,
+                    hint_vendor=extracted.vendor,
+                    hint_invoice_number=extracted.invoice_number,
+                    hint_gross_amount=extracted.gross_amount,
+                    hint_date=extracted.doc_date,
+                    now=now,
+                )
+            key = await storage.save(
                 content=attachment.content,
-                content_type=attachment.content_type,
                 filename=attachment.filename,
-                subject=parsed.subject,
-                body_excerpt=parsed.body_excerpt,
-                sender_name=parsed.sender_name,
-                own_orgnr=company.orgnr,
-                today=now.date(),
+                content_type=attachment.content_type,
             )
-        dup_match: mottak_duplicates.DuplicateMatch | None = None
-        if target_status is MailDocumentStatus.NY:
-            dup_match = await mottak_duplicates.find_possible_duplicate(
-                db,
-                company=company,
-                sha256=attachment.sha256,
-                body_fingerprint=body_fingerprint if rendered_from_body else None,
-                hint_vendor=extracted.vendor,
-                hint_invoice_number=extracted.invoice_number,
-                hint_gross_amount=extracted.gross_amount,
-                hint_date=extracted.doc_date,
-                now=now,
+            saved_keys.append(key)
+            raw_eml_key: str | None = None
+            archive_raw_eml = rendered_from_body and (
+                target_status is not MailDocumentStatus.SPAM
+                or len(raw_mime) <= _MAX_SPAM_RAW_EML_BYTES
             )
-        key = await storage.save(
-            content=attachment.content,
-            filename=attachment.filename,
-            content_type=attachment.content_type,
-        )
-        raw_eml_key: str | None = None
-        archive_raw_eml = rendered_from_body and (
-            target_status is not MailDocumentStatus.SPAM or len(raw_mime) <= _MAX_SPAM_RAW_EML_BYTES
-        )
-        if archive_raw_eml:
-            try:
+            if archive_raw_eml:
                 raw_eml_key = await storage.save(
                     content=raw_mime,
                     filename=f"epost-{parsed.raw_sha256[:12]}.eml",
                     content_type="message/rfc822",
                 )
+                saved_keys.append(raw_eml_key)
+            doc = IncomingMailDocument(
+                company_id=company.id,
+                source_kind=MailDocumentSource.EPOST.value,
+                message_id=parsed.message_id,
+                attachment_index=attachment.index,
+                sender_email=parsed.sender_email,
+                sender_name=parsed.sender_name,
+                envelope_from=parsed.envelope_from,
+                reply_to=parsed.reply_to,
+                recipient_address=canonical_recipient,
+                subject=parsed.subject,
+                body_excerpt=stored_body_excerpt,
+                spf_result=parsed.spf_result,
+                dkim_result=parsed.dkim_result,
+                dmarc_result=parsed.dmarc_result,
+                filename=attachment.filename,
+                content_type=attachment.content_type,
+                byte_size=len(attachment.content),
+                sha256=attachment.sha256,
+                storage_key=key,
+                rendered_from_body=rendered_from_body,
+                sent_at=parsed.sent_at,
+                raw_eml_storage_key=raw_eml_key,
+                raw_eml_sha256=parsed.raw_sha256 if rendered_from_body else None,
+                body_fingerprint=body_fingerprint if rendered_from_body else None,
+                possible_duplicate_of_mail_id=dup_match.mail_id if dup_match else None,
+                possible_duplicate_of_voucher_id=dup_match.voucher_id if dup_match else None,
+                possible_duplicate_reason=dup_match.reason if dup_match else None,
+                hint_gross_amount=extracted.gross_amount,
+                hint_date=extracted.doc_date,
+                hint_vendor=extracted.vendor,
+                hint_invoice_number=extracted.invoice_number,
+                hint_kid=extracted.kid,
+                hint_is_credit_note=extracted.is_credit_note,
+                status=target_status,
+                received_at=now,
+                spam_expires_at=spam_expires_at,
+            )
+            try:
+                async with db.begin_nested():
+                    db.add(doc)
+                    await db.flush()
+            except IntegrityError:
+                # Concurrent duplicate delivery of (company_id, message_id, attachment_index):
+                # clean up freshly saved blobs and treat idempotently instead of 500.
+                for orphan_key in (key, raw_eml_key):
+                    if orphan_key:
+                        if orphan_key in saved_keys:
+                            saved_keys.remove(orphan_key)
+                        try:
+                            await storage.delete(orphan_key)
+                        except Exception:
+                            logger.warning(
+                                "Could not clean up duplicate Mottatt blob %s",
+                                orphan_key,
+                                exc_info=True,
+                            )
+                continue
+            stored += 1
+            # Only emit webhooks and push notifications for items landing in Mottatt (ny),
+            # never for unconfirmed HTML-only emails quarantined in Søppelpost.
+            if target_status is MailDocumentStatus.NY:
+                stored_ids.append(doc.id)
+
+        if stored > 0 and target_status is MailDocumentStatus.SPAM:
+            await mottak_spam.enforce_spam_ring_buffer(
+                db, storage, company_id=company.id, max_items=spam_max_items
+            )
+
+        await db.flush()
+    except Exception:
+        # Clean up every blob already written during this multi-attachment ingest so
+        # a halfway failure never leaves personal-data files orphaned in R2/storage.
+        for orphan_key in saved_keys:
+            try:
+                await storage.delete(orphan_key)
             except Exception:
-                try:
-                    await storage.delete(key)
-                except Exception:
-                    logger.warning("Could not clean up Mottatt PDF blob %s", key, exc_info=True)
-                raise
-        doc = IncomingMailDocument(
-            company_id=company.id,
-            source_kind=MailDocumentSource.EPOST.value,
-            message_id=parsed.message_id,
-            attachment_index=attachment.index,
-            sender_email=parsed.sender_email,
-            sender_name=parsed.sender_name,
-            envelope_from=parsed.envelope_from,
-            reply_to=parsed.reply_to,
-            recipient_address=canonical_recipient,
-            subject=parsed.subject,
-            body_excerpt=parsed.body_excerpt,
-            spf_result=parsed.spf_result,
-            dkim_result=parsed.dkim_result,
-            dmarc_result=parsed.dmarc_result,
-            filename=attachment.filename,
-            content_type=attachment.content_type,
-            byte_size=len(attachment.content),
-            sha256=attachment.sha256,
-            storage_key=key,
-            rendered_from_body=rendered_from_body,
-            sent_at=parsed.sent_at,
-            raw_eml_storage_key=raw_eml_key,
-            raw_eml_sha256=parsed.raw_sha256 if rendered_from_body else None,
-            body_fingerprint=body_fingerprint if rendered_from_body else None,
-            possible_duplicate_of_mail_id=dup_match.mail_id if dup_match else None,
-            possible_duplicate_of_voucher_id=dup_match.voucher_id if dup_match else None,
-            possible_duplicate_reason=dup_match.reason if dup_match else None,
-            hint_gross_amount=extracted.gross_amount,
-            hint_date=extracted.doc_date,
-            hint_vendor=extracted.vendor,
-            hint_invoice_number=extracted.invoice_number,
-            hint_kid=extracted.kid,
-            hint_is_credit_note=extracted.is_credit_note,
-            status=target_status,
-            received_at=now,
-            spam_expires_at=spam_expires_at,
-        )
-        try:
-            async with db.begin_nested():
-                db.add(doc)
-                await db.flush()
-        except IntegrityError:
-            # Concurrent duplicate delivery of (company_id, message_id, attachment_index):
-            # clean up freshly saved blobs and treat idempotently instead of 500.
-            for orphan_key in (key, raw_eml_key):
-                if orphan_key:
-                    try:
-                        await storage.delete(orphan_key)
-                    except Exception:
-                        logger.warning(
-                            "Could not clean up duplicate Mottatt blob %s",
-                            orphan_key,
-                            exc_info=True,
-                        )
-            continue
-        stored += 1
-        # Only emit webhooks and push notifications for items landing in Mottatt (ny),
-        # never for unconfirmed HTML-only emails quarantined in Søppelpost.
-        if target_status is MailDocumentStatus.NY:
-            stored_ids.append(doc.id)
-
-    if stored > 0 and target_status is MailDocumentStatus.SPAM:
-        await mottak_spam.enforce_spam_ring_buffer(
-            db, storage, company_id=company.id, max_items=spam_max_items
-        )
-
-    await db.flush()
+                logger.warning(
+                    "Could not clean up orphaned Mottatt email blob %s",
+                    orphan_key,
+                    exc_info=True,
+                )
+        raise
     logger.info(
         "Inbound email processed for company %s: outcome=accepted stored=%d skipped=%d reason=%s",
         company.id,
@@ -562,6 +586,9 @@ async def ingest_inbound_email(
         outcome="accepted",
         stored=stored,
         skipped_attachments=parsed.skipped_attachments,
+        dropped_attachments=parsed.dropped_attachment_count,
+        dropped_attachment_names=parsed.dropped_attachment_names,
+        warning=dropped_notice,
         reason=outcome_reason,
         company_id=company.id,
         document_ids=tuple(stored_ids),

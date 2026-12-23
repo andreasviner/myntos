@@ -38,7 +38,7 @@ from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocum
 from myntos.domain.faktura.totals import totals as invoice_totals
 from myntos.domain.frister import service as frister_service
 from myntos.domain.identity.access import Permission, has_permission
-from myntos.domain.identity.models import CompanyMembership, OrganizationRole
+from myntos.domain.identity.models import CompanyMembership, OrganizationRole, UserSession
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import BAD_DEBT_VOUCHER_TYPE, REMINDER_VOUCHER_TYPE
 from myntos.domain.ledger.models import (
@@ -51,7 +51,7 @@ from myntos.domain.ledger.models import (
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.mottak import service as mottak_service
-from myntos.integrations import open_banking
+from myntos.integrations.ztl_service._consent_health import evaluate_company_consents
 
 _OSLO = ZoneInfo("Europe/Oslo")
 
@@ -476,7 +476,7 @@ async def _psd2_status_by_company(
     active_consent_ids: set[int] = set()
 
     for company_id, co_consents in consents_by_co.items():
-        evaluated = open_banking.evaluate_company_consents(
+        evaluated = evaluate_company_consents(
             co_consents,
             connected_accounts=accounts_by_co.get(company_id, ()),
             now=ref_now,
@@ -538,12 +538,35 @@ async def _psd2_status_by_company(
     }
 
 
+async def _filter_2fa_compliant_pairs(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    pairs: Sequence[tuple[Company, CompanyMembership]],
+    session: UserSession | None = None,
+) -> list[tuple[Company, CompanyMembership]]:
+    """Filter out companies whose mandatory 2FA policy ``user_id`` / ``session`` fails."""
+    if not pairs:
+        return []
+    from myntos.auth.company_2fa import non_2fa_compliant_company_ids
+    from myntos.domain.identity.models import User
+
+    user = await db.get(User, user_id)
+    if user is None:
+        return []
+    locked_ids = await non_2fa_compliant_company_ids(db, pairs, user, session=session)
+    if not locked_ids:
+        return list(pairs)
+    return [(company, membership) for company, membership in pairs if company.id not in locked_ids]
+
+
 async def overview_for_user(
     db: AsyncSession,
     *,
     user_id: int,
     today: date | None = None,
     search: str | None = None,
+    session: UserSession | None = None,
 ) -> ClientOverview:
     """Assemble the multi-client overview for every open company ``user_id`` may access."""
     as_of = today or today_in_norway()
@@ -559,19 +582,9 @@ async def overview_for_user(
         if has_permission(membership.role, Permission.LEDGER_READ)
     ]
     # Also hide financial metrics for companies whose mandatory 2FA policy the
-    # caller does not yet satisfy (SEC-02).
+    # caller does not yet satisfy (SEC-02), batched across all companies.
     if pairs:
-        from myntos.auth import passkeys as passkey_auth
-        from myntos.domain.identity.models import User
-
-        user = await db.get(User, user_id)
-        if user is not None:
-            compliant_pairs: list[tuple[Company, CompanyMembership]] = []
-            for company, membership in pairs:
-                compliance = await passkey_auth.evaluate_company_2fa_compliance(db, company, user)
-                if compliance.compliant:
-                    compliant_pairs.append((company, membership))
-            pairs = compliant_pairs
+        pairs = await _filter_2fa_compliant_pairs(db, user_id=user_id, pairs=pairs, session=session)
     if search:
         pairs = [
             (company, membership)

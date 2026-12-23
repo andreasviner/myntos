@@ -36,5 +36,9 @@ class InsufficientStockError(DuplicateProductError):
     """The warehouse does not hold enough stock to complete the transfer or issue."""
 
 
+class StocktakeReconciliationConfirmationRequiredError(DuplicateProductError):
+    """Ledger reconciliation on 1460 differs from counted variance and requires confirmation."""
+
+
 class InvalidLagerDataError(InvalidProductError):
     """Input validation failed for a warehouse, stock setting, movement, PO, or stocktake."""

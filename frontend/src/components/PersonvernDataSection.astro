@@ -1,0 +1,642 @@
+---
+/**
+ * Avsnitt 3 i personvernerklæringen (/personvern/): underpunktene 3a–3f5
+ * som viser konkret hva Myntos lagrer per funksjonsområde.
+ *
+ * Skilt ut fra frontend/src/pages/personvern.astro for å holde sidefilen
+ * oversiktlig. Klassene styles fra frontend/src/styles/legal-personvern.css
+ * under `.privacy-page`.
+ */
+---
+
+<div class="privacy-accordions" data-privacy-accordions>
+  <details open>
+    <summary>
+      <span class="acc-title">3a. Kontoopplysninger</span>
+      <span class="acc-hint">Navn, e-postadresse og Argon2id-passordhash</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Når du oppretter en konto, lagrer vi navnet og e-postadressen du oppgir, tidspunktet kontoen
+    ble opprettet, om e-postadressen er bekreftet, og tidspunktet for siste innlogging. Har du
+    passord, lagrer vi <strong>aldri</strong> passordet, bare en Argon2id-hash av det, som ikke
+    kan regnes tilbake. Vi teller også mislykkede innloggingsforsøk, slik at en konto kan låses
+    midlertidig etter gjentatt gjetting.
+  </p>
+    </div>
+  </details>
+
+  <details open>
+    <summary>
+      <span class="acc-title">3b. Innlogging med Google eller Microsoft</span>
+      <span class="acc-hint">Kun bruker-ID, e-post og navn via OpenID Connect (Google Limited Use)</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Velger du å logge inn med en av disse, gjør vi det gjennom OpenID Connect og mottar bare det
+    som er nødvendig for å vite hvem du er: leverandørens <em>stabile brukeridentifikator</em>
+    («sub»), e-postadressen din, om leverandøren har bekreftet den, og navnet ditt. Det er alt.
+  </p>
+  <ul>
+    <li>
+      Vi ber <strong>ikke</strong> om tilgang til e-posten, kalenderen, kontaktene, filene eller
+      noe annet innhold hos leverandøren, og vi kan ikke lese noe av det.
+    </li>
+    <li>
+      Opplysningene brukes bare til å identifisere kontoen din i Myntos, aldri til annonser,
+      profilering, videresalg eller modelltrening.
+    </li>
+    <li>
+      Vi lagrer ikke leverandørens tilgangstokener etter at innloggingen er ferdig. Selve
+      innloggingsflyten lagrer en kortlevd, engangsbrukt teknisk tilstand (state, nonce, PKCE) som
+      utløper i løpet av minutter.
+    </li>
+    <li>
+      Du kan fjerne koblingen og fortsette med passord, eller motsatt. Kontoen, medlemskapene og
+      regnskapet er de samme.
+    </li>
+    <li>
+      Vi kobler en ny leverandørinnlogging til en konto som finnes fra før, bare når leverandøren
+      bekrefter at e-postadressen er verifisert, eller når du selv kobler den til fra
+      <a href="/konto/">Din konto</a> mens du er logget inn. Ellers ville en uverifisert adresse
+      vært en vei inn i andres konto. En konto som logger inn med BankID, får aldri Google eller
+      Microsoft koblet til seg (se b2).
+    </li>
+  </ul>
+  <p class="note">
+    Bruken av opplysninger fra Google følger
+    <a
+      href="https://developers.google.com/terms/api-services-user-data-policy"
+      rel="noopener noreferrer">Google API Services User Data Policy</a
+    >, inkludert kravene om begrenset bruk (Limited Use).
+  </p>
+    </div>
+  </details>
+
+  <details>
+    <summary>
+      <span class="acc-title">3b2. Innlogging med BankID (via Idura)</span>
+      <span class="acc-hint">Pseudonym bruker-ID og navn, aldri fødselsnummer</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Du kan også logge inn med <strong>BankID</strong>. Det går gjennom
+    <a href="https://idura.eu" rel="noopener noreferrer">Idura</a>, som er en del av Stø, selskapet
+    som driver BankID, og som behandler innloggingen på våre vegne. Dette er ikke ID-porten, og en
+    BankID-innlogging her gir oss ingen rett til å levere noe til Skatteetaten.
+  </p>
+  <ul>
+    <li>
+      Vi får en <em>fast brukeridentifikator</em> fra Idura, et pseudonym for deg som ikke er
+      fødselsnummeret, og navnet ditt. Identifikatoren er det eneste vi lagrer om innloggingen.
+      Navnet bruker vi bare når du oppretter en konto med BankID: da blir det navnet på kontoen.
+    </li>
+    <li>
+      Vi ber <strong>ikke</strong> om fødselsnummeret ditt. Vi trenger det ikke for å kjenne deg
+      igjen, og et fødselsnummer skal bare behandles når det er saklig behov for det. Skulle det
+      likevel komme med fra Idura, kaster vi det uten å lagre det.
+    </li>
+    <li>
+      BankID gir ingen e-postadresse. Oppretter du en konto med BankID, skriver du inn adressen
+      selv, og vi sender en lenke som bekrefter at den er din.
+    </li>
+    <li>
+      En BankID kobles til en konto du allerede har bare når du selv gjør det fra
+      <a href="/konto/">Din konto</a> mens du er logget inn, aldri fordi noen har skrevet inn
+      adressen din.
+    </li>
+    <li>
+      En konto som logger inn med BankID, logger bare inn med BankID. Det krever BankIDs vilkår.
+      Kobler du BankID til en konto du har, sletter vi passordet (hashen av det) og koblingen til
+      Google eller Microsoft. Bytter du senere til e-post og passord, sletter vi BankID-koblingen
+      og identifikatoren fra Idura når du har valgt passord med lenken vi sender deg.
+    </li>
+  </ul>
+    </div>
+  </details>
+
+  <details>
+    <summary>
+      <span class="acc-title">3c. Innloggingsøkter og sikkerhet</span>
+      <span class="acc-hint">IP-adresse, nettleserstreng, tidspunkter og hashet øktnøkkel</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Hver innlogging lager en økt i databasen. Vi lagrer <strong>IP-adressen</strong> og
+    <strong>nettleserstrengen</strong> økten ble opprettet fra, samt tidspunkt for opprettelse,
+    sist aktivitet, utløp og eventuell utlogging. Formålet er at du skal kunne kjenne igjen dine
+    egne innlogginger, og at vi skal kunne etterforske et innbrudd. Selve
+    øktnøkkelen lagres bare som hash, så en lekket database inneholder ingen brukbare
+    innloggingsbevis.
+  </p>
+    </div>
+  </details>
+
+  <details>
+    <summary>
+      <span class="acc-title">3d. Regnskapsdataene du legger inn</span>
+      <span class="acc-hint">Du er behandlingsansvarlig; Myntos er databehandler</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Bilag, PDF-er, føringer og opplysninger om kunder og leverandører, også navn, organisasjonsnummer
+    og kontaktopplysninger til andre personer, er <strong>ditt</strong> innhold. Her er du
+    behandlingsansvarlig, og vi er <strong>databehandler</strong>: vi lagrer og behandler dataene
+    på din instruksjon for å levere tjenesten, og vi bruker dem ikke til noe eget formål, med
+    mindre selskapet har valgt å dele dem med oss (<a href="#datadeling">avsnitt 3d3</a>). Ellers
+    leser vi dem ikke, med ett unntak: hvis du ber om hjelp med en konkret sak, eller det er strengt
+    nødvendig for å rette en feil eller stanse misbruk.
+  </p>
+  <p>
+    Vilkårene for vår rolle som databehandler står i
+    <a href="/databehandleravtale/">databehandleravtalen (GDPR art. 28)</a>.
+  </p>
+    </div>
+  </details>
+
+  {/* WP5b/WP6 (27. november 2026): oppdatert for bakgrunnslesing, «Dyp KI-analyse»
+      på «Analyse» og navnebytte fra «Tenkende» til «Smart». Ordlyden gjennomgås
+      av eieren før publisering. */}
+  <details>
+    <summary>
+      <span class="acc-title">3d2. KI-forslag, Analyse og KI-revisor</span>
+      <span class="acc-hint">Løynd i Norge/EU, Vertex AI i EU for «Ultra», egen backend og av-bryter</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Det du gjør i en KI-boks, når du laster opp et bilag eller når du starter «Dyp KI-analyse» eller
+    «KI-revisor», sender tekst eller bilder til <a href="https://loynd.no" rel="noopener">Løynd</a> når du ber om
+    det. Når noen i selskapet åpner «Analyse» med KI på, leser Myntos i tillegg bilagene i perioden
+    i bakgrunnen gjennom Løynd (se punktene om «Analyse» under). Ingenting bokføres uten at du
+    bekrefter det.
+  </p>
+  <p>
+    <strong>Hvor modellen kjører, avhenger av KI-nivået</strong> du velger under boksen. «Lite»
+    kjører på Løynds egne servere i Norge. «Medium» og «Smart», som krever en
+    <a href="#ki-planer">KI-plan</a>, er større modeller som Løynd kjører på egne servere i Norge
+    når de er ledige, og ellers hos OVHcloud (AI Endpoints) i Frankrike, som er Løynds
+    underdatabehandler, uten lagring og uten trening. «Ultra», som kun er tilgjengelig i
+    <strong>KI Pro</strong> og <strong>KI Ekspert</strong>, kjører Google Gemini på Google Cloud
+    Vertex AI i EU (multiregion <code>eu</code>), uten modelltrening, uten nettsøk og med kun
+    kortvarig minnebuffer i RAM (<code>EPHEMERAL</code>, aldri skrevet til disk; automatiske
+    misbruksfiltre hos Google kan i unntakstilfeller lagre en flagget forespørsel i EU i inntil
+    90 dager). Digitale PDF-er leses lokalt i Myntos uten KI-kall. Bilder (med EXIF-stedsdata
+    fjernet først) og skannede PDF-er leses direkte av KI-nivået du velger. Ingenting forlater EØS.
+  </p>
+  <p>
+    <strong>Egen KI-backend (valgfritt):</strong> En eier eller administrator kan velge å koble
+    selskapet til en egen OpenAI-kompatibel KI-server (eller en egen Løynd-nøkkel) under
+    <a href="/utvikler/#ki-backend">Utviklerinnstillinger</a>. Da sender Myntos forespørslene
+    (inkludert bilder hvis modellen støtter vision) for de konfigurerte nivåene direkte til adressen
+    selskapet selv har lagt inn, i stedet for Myntos sine KI-planer. Hvis den egne modellen bare
+    støtter tekst, faller bildelesing automatisk tilbake til innebygd Løynd i Norge (med mindre
+    «Lite» også er overstyrt). Nøkler og ekstra headere lagres kryptert hos Myntos, og selskapet er
+    selv behandlingsansvarlig for endepunktet det kobler til (inkludert eventuell behandling
+    utenfor EØS).
+  </p>
+  <p>
+    <strong>Tilkoblet selskapse-post for KI (valgfritt):</strong> En eier eller administrator kan
+    under <a href="/organisasjon/#ki-epost">Innstillinger for selskapet → Tilkoblinger → Tilkoblet e-post for KI</a> koble til en delt
+    selskapse-postboks via Microsoft 365 / Outlook (<code>Mail.Read</code>) eller kryptert IMAP
+    (port 993 eller STARTTLS på port 143). Myntos synkroniserer eller lagrer ikke e-postmeldinger
+    eller vedlegg i databasen: ved spørsmål i KI-chat søker Myntos direkte i postboksen med ren
+    lesetilgang og sender kun avkortede tekstutdrag fra matchende e-poster til selskapets valgte
+    KI-modell (Løynd / Vertex AI i EØS som standard). Påloggingsdata (OAuth-tokens eller
+    IMAP-passord) lagres Fernet-kryptert hos Myntos og slettes umiddelbart ved frakobling eller
+    sletting av selskapet. E-postleverandøren du selv bruker (for eksempel Microsoft, Google eller
+    domeneforhandler) behandler e-posten din etter sin egen avtale og lagringsregion.
+  </p>
+  <ul>
+    <li>
+      <strong>Når du laster opp et bilag:</strong> digitale PDF-er leses lokalt i Myntos først.
+      <strong>Bilder (uten EXIF-stedsdata) og skannede PDF-er leses direkte av valgt KI-modell</strong>
+      på nivået du har valgt («Lite» i Norge, «Medium»/«Smart» i Norge/EU eller «Ultra» i EU).
+      Ingenting lagres på disk hos KI-leverandørene.
+    </li>
+    <li>
+      <strong>Deretter to spørsmål om teksten</strong>, om de første 2000 tegnene av hvert dokument og høyst 28 000 tegn i alt, sammen med
+      filenes navn og titler: hvilken kategori i kontantstrømregisteret passer, og hva står det
+      på bilaget der vår egen lesning kom tom tilbake? Kategorien svarer modellen med ett tall
+      fra en fast liste. Det andre svaret er fem linjer: dato, valuta, selger, en kort setning om
+      hva som ble kjøpt, og eventuelt ett spørsmål tilbake til deg om noe dokumentene ikke
+      svarer på. Datoen og selgernavnet må være avskrevet ordrett fra selve dokumentet,
+      ellers kastes de, og datoen leses uansett av oss. Beløp kommer aldri fra modellen.
+    </li>
+    <li>
+      <strong>Med spørsmålene følger noen opplysninger om selskapet:</strong> navn og
+      organisasjonsnummer, vedtektsfestet formål og registrert aktivitet slik de står i
+      Enhetsregisteret, næringskoden, og om selskapet er registrert i Merverdiavgiftsregisteret,
+      samt om du har valgt penger inn eller penger ut i skjemaet. Opplysningene om selskapet er
+      offentlige og allerede hentet fra Brønnøysundregistrene. De følger med fordi modellen trenger å
+      skille ditt eget selskap fra motparten, og fordi det samme bilaget hører til ulike kontoer i
+      ulike virksomheter.
+    </li>
+    <li>
+      <strong>Og beskrivelsen, hvis du skriver eller retter den</strong>, inntil 255 tegn. Modellen
+      foreslår en, og skriver du noe annet, får modellen setningen din, slik at resten av
+      skjemaet kan fylles ut fra det du vet. Merk forskjellen fra alt annet på
+      denne listen: beskrivelsen er teksten på bilaget i hovedboken, så den
+      <strong>lagres og bokføres</strong>. Den kan likevel ikke fylle ut et felt på egen
+      hånd: navn, datoer og valuta godtar vi bare når de står i selve dokumentet, og det du
+      skriver er ikke dokumentet. Skriv ikke personopplysninger der du ikke trenger det.
+    </li>
+    <li>
+      <strong>Og svarene dine</strong>, når vi spør om noe bilaget ikke svarer på: spørsmålet og
+      svaret, enten du trykket på et svar eller skrev det. Svaret sendes som en oppfølging av de
+      to spørsmålene over, som sendes på nytt ordrett sammen med modellens svar på dem, slik at
+      modellen ser hva den spurte om og bilaget ikke må leses en gang til. Svarene lagres ikke.
+      For at det skal gå, holder Myntos teksten fra bilaget og det modellen ble spurt om i
+      minnet på serveren mens du svarer, i høyst ti minutter etter at du sist svarte, aldri på
+      disk og aldri for andre enn deg.
+    </li>
+    <li>
+      <strong>Når du legger et bilde i en KI-boks</strong> («Legg ved bilde»): digitale PDF-er
+      leses lokalt i Myntos, mens bilder (uten EXIF-stedsdata) og skannede PDF-er leses av valgt
+      KI-nivå, som gir teksten tilbake i boksen. Ingenting av det lagres hos KI-leverandøren eller
+      hos oss, og teksten går ingen andre steder før du selv trykker på knappen i boksen.
+    </li>
+    <li>
+      <strong>Når du ber om fakturalinjer:</strong> beskrivelsen du selv skrev i boksen, inntil
+      800 tegn. Modellen stiller den opp som linjer. Verken kjøperens navn, organisasjonsnummer
+      eller adresse følger med, og modellen regner ikke ut noe: summene beregnes hos oss.
+    </li>
+    <li>
+      <strong>Når noen i selskapet åpner «Analyse»:</strong> bilagene i perioden (og
+      sammenligningsperioden året før) som ikke er lest fra før, sendes i bakgrunnen for å finne ut
+      hva hver inntekt og kostnad gjaldt. Det som sendes, er dato, beløp, konto, beskrivelse,
+      linjetekst, eventuell tekst fra «Beskriv bilaget», motpartens navn der bilaget har en, og de
+      samme offentlige opplysningene om selskapet fra Enhetsregisteret. Selve PDF-ene og bildene
+      sendes ikke. Motpartsnavn og bilagstekster kan inneholde personopplysninger, for eksempel
+      navnet på en privatperson eller et enkeltpersonforetak. Lesingen kjører alltid på nivået
+      «Lite» på Løynds egne servere i Norge, uten lagring og uten trening hos Løynd. For å slippe
+      å spørre om det samme bilaget på nytt, lagrer Myntos et kort sammendrag og merker per bilag i
+      vår egen database i EØS. Dette brukes bare til selskapets egen analyse, er ikke datadeling, og
+      slettes sammen med selskapet (se avsnitt 8).
+    </li>
+    <li>
+      <strong>Når noen starter «Dyp KI-analyse» på «Analyse»:</strong> først leses eventuelle
+      uleste bilag i perioden (og sammenligningsperioden) på «Lite» slik punktet over beskriver.
+      Deretter sendes et sammenstilt sammendrag for perioden: offentlige opplysninger om selskapet
+      fra Enhetsregisteret, nøkkeltall, månedsrekker, fordelinger per kontogruppe og hva bilagene
+      gjelder, de ti største motpartene på hver side, faste kostnader, og sammendrag av de femten
+      største bilagene (aldri selve PDF-ene eller bildene). Motpartsnavn og bilagssammendrag kan
+      inneholde personopplysninger. Selve analysen kjører på KI-nivået som er valgt («Lite» i
+      Norge, «Medium» eller «Smart» via Løynd og eventuelt OVHcloud i Frankrike, eller «Ultra» via
+      Google Cloud Vertex AI i EU på KI Pro / KI Ekspert), uten modelltrening. Den ferdige rapporten
+      lagres i vår egen database i EØS så samme uendrede periode og nivå ikke må spørres på nytt.
+      Rapporten brukes bare i selskapet, er ikke datadeling, og slettes sammen med selskapet (se
+      avsnitt 8).
+    </li>
+    <li>
+      <strong>Når noen starter «KI-revisor» på «Analyse»:</strong> eventuelle uleste bilag i
+      perioden leses først på «Lite» slik punktet over beskriver. Deretter kjører Myntos faste
+      regnskapskontroller og sender det sammenstilte sammendraget for perioden sammen med
+      kontrollfunnene (aldri PDF-ene eller bildene) på valgt KI-nivå, uten modelltrening. Funn som noen i selskapet markerer som «Dette er riktig» (med eventuell valgfri
+      merknad), lagres i vår egen database i EØS så de holdes utenfor senere kjøringer. Rapporten og
+      avvisningene brukes bare i selskapet, er ikke datadeling, og slettes sammen med selskapet (se
+      avsnitt 8).
+    </li>
+  </ul>
+  <p><strong>Felles begrensninger og kontroll:</strong></p>
+  <ul>
+    <li>Ingen andre data følger med: ikke resten av hovedboken, ikke hele partsregisteret, ikke kontoen din.</li>
+    <li>
+      Løynd lagrer ikke det som sendes inn; på «Ultra» brukes kun kortvarig minnebuffer i RAM
+      (EPHEMERAL, aldri lagret på disk) hos Google Cloud Vertex AI i EU. Bilagene dine trener ingen
+      modell, og ingenting av det blir til et søk på nettet.
+    </li>
+    <li>
+      Laster du opp et bilde eller en skannet PDF, er det valgt KI-modell som leser den. Det er en
+      modellavlesning og ikke en fast tekstfil: modellen kan lese feil, og derfor står tallene i
+      skjemaet til kontroll hos deg som alle andre forslag. Får vi ikke lest et vedlegg, sier vi
+      hvilken fil det gjaldt og skjemaet fylles ut for hånd.
+    </li>
+    <li>
+      Er bilaget i utenlandsk valuta, slår vi opp dagskursen hos Norges Bank for å foreslå beløpet
+      i kroner. Det eneste som sendes dit, er valutakoden og datoen: ingenting om deg, selskapet
+      eller bilaget.
+    </li>
+    <li>
+      {/* 27. november 2026: KI-bryteren er flyttet til Innstillinger for selskapet
+          (/organisasjon/#ki) og om-siden til /ki/about/. Ordlyden gjennomgås av eieren før publisering. */}
+      <strong>Du kan slå det helt av.</strong> Bryteren står per selskap under
+      <a href="/organisasjon/#ki">Innstillinger for selskapet</a>. Er den av, forlater ingen
+      dokumenter eller bilagsopplysninger programmet, heller ikke til KI-chat, tekstuthenting,
+      «Analyse», «KI-revisor» eller setningen du skrev. Lesing av bilag, «Dyp KI-analyse» og
+      «KI-revisor» stopper, «Dyp KI-analyse», «KI-revisor» og KI-chat kan ikke brukes, og det som
+      eventuelt ble lest tidligere brukes ikke så lenge KI er av. Skjemaene fylles da ut av vår egen
+      lesing av PDF-en, og bilder kan ikke leses. De lagres som bilag som før.
+    </li>
+    <li>
+      Kjører du Myntos selv uten API-nøkkel, skjer dette ikke i det hele tatt. Hele funksjonen er
+      beskrevet på <a href="/ki/about/">siden om KI</a>.
+    </li>
+  </ul>
+    </div>
+  </details>
+
+  {/* Skrevet ut fra docs/data-sharing.md, og løftene der er de samme som her.
+      Nivåene og hva de deler står på /datadeling/, fra lib/datasharing.ts;
+      her står det som gjør dem til personvern: hvem som er
+      behandlingsansvarlig, hva som er anonymt, og når det slettes. */}
+  <details id="datadeling">
+    <summary>
+      <span class="acc-title">3d3. Deling for å gjøre Myntos bedre</span>
+      <span class="acc-hint">Valgfritt per selskap (standard er ingenting); se /datadeling/</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Under Innstillinger kan en eier eller administrator i selskapet velge å dele data med oss, så vi
+    kan gjøre Myntos bedre. Standard er <strong>ingenting</strong>, og så lenge valget står der,
+    gjelder avsnitt 3d fullt ut. Hva hvert nivå deler, står på
+    <a href="/datadeling/">siden om datadeling</a>. Myntos samler ikke inn noe av dette ennå.
+  </p>
+  <p>
+    «Bruksstatistikk» og «Anonymiserte rettelser» lagres uten noe som peker tilbake til deg eller
+    selskapet: ingen konto, ikke selskapet og ikke organisasjonsnummeret. Derfor kan det heller ikke
+    slettes for selskapet i ettertid. Tekniske feil på serveren og i nettleseren, samt anonyme og
+    maskerte KI-spørsmål (uten kobling til selskap eller bruker, lagret i 30 dager), er ikke en del
+    av dette: de lagres uansett valg, og uten regnskapstall eller identifiserende opplysninger
+    (avsnitt 3d4 og 8).
+  </p>
+  <p>
+    <strong>«Alt, også bilag» er ikke anonymisert.</strong> Da bruker vi bilagene, teksten vi leste
+    av dem og føringen slik den ble gjort, også navn og andre opplysninger om kunder, leverandører
+    og ansatte, til å teste at Myntos leser bilag riktig. For den bruken er vi
+    behandlingsansvarlige. Det leses bare av dem som lager Myntos, lagres i EØS, brukes ikke til å
+    trene noen modell og deles ikke med noen. Det gjelder fra den dagen valget lagres, og det
+    slettes når selskapet velger et lavere nivå eller slettes fra Myntos. Vi lagrer hvem som gjorde
+    valget, og når.
+  </p>
+    </div>
+  </details>
+
+  {/* 28. november 2026: Oppdatert for KI-chat (lagrede samtaler per selskap),
+      ukentlige kvoter i prosent (beregnet fra forbruk på betalte nivåer) og
+      månedlig fakturering av KI-abonnement (EHF og e-post med PDF).
+      Ordlyden gjennomgås av eieren før publisering. */}
+  <details id="ki-planer">
+    <summary>
+      <span class="acc-title">3d4. KI-chat, KI-planer og fakturering</span>
+      <span class="acc-hint">Lagrede samtaler per selskap, månedlig EHF/PDF-faktura og kvote</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Når du bruker KI-chat på <strong>KI</strong>, sender Myntos et sammendrag av selskapets tall
+    (resultatregnskap, balanse, utestående fakturaer, frister og relevante bokførte bilag for
+    spørsmålet) til valgt KI-nivå i Norge/EU (Løynd for «Lite», «Medium» og «Smart»; Google Cloud
+    Vertex AI i EU for «Ultra» på KI Pro og KI Ekspert), uten modelltrening og uten lagring på disk.
+    Samtaletrådene lagres per selskap i databasen vår i EØS slik at du kan lese dem igjen senere, og
+    slettes når du sletter samtalen eller når selskapet slettes.
+  </p>
+  <p>
+    For å forstå hva brukere faktisk lurer på og gjøre KI-en og funksjonene i Myntos bedre, lagrer
+    vi spørsmål som stilles i KI-flatene (forsiden, KI-chat, hjelpevinduet, faktura, bilag,
+    timelister og ansattportalen) i en egen, anonym logg. Før et spørsmål lagres, maskerer vi
+    automatisk selskapsnavn, brukernavn, motpartsnavn, e-postadresser, organisasjonsnumre,
+    fødselsnumre, kontonumre/IBAN, telefonnumre, eksterne nettadresser og pengebeløp. Tabellen har
+    ingen kolonne for selskap, bruker, IP-adresse eller tråd-ID, leses kun av den som drifter
+    Myntos, trener ingen modeller og slettes automatisk etter 30 dager.
+  </p>
+  <p>
+    Velger en eier en KI-plan på <a href="/planer/">KI-planer</a>, aktiveres et månedlig
+    abonnement som faktureres fra Lindeman Technologies AS. Fakturaen utstedes etter
+    bokføringsforskriften § 5-1 og sendes som EHF over Peppol (via Ademico) når selskapet kan motta
+    EHF, samt som PDF til den oppgitte faktura-e-postadressen (og kan lastes ned i Myntos). Dette er
+    Lindeman Technologies AS sin egen salgsfaktura, ikke regnskapsdata fra selskapets bøker. Dersom
+    en installasjon tilbyr engangskjøp med kort via Mollie, får Mollie bare beløpet, planens navn og
+    en tilfeldig referanse, og kortopplysningene behandles direkte av Mollie som egen
+    behandlingsansvarlig.
+  </p>
+  <p>
+    Hos oss lagres hvilket selskap og hvilken plan abonnementet gjelder, prisen, start- og
+    sluttdato for perioden, hvem som aktiverte eller sa opp, fakturahistorikk og samlet ukentlig
+    forbruk på betalte nivåer.
+  </p>
+    </div>
+  </details>
+
+  <details>
+    <summary>
+      <span class="acc-title">3e. Invitasjoner og e-postlenker</span>
+      <span class="acc-hint">Hashede engangslenker for invitasjon, bekreftelse og nytt passord</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Inviterer du en kollega, lagrer vi e-postadressen invitasjonen er sendt til, rollen den gir,
+    hvem som sendte den og når den ble tatt i bruk. Invitasjonslenken lagres bare som hash og
+    utløper etter sju dager.
+  </p>
+  <p>
+    Vi sender selve invitasjonen som e-post til adressen du oppgir. Meldingen inneholder navnet
+    ditt, navnet på selskapet, rollen og lenken. Har du bekreftet e-postadressen din, er
+    svaradressen din, slik at den som lurer på om invitasjonen er ekte kan svare deg. E-posten går gjennom e-posttjeneren denne
+    installasjonen er satt opp med; kjører du Myntos selv uten en slik tjener, sendes ingenting,
+    og du får lenken til å sende selv.
+  </p>
+  <p>
+    Når du oppretter en konto med passord, sender vi en lenke som bekrefter at e-postadressen er
+    din, og ber du om nytt passord, sender vi en lenke som setter det. Begge lenkene lagres bare
+    som hash, virker bare en gang, og går ut av seg selv: bekreftelsen etter to døgn, passordlenken
+    etter en halvtime. Logger kontoen inn med BankID, får du i stedet en e-post om det, uten lenke,
+    og ber du om å bytte fra BankID til e-post, sender vi en lenke som setter passordet. Den lagres
+    og går ut som passordlenken. E-postene har ingen sporingspiksler og ingen lenker som går via
+    oss eller andre.
+  </p>
+    </div>
+  </details>
+
+  <details>
+    <summary>
+      <span class="acc-title">3e2. Nøkler for KI-agenter og API</span>
+      <span class="acc-hint">Din egen assistent henter data selv; nøkler lagres kun som hash</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Et selskap kan slå på nøkler under Innstillinger for selskapet → Tilgang. Da kan hver person med tilgang til
+    regnskapet lage en nøkkel som lar en KI-assistent, for eksempel ChatGPT, Claude eller en modell
+    dere kjører selv, eller et program dere har laget, lese og føre i regnskapet med den personens
+    tilgang. Det er av til en eier eller administrator har slått det på.
+  </p>
+  <p>
+    Her er det <strong>dere som henter, ikke vi som sender</strong>. Myntos sender ingenting til
+    leverandøren av modellen; assistenten henter det den ber om, og modellen dere har valgt avgjør
+    hvor opplysningene havner. En modell dere kjører selv holder dem hos dere. Bruker dere en
+    leverandør som OpenAI eller Anthropic, kan opplysningene havne utenfor EØS. Regnskapet kan
+    inneholde personopplysninger om kunder, leverandører og ansatte, og for det assistenten henter,
+    er selskapet behandlingsansvarlig på samme måte som når dere eksporterer regnskapet selv. Myntos
+    sjekker ikke hvilken modell som brukes. Dette er ikke en del av KI-forslagene i avsnitt 3d2,
+    som bare går til Løynd.
+  </p>
+  <p>
+    Om hver nøkkel lagrer vi navnet den fikk, hvem som laget den, hva den kan, når den ble laget,
+    tatt i bruk, sist brukt og stoppet, og navnet på programmet som brukte den, slik det oppgir seg
+    selv. Selve nøklene lagres bare som hash. Bilag ført med en nøkkel får nøkkelens navn ved siden
+    av navnet ditt, fordi det er en del av regnskapets opplysning om hvem som registrerte føringen.
+    Du får en e-post når du lager en nøkkel, når en agent tar den i bruk, og hvis vi stopper den
+    fordi den ser ut til å være misbrukt.
+  </p>
+    </div>
+  </details>
+
+  {/* Avsnittet tilbakemeldingssiden lenker til. Det som står her, er det
+      tabellen feedback i backend/src/myntos/domain/feedback/models.py holder,
+      og det den ikke holder. Se docs/feedback.md. */}
+  <details id="tilbakemelding">
+    <summary>
+      <span class="acc-title">3e3. Tilbakemeldinger</span>
+      <span class="acc-hint">Anonyme som standard; ingen konto, IP eller nettleser lagres</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Alle kan sende oss en feil, en forbedring eller et ønske fra tilbakemeldingsknappen på nettstedet og portalene, på <a href="/tilbakemelding/">tilbakemeldingssiden</a>, eller med en KI-agent gjennom API-et. Vi lagrer teksten, typen du valgte, siden du skrev inn, tidspunktet, om avsenderen sa at den var en person eller en KI-agent, og eventuelt e-postadresse og ett frivillig skjermbilde bare hvis du selv legger det ved. Vi lagrer <strong>ikke automatisk hvem som sendte den</strong>: ikke kontoen, selv om du er logget inn, ikke selskapet, ikke IP-adressen og ikke nettleseren. Forespørselen skrives heller ikke i serverens logg.
+  </p>
+  <p>
+    Skjermbilder rekomprimeres slik at EXIF- og GPS-metadata fjernes, lagres kryptert i EØS og sendes aldri videre på e-post. Uten e-postadresse kan vi ikke finne en tilbakemelding igjen for deg. Lenken du får har en referanse (lagret bare som hash) som lar deg se svaret vårt og trekke tilbakemeldingen tilbake, som sletter den sammen med eventuell e-postadresse og skjermbilde. Bare den som drifter Myntos leser innholdet, e-postadressen sendes ikke i varsler, og tilbakemeldinger vises aldri offentlig.
+  </p>
+  <p>
+    Skriver du andre personopplysninger i teksten, eller tar med regnskapsdata i et skjermbilde uten å sladde, lagres det som en del av tilbakemeldingen. Derfor ber skjemaet deg la være og lar deg sladde rett i bildet før du sender.
+  </p>
+    </div>
+  </details>
+
+  <details>
+    <summary>
+      <span class="acc-title">3f. Innlevering til Skatteetaten (ID-porten &amp; Altinn)</span>
+      <span class="acc-hint">Innsending på din egen ID-porten; sendt melding og svar arkiveres</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Innlevering skjer med din egen pålogging via <strong>ID-porten</strong>, og innholdet i
+    meldingen går til Skatteetaten og Altinn, som selv er behandlingsansvarlige for det de mottar.
+    Vi ber aldri om, og lagrer aldri, passordet ditt til ID-porten eller BankID.
+  </p>
+  <p>
+    Med selskapets regnskap lagrer vi det som ble kontrollert og sendt (mva-meldingen eller
+    skattemeldingen med næringsspesifikasjonen), Skatteetatens svar, og hvem som sendte, med navnet
+    ID-porten oppga. Fødselsnummeret ditt lagrer vi ikke med innsendingen; Skatteetatens kvittering
+    navngir deg uansett. Dette er selskapets dokumentasjon av at innleveringen skjedde, og blir
+    stående med regnskapet også om kontoen din slettes. Hva som kan sendes herfra i dag, står på
+    <a href="/funksjoner/">funksjonssiden</a>.
+  </p>
+    </div>
+  </details>
+
+  <details id="efaktura">
+    <summary>
+      <span class="acc-title">3f2. E-faktura over Peppol (via Ademico)</span>
+      <span class="acc-hint">Sending og valgfritt mottak av EHF i EØS</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Når et selskap registreres for e-faktura, sender vi selskapets navn, organisasjonsnummer og
+    forretningsadresse til tilgangspunktet <strong>Ademico Software</strong>, som frakter
+    fakturaene over Peppol-nettverket. Vi sender ingen e-postadresse eller telefonnummer. Ved
+    oppsett av nytt selskap og aktivering av e-faktura er både sending og mottak av
+    leverandørfakturaer valgt som standard (dersom organisasjonsnummeret ikke allerede mottar
+    e-faktura i et annet regnskapsprogram), og da publiseres selskapets organisasjonsnummer i
+    Peppol-nettverket (ELMA/SMP). En administrator kan velge bort mottak ved oppsett eller slå det
+    av og på når som helst under <strong>Innstillinger for selskapet → Tilkoblinger → E-faktura</strong>.
+  </p>
+  <p>
+    Før en faktura til en kunde med organisasjonsnummer utstedes, gjør Myntos et offentlig oppslag
+    i Peppol-nettverket (SML/SMP) med bare kundens organisasjonsnummer for å se om kunden kan ta
+    imot EHF. Når en faktura sendes, går EHF-filen til Ademico og derfra til tilgangspunktet
+    kunden har valgt. Den inneholder det fakturaen inneholder: kundens navn, organisasjonsnummer
+    og adresse, linjene og beløpene, og en referanse hvis du har skrevet inn en. Når mottak er
+    slått på, henter Myntos innkommende leverandørfakturaer fra Ademico og lagrer den opprinnelige
+    EHF-filen sammen med regnskapet i henhold til bokføringsloven § 13. Dersom et selskap selv
+    velger å sende fakturaer, faste fakturaer, tilbud, purringer eller kreditnotaer på e-post til
+    kunden, sendes e-posten med vedlagt PDF via vår EØS-postleverandør
+    <strong>Scaleway SAS</strong> (Paris, Frankrike) med selskapets egen e-postadresse som svaradresse.
+  </p>
+    </div>
+  </details>
+
+  <details id="epostmottak">
+    <summary>
+      <span class="acc-title">3f3. Mottak av fakturaer og bilag på e-post (@myntos.no)</span>
+      <span class="acc-hint">Valgfri e-postinnboks lagret i EØS; kan slås av per selskap</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Hvert selskap får sin egen adresse på <code>@myntos.no</code> (for eksempel
+    <code>test@myntos.no</code>) som kan brukes til å sende PDF-fakturaer og kvitteringsbilder rett
+    inn under <strong>Innboks</strong>. Vi lagrer avsenderadresse (From, teknisk SMTP-avsender og
+    eventuell Reply-To), emnefelt, et utdrag av ren tekst (aldri HTML), resultatet av
+    SPF-/DKIM-/DMARC-kontroll og selve vedleggene i EØS-lageret vårt (R2 med jurisdiksjon
+    «eu» og PostgreSQL i EØS).
+  </p>
+  <p>
+    Vanlig e-post over internett (SMTP) og Cloudflare Email Routing gir ikke garanti for at
+    selve e-posttransporten skjer utelukkende i EØS. Hvis selskapet krever ren EØS-transport hele
+    veien for leverandørfakturaer, bør du bruke <strong>e-faktura (EHF over Peppol)</strong> eller
+    laste opp bilag direkte i Myntos. En administrator kan når som helst slå av e-postmottak eller
+    begrense innboksen til kun godkjente avsendere under <strong>Innboks</strong>.
+  </p>
+    </div>
+  </details>
+
+  <details id="tredjepartskoblinger">
+    <summary>
+      <span class="acc-title">3f4. Tredjepartskoblinger mot nettbutikk, betaling og kasse</span>
+      <span class="acc-hint">Kun aggregerte regnskapstall (ingen sluttkundedata); krypterte nøkler</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    En eier eller administrator kan valgfritt koble selskapet til egne nettbutikker,
+    betalingsformidlere eller kassasystemer (for eksempel Shopify, WooCommerce, Stripe, Vipps
+    MobilePay, Klarna, Zettle, SumUp eller et eget kassasystem via signert webhook) under
+    <a href="/organisasjon/#tredjepart">Innstillinger for selskapet → Tilkoblinger</a>. Disse
+    tjenestene velges og avtales direkte av selskapet, og er <strong>ikke</strong>
+    underdatabehandlere av Lindeman Technologies AS. Selskapet er selv behandlingsansvarlig for
+    avtalen med leverandøren det kobler til, inkludert eventuell behandling utenfor EØS hos
+    leverandøren.
+  </p>
+  <p>
+    Myntos bruker kun lesetilgang der leverandøren støtter det, og lagrer utelukkende
+    <strong>aggregerte regnskapstall</strong> (dagssalg og oppgjør fordelt på mva-satser, refusjoner,
+    gebyrer, netto utbetaling og referanse) i databasen vår i EØS. Myntos lagrer <strong>ikke</strong>
+    navn, e-postadresser, telefonnumre, adresser eller kortnumre til sluttkundene i nettbutikken
+    eller kassen.
+  </p>
+  <p>
+    API-nøkler, OAuth-tokens og signeringshemmeligheter for webhooks krypteres på applikasjonsnivå
+    med AES-256-GCM (med kolonnebundet AAD) og slettes umiddelbart når tilkoblingen fjernes eller
+    når selskapet slettes. Synkroniserte oppgjør havner i <a href="/oppgjor/">Oppgjør</a> for
+    gjennomsyn som standard. Selv om automatisk bokføring slås på for entydige oppgjør i NOK,
+    ligger bokførings- og dokumentasjonsansvaret (inkludert oppbevaring av Z-rapporter fra godkjent
+    kassasystem etter kassasystemlova og bokføringsloven § 13) alltid hos selskapet.
+  </p>
+    </div>
+  </details>
+
+  <details id="mobilapp-gps">
+    <summary>
+      <span class="acc-title">3f5. Mobilappen: kjørebok med GPS, biometri og deling</span>
+      <span class="acc-hint">Posisjon kun under aktiv kjøretur; rå GPS-spor lagres aldri på server</span>
+    </summary>
+    <div class="acc-body">
+  <p>
+    Når du bruker den valgfrie funksjonen <strong>GPS-kjøretur</strong> i Myntos-appen på iOS eller
+    Android, henter appen presis posisjon utelukkende mens en kjøretur er aktivt startet av deg
+    (inkludert når skjermen er låst under turen, vist via låseskjermstatus og systemets
+    posisjonsindikator). Appen ber aldri om bakgrunnstilgang til posisjon utenom aktive kjøreturer.
+  </p>
+  <p>
+    Rå GPS-koordinater og kjøreruter lagres aldri på Myntos sine servere og slettes fra enheten når
+    turen stoppes. Kun start- og sluttkoordinatene slås opp direkte fra telefonen mot
+    <strong>Kartverkets åpne norske adresse-API</strong> (<code>ws.geonorge.no</code>, Norge) for
+    å foreslå norsk gateadresse. Bare det sammendraget du selv bekrefter og lagrer (dato, fra- og
+    til-adresse, antall kilometer, formål og eventuelt registreringsnummer) lagres i selskapets
+    regnskap etter bokføringsloven § 13.
+  </p>
+  <p>
+    Biometrisk innlogging (Face ID, Touch ID eller Android-biometri) lagrer en privat nøkkel lokalt
+    i enhetens sikre nøkkelring (Keychain eller Keystore); kun den offentlige nøkkelen registreres
+    hos Myntos. Kamera, bildebibliotek, posisjon og deling av bilagsfiler fra andre apper brukes
+    utelukkende til regnskapsfunksjonene du selv starter, aldri til annonsering eller sporing.
+  </p>
+    </div>
+  </details>
+</div>

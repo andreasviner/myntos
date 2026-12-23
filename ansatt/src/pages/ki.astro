@@ -139,33 +139,43 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       list.innerHTML = '<p class="muted-sm">Ingen lagrede samtaler ennå.</p>';
       return;
     }
-    for (const t of threads) {
+    for (const thread of threads) {
       const row = document.createElement('div');
-      row.className = `thread-item${t.id === activeThreadId ? ' active' : ''}`;
+      row.className = `thread-item${thread.id === activeThreadId ? ' active' : ''}`;
       row.innerHTML = `
         <button class="thread-open" type="button">
-          <div class="thread-title" data-no-translate>${escapeHtml(t.title)}</div>
-          <div class="thread-prev" data-no-translate>${escapeHtml(t.preview ?? '')}</div>
+          <div class="thread-title" data-no-translate>${escapeHtml(thread.title)}</div>
+          <div class="thread-prev" data-no-translate>${escapeHtml(thread.preview ?? '')}</div>
         </button>
         <button class="thread-del" type="button" title="Slett samtale">×</button>
       `;
       row.querySelector<HTMLButtonElement>('.thread-open')!.onclick = () => {
-        void openThread(t.id);
+        void openThread(thread.id);
       };
       row.querySelector<HTMLButtonElement>('.thread-del')!.onclick = async () => {
         if (!company) return;
-        if (activeThreadId === t.id) abortActiveStream();
+        if (activeThreadId === thread.id) abortActiveStream();
         try {
-          await api.deleteEmployeeThread(company.id, t.id);
-          if (activeThreadId === t.id) {
-            openThreadGen += 1;
-            activeThreadId = null;
-            $('active-thread-title').textContent = 'Ny samtale';
-            $('messages-box').innerHTML = '';
-          }
-          await refreshThreads();
+          await api.deleteEmployeeThread(company.id, thread.id);
         } catch (err) {
           showErr(err instanceof Error ? err.message : 'Kunne ikke slette samtalen.');
+          return;
+        }
+        if (activeThreadId === thread.id) {
+          openThreadGen += 1;
+          activeThreadId = null;
+          $('active-thread-title').textContent = 'Ny samtale';
+          $('messages-box').innerHTML = '';
+        }
+        try {
+          await refreshThreads();
+        } catch {
+          showErr(
+            t(
+              'Samtalen ble slettet, men listen kunne ikke oppdateres. Last siden på nytt.',
+              'The conversation was deleted, but the list could not refresh. Reload the page.',
+            ),
+          );
         }
       };
       list.appendChild(row);
@@ -266,7 +276,11 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
       const uDiv = document.createElement('div');
       uDiv.className = 'msg msg-user';
-      uDiv.innerHTML = `<div class="msg-body" data-no-translate>${escapeHtml(content)}</div>`;
+      const uBody = document.createElement('div');
+      uBody.className = 'msg-body';
+      uBody.setAttribute('data-no-translate', '');
+      uBody.textContent = content;
+      uDiv.append(uBody);
       box.appendChild(uDiv);
 
       const aDiv = document.createElement('div');

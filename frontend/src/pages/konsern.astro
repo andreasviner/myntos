@@ -831,7 +831,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <script>
   import { reportUnexpectedError } from '../lib/clienterrors';
-  import { normaliseAmount } from '../lib/amount';
+  import {
+    readDeltakerForm,
+    readKonsernEliminationForm,
+    readKonsernMemberForm,
+    readKonsernbidragForm,
+    readRentebegrensningForm,
+    readSkattefunnForm,
+  } from '../lib/konsern_forms';
   import { ApiError, type Company } from '../lib/api';
   import {
     addKonsernGroupMember,
@@ -880,10 +887,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function selectedYear(): number {
     const y = Number(yearInput.value);
     return Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : new Date().getFullYear();
-  }
-
-  function normAmt(raw: string): string {
-    return normaliseAmount(raw) ?? '0.00';
   }
 
   function renderWriteGates(): void {
@@ -1499,15 +1502,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#member-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
     if (activeGroupId === null) return;
-    const btn = el<HTMLButtonElement>('#mem-add-btn');
-    btn.disabled = true;
     const st = el('#mem-status');
     setStatus(st, '');
-    void addKonsernGroupMember(company.id, activeGroupId, {
-      member_company_id: Number(el<HTMLSelectElement>('#mem-company-select').value),
-      role: el<HTMLSelectElement>('#mem-role').value as GroupMemberRole,
-      ownership_percent: normAmt(el<HTMLInputElement>('#mem-ownership').value),
-    })
+    const parsed = readKonsernMemberForm();
+    if (!parsed.ok) {
+      setStatus(st, parsed.error);
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#mem-add-btn');
+    btn.disabled = true;
+    void addKonsernGroupMember(company.id, activeGroupId, parsed.value)
       .then(() => {
         setStatus(st, 'Selskapet er lagt til i konsernet.', 'ok');
         return refreshGroups();
@@ -1523,17 +1527,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#elim-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
     if (activeGroupId === null) return;
-    const btn = el<HTMLButtonElement>('#elim-add-btn');
-    btn.disabled = true;
     const st = el('#elim-status');
     setStatus(st, '');
-    void createKonsernElimination(company.id, activeGroupId, {
-      financial_year: selectedYear(),
-      account_number: el<HTMLInputElement>('#elim-account').value.trim(),
-      description: el<HTMLInputElement>('#elim-desc').value.trim(),
-      debit: normAmt(el<HTMLInputElement>('#elim-debit').value),
-      credit: normAmt(el<HTMLInputElement>('#elim-credit').value),
-    })
+    const parsed = readKonsernEliminationForm(selectedYear());
+    if (!parsed.ok) {
+      setStatus(st, parsed.error);
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#elim-add-btn');
+    btn.disabled = true;
+    void createKonsernElimination(company.id, activeGroupId, parsed.value)
       .then(() => {
         el<HTMLFormElement>('#elim-form').reset();
         el<HTMLInputElement>('#elim-debit').value = '0,00';
@@ -1579,23 +1582,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el('#skattefunn-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const btn = el<HTMLButtonElement>('#sf-calc-btn');
-    btn.disabled = true;
     const st = el('#sf-status');
     setStatus(st, '');
-    const payload = {
-      project_number: el<HTMLInputElement>('#sf-number').value.trim(),
-      project_name: el<HTMLInputElement>('#sf-name').value.trim(),
-      internal_hours: normAmt(el<HTMLInputElement>('#sf-hours').value),
-      employee_count: Number(el<HTMLInputElement>('#sf-headcount').value) || 1,
-      internal_hourly_rate: normAmt(el<HTMLInputElement>('#sf-rate').value),
-      external_rd_costs: normAmt(el<HTMLInputElement>('#sf-external').value),
-      other_direct_costs: normAmt(el<HTMLInputElement>('#sf-other').value),
-      public_grants: normAmt(el<HTMLInputElement>('#sf-grants').value),
-    };
+    const parsed = readSkattefunnForm();
+    if (!parsed.ok) {
+      setStatus(st, parsed.error);
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#sf-calc-btn');
+    btn.disabled = true;
     const call = mayWrite()
-      ? saveAdvancedTaxSchedule(company.id, 'skattefunn', selectedYear(), payload)
-      : previewAdvancedTaxSchedule(company.id, 'skattefunn', selectedYear(), payload);
+      ? saveAdvancedTaxSchedule(company.id, 'skattefunn', selectedYear(), parsed.value)
+      : previewAdvancedTaxSchedule(company.id, 'skattefunn', selectedYear(), parsed.value);
     void call
       .then((res) => {
         if (res.data) renderSkattefunnResult(res.data.result);
@@ -1611,22 +1609,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el('#konsernbidrag-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const btn = el<HTMLButtonElement>('#kb-calc-btn');
-    btn.disabled = true;
     const st = el('#kb-status');
     setStatus(st, '');
-    const giverIncRaw = el<HTMLInputElement>('#kb-giver-income').value.trim();
-    const payload = {
-      direction: el<HTMLSelectElement>('#kb-direction').value,
-      counterparty_name: el<HTMLInputElement>('#kb-counterparty').value.trim(),
-      amount_nok: normAmt(el<HTMLInputElement>('#kb-amount').value),
-      with_tax_effect: el<HTMLInputElement>('#kb-tax-effect').checked,
-      ownership_over_90_percent: el<HTMLInputElement>('#kb-own90').checked,
-      giver_taxable_income_before: giverIncRaw ? normAmt(giverIncRaw) : null,
-    };
+    const parsed = readKonsernbidragForm();
+    if (!parsed.ok) {
+      setStatus(st, parsed.error);
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#kb-calc-btn');
+    btn.disabled = true;
     const call = mayWrite()
-      ? saveAdvancedTaxSchedule(company.id, 'konsernbidrag', selectedYear(), payload)
-      : previewAdvancedTaxSchedule(company.id, 'konsernbidrag', selectedYear(), payload);
+      ? saveAdvancedTaxSchedule(company.id, 'konsernbidrag', selectedYear(), parsed.value)
+      : previewAdvancedTaxSchedule(company.id, 'konsernbidrag', selectedYear(), parsed.value);
     void call
       .then((res) => {
         if (res.data) renderKonsernbidragResult(res.data.result);
@@ -1645,23 +1639,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el('#rente-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const btn = el<HTMLButtonElement>('#rb-calc-btn');
-    btn.disabled = true;
     const st = el('#rb-status');
     setStatus(st, '');
-    const eqCo = el<HTMLInputElement>('#rb-eq-co').value.trim();
-    const eqGrp = el<HTMLInputElement>('#rb-eq-grp').value.trim();
-    const payload = {
-      is_in_group: el<HTMLInputElement>('#rb-in-group').checked,
-      net_interest_expense_nok: normAmt(el<HTMLInputElement>('#rb-net-interest').value),
-      related_party_net_interest_nok: normAmt(el<HTMLInputElement>('#rb-related-interest').value),
-      tax_ebitda_nok: normAmt(el<HTMLInputElement>('#rb-ebitda').value),
-      equity_ratio_company_percent: eqCo ? normAmt(eqCo) : null,
-      equity_ratio_group_percent: eqGrp ? normAmt(eqGrp) : null,
-    };
+    const parsed = readRentebegrensningForm();
+    if (!parsed.ok) {
+      setStatus(st, parsed.error);
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#rb-calc-btn');
+    btn.disabled = true;
     const call = mayWrite()
-      ? saveAdvancedTaxSchedule(company.id, 'rentebegrensning', selectedYear(), payload)
-      : previewAdvancedTaxSchedule(company.id, 'rentebegrensning', selectedYear(), payload);
+      ? saveAdvancedTaxSchedule(company.id, 'rentebegrensning', selectedYear(), parsed.value)
+      : previewAdvancedTaxSchedule(company.id, 'rentebegrensning', selectedYear(), parsed.value);
     void call
       .then((res) => {
         if (res.data) renderRenteResult(res.data.result);
@@ -1711,33 +1700,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     ev.preventDefault();
     const st = el('#dk-status');
     setStatus(st, '');
-    const rows = Array.from(document.querySelectorAll<HTMLElement>('#dk-partners-list .partner-row'));
-    const partners = rows.map((row) => ({
-      name: row.querySelector<HTMLInputElement>('.dk-p-name')?.value.trim() ?? '',
-      ownership_percent: normAmt(row.querySelector<HTMLInputElement>('.dk-p-pct')?.value ?? '0'),
-      withdrawals_nok: normAmt(
-        row.querySelector<HTMLInputElement>('.dk-p-withdrawals')?.value ?? '0',
-      ),
-      shielding_basis_nok: normAmt(
-        row.querySelector<HTMLInputElement>('.dk-p-shield')?.value ?? '0',
-      ),
-    }));
-    const check = validatePartnerOwnershipTotal(partners.map((p) => p.ownership_percent));
+    const parsed = readDeltakerForm();
+    if (!parsed.ok) {
+      setStatus(st, parsed.error);
+      return;
+    }
+    const check = validatePartnerOwnershipTotal(parsed.value.partners.map((p) => p.ownership_percent));
     if (!check.valid) {
       setStatus(st, `Eierandelene må summere til 100,00 % (er ${formatPercent(check.totalPercent)}).`);
       return;
     }
     const btn = el<HTMLButtonElement>('#dk-calc-btn');
     btn.disabled = true;
-    const payload = {
-      company_taxable_result_nok: normAmt(el<HTMLInputElement>('#dk-result').value),
-      company_net_wealth_nok: normAmt(el<HTMLInputElement>('#dk-wealth').value),
-      shielding_rate_percent: normAmt(el<HTMLInputElement>('#dk-shield-rate').value),
-      partners,
-    };
     const call = mayWrite()
-      ? saveAdvancedTaxSchedule(company.id, 'deltakerfastsetting', selectedYear(), payload)
-      : previewAdvancedTaxSchedule(company.id, 'deltakerfastsetting', selectedYear(), payload);
+      ? saveAdvancedTaxSchedule(company.id, 'deltakerfastsetting', selectedYear(), parsed.value)
+      : previewAdvancedTaxSchedule(company.id, 'deltakerfastsetting', selectedYear(), parsed.value);
     void call
       .then((res) => {
         if (res.data) renderDeltakerResult(res.data.result);

@@ -1,14 +1,18 @@
-"""Pydantic schemas for supplier invoices and accounts payable routes."""
+"""Pydantic schemas for supplier invoices, prepayments, and FX revaluation routes."""
 
 from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from myntos.api.v1.cashflow.schemas import RemovedAttachmentResponse
+from myntos.domain.faktura.vat import clean_decimal
 from myntos.domain.ledger.service import PaymentMethod
+from myntos.domain.leverandor.prepayments import SupplierPrepaymentStatus
+from myntos.domain.leverandor.revaluation import FxRevaluationKind
 from myntos.domain.leverandor.service import (
     MAX_SUPPLIER_INVOICE_LINES,
     SupplierPaymentState,
@@ -24,6 +28,7 @@ class SupplierInvoiceLineRequest(BaseModel):
     account_number: str | None = Field(default=None, max_length=32)
     description: str | None = Field(default=None, max_length=255)
     dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    project_id: int | None = None
 
 
 class CreateSupplierInvoiceRequest(BaseModel):
@@ -44,6 +49,7 @@ class CreateSupplierInvoiceRequest(BaseModel):
     exchange_rate: Decimal | None = Field(default=None, gt=0)
     exchange_rate_date: date | None = None
     is_credit_note: bool = False
+    allow_duplicate: bool = False
     description: str | None = Field(default=None, max_length=255)
     # Multi-line payload (preferred for bills spanning several accounts or VAT rates).
     lines: list[SupplierInvoiceLineRequest] | None = Field(
@@ -55,6 +61,7 @@ class CreateSupplierInvoiceRequest(BaseModel):
     tax_code: str | None = Field(default=None, max_length=32)
     account_number: str | None = Field(default=None, max_length=32)
     dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    project_id: int | None = None
 
 
 class SupplierPaymentRequest(BaseModel):
@@ -115,7 +122,15 @@ class SupplierInvoiceResponse(BaseModel):
     currency: str
     exchange_rate: Decimal
     exchange_rate_date: date | None
+
+    @field_validator("exchange_rate", mode="after")
+    @classmethod
+    def _clean_exchange_rate(cls, value: Decimal) -> Decimal:
+        return clean_decimal(value)
+
     gross_amount: Decimal
+    prepaid_amount: Decimal = Decimal("0.00")
+    payable_amount: Decimal = Decimal("0.00")
     net_total: Decimal
     vat_total: Decimal
     nok_net_total: Decimal
@@ -149,3 +164,174 @@ class SupplierInvoiceListResponse(BaseModel):
     overdue_total: Decimal
     overdue_count: int
     items: list[SupplierInvoiceResponse]
+
+
+# --- Supplier prepayments (forskuddsbetaling til leverandør) ---------------------
+
+
+class CreateSupplierPrepaymentRequest(BaseModel):
+    """Record a supplier advance payment on account 1480 (default) or 1570."""
+
+    party_id: int
+    payment_date: date
+    amount: Decimal = Field(gt=0)
+    prepayment_account_code: Literal["1480", "1570"] = "1480"
+    payment_account_code: str = Field(default="1920", min_length=4, max_length=32)
+    description: str | None = Field(default=None, max_length=255)
+    reference: str | None = Field(default=None, max_length=128)
+
+
+class ApplySupplierPrepaymentRequest(BaseModel):
+    """Apply part or all of an open supplier prepayment against an unpaid 2400 invoice."""
+
+    supplier_invoice_id: int
+    amount: Decimal = Field(gt=0)
+    applied_date: date
+
+
+class ReversePrepaymentRequest(BaseModel):
+    """Written reason required to reverse a supplier prepayment or application."""
+
+    reason: str = Field(min_length=5, max_length=4000)
+
+
+class SupplierPrepaymentApplicationResponse(BaseModel):
+    id: int
+    prepayment_id: int
+    supplier_invoice_id: int
+    supplier_invoice_number: str
+    applied_amount: Decimal
+    applied_date: date
+    voucher_id: int
+    voucher_no: str
+    reversed_by_voucher_id: int | None
+    reversed_by_voucher_no: str | None
+    created_at: datetime
+
+
+class SupplierPrepaymentResponse(BaseModel):
+    id: int
+    company_id: int
+    party_id: int
+    supplier_name: str
+    supplier_orgnr: str | None
+    prepayment_account_code: str
+    payment_account_code: str
+    payment_date: date
+    amount: Decimal
+    applied_amount: Decimal
+    remaining_amount: Decimal
+    status: SupplierPrepaymentStatus
+    description: str
+    reference: str | None
+    voucher_id: int
+    voucher_no: str
+    reversed_by_voucher_id: int | None
+    reversed_by_voucher_no: str | None
+    created_by_id: int | None
+    created_by_name: str | None
+    created_at: datetime
+    applications: list[SupplierPrepaymentApplicationResponse]
+
+
+class SupplierPrepaymentListResponse(BaseModel):
+    company_id: int
+    open_total: Decimal
+    open_count: int
+    items: list[SupplierPrepaymentResponse]
+
+
+# --- Foreign-currency rate lookup & year-end FX revaluation (valutavurdering) ----
+
+
+class SupplierExchangeRateResponse(BaseModel):
+    """Norges Bank published midkurs (NOK per 1 unit of foreign currency)."""
+
+    currency_code: str
+    quoted_on: date
+    exchange_rate: Decimal
+
+
+class FxClosingRateResponse(BaseModel):
+    """Closing exchange rate applied for one foreign currency on ``as_of_date``."""
+
+    currency: str
+    closing_rate: Decimal
+    quoted_on: date
+    source: Literal["norges_bank", "manuell"]
+
+
+class FxRevaluationItemResponse(BaseModel):
+    """One open foreign-currency receivable (1500) or payable (2400) item."""
+
+    kind: FxRevaluationKind
+    account_number: str
+    document_id: int
+    document_number: str
+    document_date: date
+    party_id: int | None
+    party_name: str
+    is_credit_note: bool
+    currency: str
+    open_foreign_amount: Decimal
+    carrying_rate: Decimal
+    carrying_nok: Decimal
+    closing_rate: Decimal
+    closing_nok: Decimal
+    unrealized_gain: Decimal
+    unrealized_loss: Decimal
+    fx_difference: Decimal
+
+
+class FxRevaluationVoucherLineResponse(BaseModel):
+    """One balanced double-entry line in the year-end FX revaluation voucher."""
+
+    account_number: str
+    account_description: str
+    party_id: int | None
+    party_name: str | None
+    description: str
+    debit: Decimal
+    credit: Decimal
+
+
+class FxRevaluationPreviewResponse(BaseModel):
+    """Read-only preview of unrealized FX gains (8060) and losses (8160) per closing date."""
+
+    company_id: int
+    as_of_date: date
+    closing_rates: list[FxClosingRateResponse]
+    items: list[FxRevaluationItemResponse]
+    total_unrealized_gain: Decimal
+    total_unrealized_loss: Decimal
+    net_fx_effect: Decimal
+    total_debit: Decimal
+    total_credit: Decimal
+    lines: list[FxRevaluationVoucherLineResponse]
+    warnings: list[str]
+
+
+class PostFxRevaluationRequest(BaseModel):
+    """Post a single balanced VAT-free year-end FX revaluation voucher on ``as_of_date``."""
+
+    as_of_date: date
+    rates: dict[str, Decimal] | None = None
+    description: str | None = Field(default=None, max_length=255)
+
+
+class ReverseFxRevaluationRequest(BaseModel):
+    """Optional parameters for reversing an FX revaluation voucher."""
+
+    mode: Literal["nytt_aar", "rett"] | None = None
+    reversal_date: date | None = None
+    description: str | None = Field(default=None, max_length=255)
+
+
+class FxRevaluationBookedResponse(FxRevaluationPreviewResponse):
+    """Posted year-end FX revaluation voucher plus its full item breakdown."""
+
+    voucher_id: int
+    voucher_no: str
+    journal_id: str
+    voucher_type: str
+    description: str

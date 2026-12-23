@@ -41,22 +41,200 @@ jobs:
         run: uv run mypy src tests
       - name: Tests (pytest)
         run: uv run pytest
-      - name: Migration immutability check (PR)
-        if: github.event_name == 'pull_request'
+      - name: Migration immutability check (PR & push to main)
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE_REF"
+            TARGET_REF="origin/$BASE_REF"
+          else
+            if [ -z "$BEFORE_SHA" ] || [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
+              echo "Initial push without base commit; skipping migration immutability diff."
+              exit 0
+            fi
+            git fetch --no-tags --depth=1 origin "$BEFORE_SHA"
+            TARGET_REF="$BEFORE_SHA"
+          fi
           tmp_base="$(mktemp -d)"
           trap 'rm -rf "$tmp_base"' EXIT
-          git archive "origin/$BASE_REF" -- migrations/versions \
+          git archive "$TARGET_REF" -- migrations/versions \
             | tar -C "$tmp_base" -xf -
           uv run python -m myntos.db.verify_schema --fingerprint-migrations "$tmp_base/migrations/versions" \
             | uv run python -m myntos.db.verify_schema --check-immutable - migrations/versions
       - name: Dependency audit (prod)
         run: |
           uv export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/reqs-prod.txt
-          uvx pip-audit -r /tmp/reqs-prod.txt --progress-spinner off
+          # Pillow <=13.0.0 CVE-2026-137940 affects only PIL.ImageMath DIV_I/MOD_I,
+          # unused by Myntos; remove once Pillow 13.1.0+ is published.
+          uvx pip-audit -r /tmp/reqs-prod.txt --progress-spinner off \
+            --ignore-vuln CVE-2026-137940
+
+  backend-postgres:
+    name: Backend PostgreSQL (Alembic, schema parity, row locks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        env:
+          POSTGRES_USER: myntos
+          POSTGRES_PASSWORD: myntos
+          POSTGRES_DB: myntos_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U myntos -d myntos_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      ENVIRONMENT: test
+      DATABASE_URL: postgresql+asyncpg://myntos:myntos@127.0.0.1:5432/myntos_test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Apply Alembic migrations on empty PostgreSQL
+        run: |
+          uv run alembic upgrade head
+          # Verify idempotent re-run at head.
+          uv run alembic upgrade head
+      - name: Verify live PostgreSQL schema matches ORM models & Alembic head
+        run: uv run python -m myntos.db.verify_schema --alembic-dir .:alembic_version
+      - name: Verify PostgreSQL row locks, JSONB, Numeric scale & advisory leader lock
+        run: |
+          uv run python - <<'PY'
+          import asyncio
+          from datetime import date
+          from decimal import Decimal
+
+          import sqlalchemy as sa
+          from sqlalchemy import select, text
+          from sqlalchemy.ext.asyncio import async_sessionmaker
+
+          from myntos.db.session import dispose_engine, get_engine
+          from myntos.domain.faktura.models import DocumentSeries
+          from myntos.domain.faktura.service.numbering import _next_document_number
+          from myntos.domain.identity.models import Organization
+          from myntos.domain.ledger.models import Company
+          from myntos.main import _acquire_background_leader_lock
+
+
+          async def main() -> None:
+              engine = get_engine()
+              factory = async_sessionmaker(engine, expire_on_commit=False)
+
+              # 1. Verify PostgreSQL session advisory lock mutual exclusion on a dedicated
+              # AUTOCOMMIT connection (no idle-in-transaction, genuine cross-session release).
+              ok1, lock1 = await _acquire_background_leader_lock(use_real_engine=True)
+              assert ok1 and lock1 is not None, "First worker should acquire PG advisory lock"
+              assert not lock1.connection.in_transaction(), (
+                  "Advisory lock connection must use AUTOCOMMIT (not idle in transaction)"
+              )
+              pid1 = await lock1.connection.scalar(text("SELECT pg_backend_pid()"))
+              async with factory() as db:
+                  state1 = await db.scalar(
+                      text("SELECT state FROM pg_stat_activity WHERE pid = :pid"),
+                      {"pid": pid1},
+                  )
+                  assert state1 == "idle", f"Expected idle autocommit session, got {state1!r}"
+              ok2, lock2 = await _acquire_background_leader_lock(use_real_engine=True)
+              assert not ok2 and lock2 is None, "Second worker must not acquire PG advisory lock"
+              await lock1.close()
+              ok3, lock3 = await _acquire_background_leader_lock(use_real_engine=True)
+              assert ok3 and lock3 is not None, "Lock should be re-acquirable after leader disconnect"
+              pid3 = await lock3.connection.scalar(text("SELECT pg_backend_pid()"))
+              assert pid3 != pid1, (
+                  f"Expected fresh session after NullPool close, got same pid {pid1}"
+              )
+              await lock3.close()
+
+              # 2. Seed an organization, company, and initial DocumentSeries row.
+              async with factory() as db:
+                  org = Organization(slug="ci-pg-lock-org", name="CI PG Lock Org")
+                  db.add(org)
+                  await db.flush()
+                  company = Company(organization_id=org.id, orgnr="910000012", name="CI PG Lock AS")
+                  db.add(company)
+                  await db.flush()
+                  first_num = await _next_document_number(db, company, issue_date=date(2026, 6, 1))
+                  assert first_num == "2026-0001", f"Unexpected first number: {first_num}"
+                  company_id = company.id
+                  await db.commit()
+
+              # 3. Verify real PostgreSQL SELECT ... FOR UPDATE serializes concurrent numbering.
+              tx1_locked = asyncio.Event()
+              tx2_started = asyncio.Event()
+              events: list[str] = []
+
+              async def worker_one() -> str:
+                  async with factory() as db1:
+                      c1 = await db1.get(Company, company_id)
+                      assert c1 is not None
+                      num = await _next_document_number(db1, c1, issue_date=date(2026, 6, 2))
+                      events.append("tx1_locked")
+                      tx1_locked.set()
+                      await tx2_started.wait()
+                      await asyncio.sleep(0.15)
+                      events.append("tx1_committing")
+                      await db1.commit()
+                      return num
+
+              async def worker_two() -> str:
+                  await tx1_locked.wait()
+                  async with factory() as db2:
+                      c2 = await db2.get(Company, company_id)
+                      assert c2 is not None
+                      tx2_started.set()
+                      num = await _next_document_number(db2, c2, issue_date=date(2026, 6, 2))
+                      events.append("tx2_acquired")
+                      await db2.commit()
+                      return num
+
+              n1, n2 = await asyncio.gather(worker_one(), worker_two())
+              assert sorted([n1, n2]) == ["2026-0002", "2026-0003"], f"Race produced {(n1, n2)}"
+              assert events.index("tx1_committing") < events.index("tx2_acquired"), (
+                  f"Expected FOR UPDATE to block tx2 until tx1 committed; got {events}"
+              )
+
+              # 4. Verify PostgreSQL-specific JSONB columns and fixed-scale Numeric behavior.
+              async with factory() as db:
+                  jsonb_type = await db.scalar(
+                      text(
+                          "SELECT data_type FROM information_schema.columns "
+                          "WHERE table_schema = current_schema() "
+                          "AND table_name = 'skattemelding_filing' AND column_name = 'answers'"
+                      )
+                  )
+                  assert jsonb_type == "jsonb", f"Expected jsonb column, got {jsonb_type!r}"
+                  series_count = await db.scalar(
+                      select(sa.func.count()).select_from(DocumentSeries).where(
+                          DocumentSeries.company_id == company_id
+                      )
+                  )
+                  assert series_count == 1
+                  dec_val = await db.scalar(text("SELECT CAST('10.50' AS NUMERIC(38, 2))"))
+                  assert dec_val == Decimal("10.50")
+
+              await dispose_engine()
+              print("PostgreSQL verification passed: advisory lock, FOR UPDATE, JSONB, Numeric OK.")
+
+
+          asyncio.run(main())
+          PY
 
   frontend:
     name: Frontend (check, build)
@@ -167,6 +345,51 @@ jobs:
         run: pnpm check:i18n
       - name: Dependency audit (prod)
         run: pnpm audit --prod --audit-level=moderate
+
+  cloudflare-workers:
+    name: Cloudflare Workers (type-check, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Type-check Cloudflare Workers (tsc)
+        run: pnpm check:workers
+      - name: Unit tests for Cloudflare Workers (vitest)
+        run: pnpm test:workers
+
+  docker:
+    name: Docker images (backend, frontend + Caddyfile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOCKER_BUILDKIT: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build backend Docker image
+        run: docker build --file backend/Dockerfile --tag myntos-backend:ci .
+      - name: Smoke-test backend Docker image import
+        run: docker run --rm --entrypoint python myntos-backend:ci -c "import myntos; print(myntos.__version__)"
+      - name: Build frontend Docker image
+        run: docker build --file frontend/Dockerfile --tag myntos-frontend:ci .
+      - name: Validate self-hosting Caddyfile inside frontend image
+        run: docker run --rm myntos-frontend:ci caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
   secrets:
     name: Secret scan (gitleaks)

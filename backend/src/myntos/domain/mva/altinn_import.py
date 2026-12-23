@@ -331,20 +331,13 @@ def _text(element: ET.Element | None, name: str) -> str | None:
 
 
 def _parse_decimal(raw: str | None, *, quantize_money: bool = True) -> Decimal | None:
-    if raw is None:
-        return None
-    cleaned = (
-        raw.strip().replace("\u00a0", "").replace(" ", "").replace("\u2212", "-").replace(",", ".")
-    )
-    if not cleaned:
-        return None
+    from myntos.core.amount_parse import parse_optional_decimal
+
     try:
-        dec = Decimal(cleaned)
-    except InvalidOperation:
+        dec = parse_optional_decimal(raw)
+    except ValueError:
         return None
-    if not dec.is_finite() or abs(dec.adjusted()) > 15:
-        return None
-    if not quantize_money:
+    if dec is None or not quantize_money:
         return dec
     try:
         return dec.quantize(_ORE)

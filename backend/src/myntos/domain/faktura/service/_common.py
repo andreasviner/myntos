@@ -71,6 +71,7 @@ def _document_query() -> Select[tuple[SalesDocument]]:
     return select(SalesDocument).options(
         selectinload(SalesDocument.lines),
         selectinload(SalesDocument.party),
+        selectinload(SalesDocument.project),
     )
 
 

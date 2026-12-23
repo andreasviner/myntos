@@ -293,6 +293,7 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
       // claiming to hold what the document said.
       ctx.actions.markField('type_code', null);
       ctx.actions.markField('tax_code', null);
+      ctx.actions.markField('account_number', null);
       // And the bilag is read again with the user's answer, so the category,
       // the VAT code and the description come from the right side of the
       // ledger instead of being left for them to redo. A read already under
@@ -301,6 +302,7 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
       // is the read's to fill again rather than the user's.
       ctx.touched.delete('type_code');
       ctx.touched.delete('tax_code');
+      ctx.touched.delete('account_number');
       ctx.byAnswer.clear();
       // The direction decides which categories exist, so an answer that chose
       // one was about the other side. A new read, because the category menu
@@ -311,9 +313,7 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
       if (ctx.chosen.length > 0 && ctx.lastSuggestion !== null) {
         // The user's own sentence is context; one the model is writing or
         // wrote is output, and is written again.
-        void ctx.actions.readDocuments({
-          keepDescription: ctx.ownDescription && ctx.descriptionBox.value.trim() !== '',
-        });
+        void ctx.actions.readDocuments();
       }
     }
     // The amount question can also be answered in the amount field itself,

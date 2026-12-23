@@ -54,6 +54,18 @@ export interface IssuedAgentKey {
   connection_key: string;
 }
 
+export interface ExchangedAgentToken {
+  access_token: string;
+  token_type: 'Bearer';
+  expires_in: number;
+  refresh_token: string;
+  refresh_token_expires_in: number;
+  scope: string;
+  approval_scope: string;
+  company_id: number;
+  company_name: string;
+}
+
 export const listAgentKeys = (companyId: number): Promise<AgentKey[]> =>
   request<AgentKey[]>(`/api/v1/companies/${companyId}/agent-keys`);
 
@@ -68,6 +80,20 @@ export const createAgentKey = (
     scopes,
     approval_scopes: approvalScopes,
   });
+
+/**
+ * Exchange a one-time connection key (`myntos_ck_…`) or rotating refresh token
+ * (`myntos_rt_…`) for a 15-minute access token (`myntos_at_…`) and refresh token.
+ *
+ * Used on `/utvikler/#ekstern-mcp` when a signed-in user generates a ready-to-copy
+ * manual Bearer MCP configuration directly in the page. Tokens stay in page memory only.
+ */
+export const exchangeAgentToken = (
+  payload:
+    | { grant_type: 'connection_key'; connection_key: string }
+    | { grant_type: 'refresh_token'; refresh_token: string },
+): Promise<ExchangedAgentToken> =>
+  json<ExchangedAgentToken>('/api/v1/agent/token', 'POST', payload);
 
 export const stopAgentKey = (companyId: number, keyId: number): Promise<void> =>
   request<void>(`/api/v1/companies/${companyId}/agent-keys/${keyId}`, { method: 'DELETE' });

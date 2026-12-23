@@ -24,7 +24,7 @@ from myntos.domain.lager.models import (
     ValuationMethod,
 )
 from myntos.domain.lager.service.types import QTY_ZERO, _check_money, _check_qty, _clean_text
-from myntos.domain.lager.service.valuation import compute_stock_valuation
+from myntos.domain.lager.service.valuation import valuation_from_movements
 from myntos.domain.lager.service.warehouses import _get_product, _get_warehouse
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
@@ -171,8 +171,8 @@ async def transfer_stock(
         )
     )
     method = settings.valuation_method if settings else ValuationMethod.VEKTET_SNITT.value
-    val = compute_stock_valuation(
-        [(m.quantity_delta, m.unit_cost) for m in src_movs],
+    val = valuation_from_movements(
+        src_movs,
         method=method,
         fallback_unit_cost=product.cost_price or ZERO,
     )

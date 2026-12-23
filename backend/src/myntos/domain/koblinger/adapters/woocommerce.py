@@ -18,6 +18,7 @@ import httpx
 from myntos.domain.koblinger.adapters.base import (
     BaseConnectorAdapter,
     ConnectionTestResult,
+    ConnectorEventBatch,
     ConnectorFieldSpec,
     ConnectorManifest,
     compute_vat_pct,
@@ -213,7 +214,6 @@ class WooCommerceAdapter(BaseConnectorAdapter):
             )
             payment_buckets: dict[str, Decimal] = defaultdict(lambda: ZERO)
             gross_sales = ZERO
-            refunds = ZERO
             currencies: set[str] = set()
             warnings: list[str] = []
 
@@ -254,53 +254,11 @@ class WooCommerceAdapter(BaseConnectorAdapter):
                 for key, amt in order_buckets.items():
                     sale_buckets[key] += amt
 
-                order_refund = ZERO
-                attributed_refund = ZERO
-                for ref_item in order.get("refunds") or []:
-                    r_total = abs(quantize_money(str(ref_item.get("total", "0.00"))))
-                    order_refund += r_total
-                    for rli in ref_item.get("line_items") or []:
-                        r_net = abs(quantize_money(str(rli.get("total", "0.00"))))
-                        r_tax = abs(quantize_money(str(rli.get("total_tax", "0.00"))))
-                        r_gross = r_net + r_tax
-                        if r_gross == ZERO:
-                            continue
-                        r_rate = compute_vat_pct(r_net, r_tax)
-                        sale_buckets[
-                            (SaleLineCategory.PRODUCT, r_rate, is_export and r_rate == ZERO)
-                        ] -= r_gross
-                        attributed_refund += r_gross
-
-                unattributed_refund = order_refund - attributed_refund
-                if order_refund > ZERO:
-                    refunds += order_refund
-                if unattributed_refund > ZERO:
-                    order_total_gross = sum(order_buckets.values(), start=ZERO)
-                    if order_buckets and unattributed_refund == order_total_gross:
-                        # Full refund of the order: reverse every bucket cleanly by exact rate.
-                        for key, amt in order_buckets.items():
-                            sale_buckets[key] -= amt
-                    elif len(order_buckets) == 1:
-                        sole_key = next(iter(order_buckets))
-                        sale_buckets[sole_key] -= unattributed_refund
-                    elif order_buckets:
-                        top_key = max(order_buckets, key=lambda k: order_buckets[k])
-                        sale_buckets[top_key] -= unattributed_refund
-                        warnings.append(
-                            "Delvis refusjon på ordre med flere mva-satser mangler linjefordeling. "
-                            "Kontroller mva-fordelingen før bokføring."
-                        )
-                    else:
-                        # Rule 12: never invent 25 % VAT for a refund without sale buckets.
-                        sale_buckets[(SaleLineCategory.PRODUCT, None, False)] -= unattributed_refund
-                        warnings.append(
-                            "Refusjon uten tilhørende salgsgrunnlag mangler mva-sats. "
-                            "Bekreft riktig mva-kode før bokføring."
-                        )
-
+                # Order sales events always represent gross/original order amounts;
+                # refunds are emitted once as standalone ``woo_refund_<order>_<id>`` events.
                 order_total = quantize_money(str(order.get("total", "0.00")))
                 method = _woo_payment_method(str(order.get("payment_method") or "card"))
-                payment_buckets[method] += order_total - order_refund
+                payment_buckets[method] += order_total
 
             if len(currencies) > 1:
                 warnings.append(
@@ -365,7 +323,7 @@ class WooCommerceAdapter(BaseConnectorAdapter):
                     description=desc,
                     currency=currency,
                     gross_sales=gross_sales,
-                    refunds=refunds,
+                    refunds=ZERO,
                     fees=ZERO,
                     net_amount=net_amount,
                     transaction_count=len(day_orders),
@@ -377,6 +335,178 @@ class WooCommerceAdapter(BaseConnectorAdapter):
                     raw_metadata=meta,
                 )
             )
+        return events
+
+    def _extract_standalone_refund_events(
+        self,
+        orders: list[dict[str, Any]],
+        *,
+        store_url: str,
+        since: date | None = None,
+        until: date | None = None,
+    ) -> list[CanonicalCommerceEvent]:
+        """Emit standalone refund events for refunds in ``[since, until]`` on any order.
+
+        Order sales events always hold gross/original totals so refunds are
+        emitted exactly once under ``woo_refund_<order_id>_<refund_id>``.
+        """
+        events: list[CanonicalCommerceEvent] = []
+        seen_refund_keys: set[str] = set()
+        for order in orders:
+            status_val = str(order.get("status") or "").lower()
+            if status_val not in {"completed", "processing", "refunded"}:
+                continue
+            dt_str = order.get("date_paid") or order.get("date_created")
+            refunds_list = order.get("refunds") or []
+            if not refunds_list:
+                continue
+
+            order_id = str(order.get("id") or "").strip()
+            curr = str(order.get("currency") or "NOK").upper()
+            billing = order.get("billing") or {}
+            shipping = order.get("shipping") or {}
+            country = str(shipping.get("country") or billing.get("country") or "NO").upper()
+            is_export = country != "NO"
+            method = _woo_payment_method(str(order.get("payment_method") or "card"))
+
+            order_buckets: dict[tuple[SaleLineCategory, Decimal, bool], Decimal] = defaultdict(
+                lambda: ZERO
+            )
+            for item in order.get("line_items") or []:
+                net = quantize_money(str(item.get("total", "0.00")))
+                tax = quantize_money(str(item.get("total_tax", "0.00")))
+                gross = net + tax
+                if gross != ZERO:
+                    rate_pct = compute_vat_pct(net, tax)
+                    key = (SaleLineCategory.PRODUCT, rate_pct, is_export and rate_pct == ZERO)
+                    order_buckets[key] += gross
+            for ship in order.get("shipping_lines") or []:
+                net = quantize_money(str(ship.get("total", "0.00")))
+                tax = quantize_money(str(ship.get("total_tax", "0.00")))
+                gross = net + tax
+                if gross != ZERO:
+                    rate_pct = compute_vat_pct(net, tax)
+                    key = (SaleLineCategory.SHIPPING, rate_pct, is_export and rate_pct == ZERO)
+                    order_buckets[key] += gross
+
+            for ref_item in refunds_list:
+                refund_id = str(ref_item.get("id") or "").strip()
+                if not refund_id:
+                    continue
+                ext_id = f"woo_refund_{order_id}_{refund_id}"
+                if ext_id in seen_refund_keys:
+                    continue
+                ref_ts = ref_item.get("date_created") or order.get("date_modified") or dt_str
+                if not ref_ts:
+                    continue
+                refund_day = to_oslo_date(ref_ts)
+                if since is not None and refund_day < since:
+                    continue
+                if until is not None and refund_day > until:
+                    continue
+                r_total = abs(quantize_money(str(ref_item.get("total", "0.00"))))
+                if r_total == ZERO:
+                    continue
+
+                sale_buckets: dict[tuple[SaleLineCategory, Decimal | None, bool], Decimal] = (
+                    defaultdict(lambda: ZERO)
+                )
+                warnings: list[str] = []
+                attributed = ZERO
+                for rli in ref_item.get("line_items") or []:
+                    r_net = abs(quantize_money(str(rli.get("total", "0.00"))))
+                    r_tax = abs(quantize_money(str(rli.get("total_tax", "0.00"))))
+                    r_gross = r_net + r_tax
+                    if r_gross == ZERO:
+                        continue
+                    r_rate = compute_vat_pct(r_net, r_tax)
+                    sale_buckets[
+                        (SaleLineCategory.PRODUCT, r_rate, is_export and r_rate == ZERO)
+                    ] -= r_gross
+                    attributed += r_gross
+
+                unattributed = r_total - attributed
+                if unattributed > ZERO:
+                    order_total_gross = sum(order_buckets.values(), start=ZERO)
+                    if order_buckets and unattributed == order_total_gross:
+                        for key, amt in order_buckets.items():
+                            sale_buckets[key] -= amt
+                    elif len(order_buckets) == 1:
+                        sole_key = next(iter(order_buckets))
+                        sale_buckets[sole_key] -= unattributed
+                    elif order_buckets:
+                        top_key = max(order_buckets, key=lambda k: order_buckets[k])
+                        sale_buckets[top_key] -= unattributed
+                        warnings.append(
+                            "Delvis refusjon på ordre med flere mva-satser mangler linjefordeling. "
+                            "Kontroller mva-fordelingen før bokføring."
+                        )
+                    else:
+                        sale_buckets[(SaleLineCategory.PRODUCT, None, False)] -= unattributed
+                        warnings.append(
+                            "Refusjon uten tilhørende salgsgrunnlag mangler mva-sats. "
+                            "Bekreft riktig mva-kode før bokføring."
+                        )
+
+                sales_lines = tuple(
+                    CanonicalSaleLine(
+                        gross_amount=amt,
+                        vat_rate_pct=rate_pct,
+                        is_export=is_exp,
+                        category=cat,
+                        description=(
+                            f"WooCommerce refusjon ({rate_pct.normalize():f} % mva)"
+                            if rate_pct is not None
+                            else "WooCommerce refusjon (ukjent mva-sats)"
+                        ),
+                    )
+                    for (cat, rate_pct, is_exp), amt in sorted(
+                        sale_buckets.items(),
+                        key=lambda x: (
+                            x[0][0].value,
+                            -(x[0][1] if x[0][1] is not None else Decimal("-1")),
+                        ),
+                    )
+                    if amt != ZERO
+                )
+                payment_lines = (
+                    CanonicalPaymentLine(
+                        method=method,
+                        amount=-r_total,
+                        description=f"WooCommerce refusjon {method} ({refund_day:%d.%m.%Y})",
+                    ),
+                )
+                seen_refund_keys.add(ext_id)
+                events.append(
+                    CanonicalCommerceEvent(
+                        external_event_id=ext_id,
+                        kind=EventKind.DAILY_SALES,
+                        provider=self.manifest.slug,
+                        event_date=refund_day,
+                        reference=f"WCR-{refund_id}"[:35],
+                        description=(
+                            f"WooCommerce refusjon #{refund_id} (ordre #{order_id}, "
+                            f"{refund_day:%d.%m.%Y})"
+                        )[:255],
+                        currency=curr,
+                        gross_sales=ZERO,
+                        refunds=r_total,
+                        fees=ZERO,
+                        net_amount=-r_total,
+                        transaction_count=1,
+                        sales_lines=sales_lines,
+                        fee_lines=(),
+                        payment_lines=payment_lines,
+                        warnings=tuple(warnings),
+                        needs_review=bool(warnings) or curr != "NOK",
+                        raw_metadata={
+                            "store_url": store_url,
+                            "order_id": order_id,
+                            "refund_id": refund_id,
+                            "latest_refund_date": refund_day.isoformat(),
+                        },
+                    )
+                )
         return events
 
     async def fetch_events(
@@ -423,17 +553,67 @@ class WooCommerceAdapter(BaseConnectorAdapter):
                 break
             if page == 10:
                 truncated = True
-        events = self._aggregate_orders(all_orders, store_url=base_url, since=since, until=until)
+
+        # Also query orders modified in [since, until] so refunds issued on older
+        # already-booked orders are picked up cleanly.
+        modified_orders: list[dict[str, Any]] = []
+        for page in range(1, 11):
+            m_status, m_body = await fetch_bounded_bytes(
+                http_client,
+                "GET",
+                f"{base_url}/wp-json/wc/v3/orders",
+                provider_name="WooCommerce",
+                auth=(ck, cs),
+                params={
+                    "modified_after": start_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "modified_before": end_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "per_page": 100,
+                    "page": page,
+                    "status": "completed,processing,refunded",
+                },
+            )
+            if m_status in {401, 403}:
+                raise ConnectorAuthError("WooCommerce avviste API-nøklene")
+            if m_status >= 400:
+                raise ConnectorSyncError(f"WooCommerce oppdaterte ordrer ga HTTP {m_status}")
+            m_batch = parse_decimal_json(m_body, provider_name="WooCommerce")
+            if not isinstance(m_batch, list) or not m_batch:
+                break
+            modified_orders.extend(m_batch)
+            if len(m_batch) < 100:
+                break
+            if page == 10:
+                truncated = True
+
+        merged_by_id: dict[str, dict[str, Any]] = {}
+        anon_orders: list[dict[str, Any]] = []
+        for order in [*all_orders, *modified_orders]:
+            if not isinstance(order, dict):
+                continue
+            oid = str(order.get("id") or "").strip()
+            if oid:
+                merged_by_id[oid] = order
+            else:
+                anon_orders.append(order)
+        combined_orders = [*merged_by_id.values(), *anon_orders]
+
+        events = self._aggregate_orders(
+            combined_orders, store_url=base_url, since=since, until=until
+        )
+        refund_events = self._extract_standalone_refund_events(
+            combined_orders, store_url=base_url, since=since, until=until
+        )
+        combined = [*events, *refund_events]
         if truncated:
             trunc_warn = (
-                "WooCommerce nådde grensen på 1 000 ordrer i én henting; "
+                "WooCommerce nådde grensen på 1 000 ordrer i en henting; "
                 "kontroller at dagsoppgjøret er fullstendig før bokføring."
             )
-            events = [
+            combined = [
                 dataclasses.replace(ev, warnings=(*ev.warnings, trunc_warn), needs_review=True)
-                for ev in events
+                for ev in combined
             ]
-        return events
+        return ConnectorEventBatch(combined, truncated=truncated)
 
     def verify_and_parse_webhook(
         self,
@@ -455,10 +635,13 @@ class WooCommerceAdapter(BaseConnectorAdapter):
         if not isinstance(order, dict) or not order.get("id"):
             return []
         try:
-            return self._aggregate_orders(
+            store_url = str(config.get("store_url") or "")
+            order_events = self._aggregate_orders(
                 [order],
-                store_url=str(config.get("store_url") or ""),
+                store_url=store_url,
                 single_order_id=str(order["id"]).strip(),
             )
+            refund_events = self._extract_standalone_refund_events([order], store_url=store_url)
+            return [*order_events, *refund_events]
         except (ValueError, InvalidOperation, KeyError, TypeError) as err:
             raise InvalidConnectorConfigError("ugyldig ordredata i WooCommerce webhook") from err

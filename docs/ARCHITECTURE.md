@@ -125,7 +125,7 @@ either of two Altinn-backed proofs:
 1. **Purpose-scoped ID-porten confirmation (`POST /api/v1/companies/{id}/bekreft`):**
    the caller starts an ID-porten login with `purpose=bekreft`, which requests
    only `openid` (+ `profile` if configured) and
-   `altinn:accessmanagement/authorizedparties` — never
+   `altinn:accessmanagement/authorizedparties`; never
    `altinn:instances.read`/`.write` (inbox/archive/signing) or
    `skatteetaten:*`. That token is spent on Altinn's own list of parties the
    caller may act for (`integrations/altinn/authorized_parties.py`), and only an
@@ -147,7 +147,7 @@ either of two Altinn-backed proofs:
 
 Both paths rest on Altinn's own authority check rather than a weaker check of
 our own invention. Three columns record confirmation (`verified_at`,
-`verified_by_user_id`, and — when confirmed via ID-porten — `altinn_party_id`).
+`verified_by_user_id`, and (when confirmed via ID-porten) `altinn_party_id`).
 
 **More than one set of books may be confirmed for an orgnr, and never without a
 warning.** Until 2026-10-22 a unique index allowed one confirmed claim per orgnr
@@ -942,7 +942,7 @@ The rules, and why:
   (`gl_transaction_line.settles_document_pk`, since 2026-11-19, migration
   `6ad191291425`), and what an invoice has been paid is read off those lines,
   reversals included, never stored beside them
-  (`domain/faktura/payments.py`). Never booked on the due date: the bank
+  (`domain/faktura/payments/`). Never booked on the due date: the bank
   statement is the documentation. A reversal copies the link, so undoing a
   payment in the register makes the invoice owed again without the register
   knowing invoices exist; a *correction* of one is refused
@@ -2053,7 +2053,7 @@ details, becomes a proposed buyer, terms and lines (the second route asks for
 the lines alone). The same rule holds in a different shape: the model
 **restates what the user already typed** and computes nothing. Quantity and unit
 price come out of the user's own text; every amount on the document is derived
-from them by `faktura/service.py` exactly as it would be for a hand-typed line.
+from them by `domain/faktura/service/` exactly as it would be for a hand-typed line.
 The VAT treatment is again a numbered menu, narrowed to the zero option when the
 company is outside Merverdiavgiftsregisteret, so a proposal that charges VAT
 unlawfully (mval. § 15-14) is not on offer rather than caught later.
@@ -2104,8 +2104,8 @@ and `frontend/src/pages/databehandleravtale.astro` (both drawing their
 sub-processor list from `frontend/src/data/underdatabehandlere.ts`) tell the
 user where AI is used, what leaves the building and who runs the model. A new
 use those pages do not describe is a bug in the pages, not an undocumented
-feature. `MAX_DOCUMENT_CHARS` and `MAX_BILAG_CHARS` in `classification.py` (per
-file, and over the whole bilag) and `MAX_REQUEST_CHARS` in `drafting.py` are the
+feature. `MAX_DOCUMENT_CHARS` and `MAX_BILAG_CHARS` in `myntos_ki.bilag.classification` (per
+file, and over the whole bilag) and `MAX_REQUEST_CHARS` in `myntos_ki.faktura.drafting` are the
 same promise in code: send the model what the question
 needs, and no more. Note what is *not* sent with a line proposal: not the
 buyer, not the company, not the ledger. The question does not need them.
@@ -2125,7 +2125,7 @@ buyer, not the company, not the ledger. The question does not need them.
   MVA-melding (the melding is an aggregation `GROUP BY (mvaKode,
   spesifikasjon, sats)` per period). The spesifikasjon is a column on the
   ledger line (`vat_specification`), set only where the tax information is.
-- **The kontoplan belongs to the company, not to the seed.** `chart.py` is what
+- **The kontoplan belongs to the company, not to the seed.** `domain/ledger/chart/` is what
   a new company starts with; nothing may assume an account's number is in it,
   and a grouping row a person chose (`chosen_at`) is never rewritten by a
   migration correcting the seed.
@@ -2220,7 +2220,7 @@ buyer, not the company, not the ledger. The question does not need them.
 - **Database:** **Neon managed PostgreSQL in Frankfurt, Germany
   (`eu-central-1`, EEA)** with continuous point-in-time recovery (PITR) and
   5-minute scale-to-zero compute. Connect directly with asyncpg (or via Neon's
-  `-pooler` PgBouncer endpoint — `myntos.db.session` auto-detects `-pooler`
+  `-pooler` PgBouncer endpoint; `myntos.db.session` auto-detects `-pooler`
   hostnames and passes `statement_cache_size=0`); Hyperdrive is JS-Workers-only
   and its default query caching is dangerous for ledger reads anyway.
   `myntos.db.session` uses `pool_recycle=240` plus a zero-RTT SQLAlchemy
@@ -2308,8 +2308,8 @@ ordered to store in Norway after a compliance breach.
   `klienter`, `mva`, `skattemelding`, `aarsregnskap`), so linking personal
   identity requests zero Altinn scopes, company confirmation (`bekreft`)
   requests only `openid` (+ `profile`) and
-  `altinn:accessmanagement/authorizedparties` — never `altinn:instances.*` or
-  `skatteetaten:*` — and filing/signing scopes are requested only for the
+  `altinn:accessmanagement/authorizedparties`; never `altinn:instances.*` or
+  `skatteetaten:*`; and filing/signing scopes are requested only for the
   specific filing flow. Omitting `purpose` keeps backward-compatible full
   configured scopes. Splitting clients per API would add keys to rotate without
   narrowing any issued token further

@@ -81,6 +81,17 @@ def _client() -> httpx.AsyncClient:
 class AltinnInstanceError(Exception):
     """An Altinn 3 app rejected a request, or answered unusably."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        uncertain: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.uncertain = uncertain
+
 
 @dataclass(frozen=True)
 class InstanceRef:
@@ -389,7 +400,11 @@ class AppInstanceClient:
                     headers=request_headers,
                 )
             except httpx.HTTPError as error:
-                raise AltinnInstanceError(f"could not reach {self._base}") from error
+                raise AltinnInstanceError(
+                    f"could not reach {self._base}",
+                    status_code=None,
+                    uncertain=True,
+                ) from error
 
     async def _request(
         self,
@@ -410,14 +425,24 @@ class AppInstanceClient:
             # Altinn's problem details name the validation rule that failed, and
             # that is the difference between a fixable melding and a mystery.
             raise AltinnInstanceError(
-                f"{method} {path} failed ({response.status_code}): {response.text[:400]}"
+                f"{method} {path} failed ({response.status_code}): {response.text[:400]}",
+                status_code=response.status_code,
+                uncertain=response.status_code >= 500,
             )
         try:
             payload = response.json()
         except ValueError as error:
-            raise AltinnInstanceError(f"{method} {path} did not answer with JSON") from error
+            raise AltinnInstanceError(
+                f"{method} {path} did not answer with JSON",
+                status_code=response.status_code,
+                uncertain=True,
+            ) from error
         if not isinstance(payload, dict):
-            raise AltinnInstanceError(f"{method} {path} answered with unexpected JSON")
+            raise AltinnInstanceError(
+                f"{method} {path} answered with unexpected JSON",
+                status_code=response.status_code,
+                uncertain=True,
+            )
         return payload
 
 

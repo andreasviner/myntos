@@ -62,13 +62,13 @@ def _setup_company(
     vat_registered: bool = True,
     organisation_form: str = "AS",
 ) -> dict[str, Any]:
-    session = register(client, email=email)
-    org_id = session["memberships"][0]["organization_id"]
+    org_id = register(client, email=email)["memberships"][0]["organization_id"]
     return make_company(
         client,
         org_id,
         orgnr=orgnr,
         vat_registered=vat_registered,
+        first_financial_year=2026,
         organisation_form=organisation_form,
         in_foretaksregisteret=(organisation_form == "AS"),
     )

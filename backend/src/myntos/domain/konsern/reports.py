@@ -288,7 +288,7 @@ async def upsert_schedule(
     if kind not in VALID_SCHEDULE_KINDS:
         raise InvalidKonsernDataError(f"Ukjent skatteberegningstype: {schedule_kind!r}")
 
-    computed = compute_schedule(kind, payload)
+    computed = compute_schedule(kind, payload, financial_year=financial_year)
     serialized = json.dumps(computed, ensure_ascii=False)
 
     existing = await db.scalar(

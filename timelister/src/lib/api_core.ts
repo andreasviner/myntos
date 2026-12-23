@@ -4,7 +4,20 @@
 
 import { reportClientError } from './clienterrors';
 import { applyLanguageHeader, t } from './i18n';
+import {
+  clearPendingIdempotencyKeys,
+  markIdempotencyFailed,
+  markIdempotencySucceeded,
+  prepareIdempotency,
+} from './idempotency';
 import { activeCompanyId } from './tenant';
+
+export { clearPendingIdempotencyKeys };
+
+export interface RequestOptions extends RequestInit {
+  /** Optional stable `Idempotency-Key` supplied by a caller across explicit retries. */
+  idempotencyKey?: string;
+}
 
 export const API_BASE_URL = (
   import.meta.env.PUBLIC_API_BASE_URL ?? 'http://localhost:8000'
@@ -110,7 +123,7 @@ export function assertCompanyScope(companyId: number, body: unknown): void {
   }
 }
 
-export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
   const scope = companyInPath(path);
   const active = activeCompanyId();
   if (scope !== null && active !== null && scope !== active) {
@@ -126,20 +139,28 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     throw err;
   }
 
+  const { idempotencyKey, ...fetchInit } = init;
+  const idemp = prepareIdempotency(path, fetchInit, idempotencyKey);
+  const headers = applyLanguageHeader(idemp.headers);
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       credentials: 'include',
-      ...withLanguageInit(init),
+      ...fetchInit,
+      ...(headers !== undefined ? { headers } : {}),
     });
   } catch {
+    markIdempotencyFailed(idemp.cacheKey, { transient: true, code: 'network', key: idemp.key });
     throw new ApiError(
       0,
       t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
       'network',
     );
   }
-  if (response.status === 204) return undefined as T;
+  if (response.status === 204) {
+    markIdempotencySucceeded(idemp.cacheKey, idemp.key, idemp.resourceKey);
+    return undefined as T;
+  }
   const text = await response.text();
   let body: unknown = null;
   let invalidJson = false;
@@ -157,6 +178,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
         ? (body as { code: string }).code
         : null;
     const err = new ApiError(response.status, messageFrom(response.status, body), code);
+    markIdempotencyFailed(idemp.cacheKey, { transient: err.isTransient, code, key: idemp.key });
     if (response.status >= 500 && body === null) {
       reportClientError('api_unexpected_5xx', err);
     }
@@ -168,18 +190,26 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
       t('Uventet svar fra serveren. Prøv igjen om litt.', 'Unexpected server response. Please try again.'),
       'invalid_json',
     );
+    markIdempotencyFailed(idemp.cacheKey, { transient: true, code: 'invalid_json', key: idemp.key });
     reportClientError('api_invalid_json', err);
     throw err;
   }
+  markIdempotencySucceeded(idemp.cacheKey, idemp.key, idemp.resourceKey);
   if (scope !== null) assertCompanyScope(scope, body);
   return body as T;
 }
 
-export function json<T>(path: string, method: string, payload: unknown): Promise<T> {
+export function json<T>(
+  path: string,
+  method: string,
+  payload: unknown,
+  options: { idempotencyKey?: string } = {},
+): Promise<T> {
   return request<T>(path, {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    ...(options.idempotencyKey !== undefined ? { idempotencyKey: options.idempotencyKey } : {}),
   });
 }
 

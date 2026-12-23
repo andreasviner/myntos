@@ -10,9 +10,10 @@
  * `user_session.last_seen_at` so unattended tabs never hit the 24-hour idle
  * session timeout.
  *
- * Pausing polling after 10 minutes without user interaction — and refreshing
- * immediately on the next interaction, window focus, or tab return — keeps the
- * header responsive for active users while cutting unattended traffic to zero.
+ * Pausing polling after 10 minutes without user interaction, keeping the active
+ * poll interval at 6 minutes (above Neon's 5-minute scale-to-zero threshold),
+ * and refreshing immediately on the next interaction, window focus, or tab
+ * return keeps the header responsive while letting idle databases suspend.
  */
 
 import { ApiError, getIncomingCounts, listApprovals, type Company } from './api';
@@ -21,7 +22,7 @@ import { reportUnexpectedError } from './clienterrors';
 import { activeCompanyId, activeCompanyMovedElsewhere } from './tenant';
 
 export const BADGE_VISIBILITY_COOLDOWN_MS = 15_000;
-export const BADGE_POLL_INTERVAL_MS = 180_000;
+export const BADGE_POLL_INTERVAL_MS = 6 * 60_000;
 export const BADGE_IDLE_PAUSE_MS = 10 * 60_000;
 
 const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'scroll'] as const;

@@ -41,23 +41,28 @@ documented in the live OpenAPI 3.1 schema
 1. Open «API og utviklere» (`https://myntos.no/api/`), also linked from the
    footer («API og utviklere») and from «Utviklerinnstillinger»
    (`https://myntos.no/utvikler/`).
-2. Under «Hurtigstart på 5 minutter», choose one of the four language tabs
+2. Under «Koble til ChatGPT, Claude, Gemini og Cursor med MCP»
+   (`https://myntos.no/api/#mcp`), press «Kopier MCP-lenke» to copy
+   `https://api.myntos.no/api/v1/mcp` (or «Kopier JSON» for Cursor / Claude
+   Code) and follow the 3-step OAuth 2.1 guide without logging in first, or read
+   how manual Bearer keys and non-MCP REST agents work.
+3. Under «Hurtigstart på 5 minutter», choose one of the four language tabs
    («cURL», «TypeScript», «Python», or «Integrasjonsnøkkel») and press «Kopier»
    to copy a working quickstart that exchanges a key, checks
    `GET /api/v1/agent/me`, lists invoices, and posts a request with
    `Idempotency-Key`.
-3. Under «To nøkkeltyper, tydelige grenser», compare agent/program keys
+4. Under «To nøkkeltyper, tydelige grenser», compare agent/program keys
    (`read`, `write`, `post`, optional `202 approval_pending`) against
    integration keys (`myntos_ik_...`) and see which security actions are
    human-only.
-4. Under «Bygget for trygg og forutsigbar utvikling», read how
+5. Under «Bygget for trygg og forutsigbar utvikling», read how
    `Idempotency-Key`, `X-Request-Id`, `X-RateLimit-Limit` /
    `X-RateLimit-Remaining` / `X-RateLimit-Reset`, and exact decimal-string
    amounts work.
-5. Under «Signerte HTTPS-webhooks i sanntid», inspect the live list of all
+6. Under «Signerte HTTPS-webhooks i sanntid», inspect the live list of all
    supported webhook events (loaded from `GET /api/v1/webhooks/events`) and
    copy the HMAC-SHA256 signature verification example.
-6. Under «Interaktiv endepunktutforsker»:
+7. Under «Interaktiv endepunktutforsker»:
    - Filter endpoints by text search, HTTP method («Alle», «GET», «POST»,
      «PUT», «PATCH», «DELETE»), scope, or domain group.
    - Click any endpoint to inspect its description, path/query parameters,
@@ -66,9 +71,9 @@ documented in the live OpenAPI 3.1 schema
    - Optional: paste a short-lived `myntos_at_...` or `myntos_ik_...` token
      into the explorer's test bar (kept strictly in browser memory, never saved
      to storage) and send a live test request against `api.myntos.no`.
-7. Under «Feilkodekatalog», search every API error code and HTTP status (loaded
+8. Under «Feilkodekatalog», search every API error code and HTTP status (loaded
    live from `GET /api/v1/meta/errors`).
-8. Under «Generer ferdige klienter på sekunder», copy the `openapi-typescript`
+9. Under «Generer ferdige klienter på sekunder», copy the `openapi-typescript`
    or `openapi-python-client` command to generate a strongly typed SDK straight
    from `https://api.myntos.no/api/v1/openapi.json`.
 

@@ -1,30 +1,18 @@
 """Year-end unrealized foreign-currency revaluation (valutavurdering, regnskapsloven § 5-9).
 
-Norwegian accounting law requires open monetary items in foreign currency
-(open customer receivables on ``1500 Kundefordringer`` and open supplier payables
-on ``2400 Leverandørgjeld``) to be restated at the closing-date exchange rate
-(typically Norges Bank's midkurs on ``YYYY-12-31``):
-
-- **Receivable (1500)** or **supplier credit note (2400 debit)**:
-  ``closing_nok > carrying_nok`` -> unrealized FX gain (**Dr 1500/2400 / Cr 8060**).
-  ``closing_nok < carrying_nok`` -> unrealized FX loss (**Dr 8160 / Cr 1500/2400**).
-- **Payable (2400 credit)**:
-  ``closing_nok < carrying_nok`` -> unrealized FX gain (**Dr 2400 / Cr 8060**).
-  ``closing_nok > carrying_nok`` -> unrealized FX loss (**Dr 8160 / Cr 2400**).
-
-Unrealized FX gains (``8060 Valutagevinst``) and unrealized FX losses
-(``8160 Valutatap``) are always presented gross on separate lines, VAT-free.
-Revaluation lines on ``1500``/``2400`` carry the counterparty's ``party_id`` so
-sub-ledgers agree with the GL, and deliberately leave ``settles_document_pk``
-and ``settles_supplier_invoice_pk`` unset so invoice payment status is never
-mutated. The posted voucher lives in journal ``BILAG`` with
-``voucher_type="valutavurdering"`` and can be reversed directly via standard
-voucher reversal (``POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal``).
+Restates open foreign-currency receivables (``1500``) and payables (``2400``) at
+the closing-date rate (Norges Bank midkurs or manual override). Unrealized FX
+gains (``8060``) and losses (``8160``) are posted gross, VAT-free, in journal
+``BILAG`` with ``voucher_type="valutavurdering"`` and ``party_id`` preserved
+(without mutating invoice payment status). Prior unreversed revaluations are
+included in carrying NOK so re-runs never double-count; use
+:func:`reverse_fx_revaluation` to reverse on 1 January of the following year.
 """
 
 from __future__ import annotations
 
 import enum
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -52,7 +40,7 @@ from myntos.domain.ledger.chart import (
     RECEIVABLES_ACCOUNT,
     REMINDER_VOUCHER_TYPE,
 )
-from myntos.domain.ledger.errors import ChartIncompleteError
+from myntos.domain.ledger.errors import AlreadyReversedError, ChartIncompleteError
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -172,6 +160,64 @@ class _OpenFxPosition:
     open_foreign_amount: Decimal
     carrying_rate: Decimal
     carrying_nok: Decimal
+
+
+@dataclass(frozen=True)
+class FxRevaluationResidual:
+    """An unreversed FX revaluation adjustment remaining on 1500/2400 for a settled item."""
+
+    account_number: str
+    party_id: int | None
+    document_number: str
+    residual_nok: Decimal
+
+
+_REVAL_DOC_RE = re.compile(r"^Valutavurdering (.+) \([A-Z]{3} ")
+
+
+def _extract_reval_document_number(description: str | None) -> str | None:
+    """Parse ``document_number`` from ``Valutavurdering <doc_no> (<CCY> ...)``."""
+    match = _REVAL_DOC_RE.match((description or "").strip())
+    return match.group(1) if match is not None else None
+
+
+async def _prior_revaluation_adjustments(
+    db: AsyncSession,
+    *,
+    company: Company,
+    account_number: str,
+    as_of_date: date,
+) -> dict[tuple[int | None, str], Decimal]:
+    """Return net ``debit - credit`` from posted ``valutavurdering`` lines up to ``as_of_date``."""
+    rows = (
+        await db.execute(
+            select(
+                TransactionLine.party_id,
+                TransactionLine.description,
+                TransactionLine.debit,
+                TransactionLine.credit,
+            )
+            .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .join(Account, Account.id == TransactionLine.account_id)
+            .where(
+                Journal.company_id == company.id,
+                Account.company_id == company.id,
+                Account.account_number == account_number,
+                Transaction.voucher_type == FX_REVALUATION_VOUCHER_TYPE,
+                Transaction.posted_at.is_not(None),
+                Transaction.gl_posting_date <= as_of_date,
+            )
+        )
+    ).all()
+    net_by_doc: dict[tuple[int | None, str], Decimal] = {}
+    for party_id, desc, debit, credit in rows:
+        doc_no = _extract_reval_document_number(desc)
+        if doc_no is None:
+            continue
+        key = (party_id, doc_no)
+        net_by_doc[key] = net_by_doc.get(key, ZERO) + ((debit or ZERO) - (credit or ZERO))
+    return {k: v for k, v in net_by_doc.items() if v != ZERO}
 
 
 async def _open_customer_fx_positions(
@@ -300,6 +346,13 @@ async def _open_customer_fx_positions(
                 credit_is_positive=True,
             )
 
+    prior_reval_dr_minus_cr = await _prior_revaluation_adjustments(
+        db,
+        company=company,
+        account_number=RECEIVABLES_ACCOUNT,
+        as_of_date=as_of_date,
+    )
+
     positions: list[_OpenFxPosition] = []
     for doc in docs:
         doc_tot = totals(doc)
@@ -316,30 +369,40 @@ async def _open_customer_fx_positions(
             - paid_foreign.get(doc.id, ZERO)
             - writeoff_foreign.get(doc.id, ZERO)
         )
-        carrying_nok = (
+        base_carrying_nok = (
             total_nok
             - credited_nok.get(doc.id, ZERO)
             + charges_nok.get(doc.id, ZERO)
             - paid_nok.get(doc.id, ZERO)
             - writeoff_nok.get(doc.id, ZERO)
         )
-        if open_foreign <= ZERO or carrying_nok <= ZERO:
+        if open_foreign <= ZERO or base_carrying_nok <= ZERO:
             continue
-        rate = effective_exchange_rate(doc) or Decimal("1.000000")
+        doc_number = doc.document_number or str(doc.id)
+        # On 1500 (debit-normal), a prior gain debited 1500 (+carrying) and a
+        # prior loss credited 1500 (-carrying).
+        prior_adj = prior_reval_dr_minus_cr.get((doc.party_id, doc_number), ZERO)
+        carrying_nok = quantize_money(base_carrying_nok + prior_adj)
+        if prior_adj != ZERO:
+            rate = (carrying_nok / open_foreign).quantize(_RATE_SCALE, rounding=ROUND_HALF_UP)
+        else:
+            rate = (effective_exchange_rate(doc) or Decimal("1.000000")).quantize(
+                _RATE_SCALE, rounding=ROUND_HALF_UP
+            )
         assert doc.issue_date is not None  # noqa: S101 - issued documents carry issue_date
         positions.append(
             _OpenFxPosition(
                 kind=FxRevaluationKind.KUNDEFORDRING,
                 account_number=RECEIVABLES_ACCOUNT,
                 document_id=doc.id,
-                document_number=doc.document_number or str(doc.id),
+                document_number=doc_number,
                 document_date=doc.issue_date,
                 party_id=doc.party_id,
                 party_name=doc.buyer_name,
                 is_credit_note=False,
                 currency=doc.currency_code,
                 open_foreign_amount=open_foreign,
-                carrying_rate=rate.quantize(_RATE_SCALE, rounding=ROUND_HALF_UP),
+                carrying_rate=rate,
                 carrying_nok=carrying_nok,
             )
         )
@@ -425,14 +488,31 @@ async def _open_supplier_fx_positions(
         paid_nok[inv.id] = paid_nok.get(inv.id, ZERO) + moved_nok
         paid_foreign[inv.id] = paid_foreign.get(inv.id, ZERO) + moved_doc
 
+    prior_reval_dr_minus_cr = await _prior_revaluation_adjustments(
+        db,
+        company=company,
+        account_number=PAYABLES_ACCOUNT,
+        as_of_date=as_of_date,
+    )
+
     positions: list[_OpenFxPosition] = []
     for inv in invoices:
         if inv.transaction_pk in reversed_tx_pks:
             continue
         open_foreign = inv.gross_amount - paid_foreign.get(inv.id, ZERO)
-        carrying_nok = effective_nok_gross(inv) - paid_nok.get(inv.id, ZERO)
-        if open_foreign <= ZERO or carrying_nok <= ZERO:
+        base_carrying_nok = effective_nok_gross(inv) - paid_nok.get(inv.id, ZERO)
+        if open_foreign <= ZERO or base_carrying_nok <= ZERO:
             continue
+        raw_prior = prior_reval_dr_minus_cr.get((inv.party_id, inv.invoice_number), ZERO)
+        # Regular payables on 2400 are credit-normal (a loss credits 2400,
+        # increasing carrying NOK); supplier credit notes are debit-normal.
+        prior_adj = raw_prior if inv.is_credit_note else -raw_prior
+        carrying_nok = quantize_money(base_carrying_nok + prior_adj)
+        carrying_rate = (
+            (carrying_nok / open_foreign).quantize(_RATE_SCALE, rounding=ROUND_HALF_UP)
+            if prior_adj != ZERO
+            else inv.exchange_rate.quantize(_RATE_SCALE, rounding=ROUND_HALF_UP)
+        )
         positions.append(
             _OpenFxPosition(
                 kind=FxRevaluationKind.LEVERANDORGJELD,
@@ -445,25 +525,63 @@ async def _open_supplier_fx_positions(
                 is_credit_note=inv.is_credit_note,
                 currency=inv.currency,
                 open_foreign_amount=open_foreign,
-                carrying_rate=inv.exchange_rate.quantize(_RATE_SCALE, rounding=ROUND_HALF_UP),
+                carrying_rate=carrying_rate,
                 carrying_nok=carrying_nok,
             )
         )
     return positions
 
 
-async def _existing_revaluation_warning(
+async def unreversed_revaluation_residuals(
     db: AsyncSession, *, company: Company, as_of_date: date
-) -> list[str]:
-    """Warn if a standing (non-reversed) FX revaluation voucher already exists on ``as_of_date``."""
+) -> tuple[FxRevaluationResidual, ...]:
+    """Return unreversed FX revaluation residuals on 1500/2400 for already-settled items."""
+    open_customer = {
+        (p.party_id, p.document_number)
+        for p in await _open_customer_fx_positions(db, company=company, as_of_date=as_of_date)
+    }
+    open_supplier = {
+        (p.party_id, p.document_number)
+        for p in await _open_supplier_fx_positions(db, company=company, as_of_date=as_of_date)
+    }
+    residuals: list[FxRevaluationResidual] = []
+    for account_no, open_keys in (
+        (RECEIVABLES_ACCOUNT, open_customer),
+        (PAYABLES_ACCOUNT, open_supplier),
+    ):
+        adjustments = await _prior_revaluation_adjustments(
+            db, company=company, account_number=account_no, as_of_date=as_of_date
+        )
+        for (party_id, doc_no), net_dr_minus_cr in sorted(
+            adjustments.items(), key=lambda item: (item[0][0] or 0, item[0][1])
+        ):
+            if (party_id, doc_no) in open_keys:
+                continue
+            signed = net_dr_minus_cr if account_no == RECEIVABLES_ACCOUNT else -net_dr_minus_cr
+            if signed != ZERO:
+                residuals.append(
+                    FxRevaluationResidual(account_no, party_id, doc_no, quantize_money(signed))
+                )
+    return tuple(residuals)
+
+
+async def _reval_vouchers_standing(
+    db: AsyncSession, *, company: Company, as_of_date: date, prior_years_only: bool
+) -> list[tuple[int, str, date]]:
+    """Return standing (not reversed on or before ``as_of_date``) FX revaluation vouchers."""
+    date_cond = (
+        Transaction.gl_posting_date < date(as_of_date.year, 1, 1)
+        if prior_years_only
+        else Transaction.gl_posting_date == as_of_date
+    )
     revals = (
         await db.execute(
-            select(Transaction.id, Transaction.transaction_id)
+            select(Transaction.id, Transaction.transaction_id, Transaction.gl_posting_date)
             .join(Journal, Journal.id == Transaction.journal_id)
             .where(
                 Journal.company_id == company.id,
                 Transaction.voucher_type == FX_REVALUATION_VOUCHER_TYPE,
-                Transaction.transaction_date == as_of_date,
+                date_cond,
                 Transaction.reverses_transaction_pk.is_(None),
                 Transaction.posted_at.is_not(None),
             )
@@ -471,22 +589,67 @@ async def _existing_revaluation_warning(
     ).all()
     if not revals:
         return []
-    reval_ids = [r.id for r in revals]
+    # Reversals dated in the following year (1 January) leave 31 December standing.
     reversed_ids = set(
         await db.scalars(
             select(Transaction.reverses_transaction_pk).where(
-                Transaction.reverses_transaction_pk.in_(reval_ids)
+                Transaction.reverses_transaction_pk.in_([r.id for r in revals]),
+                Transaction.posted_at.is_not(None),
+                Transaction.gl_posting_date <= as_of_date,
             )
         )
     )
-    standing = [r.transaction_id for r in revals if r.id not in reversed_ids]
+    return [(r.id, r.transaction_id, r.gl_posting_date) for r in revals if r.id not in reversed_ids]
+
+
+async def _existing_revaluation_warning(
+    db: AsyncSession, *, company: Company, as_of_date: date
+) -> list[str]:
+    """Warn if a standing FX revaluation voucher already exists on ``as_of_date``."""
+    standing = await _reval_vouchers_standing(
+        db, company=company, as_of_date=as_of_date, prior_years_only=False
+    )
     if not standing:
         return []
-    joined = ", ".join(standing)
+    joined = ", ".join(tx_no for _, tx_no, _ in standing)
+    later_revs = list(
+        await db.scalars(
+            select(Transaction.gl_posting_date).where(
+                Transaction.reverses_transaction_pk.in_([s[0] for s in standing]),
+                Transaction.posted_at.is_not(None),
+                Transaction.gl_posting_date > as_of_date,
+            )
+        )
+    )
+    if later_revs:
+        rev_day = min(later_revs)
+        return [
+            f"Det finnes allerede et bokført valutavurderingsbilag per {as_of_date:%d.%m.%Y} "
+            f"({joined}) som er tilbakeført i nytt år ({rev_day:%d.%m.%Y}), slik at bilaget "
+            f"fortsatt står per {as_of_date:%d.%m.%Y}. Bruk mode=rett ved reversering for å "
+            "rette en feil valutavurdering på samme dato."
+        ]
     return [
         f"Det finnes allerede et bokført valutavurderingsbilag per {as_of_date:%d.%m.%Y} "
-        f"({joined}). Reverser eksisterende bilag før du bokfører på nytt for å unngå "
-        "dobbeltføring."
+        f"({joined}). Reverser eksisterende bilag på samme dato (mode=rett) før du bokfører "
+        "på nytt for å unngå dobbeltføring."
+    ]
+
+
+async def _unreversed_prior_year_revaluation_warning(
+    db: AsyncSession, *, company: Company, as_of_date: date
+) -> list[str]:
+    """Warn if a prior-year FX revaluation has not been reversed by ``as_of_date``."""
+    standing = await _reval_vouchers_standing(
+        db, company=company, as_of_date=as_of_date, prior_years_only=True
+    )
+    if not standing:
+        return []
+    joined = ", ".join(f"{tx_no} ({on:%d.%m.%Y})" for _, tx_no, on in standing)
+    return [
+        f"Tidligere års valutavurdering ({joined}) er ikke reversert per 1. januar. "
+        "Reverser den på 1. januar i påfølgende år for å unngå at gammel kursdifferanse "
+        "blir liggende igjen på 1500/2400 etter betaling."
     ]
 
 
@@ -599,30 +762,17 @@ async def _plan_fx_revaluation(
             f"Valutavurdering {item.document_number} "
             f"({item.currency} {item.open_foreign_amount} @ {rate_txt}), {item.party_name}"
         )[:_DESCRIPTION_LENGTH]
-        if item.fx_difference > ZERO:
-            planned_lines.append(
-                FxRevaluationVoucherLine(
-                    account_number=item.account_number,
-                    account_description=_acct_desc(item.account_number, acc_fallback),
-                    party_id=item.party_id,
-                    party_name=item.party_name,
-                    description=line_desc,
-                    debit=item.fx_difference,
-                    credit=ZERO,
-                )
+        planned_lines.append(
+            FxRevaluationVoucherLine(
+                account_number=item.account_number,
+                account_description=_acct_desc(item.account_number, acc_fallback),
+                party_id=item.party_id,
+                party_name=item.party_name,
+                description=line_desc,
+                debit=item.fx_difference if item.fx_difference > ZERO else ZERO,
+                credit=-item.fx_difference if item.fx_difference < ZERO else ZERO,
             )
-        else:
-            planned_lines.append(
-                FxRevaluationVoucherLine(
-                    account_number=item.account_number,
-                    account_description=_acct_desc(item.account_number, acc_fallback),
-                    party_id=item.party_id,
-                    party_name=item.party_name,
-                    description=line_desc,
-                    debit=ZERO,
-                    credit=-item.fx_difference,
-                )
-            )
+        )
 
     if total_gain > ZERO:
         planned_lines.append(
@@ -658,6 +808,11 @@ async def _plan_fx_revaluation(
         warnings.extend(
             await _existing_revaluation_warning(db, company=company, as_of_date=as_of_date)
         )
+        warnings.extend(
+            await _unreversed_prior_year_revaluation_warning(
+                db, company=company, as_of_date=as_of_date
+            )
+        )
 
     preview = FxRevaluationPreview(
         as_of_date=as_of_date,
@@ -681,16 +836,9 @@ async def preview_fx_revaluation(
     as_of_date: date,
     rates: Mapping[str, Decimal] | None = None,
 ) -> FxRevaluationPreview:
-    """Preview year-end unrealized FX revaluation across open 1500 and 2400 FX items.
-
-    Read-only: writes nothing to the database.
-    """
+    """Preview year-end unrealized FX revaluation across open 1500 and 2400 FX items (read-only)."""
     preview, _ = await _plan_fx_revaluation(
-        db,
-        company=company,
-        as_of_date=as_of_date,
-        rates=rates,
-        for_booking=False,
+        db, company=company, as_of_date=as_of_date, rates=rates, for_booking=False
     )
     return preview
 
@@ -705,22 +853,12 @@ async def post_fx_revaluation(
     created_by_user_id: int | None = None,
     agent_key_id: int | None = None,
 ) -> FxRevaluationBooked:
-    """Post a single balanced VAT-free FX revaluation voucher on ``as_of_date``.
-
-    Enforces financial-year locks and monthly period locks via
-    :func:`myntos.domain.ledger.service.ensure_financial_year`. The posted
-    voucher lives in journal ``BILAG`` with ``voucher_type="valutavurdering"``
-    and can be undone through standard voucher reversal.
-    """
+    """Post a balanced VAT-free FX revaluation voucher on ``as_of_date`` in journal ``BILAG``."""
     financial_year = await ledger_service.ensure_financial_year(
         db, company, as_of_date.year, on=as_of_date
     )
     preview, accounts = await _plan_fx_revaluation(
-        db,
-        company=company,
-        as_of_date=as_of_date,
-        rates=rates,
-        for_booking=True,
+        db, company=company, as_of_date=as_of_date, rates=rates, for_booking=True
     )
     if not preview.lines:
         raise InvalidSupplierInvoiceError(
@@ -743,10 +881,7 @@ async def post_fx_revaluation(
         db, company=company, as_of_date=as_of_date
     )
     if existing_warning:
-        raise InvalidSupplierInvoiceError(
-            f"det finnes allerede en ikke-reversert valutavurdering per {as_of_date:%d.%m.%Y}. "
-            "Reverser det eksisterende bilaget før du bokfører på nytt"
-        )
+        raise InvalidSupplierInvoiceError(existing_warning[0])
     voucher_no = await ledger_service._next_voucher_number(db, journal.id, financial_year.year)
     voucher_desc = (
         (description or "").strip() or f"Valutavurdering av åpne poster per {as_of_date:%d.%m.%Y}"
@@ -795,3 +930,70 @@ async def post_fx_revaluation(
         total_debit=total_debit,
         total_credit=total_credit,
     )
+
+
+async def reverse_fx_revaluation(
+    db: AsyncSession,
+    *,
+    company: Company,
+    voucher_id: int,
+    mode: Literal["nytt_aar", "rett"] = "nytt_aar",
+    reversal_date: date | None = None,
+    description: str | None = None,
+    created_by_user_id: int | None = None,
+    agent_key_id: int | None = None,
+) -> Transaction:
+    """Reverse an FX revaluation voucher in ``nytt_aar`` (1 Jan) or ``rett`` (same date) mode."""
+    if mode not in ("nytt_aar", "rett"):
+        raise InvalidSupplierInvoiceError("ugyldig reverseringsmodus: bruk 'nytt_aar' eller 'rett'")
+
+    original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_id)
+    if original.voucher_type != FX_REVALUATION_VOUCHER_TYPE:
+        raise InvalidSupplierInvoiceError("bilaget er ikke et valutavurderingsbilag")
+    if original.reverses_transaction_pk is not None:
+        raise AlreadyReversedError("et reverseringsbilag kan ikke reverseres på nytt")
+
+    await db.execute(select(Journal.id).where(Journal.id == original.journal_id).with_for_update())
+    existing_rev = await db.scalar(
+        select(Transaction).where(Transaction.reverses_transaction_pk == original.id)
+    )
+    if existing_rev is not None:
+        if existing_rev.gl_posting_date > original.gl_posting_date:
+            raise AlreadyReversedError(
+                f"valutavurderingsbilaget er allerede tilbakeført per "
+                f"{existing_rev.gl_posting_date:%d.%m.%Y} (nytt år) og kan ikke reverseres på "
+                f"nytt på {original.gl_posting_date:%d.%m.%Y}. Bruk mode=rett ved reversering "
+                "når en feil valutavurdering skal rettes samme år"
+            )
+        raise AlreadyReversedError("valutavurderingsbilaget er allerede reversert")
+
+    if reversal_date is not None:
+        rev_date = reversal_date
+    elif mode == "rett":
+        rev_date = original.gl_posting_date
+    else:
+        rev_date = date(original.gl_posting_date.year + 1, 1, 1)
+
+    if rev_date < original.gl_posting_date:
+        raise InvalidSupplierInvoiceError(
+            f"reverseringsdato ({rev_date:%d.%m.%Y}) kan ikke være før "
+            f"valutavurderingsdatoen ({original.gl_posting_date:%d.%m.%Y})"
+        )
+
+    rev_desc = (
+        (description or "").strip()
+        or f"Reversering av valutavurdering {original.transaction_id} per {rev_date:%d.%m.%Y}"
+    )[:_DESCRIPTION_LENGTH]
+    reversal = await ledger_service.reverse_cash_flow(
+        db,
+        company=company,
+        voucher_pk=original.id,
+        created_by_user_id=created_by_user_id,
+        reversal_date_override=rev_date,
+        fx_reversal_mode=mode,
+        description_override=rev_desc,
+    )
+    if agent_key_id is not None:
+        reversal.created_via_agent_key_id = agent_key_id
+        await db.flush()
+    return reversal

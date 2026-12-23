@@ -55,15 +55,20 @@ the button: there is no confirmation step.
 5. At «Hva var dette?», choose what the payment was, for example «Bank- og
    kortgebyr». Only categories going the same way as the money are offered.
    The hint under the field explains the chosen category.
-   - To settle an open customer receivable from an opening balance (`IB`) or
-     SAF-T import (not an invoice issued in Myntos), choose **«Kundefordring
-     (innbetaling, konto 1500)»** on an incoming line and select the customer
-     under **«Kunde (konto 1500)»**. Customers with open balances appear first
-     with their open amount, VAT locks to code `0`, and Myntos shows how the
-     payment updates the customer's open balance.
-   - Symmetrically, to settle open supplier payables from an opening balance on
-     an outgoing line, choose **«Leverandørgjeld (betaling, konto 2400)»** and
-     select the supplier under **«Leverandør (konto 2400)»**.
+   - When the company has open unlinked/opening-balance (`IB`) customer
+     receivables (`1500`) or supplier payables (`2400`) matching the line,
+     Myntos automatically surfaces a 1-click **«Åpen reskontro»** suggestion
+     directly on the bank line so you can settle it without searching.
+   - Or settle manually: choose **«Kundefordring (innbetaling, konto 1500)»**
+     on an incoming line (or **«Leverandørgjeld (betaling, konto 2400)»** on an
+     outgoing line) and select the customer or supplier; VAT locks to code `0`
+     and Myntos shows how the payment updates their open balance.
+   - Prefer picking an NS 4102 account number directly (such as `8079` Andre
+     finansinntekter, `1500`, or `2400`)? Click **«Velg konto direkte»**
+     beside the field to switch to a searchable NS 4102 account picker (your
+     preference is remembered on your account and shared with Innboks; click
+     **«Bruk kategori»** to switch back anytime). Standard NS 4102 accounts not
+     yet in your company's chart are activated automatically when booked.
 6. Check «Mva-kode», optional «Motpart (valgfritt)», and «Beskrivelse» (filled
    in from the bank text, receipt, or KI suggestion; edit it so it clearly says
    what the payment was).

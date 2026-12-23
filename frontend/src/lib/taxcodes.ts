@@ -16,7 +16,7 @@
  */
 
 import type { Direction, TaxCode, TaxCodeKind } from './api';
-import { t } from './i18n';
+import { t, translateText } from './i18n';
 
 /** The groups in the order the MVA-melding and Skatteetaten's portal show them. */
 const GROUPS: readonly { kind: TaxCodeKind; label: string }[] = [
@@ -48,6 +48,19 @@ export function taxCodeLabel(code: TaxCode): string {
   const rest = code.description.replace(STATED_RATE, '').trim();
   const rate = percent(code.rate_percent);
   const showRate = rate !== '' && (rate !== '0' || STATED_RATE.test(code.description));
+  // Codes 14 and 15 are VAT-only import codes: 100% of the entered amount is
+  // deductible input VAT, while 25% / 15% only names the underlying tariff rate.
+  // Say «ren mva» / «VAT only» up front so a closed select never misleads users.
+  if (isVatOnlyTaxCode(code.code)) {
+    const head = showRate
+      ? t(
+          `Kode ${code.code} (ren mva · ${rate} %)`,
+          `Code ${code.code} (VAT only · ${rate.replace(',', '.')}%)`,
+        )
+      : t(`Kode ${code.code} (ren mva)`, `Code ${code.code} (VAT only)`);
+    if (rest === '') return head;
+    return `${head} – ${translateText(rest)}`;
+  }
   const head = showRate ? `${code.code}: ${rate} %` : code.code;
   if (rest === '') return head;
   return showRate ? `${head} – ${rest}` : `${head}: ${rest}`;
@@ -120,6 +133,51 @@ export function narrowTaxSelect(
     group.hidden = !visible;
     for (const node of group.querySelectorAll('option')) node.hidden = !visible;
   }
+}
+
+/** SAF-T import VAT-only codes where 100% of the entered amount is deductible input VAT. */
+export const VAT_ONLY_CODES = new Set(['14', '15']);
+
+/** Whether `code` is a VAT-only import code (`14` or `15`), where the entire amount is VAT. */
+export function isVatOnlyTaxCode(code: string | null | undefined): boolean {
+  return code != null && VAT_ONLY_CODES.has(code.trim());
+}
+
+/** Label for an entry's amount input, switching to «MVA-beløp (kr)» for VAT-only codes 14/15. */
+export function amountLabelForTaxCode(code: string | null | undefined): string {
+  return isVatOnlyTaxCode(code)
+    ? t('MVA-beløp (kr)', 'VAT amount (NOK)')
+    : t('Beløp inkl. mva', 'Amount incl. VAT');
+}
+
+/**
+ * Plain-language hint explaining VAT-only import codes (`14` / `15`), where the
+ * entire entered amount is pure deductible input VAT on account 2710.
+ */
+export function vatOnlyHint(code: string | null | undefined): string | null {
+  switch (code?.trim()) {
+    case '14':
+      return t(
+        'Kode 14 (ren mva · 25 %): hele beløpet du skriver inn føres som 100 % fradragsberettiget ' +
+          'inngående mva (konto 2710). Brukes bare på selve innførselsmva-linjen fra tollpass eller speditør.',
+        'Code 14 (VAT only · 25%): the entire amount you enter is posted as 100% deductible input ' +
+          'VAT (account 2710). Use only for the import VAT line from customs or a freight forwarder.',
+      );
+    case '15':
+      return t(
+        'Kode 15 (ren mva · 15 %): hele beløpet du skriver inn føres som 100 % fradragsberettiget ' +
+          'inngående mva (konto 2710). Brukes bare på selve innførselsmva-linjen fra tollpass eller speditør (matvarer).',
+        'Code 15 (VAT only · 15%): the entire amount you enter is posted as 100% deductible input ' +
+          'VAT (account 2710). Use only for the import VAT line from customs or a freight forwarder (food).',
+      );
+    default:
+      return null;
+  }
+}
+
+/** Combined contextual hint for either VAT-only import codes (`14`/`15`) or reverse-charge codes. */
+export function taxCodeHint(code: string | null | undefined): string | null {
+  return vatOnlyHint(code) ?? reverseChargeHint(code);
 }
 
 /** SAF-T reverse-charge codes with full deduction right (output + input VAT cancel out to 0 kr net). */

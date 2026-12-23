@@ -171,7 +171,7 @@ calling `POST …/skatteoppgjor` with `preview_only: false`.
 | 403 `missing_scope` | The key lacks `post` for booking | Show the preview and tell the person they can book it on «Avstemming» (`/avstemming/`) |
 | 403 `permission_denied` | The person's role is `viewer` or `revisor` | They can read reconciliation, download the ZIP, and preview `skatteoppgjør`, but an «Eier», «Administrator», or «Medlem» must book |
 | 409 `period_locked` | The payment or settlement date falls in a locked month | Tell the person which month is locked and link «Periodelås og hendelseslogg» ([myntos-perioder](https://myntos.no/llms/skills/myntos-perioder.md)) |
-| 409 `financial_year_closed` | The date belongs to an already closed financial year | Tell the person the year is closed under «Årsavslutning» ([myntos-arsavslutning](https://myntos.no/llms/skills/myntos-arsavslutning.md)) |
+| 409 `closed_financial_year` | The date belongs to an already closed financial year | Tell the person the year is closed under «Årsavslutning» ([myntos-arsavslutning](https://myntos.no/llms/skills/myntos-arsavslutning.md)) |
 | 422 `invalid_reconciliation_period` | `dato` is outside the requested `aar` | Use a `dato` inside `aar` (or omit `dato` to use the year's default cutoff) |
 | 422 `invalid_tax_booking` | Negative amount, direction mismatch, zero-line settlement, or ENK without `book_bank_settlement=true` | Read `message`, confirm the numbers from the skatteoppgjør with the person, and preview again |
 

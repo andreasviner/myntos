@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from myntos.core.config_integrations import IntegrationSettingsMixin
@@ -42,9 +42,17 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
     # --- General ---
     environment: Literal["development", "test", "production"] = "development"
     log_level: str = "INFO"
+    # Background singleton sweeps mode: "auto" (PostgreSQL pg_try_advisory_lock
+    # leader election), "always", or "never" (web-only worker).
+    myntos_background_tasks: str = "auto"
 
     # --- Database ---
     database_url: str = "postgresql+asyncpg://myntos:myntos@localhost:5432/myntos"
+    db_pool_size: int = 10
+    db_pool_max_overflow: int = 20
+    db_pool_timeout_seconds: int = 30
+    db_pool_recycle_seconds: int = 240
+    db_disable_statement_cache: bool = False
 
     # --- CORS (JSON array in the env var) ---
     # Doubles as the trusted-origin allow-list for cookie-authenticated writes
@@ -246,6 +254,9 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
     # Developer address for server error notices when ``SERVER_ERROR_NOTIFY_TO``
     # is unset. Same code-only privacy guarantee (docs/operator.md).
     developer_mail: str | None = None
+    # Optional JSON state file produced by an external error-watcher process
+    # (read by /drift/ operator endpoints).
+    error_watcher_state_file: str | None = None
 
     # --- Outgoing email (optional; nothing below is required to run) ---
     #
@@ -623,13 +634,16 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
     skatteetaten_frister_api_base_url: str | None = None
     skatteetaten_krav_api_base_url: str | None = None
     # Optional dedicated host/base overrides for Skatteetaten Skattekort til
-    # arbeidsgiver, A-melding (A02/A03), and A07 Avstemmingsrapport. When unset,
-    # Skattekort resolves to {skatteetaten_api_base_url}/api/forskudd (OpenAPI
-    # 3.0.1), A02/A03 fall back to {skatteetaten_api_base_url}/api/amelding/v1,
-    # while A07 resolves to https://ameldingavstemmingsrapport.api.skatteetaten.no/v1
-    # (or -test.no/v1 when SKATTEETATEN_API_BASE_URL points at a test host).
+    # arbeidsgiver, A-melding (Innrapportering / Tilbakemelding A03), and A07
+    # Avstemmingsrapport. When unset, Skattekort resolves to
+    # {skatteetaten_api_base_url}/api/forskudd (OpenAPI 3.0.1), while A-melding
+    # resolves to Skatteetaten's dedicated hosts:
+    # - https://innrapporteringamelding.api.skatteetaten[-test].no/v1
+    # - https://ameldingtilbakemelding.api.skatteetaten[-test].no/v1
+    # - https://ameldingavstemmingsrapport.api.skatteetaten[-test].no/v1
     skatteetaten_skattekort_api_base_url: str | None = None
     skatteetaten_amelding_api_base_url: str | None = None
+    skatteetaten_amelding_tilbakemelding_api_base_url: str | None = None
     skatteetaten_amelding_avstemming_api_base_url: str | None = None
     # ID-porten plane (skattemelding), test: https://idporten-api-test.sits.no
     #                                  prod: https://idporten.api.skatteetaten.no
@@ -686,6 +700,16 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
     r2_working_bucket: str | None = None
     local_working_path: Path = Field(default_factory=lambda: active_app_root() / "data" / "working")
 
+    # --- Neon PITR GDPR-erasure ledger (docs/gdpr.md) ---
+    # Optional explicit local directory for zero-PII PITR erasure/purge markers.
+    # When unset outside tests, markers are stored under ``_erasure_ledger/`` in
+    # the configured document storage backend (EU R2 in production, local disk
+    # in development/self-hosting).
+    erasure_ledger_dir: Path | None = None
+    # How many days erasure markers stay in the external ledger before pruning.
+    # Default 35 days safely exceeds Neon's maximum PITR restore window.
+    erasure_ledger_retention_days: int = 35
+
     @property
     def maskinporten_key_file(self) -> Path | None:
         """The Maskinporten key file as an absolute path, or ``None``."""
@@ -733,12 +757,18 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
             self.push_notifications_enabled and (self.apns_configured or self.push_expo_enabled)
         )
 
+    @property
+    def erasure_ledger_path(self) -> Path | None:
+        """Explicit local directory for the PITR erasure ledger, or ``None``."""
+        return _repo_relative(self.erasure_ledger_dir)
+
     @field_validator(
         "bankid_jwk_path",
         "apns_private_key_path",
         "apple_private_key_path",
         "maskinporten_jwk_path",
         "idporten_jwk_path",
+        "erasure_ledger_dir",
         mode="before",
     )
     @classmethod
@@ -761,8 +791,24 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
         return value
 
     @field_validator(
+        "db_pool_size",
+        "db_pool_max_overflow",
+        "db_pool_timeout_seconds",
+        "db_pool_recycle_seconds",
+        mode="before",
+    )
+    @classmethod
+    def _blank_pool_int_uses_default(cls, value: object, info: ValidationInfo) -> object:
+        """Treat blank ``DB_POOL_*`` values as unset so defaults apply cleanly."""
+        if isinstance(value, str) and not value.strip():
+            field = cls.model_fields.get(info.field_name or "")
+            return field.default if field is not None else value
+        return value
+
+    @field_validator(
         "server_error_notify_to",
         "developer_mail",
+        "error_watcher_state_file",
         "turnstile_site_key",
         "openai_apps_challenge_token",
         "ademico_api_base_url",
@@ -774,6 +820,7 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
         "ztl_test_secret_key_id",
         "ztl_api_base_url",
         "ztl_oidc_base_url",
+        "ztl_onboarding_base_url",
         "ztl_oauth_scope",
         "ztl_require_paid_plan",
         "ztl_require_fee_agreement",
@@ -889,4 +936,5 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
 def get_settings() -> Settings:
     if Settings.model_config.get("env_file") is None:
         return Settings()
-    return Settings(_env_file=active_env_files())
+    env_files = active_env_files()
+    return Settings(_env_file=env_files if env_files else None)

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos import ext
 from myntos.core.i18n import Language, current_language
+from myntos.domain.ledger import posting
+from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 from myntos.domain.ledger.models import Account, AccountType, Company, TaxCode
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.mottak.autopost_models import AutopostCodingSource
@@ -117,6 +120,19 @@ def _parse_ehf_lines(document: PeppolIncomingDocument) -> tuple[list[IncomingLin
     return parsed, False
 
 
+def _tax_code_rate_percent(tc: TaxCode, on: date | None) -> Decimal | None:
+    """Return the VAT percentage for ``tc`` on ``on`` (or its seeded rate)."""
+    if on is not None and getattr(tc, "rates", None):
+        try:
+            return (posting.rate_on(tc, on) * Decimal("100")).quantize(Decimal("0.01"))
+        except Exception:
+            logger.debug("Falling back to seeded rate for tax code %s", tc.code, exc_info=True)
+    seed = TAX_CODES_BY_CODE.get(tc.standard_tax_code)
+    if seed is not None:
+        return (seed.rate * Decimal("100")).quantize(Decimal("0.01"))
+    return None
+
+
 async def _ki_suggest_line(
     db: AsyncSession,
     *,
@@ -126,6 +142,7 @@ async def _ki_suggest_line(
     line: IncomingLineForCoding,
     valid_accounts: dict[str, Account],
     valid_tax_codes: dict[str, TaxCode],
+    invoice_date: date | None = None,
     ki_ask_fn: KiAskFn | None = None,
     language: Language | None = None,
 ) -> CodedLineProposal | None:
@@ -215,12 +232,15 @@ async def _ki_suggest_line(
         or conf is None
     ):
         return None
-    # Prevent prompt-injected invoices declaring 0 % VAT from claiming deductible
-    # input VAT via LLM tax-code output.
-    if line.vat_percent is not None and line.vat_percent == Decimal("0"):
+    # Prevent prompt-injected or misread invoices from claiming an input VAT
+    # deduction at a rate that disagrees with the invoice line's declared VAT
+    # percentage (e.g. 25 % code 1 on a 0 %, 12 %, or 15 % line).
+    if line.vat_percent is not None:
         tc = valid_tax_codes[tax_code]
         if kind_of(tc.standard_tax_code) is CodeKind.INNGAAENDE:
-            return None
+            tc_pct = _tax_code_rate_percent(tc, invoice_date)
+            if tc_pct is None or abs(tc_pct - line.vat_percent) > Decimal("0.05"):
+                return None
     clamped_conf = max(Decimal("0.000"), min(Decimal("0.990"), conf)).quantize(
         _CONF_SCALE, rounding=ROUND_HALF_UP
     )

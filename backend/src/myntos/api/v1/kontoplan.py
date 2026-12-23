@@ -12,7 +12,7 @@ from fastapi import APIRouter, Query, Response, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import kontoplan
 from myntos.domain.ledger.errors import InvalidAccountNumberError
@@ -178,7 +178,7 @@ async def get_kontoplan(
     ``period_outside_books``. Needs ``ledger:read``, which every role has.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    response = await _response(db, context, aar or utc_now().year)
+    response = await _response(db, context, aar or oslo_today().year)
     accounts = response.accounts
     if active_only:
         accounts = [acc for acc in accounts if acc.is_active]
@@ -223,7 +223,7 @@ async def suggest(
             "oppgi et firesifret kontonummer i parameteren nummer, som i NS 4102"
         )
     number = kontoplan.validate_number(nummer)
-    category, code = kontoplan.default_grouping(number, aar or utc_now().year)
+    category, code = kontoplan.default_grouping(number, aar or oslo_today().year)
     return DefaultGroupingResponse(
         account_type=kontoplan.default_type(number),
         grouping_category=category,
@@ -286,7 +286,7 @@ async def create_account(
         grouping=grouping,
         created_by_user_id=user.id,
     )
-    return await _response(db, context, aar or utc_now().year)
+    return await _response(db, context, aar or oslo_today().year)
 
 
 @router.patch(
@@ -358,7 +358,7 @@ async def update_account(
         is_active=payload.is_active,
         is_bank_account=payload.is_bank_account,
     )
-    return await _response(db, context, aar or utc_now().year)
+    return await _response(db, context, aar or oslo_today().year)
 
 
 @router.put(

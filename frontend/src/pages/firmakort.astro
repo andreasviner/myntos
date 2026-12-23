@@ -588,6 +588,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type FirmakortSummary,
   } from '../lib/api_firmakort';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { refreshAfterWrite, refreshSafely, refreshFailedNotice } from '../lib/async_guards';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import {
     allowedCardTaxCodes,
@@ -854,7 +855,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           toggleBtn.addEventListener('click', () => {
             toggleBtn.disabled = true;
             void updateCorporateCard(company.id, card.id, { active: !card.active })
-              .then(() => refreshAll())
+              .then(() => refreshSafely(refreshAll, () => setStatus(pageStatus, refreshFailedNotice(), 'ok')))
               .catch((err: unknown) => setStatus(pageStatus, errMessage(err, 'Kunne ikke oppdatere kortet.')))
               .finally(() => {
                 toggleBtn.disabled = false;
@@ -876,7 +877,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 return;
               delBtn.disabled = true;
               void deleteCorporateCard(company.id, card.id)
-                .then(() => refreshAll())
+                .then(() => refreshSafely(refreshAll, () => setStatus(pageStatus, refreshFailedNotice(), 'ok')))
                 .catch((err: unknown) => setStatus(pageStatus, errMessage(err, 'Kunne ikke slette kortet.')))
                 .finally(() => {
                   delBtn.disabled = false;
@@ -997,12 +998,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         receipt_received: receiptCheck.checked,
       })
         .then(async (res) => {
-          setStatus(
-            txStatus,
-            `Transaksjonen er bokført som bilag ${res.voucher_no} i journal ${res.journal}.`,
-            'ok',
-          );
-          await refreshAll();
+          await refreshAfterWrite(refreshAll, txStatus, `Transaksjonen er bokført som bilag ${res.voucher_no} i journal ${res.journal}.`);
         })
         .catch((err: unknown) => {
           setStatus(txStatus, errMessage(err, 'Kunne ikke bokføre korttransaksjonen.'));
@@ -1069,8 +1065,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         receipt_received: receiptCheck.checked,
       })
         .then(async () => {
-          setStatus(txStatus, 'Korttransaksjonen er matchet mot eksisterende bilag.', 'ok');
-          await refreshAll();
+          await refreshAfterWrite(refreshAll, txStatus, 'Korttransaksjonen er matchet mot eksisterende bilag.');
         })
         .catch((err: unknown) => {
           setStatus(txStatus, errMessage(err, 'Kunne ikke matche mot bilaget.'));
@@ -1117,12 +1112,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       clearStatus(txStatus);
       void reverseCardTransaction(company.id, tx.id, reason)
         .then(async (res) => {
-          setStatus(
-            txStatus,
-            `Bilaget er reversert (${res.voucher_no}) og transaksjonen er tilbake i uavstemt.`,
-            'ok',
-          );
-          await refreshAll();
+          await refreshAfterWrite(refreshAll, txStatus, `Bilaget er reversert (${res.voucher_no}) og transaksjonen er tilbake i uavstemt.`);
         })
         .catch((err: unknown) => {
           setStatus(txStatus, errMessage(err, 'Kunne ikke reversere bilaget.'));
@@ -1232,7 +1222,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             ignBtn.addEventListener('click', () => {
               ignBtn.disabled = true;
               void updateCardTransaction(company.id, tx.id, { ignore: true })
-                .then(() => refreshAll())
+                .then(() => refreshSafely(refreshAll, () => setStatus(txStatus, refreshFailedNotice(), 'ok')))
                 .catch((err: unknown) => setStatus(txStatus, errMessage(err, 'Kunne ikke ignorere.')))
                 .finally(() => {
                   ignBtn.disabled = false;
@@ -1247,7 +1237,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             unmatchBtn.addEventListener('click', () => {
               unmatchBtn.disabled = true;
               void unmatchCardTransaction(company.id, tx.id)
-                .then(() => refreshAll())
+                .then(() => refreshSafely(refreshAll, () => setStatus(txStatus, refreshFailedNotice(), 'ok')))
                 .catch((err: unknown) => setStatus(txStatus, errMessage(err, 'Kunne ikke avkoble.')))
                 .finally(() => {
                   unmatchBtn.disabled = false;
@@ -1269,7 +1259,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             reopenBtn.addEventListener('click', () => {
               reopenBtn.disabled = true;
               void updateCardTransaction(company.id, tx.id, { ignore: false })
-                .then(() => refreshAll())
+                .then(() => refreshSafely(refreshAll, () => setStatus(txStatus, refreshFailedNotice(), 'ok')))
                 .catch((err: unknown) => setStatus(txStatus, errMessage(err, 'Kunne ikke gjenåpne.')))
                 .finally(() => {
                   reopenBtn.disabled = false;
@@ -1290,7 +1280,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               void updateCardTransaction(company.id, tx.id, {
                 receipt_missing: !tx.receipt_missing,
               })
-                .then(() => refreshAll())
+                .then(() => refreshSafely(refreshAll, () => setStatus(txStatus, refreshFailedNotice(), 'ok')))
                 .catch((err: unknown) =>
                   setStatus(txStatus, errMessage(err, 'Kunne ikke oppdatere kvitteringsstatus.')),
                 )
@@ -1390,8 +1380,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         newCardForm.reset();
         el<HTMLInputElement>('#c-liability').value = '2385';
         show(newCardForm, false);
-        setStatus(pageStatus, `Firmakort «${cardName}» er registrert.`, 'ok');
-        await refreshAll();
+        await refreshAfterWrite(refreshAll, pageStatus, `Firmakort «${cardName}» er registrert.`);
       })
       .catch((err: unknown) => {
         setStatus(cardFormStatus, errMessage(err, 'Kunne ikke lagre firmakortet.'));
@@ -1450,12 +1439,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         selectedFile = null;
         impFileInput.value = '';
         dropLabel.textContent = 'Slipp CSV-fil her eller klikk for å velge fil';
-        setStatus(
-          importStatus,
-          `Importerte ${res.imported_count} nye transaksjoner (${res.skipped_duplicates} duplikater hoppet over, gjenkjent som ${issuerLabel(res.detected_issuer)}).`,
-          'ok',
-        );
-        await refreshAll();
+        await refreshAfterWrite(refreshAll, importStatus, `Importerte ${res.imported_count} nye transaksjoner (${res.skipped_duplicates} duplikater hoppet over, gjenkjent som ${issuerLabel(res.detected_issuer)}).`);
       })
       .catch((err: unknown) => {
         setStatus(importStatus, errMessage(err, 'Kunne ikke importere CSV-filen.'));
@@ -1487,12 +1471,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then(async (res) => {
         el<HTMLInputElement>('#settle-amount').value = '';
         el<HTMLInputElement>('#settle-desc').value = '';
-        setStatus(
-          settleStatus,
-          `Kortoppgjør bokført som bilag ${res.voucher_no} (Debet ${res.liability_account} / Kredit ${res.bank_account}). Gjenstående kortgjeld: ${kroner(res.remaining_liability_balance)}.`,
-          'ok',
-        );
-        await refreshAll();
+        await refreshAfterWrite(refreshAll, settleStatus, `Kortoppgjør bokført som bilag ${res.voucher_no} (Debet ${res.liability_account} / Kredit ${res.bank_account}). Gjenstående kortgjeld: ${kroner(res.remaining_liability_balance)}.`);
       })
       .catch((err: unknown) => {
         setStatus(settleStatus, errMessage(err, 'Kunne ikke bokføre kortoppgjøret.'));

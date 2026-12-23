@@ -243,8 +243,20 @@ async def _apply_settings_update(
 ) -> SettingsResponse:
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     require_company_orgnr(context.company, feature="MVA-innstillinger")
+    setup = await naering_module.load(db, context.company)
     if payload.category is not None:
         await naering_module.guard_main_category(db, context.company, payload.category)
+    chosen_category, chosen_period = service.resolve_settings(
+        context.company, period_type=payload.period_type, category=payload.category
+    )
+    await naering_module.guard_period_type(
+        db,
+        context.company,
+        new_period_type=chosen_period,
+        category=chosen_category,
+        is_split=setup.is_split,
+        current_year=_today().year,
+    )
     service.update_settings(
         context.company, period_type=payload.period_type, category=payload.category
     )
@@ -442,7 +454,7 @@ async def period(
     require_permission(context.membership.role, Permission.LEDGER_READ)
     company = context.company
     setup = await naering_module.load(db, company)
-    chosen = setup.get(naering)
+    chosen = await service.effective_naering_for_year(db, company, setup.get(naering), setup, aar)
     period_ = chosen.termin(aar, termin)
     try:
         melding: Melding | None = await service.build_melding(db, company, period_, chosen, setup)
@@ -662,7 +674,7 @@ async def period_xml(
     company = context.company
     orgnr = require_company_orgnr(company, feature="MVA-melding")
     setup = await naering_module.load(db, company)
-    chosen = setup.get(naering)
+    chosen = await service.effective_naering_for_year(db, company, setup.get(naering), setup, aar)
     period_ = chosen.termin(aar, termin)
     melding = await service.build_melding(db, company, period_, chosen, setup)
     content = melding_module.melding_xml(

@@ -33,8 +33,8 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from dataclasses import replace
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -48,8 +48,30 @@ from myntos.auth.maskinporten.client import MaskinportenError, get_token_provide
 from myntos.core.config import Settings, get_settings
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.frister import rules
-from myntos.domain.frister.rules import Kind, Recipient, YearlyDeadline
-from myntos.domain.ledger import vatstatus
+from myntos.domain.frister.mva_deadlines import (
+    _ZERO,
+    _collect_mva_line_window,
+    _filings_from_loaded,
+    _mva_from_loaded,
+    _naeringer_from_loaded,
+    _ReportableLine,
+    _term_has_vat_activity,
+    effective_period_types_from_loaded,
+)
+from myntos.domain.frister.rules import Kind, Recipient
+from myntos.domain.frister.types import (
+    WINDOW,
+    DoneBy,
+    Frist,
+    Frister,
+    FristKilde,
+    _shown,
+)
+from myntos.domain.frister.yearly_deadlines import (
+    _register_year,
+    _yearly_done,
+    _yearly_from_loaded,
+)
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -61,18 +83,14 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 from myntos.domain.lonn.models import Employee, Employment, PayrollRun, PayrollRunStatus
-from myntos.domain.mva import melding as melding_module
 from myntos.domain.mva import naering as naering_module
-from myntos.domain.mva import service as mva_service
 from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.mva.melding import TaxedLine
 from myntos.domain.mva.models import (
-    FilingStatus,
     MvaFiling,
     MvaSecondNaering,
     MvaSecondNaeringAccount,
 )
-from myntos.domain.mva.periods import PeriodType, Termin, UnknownPeriodError, parse_period_type
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten import frister as ske_frister
 from myntos.integrations.skatteetaten.frister import SkatteetatenFrist
@@ -80,77 +98,33 @@ from myntos.skattemelding.models import SkattemeldingFiling, SkattemeldingStatus
 
 logger = logging.getLogger(__name__)
 
-#: How far ahead the list reaches, and how far back a missed deadline stays on it.
-WINDOW = timedelta(days=365)
-
 _FILED_SKATTEMELDING = [s.value for s in SkattemeldingStatus if s.is_filed]
 _FILED_AKSJONAER = [s.value for s in AksjonaerFilingStatus if s.is_filed]
 _FILED_AARSREGNSKAP = [s.value for s in AarsregnskapFilingStatus if s.is_filed]
 _FORSKUDD_TERMIN_RE = re.compile(r"(\d+)\.\s*termin", re.IGNORECASE)
 
-
-class DoneBy:
-    """Who says a deadline is met. Strings, because the API repeats them as they are."""
-
-    MYNTOS = "myntos"
-    # The person said another program filed the MVA term (``annet_program``).
-    ANNET_PROGRAM = "annet_program"
-    # Brønnøysund's register lists the year's annual accounts as received.
-    REGNSKAPSREGISTERET = "regnskapsregisteret"
-    # Skatteetaten's Frister API marked the duty as delivered.
-    SKATTEETATEN = "skatteetaten"
-
-
-class FristKilde:
-    """Where a deadline date came from."""
-
-    BEREGNET = "beregnet"
-    SKATTEETATEN = "skatteetaten"
-
-
-@dataclass(frozen=True)
-class Frist:
-    kind: Kind
-    deadline: date
-    label: str
-    #: The year the duty is about: the income year, or the MVA term's year.
-    year: int
-    recipient: Recipient
-    files_from_myntos: bool
-    #: True met, False not met (and Myntos knows), None not known to Myntos.
-    done: bool | None
-    done_by: str | None = None
-    note: str | None = None
-    #: The MVA term's number in its year, as the MVA routes take it.
-    termin: int | None = None
-    #: The MVA melding's category, only for a company that files two.
-    naering: str | None = None
-    #: Whether the date came from Myntos's statutory calculation or Skatteetaten's Frister API.
-    kilde: str = FristKilde.BEREGNET
-    #: Original statutory date when moved off a weekend/holiday or extended by Skatteetaten.
-    opprinnelig_frist: date | None = None
-    #: Norwegian name of the weekend day or public holiday that shifted ``opprinnelig_frist``.
-    flyttet_grunn: str | None = None
-
-    def is_overdue(self, today: date) -> bool:
-        return self.done is False and self.deadline < today
-
-
-@dataclass(frozen=True)
-class Frister:
-    today: date
-    until: date
-    #: Whether the yearly duties of the company's form are in the list at all.
-    covers_yearly: bool
-    #: When Brønnøysund was last asked, which is as fresh as the årsregnskap line is.
-    register_checked_at: datetime | None
-    wound_up_on: date | None
-    frister: list[Frist]
-    #: Outcome of optional Skatteetaten Frister API lookup.
-    skatteetaten_status: str = "ikke_hentet"
-    skatteetaten_melding: str | None = None
-    #: True when this deployment has Frister configured AND company has an approved systembruker.
-    skatteetaten_systembruker_klar: bool = False
+__all__ = [
+    "WINDOW",
+    "_ZERO",
+    "DoneBy",
+    "Frist",
+    "FristKilde",
+    "Frister",
+    "_ReportableLine",
+    "_filings_from_loaded",
+    "_mva_from_loaded",
+    "_naeringer_from_loaded",
+    "_register_year",
+    "_shown",
+    "_term_has_vat_activity",
+    "_yearly_done",
+    "_yearly_from_loaded",
+    "effective_period_types_from_loaded",
+    "for_companies",
+    "for_company",
+    "is_frister_available",
+    "merge_skatteetaten_frister",
+]
 
 
 def is_frister_available(settings: Settings | None = None) -> bool:
@@ -160,13 +134,6 @@ def is_frister_available(settings: Settings | None = None) -> bool:
     return bool(
         (cfg.maskinporten_client_id or "").strip() and has_mp_key and ske_frister.is_configured(cfg)
     )
-
-
-def _shown(frist: Frist, today: date) -> bool:
-    """In the window ahead, or behind it and known to be missed."""
-    if today <= frist.deadline <= today + WINDOW:
-        return True
-    return frist.done is False and today - WINDOW <= frist.deadline < today
 
 
 _MONTH_NAMES: dict[int, str] = {
@@ -523,108 +490,6 @@ async def for_company(
     )
 
 
-_ZERO = Decimal("0.00")
-_ReportableLine = tuple[date, str, TaxedLine]
-
-
-def _naeringer_from_loaded(
-    company: Company,
-    second_row: MvaSecondNaering | None,
-    second_accounts: frozenset[str] = frozenset(),
-) -> naering_module.Naeringer:
-    """Build a company's MVA melding setup from pre-fetched rows."""
-    main = naering_module.Naering(
-        category=naering_module.main_category(company),
-        period_type=naering_module.main_period_type(company),
-        is_main=True,
-    )
-    if second_row is None:
-        return naering_module.Naeringer(main=main)
-    try:
-        period_type = parse_period_type(second_row.period_type)
-    except UnknownPeriodError:
-        period_type = PeriodType.TO_MAANEDER
-    return naering_module.Naeringer(
-        main=main,
-        second=naering_module.Naering(
-            category=naering_module.other_category(main.category),
-            period_type=period_type,
-            is_main=False,
-            valid_from=second_row.valid_from,
-        ),
-        second_accounts=second_accounts,
-    )
-
-
-def _filings_from_loaded(
-    filings: Sequence[MvaFiling],
-    naering: naering_module.Naering,
-    setup: naering_module.Naeringer,
-) -> tuple[dict[tuple[int, int], MvaFiling], set[tuple[int, int]]]:
-    """Return ``(closing_by_term, standing_terms)`` for one melding setup.
-
-    ``closing_by_term`` holds terms closed by a Myntos submission or an
-    ``annet_program`` declaration. ``standing_terms`` holds every term with any
-    non-withdrawn filing record (including ``validert``, ``avvist``, ``feilet``),
-    so an unsubmitted validation attempt on a 0 kr return still stays visible.
-    """
-    matching = [
-        f
-        for f in filings
-        if f.period_type == naering.period_type.value
-        and (not setup.is_split or f.category == naering.category.value)
-    ]
-    closing: dict[tuple[int, int], MvaFiling] = {}
-    standing_terms: set[tuple[int, int]] = set()
-    for key in {(f.year, f.period_index) for f in matching}:
-        mine = mva_service.standing([f for f in matching if (f.year, f.period_index) == key])
-        if not mine:
-            continue
-        standing_terms.add(key)
-        found = next((f for f in mine if FilingStatus(f.status).is_filed), None)
-        found = found or mva_service.standing_elsewhere(mine)
-        if found is not None:
-            closing[key] = found
-    return closing, standing_terms
-
-
-def _term_has_vat_activity(
-    company: Company,
-    termin: Termin,
-    naering: naering_module.Naering,
-    setup: naering_module.Naeringer,
-    company_lines: Sequence[_ReportableLine],
-) -> bool:
-    """Whether ``termin`` carries any reportable VAT lines in the ledger.
-
-    Uses the exact aggregation rules of :func:`myntos.domain.mva.melding.build`
-    so reversed vouchers that net to zero count as empty (0 kr), while exempt
-    turnover (codes 5/6/52) or reverse-charge lines that net to 0 kr still count
-    as reportable activity. An unbuildable VAT code also returns ``True`` so a
-    broken posting is never hidden.
-    """
-    if not company_lines:
-        return False
-    lines = [
-        taxed
-        for posting_date, account_number, taxed in company_lines
-        if termin.contains(posting_date)
-        and (not setup.is_split or setup.of_line(posting_date, account_number) is naering.category)
-    ]
-    if not lines:
-        return False
-    try:
-        melding = melding_module.build(
-            lines,
-            termin=termin,
-            category=naering.category,
-            orgnr=company.orgnr,
-        )
-    except melding_module.MeldingError:
-        return True
-    return bool(melding.lines)
-
-
 async def for_companies(
     db: AsyncSession, companies: Sequence[Company], today: date
 ) -> dict[int, Frister]:
@@ -701,52 +566,22 @@ async def for_companies(
         # Only fetch reportable VAT lines for companies that actually have a past
         # unfiled term (or a Brreg-inferred pre-registration term) to inspect,
         # bounded to the narrowest date span needed, in one batch SQL query.
-        companies_needing_lines: set[int] = set()
-        min_line_date: date | None = None
-        max_line_date: date | None = None
-        for cid in vat_ids:
-            comp = by_id[cid]
-            setup = _naeringer_from_loaded(
-                comp,
-                second_by_company.get(cid),
-                frozenset(second_accounts_by_company.get(cid, ())),
-            )
-            setup_by_company[cid] = setup
-            snap = snapshots.get(cid)
-            snap_unit = snap.unit if snap is not None and isinstance(snap.unit, dict) else None
-            books_start = books_starts.get(cid)
-            filings = mva_filings_by_company.get(cid, ())
-            for naering in setup.all:
-                closing, standing_terms = _filings_from_loaded(filings, naering, setup)
-                latest_closed = max(closing, default=None)
-                is_omvendt = naering.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
-                for year in years:
-                    for termin in naering.terminer(year):
-                        if not is_omvendt and not vatstatus.was_registered_during(
-                            comp, termin.start, termin.end
-                        ):
-                            continue
-                        if comp.wound_up_on is not None and termin.start > comp.wound_up_on:
-                            continue
-                        deadline = termin.deadline(naering.category)
-                        if not (today - WINDOW <= deadline <= today + WINDOW):
-                            continue
-                        key = (year, termin.index)
-                        if key in closing or key in standing_terms:
-                            continue
-                        if deadline < today and latest_closed is not None and key < latest_closed:
-                            continue
-                        inferred_reg = is_omvendt or vatstatus.was_registered_during(
-                            comp, termin.start, termin.end, register_unit=snap_unit
-                        )
-                        in_books = books_start is not None and termin.start >= books_start
-                        needs_check = (not inferred_reg) or (deadline < today and in_books)
-                        if needs_check:
-                            companies_needing_lines.add(cid)
-                            if min_line_date is None or termin.start < min_line_date:
-                                min_line_date = termin.start
-                            if max_line_date is None or termin.end > max_line_date:
-                                max_line_date = termin.end
+        (
+            setup_by_company,
+            companies_needing_lines,
+            min_line_date,
+            max_line_date,
+        ) = _collect_mva_line_window(
+            vat_ids,
+            by_id,
+            second_by_company,
+            second_accounts_by_company,
+            snapshots,
+            books_starts,
+            mva_filings_by_company,
+            years,
+            today,
+        )
 
         if companies_needing_lines and min_line_date is not None and max_line_date is not None:
             line_rows = (
@@ -859,6 +694,8 @@ async def for_companies(
 
     payroll_company_ids = active_emp_company_ids | set(posted_runs_by_company.keys())
     accepted_amelding_by_company: dict[int, set[tuple[int, int]]] = {}
+    sent_amelding_by_company: dict[int, set[tuple[int, int]]] = {}
+    rejected_latest_by_company: dict[int, set[tuple[int, int]]] = {}
     elsewhere_amelding_by_company: dict[int, dict[tuple[int, int], str]] = {}
     withdrawn_amelding_by_company: dict[int, set[tuple[int, int]]] = {}
     a07_confirmed_by_company: dict[int, set[tuple[int, int]]] = {}
@@ -872,22 +709,32 @@ async def for_companies(
                     AmeldingSubmission.month,
                     AmeldingSubmission.status,
                     AmeldingSubmission.filed_elsewhere_source,
-                ).where(
+                )
+                .where(
                     AmeldingSubmission.company_id.in_(payroll_company_ids),
                     AmeldingSubmission.status.in_(
                         (
                             AmeldingStatus.GODKJENT.value,
+                            AmeldingStatus.SENDT.value,
+                            AmeldingStatus.AVVIST.value,
                             AmeldingStatus.ANNET_PROGRAM.value,
                             AmeldingStatus.OPPHEVET.value,
                         )
                     ),
                 )
+                .order_by(AmeldingSubmission.id.desc())
             )
         ).all():
             ym_key = (int(yr), int(mo))
             cid_int = int(cid)
             if st == AmeldingStatus.GODKJENT.value:
                 accepted_amelding_by_company.setdefault(cid_int, set()).add(ym_key)
+            elif st == AmeldingStatus.SENDT.value:
+                if ym_key not in rejected_latest_by_company.get(cid_int, ()):
+                    sent_amelding_by_company.setdefault(cid_int, set()).add(ym_key)
+            elif st == AmeldingStatus.AVVIST.value:
+                if ym_key not in sent_amelding_by_company.get(cid_int, ()):
+                    rejected_latest_by_company.setdefault(cid_int, set()).add(ym_key)
             elif st == AmeldingStatus.ANNET_PROGRAM.value:
                 elsewhere_amelding_by_company.setdefault(cid_int, {})[ym_key] = str(
                     src or "manuell"
@@ -978,6 +825,7 @@ async def for_companies(
                     a07_confirmed_by_company.get(company.id, set())
                     - withdrawn_amelding_by_company.get(company.id, set()),
                     years,
+                    sent_amelding=sent_amelding_by_company.get(company.id, set()),
                 )
             )
         found.extend(
@@ -1012,14 +860,21 @@ def _payroll_from_loaded(
     elsewhere_amelding: dict[tuple[int, int], str],
     a07_confirmed_amelding: set[tuple[int, int]],
     years: Sequence[int],
+    *,
+    sent_amelding: set[tuple[int, int]] | frozenset[tuple[int, int]] = frozenset(),
 ) -> list[Frist]:
     """Build monthly A-melding and annual Sammenstillingsoppgave deadlines.
 
-    Matches the non-nagging invariant of :func:`_mva_from_loaded`:
-    - Months accepted from Myntos, marked ``annet_program``, or confirmed in a
-      fetched Skatteetaten A07 report count as met (``done=True``).
-    - Once a later month has been delivered, older unfiled past-deadline months
-      are omitted rather than flagged as «Over fristen».
+    - Months accepted from Myntos, sent from Myntos and awaiting A03 feedback,
+      marked ``annet_program``, or confirmed in a fetched Skatteetaten A07
+      report count as met (``done=True``, never overdue).
+    - A sent (``sendt``) A-melding awaiting A03 feedback remains visible with a
+      clear note rather than showing as overdue, so the user is not prompted to
+      send a duplicate A-melding while Skatteetaten is processing it.
+    - A past-deadline month with a posted ``PayrollRun`` in Myntos and no
+      accepted/sent/external filing stays visible as overdue (``done=False``)
+      even after a later month has been filed, so a skipped A-melding never
+      vanishes silently from ``/frister``.
     - A past-deadline month with no posted ``PayrollRun`` in Myntos stays
       ``done=None`` (unknown) rather than «Over fristen», because a migrated
       company with historical ``Employment.start_date`` values almost certainly
@@ -1027,8 +882,6 @@ def _payroll_from_loaded(
     """
     found: list[Frist] = []
     books_start_ym = (books_start.year, books_start.month) if books_start is not None else None
-    all_closed = accepted_amelding | set(elsewhere_amelding.keys()) | a07_confirmed_amelding
-    latest_closed = max(all_closed, default=None)
 
     for year in years:
         for month in range(1, 13):
@@ -1038,9 +891,16 @@ def _payroll_from_loaded(
             if company.wound_up_on is not None and date(year, month, 1) > company.wound_up_on:
                 continue
             am_deadline, am_orig, am_reason = rules.a_melding_deadline_with_shift(year, month)
+            am_note: str | None = None
+            awaiting_a03 = False
             if ym in accepted_amelding:
                 done: bool | None = True
                 done_by: str | None = DoneBy.MYNTOS
+            elif ym in sent_amelding:
+                done = True
+                done_by = DoneBy.MYNTOS
+                am_note = "Sendt fra Myntos, venter på tilbakemelding (A03) fra Skatteetaten."
+                awaiting_a03 = True
             elif ym in elsewhere_amelding:
                 done = True
                 done_by = (
@@ -1050,13 +910,10 @@ def _payroll_from_loaded(
                 done = True
                 done_by = DoneBy.SKATTEETATEN
             elif am_deadline < today:
-                if latest_closed is not None and ym < latest_closed:
-                    continue
                 # Past deadline with nothing filed in Myntos or confirmed via A07:
-                # only flag as missed when Myntos actually holds a posted payroll
-                # run for the month. Without one, pre-migration months were likely
-                # filed in the previous program and must not fill «Neste frister»
-                # with false «Over fristen» rows.
+                # flag as missed whenever Myntos holds a posted payroll run for the
+                # month (even if a later month was filed). Months without a posted
+                # run stay unknown so pre-migration months never create false alerts.
                 done, done_by = (False, None) if ym in posted_runs else (None, None)
             elif ym in posted_runs or (books_start_ym is not None and ym >= books_start_ym):
                 done, done_by = False, None
@@ -1071,11 +928,12 @@ def _payroll_from_loaded(
                 files_from_myntos=True,
                 done=done,
                 done_by=done_by,
+                note=am_note,
                 termin=month,
                 opprinnelig_frist=am_orig,
                 flyttet_grunn=am_reason,
             )
-            if _shown(frist, today):
+            if _shown(frist, today) or (awaiting_a03 and today - WINDOW <= am_deadline < today):
                 found.append(frist)
 
         if year < activity_start[0]:
@@ -1103,211 +961,3 @@ def _payroll_from_loaded(
             found.append(summary_frist)
 
     return found
-
-
-def _mva_from_loaded(
-    company: Company,
-    today: date,
-    books_start: date | None,
-    snapshot: CompanyRegisterSnapshot | None,
-    setup: naering_module.Naeringer,
-    filings: Sequence[MvaFiling],
-    company_lines: Sequence[_ReportableLine],
-    years: Sequence[int],
-) -> list[Frist]:
-    found: list[Frist] = []
-    snapshot_unit = (
-        snapshot.unit if snapshot is not None and isinstance(snapshot.unit, dict) else None
-    )
-    for naering in setup.all:
-        closing, standing_terms = _filings_from_loaded(filings, naering, setup)
-        latest_closed = max(closing, default=None)
-        for year in years:
-            for termin in naering.terminer(year):
-                # Active for at least one day of the term: the term registration
-                # starts in is the first melding, and a mid-term deregistration
-                # still owes its closing melding. ``omvendtAvgiftsplikt`` applies
-                # to companies NOT registered in Merverdiavgiftsregisteret, so it
-                # skips the registration gate.
-                is_omvendt = naering.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
-                if not is_omvendt and not vatstatus.was_registered_during(
-                    company, termin.start, termin.end
-                ):
-                    continue
-                if company.wound_up_on is not None and termin.start > company.wound_up_on:
-                    continue
-                key = (year, termin.index)
-                filing = closing.get(key)
-                has_standing = key in standing_terms
-                deadline, orig_deadline, shift_reason = termin.deadline_with_shift(naering.category)
-                # Once a later term for the same melding has been delivered
-                # (filed from Myntos or marked ``annet_program``), older unfiled
-                # past-deadline terms were almost certainly filed elsewhere or
-                # skipped. Omit them from ``frister`` so they stop nagging as
-                # «Over fristen» (they remain visible on ``/mva/``).
-                if (
-                    filing is None
-                    and deadline < today
-                    and latest_closed is not None
-                    and key < latest_closed
-                ):
-                    continue
-                # When ``vat_registered_from`` was never typed in, Brønnøysund's
-                # snapshot still knows when the company entered the VAT register
-                # (or was founded). Drop pre-registration terms unless the books
-                # actually carry a filing or reportable VAT for that term (e.g.
-                # retroactive registration approved after the term ended).
-                inferred_registered = is_omvendt or vatstatus.was_registered_during(
-                    company, termin.start, termin.end, register_unit=snapshot_unit
-                )
-                has_activity: bool | None = None
-                if not inferred_registered and filing is None and not has_standing:
-                    has_activity = _term_has_vat_activity(
-                        company, termin, naering, setup, company_lines
-                    )
-                    if not has_activity:
-                        continue
-                # Only a term wholly inside the books can be called missing: one
-                # before them was the old program's, and nothing in Myntos says
-                # whether it went.
-                in_books = books_start is not None and termin.start >= books_start
-                note = None
-                if filing is not None:
-                    done: bool | None = True
-                    done_by: str | None = (
-                        DoneBy.MYNTOS
-                        if FilingStatus(filing.status).is_filed
-                        else DoneBy.ANNET_PROGRAM
-                    )
-                elif in_books:
-                    if deadline < today and not has_standing:
-                        if has_activity is None:
-                            has_activity = _term_has_vat_activity(
-                                company, termin, naering, setup, company_lines
-                            )
-                        # Past deadline with nothing filed, no check/submission
-                        # attempt, and zero reportable VAT in the books (0 kr).
-                        # Leave ``done`` unknown so pre-registration,
-                        # pre-migration, or empty 0 kr terms do not fill up
-                        # «Frister» and «Neste frister» with false overdue rows.
-                        done, done_by = (False, None) if has_activity else (None, None)
-                    else:
-                        done, done_by = False, None
-                else:
-                    done, done_by = None, None
-                    note = (
-                        "Perioden er fra før regnskapet i Myntos begynner. Er meldingen sendt "
-                        "fra et annet program, kan du si det på mva-siden."
-                    )
-                label = f"Mva-melding for {termin.label}"
-                if setup.is_split:
-                    label += f", {naering.label.lower()}"
-                frist = Frist(
-                    kind=Kind.MVA_MELDING,
-                    deadline=deadline,
-                    label=label,
-                    year=year,
-                    recipient=Recipient.SKATTEETATEN,
-                    files_from_myntos=True,
-                    done=done,
-                    done_by=done_by,
-                    note=note,
-                    termin=termin.index,
-                    naering=naering.category.value if setup.is_split else None,
-                    opprinnelig_frist=orig_deadline,
-                    flyttet_grunn=shift_reason,
-                )
-                if _shown(frist, today):
-                    found.append(frist)
-    return found
-
-
-def _register_year(value: object) -> int | None:
-    """The year at the front of a register date or year string, or nothing."""
-    if not isinstance(value, str) or len(value) < 4 or not value[:4].isdigit():
-        return None
-    return int(value[:4])
-
-
-def _yearly_from_loaded(
-    company: Company,
-    today: date,
-    snapshot: CompanyRegisterSnapshot | None,
-    filed_skattemelding: set[int],
-    filed_aksjonaer: set[int],
-    filed_aarsregnskap: set[int],
-) -> list[Frist]:
-    if not rules.covers_yearly(company.organisation_form):
-        return []
-    unit = snapshot.unit if snapshot is not None and isinstance(snapshot.unit, dict) else {}
-    # No duty for a year the company did not exist in. Stiftelsesdato first:
-    # an AS exists from its founding, and is registered some days later.
-    founded = _register_year(unit.get("established_on")) or _register_year(
-        unit.get("registered_on")
-    )
-    years = range((today - WINDOW).year - 1, (today + WINDOW).year + 1)
-    last_accounts = _register_year(unit.get("last_submitted_annual_accounts"))
-    asked_on = snapshot.fetched_at.date() if snapshot is not None else None
-
-    found: list[Frist] = []
-    for year in years:
-        if founded is not None and year < founded:
-            continue
-        # The last year of a wound-up company has no calendar date: its
-        # skattemelding goes before the company is deleted
-        # (docs/integrations/skatteetaten.md, «A dissolved company's last
-        # year»), and the page says so instead of naming a day it is not.
-        if company.wound_up_on is not None and year >= company.wound_up_on.year:
-            continue
-        for duty in rules.yearly(company.organisation_form, year):
-            done, done_by = _yearly_done(
-                duty,
-                filed_skattemelding,
-                filed_aksjonaer,
-                filed_aarsregnskap,
-                last_accounts,
-                asked_on,
-            )
-            frist = Frist(
-                kind=duty.kind,
-                deadline=duty.deadline,
-                label=duty.label,
-                year=duty.year,
-                recipient=duty.recipient,
-                files_from_myntos=duty.files_from_myntos,
-                done=done,
-                done_by=done_by,
-                note=duty.note,
-                opprinnelig_frist=duty.opprinnelig_frist,
-                flyttet_grunn=duty.flyttet_grunn,
-            )
-            if _shown(frist, today):
-                found.append(frist)
-    return found
-
-
-def _yearly_done(
-    duty: YearlyDeadline,
-    filed_skattemelding: set[int],
-    filed_aksjonaer: set[int],
-    filed_aarsregnskap: set[int],
-    last_accounts: int | None,
-    asked_on: date | None,
-) -> tuple[bool | None, str | None]:
-    if duty.kind is Kind.SKATTEMELDING and duty.files_from_myntos:
-        # Filed from Myntos is known. Not filed from Myntos is not «not filed»:
-        # the first year in Myntos usually went from the old program.
-        return (True, DoneBy.MYNTOS) if duty.year in filed_skattemelding else (None, None)
-    if duty.kind is Kind.AKSJONAERREGISTEROPPGAVE and duty.files_from_myntos:
-        return (True, DoneBy.MYNTOS) if duty.year in filed_aksjonaer else (None, None)
-    if duty.kind is Kind.ARSREGNSKAP:
-        if duty.files_from_myntos and duty.year in filed_aarsregnskap:
-            return True, DoneBy.MYNTOS
-        if last_accounts is not None:
-            if last_accounts >= duty.year:
-                return True, DoneBy.REGNSKAPSREGISTERET
-            # Missing only when the register was asked after the deadline. Asked
-            # before it, «not yet received» is what every company's answer says.
-            if asked_on is not None and asked_on > duty.deadline:
-                return False, None
-    return None, None

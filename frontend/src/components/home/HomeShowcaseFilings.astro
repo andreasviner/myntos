@@ -1,0 +1,366 @@
+---
+/**
+ * Scene 2 (/kontantstrom/), Scene 3 (/mva/), Scene 5 (/skattemelding/)
+ * og Scene 6 (/lonn/) for HomeInteractiveShowcase.
+ */
+---
+
+<!-- SCENE 2: /kontantstrom/ -->
+<div
+  class="his-scene-panel"
+  id="his-panel-kvitteringer"
+  role="tabpanel"
+  aria-labelledby="his-tab-kvitteringer"
+  hidden
+>
+  <div class="his-stage-wrap his-stage-wrap--compact">
+    <div class="his-card" id="his-rcpt-upload-card">
+      <div class="his-card-head">
+        <div>
+          <h3 class="his-card-title">Registrer betaling</h3>
+        </div>
+        <div class="his-mode-switch" aria-hidden="true">
+          <span class="his-mode-switch-btn" aria-pressed="true">Last opp bilag</span>
+          <span class="his-mode-switch-btn" aria-pressed="false">Skriv hva som skjedde</span>
+        </div>
+      </div>
+
+      <div class="his-dropzone" id="his-rcpt-dropzone-wrap" data-drag="false">
+        <button type="button" class="his-dropzone-cta" id="his-rcpt-dropzone-btn">
+          <svg class="his-dropzone-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M12 15V4m0 0-4 4m4-4 4 4M4 15v2.5A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V15"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            ></path>
+          </svg>
+          <strong>Slipp kvittering eller faktura her</strong>
+          <span class="his-dropzone-hint">
+            PDF, bilde eller skjermbilde. Myntos leser bilaget og foreslår føring.
+          </span>
+        </button>
+
+        <div class="his-dropzone-picked" id="his-rcpt-picked" hidden>
+          <span data-no-translate>maxbo-kvittering-1410.pdf</span>
+          <span class="his-badge" data-tone="ok">Klar</span>
+        </div>
+      </div>
+
+      <div class="his-think" id="his-rcpt-think" data-active="true" style="margin-top: 0.85rem;" hidden>
+        <span class="his-think-dot" aria-hidden="true"></span>
+        <span>Leser kvittering og foreslår konto og mva …</span>
+      </div>
+    </div>
+
+    <article class="his-compact-card" id="his-rcpt-compact-card" hidden>
+      <div class="his-compact-card__badge-row">
+        <span class="his-compact-badge">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+            <path
+              d="M8 1.75L9.45 5.8L13.5 7.25L9.45 8.7L8 12.75L6.55 8.7L2.5 7.25L6.55 5.8L8 1.75Z"
+              stroke="currentColor"
+              stroke-width="1.45"
+              stroke-linejoin="round"
+            ></path>
+          </svg>
+          <span>Fylt ut med KI</span>
+        </span>
+      </div>
+
+      <header class="his-compact-card__head">
+        <div class="his-compact-card__identity">
+          <span class="his-compact-avatar" aria-hidden="true" data-no-translate>MP</span>
+          <div>
+            <h3 class="his-compact-card__title" data-no-translate>Maxbo Proff AS</h3>
+            <p class="his-compact-card__sub">14.10.2026 · Utbetaling (kjøp)</p>
+          </div>
+        </div>
+        <div class="his-compact-card__amount" data-no-translate>2 450,00 kr</div>
+      </header>
+
+      <div class="his-compact-card__body">
+        <dl class="his-compact-rows">
+          <div class="his-compact-row">
+            <dt class="his-compact-row__label">Kategori</dt>
+            <dd class="his-compact-row__value">4000 Råvarer og materialer</dd>
+          </div>
+          <div class="his-compact-row">
+            <dt class="his-compact-row__label">Mva-kode</dt>
+            <dd class="his-compact-row__value">1: 25 % – Inngående (490,00 kr)</dd>
+          </div>
+          <div class="his-compact-row">
+            <dt class="his-compact-row__label">Betalt fra</dt>
+            <dd class="his-compact-row__value">1920 Driftskonto</dd>
+          </div>
+          <div class="his-compact-row">
+            <dt class="his-compact-row__label">Bilag</dt>
+            <dd class="his-compact-row__value" data-no-translate>
+              <span class="his-compact-file-pill" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none">
+                  <path
+                    d="M4.5 2.5h4.8l2.7 2.7v8.3a1 1 0 0 1-1 1h-6.5a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linejoin="round"
+                  ></path>
+                </svg>
+              </span>
+              maxbo-kvittering-1410.pdf
+            </dd>
+          </div>
+        </dl>
+      </div>
+
+      <footer class="his-compact-card__footer">
+        <span class="his-compact-edit-btn" aria-hidden="true">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none">
+            <path
+              d="M13.9 3.6a1.85 1.85 0 0 1 2.6 2.6L7.3 15.4 3.5 16.5l1.1-3.8 9.3-9.1Z"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            ></path>
+          </svg>
+          <span>Rediger</span>
+        </span>
+        <div class="his-compact-card__footer-right">
+          <button type="button" class="his-btn his-btn-primary" id="his-rcpt-submit-btn">
+            Bekreft og bokfør
+          </button>
+        </div>
+      </footer>
+    </article>
+
+    <div class="his-posted-receipt" id="his-rcpt-posted" style="margin-top: 0.85rem;" hidden>
+      <span class="his-posted-receipt-icon" aria-hidden="true">✓</span>
+      <div>
+        <p class="his-posted-receipt-title">Bokført som bilag #215</p>
+        <p class="his-posted-receipt-meta">
+          Maxbo Proff AS · 2 450,00 kr på 4000 Råvarer og materialer. Vedlegg arkivert i 5 år.
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SCENE 3: /mva/ -->
+<div class="his-scene-panel" id="his-panel-mva" role="tabpanel" aria-labelledby="his-tab-mva" hidden>
+  <div class="his-stage-wrap">
+    <div class="his-card">
+      <div class="his-card-head">
+        <div>
+          <h3 class="his-card-title">5. termin 2026 (september–oktober)</h3>
+          <p class="his-card-hint">Frist 10. desember 2026 · RF-0002</p>
+        </div>
+        <span class="his-badge" id="his-mva-badge" data-tone="warn">Klar</span>
+      </div>
+
+      <div class="his-table-scroll">
+        <table class="his-data">
+          <thead>
+            <tr>
+              <th>Kode</th>
+              <th>Beskrivelse</th>
+              <th class="his-num">Grunnlag</th>
+              <th class="his-num">Sats</th>
+              <th class="his-num">Mva</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="his-num"><strong>3</strong></td>
+              <td>Utgående merverdiavgift, høy sats</td>
+              <td class="his-num" data-no-translate>148 000,00</td>
+              <td class="his-num" data-no-translate>25 %</td>
+              <td class="his-num" data-no-translate>37 000,00</td>
+            </tr>
+            <tr>
+              <td class="his-num"><strong>1</strong></td>
+              <td>Fradragsberettiget inngående mva, høy sats</td>
+              <td class="his-num" data-no-translate>42 600,00</td>
+              <td class="his-num" data-no-translate>25 %</td>
+              <td class="his-num" data-no-translate>-10 650,00</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <dl class="his-mva-totals">
+        <dt>Utgående mva</dt>
+        <dd data-no-translate>37 000,00 kr</dd>
+        <dt>Inngående mva</dt>
+        <dd data-no-translate>10 650,00 kr</dd>
+        <dt class="his-grand">Å betale</dt>
+        <dd class="his-grand" data-no-translate>26 350,00 kr</dd>
+      </dl>
+
+      <div class="his-reconciliation-card">
+        <div class="his-reconciliation-head">
+          <h4>Avstemming mot hovedboken</h4>
+          <span class="his-badge" id="his-mva-rec-badge" data-tone="ok">Ingen avvik funnet</span>
+        </div>
+        <p class="his-reconciliation-ok" id="his-mva-rec-note">
+          Mva-kontoene stemmer på øret mot bokførte bilag for terminen.
+        </p>
+      </div>
+
+      <div class="his-form-actions">
+        <button type="button" class="his-btn his-btn-primary" id="his-mva-send-btn">
+          Kontroller og send mva-meldingen
+        </button>
+        <span class="his-card-hint" id="his-mva-foot-note">Innlevering til Skatteetaten via Altinn</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SCENE 5: /skattemelding/ -->
+<div
+  class="his-scene-panel"
+  id="his-panel-skattemelding"
+  role="tabpanel"
+  aria-labelledby="his-tab-skattemelding"
+  hidden
+>
+  <div class="his-stage-wrap">
+    <div class="his-card">
+      <div class="his-card-head">
+        <div>
+          <h3 class="his-card-title">Skattemelding og næringsspesifikasjon 2026</h3>
+          <p class="his-card-hint">Aksjeselskap (AS) · Frist 31. mai 2027</p>
+        </div>
+        <span class="his-badge" id="his-skatt-status-badge" data-tone="warn">Kontrollerer …</span>
+      </div>
+
+      <dl class="his-skatt-totals">
+        <div class="his-skatt-totals-row">
+          <dt>Driftsinntekter</dt>
+          <dd class="his-num" data-no-translate>1 482 500,00 kr</dd>
+        </div>
+        <div class="his-skatt-totals-row">
+          <dt>Driftskostnader</dt>
+          <dd class="his-num" data-no-translate>1 064 284,00 kr</dd>
+        </div>
+        <div class="his-skatt-totals-row">
+          <dt>Permanente forskjeller</dt>
+          <dd class="his-num" data-no-translate>0,00 kr</dd>
+        </div>
+        <div class="his-skatt-totals-row his-skatt-totals-row--grand">
+          <dt>Skattepliktig alminnelig inntekt</dt>
+          <dd class="his-num" data-no-translate>418 216,00 kr</dd>
+        </div>
+      </dl>
+
+      <div class="his-reconciliation-card">
+        <div class="his-reconciliation-head">
+          <h4>Kontroll hos Skatteetaten</h4>
+          <span class="his-badge" id="his-skatt-rec-badge" data-tone="ok">Altinn-systembruker</span>
+        </div>
+        <p class="his-reconciliation-ok" id="his-skatt-rec-note">
+          Kontrollerer skattemeldingen automatisk hos Skatteetaten …
+        </p>
+      </div>
+
+      <div class="his-form-actions">
+        <button type="button" class="his-btn his-btn-primary" id="his-skatt-send-btn">
+          Send inn skattemeldingen
+        </button>
+        <span class="his-card-hint" id="his-skatt-foot-note">
+          Du ser alltid beregnet skatt fra Skatteetaten før du sender
+        </span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SCENE 6: /lonn/ -->
+<div class="his-scene-panel" id="his-panel-lonn" role="tabpanel" aria-labelledby="his-tab-lonn" hidden>
+  <div class="his-stage-wrap">
+    <div class="his-card">
+      <div class="his-card-head">
+        <div>
+          <h3 class="his-card-title">Lønnskjøring for oktober 2026</h3>
+          <p class="his-card-hint">Utbetaling 25.10.2026 · Skattekort hentet fra Skatteetaten</p>
+        </div>
+        <span class="his-badge" data-tone="ok">A-melding klar</span>
+      </div>
+
+      <div class="his-table-scroll">
+        <table class="his-data">
+          <thead>
+            <tr>
+              <th>Ansatt</th>
+              <th class="his-num">Fastlønn</th>
+              <th class="his-num">Bonus / tillegg</th>
+              <th class="his-num">Skattetrekk</th>
+              <th class="his-num">Netto</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong data-no-translate>Ingrid Solberg</strong></td>
+              <td class="his-num" data-no-translate>54 000,00 kr</td>
+              <td class="his-num">
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  class="his-line-input his-line-num-input"
+                  id="his-lonn-bonus-1"
+                  value="0"
+                  aria-label="Bonus for Ingrid Solberg"
+                />
+              </td>
+              <td class="his-num" id="his-lonn-tax-1" data-no-translate>17 280,00 kr</td>
+              <td class="his-num"><strong id="his-lonn-net-1" data-no-translate>36 720,00 kr</strong></td>
+            </tr>
+            <tr>
+              <td><strong data-no-translate>Jonas Bakke</strong></td>
+              <td class="his-num" data-no-translate>50 000,00 kr</td>
+              <td class="his-num">
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  class="his-line-input his-line-num-input"
+                  id="his-lonn-bonus-2"
+                  value="0"
+                  aria-label="Bonus for Jonas Bakke"
+                />
+              </td>
+              <td class="his-num" id="his-lonn-tax-2" data-no-translate>14 560,00 kr</td>
+              <td class="his-num"><strong id="his-lonn-net-2" data-no-translate>35 440,00 kr</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="his-lonn-summary">
+        <div class="his-lonn-stat">
+          <span class="his-lonn-stat-label">Bruttolønn</span>
+          <span class="his-lonn-stat-value" id="his-lonn-gross" data-no-translate>104 000,00 kr</span>
+        </div>
+        <div class="his-lonn-stat">
+          <span class="his-lonn-stat-label">Arbeidsgiveravgift (14,1 %)</span>
+          <span class="his-lonn-stat-value" id="his-lonn-aga" data-no-translate>14 664,00 kr</span>
+        </div>
+        <div class="his-lonn-stat">
+          <span class="his-lonn-stat-label">Netto til utbetaling</span>
+          <span class="his-lonn-stat-value his-lonn-stat-value--accent" id="his-lonn-net-total" data-no-translate>
+            72 160,00 kr
+          </span>
+        </div>
+      </div>
+
+      <div class="his-form-actions">
+        <button type="button" class="his-btn his-btn-primary" id="his-lonn-post-btn">
+          Bokfør lønnskjøring
+        </button>
+        <span class="his-card-hint" id="his-lonn-foot-note">
+          Bokføres i LONN med lønnsslipper og A-melding
+        </span>
+      </div>
+    </div>
+  </div>
+</div>

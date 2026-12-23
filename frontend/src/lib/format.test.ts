@@ -69,7 +69,7 @@ describe('format helpers', () => {
       expect(companyFileSlug({ id: 42, orgnr: null })).toBe('privat-42');
       expect(fileSize(512)).toBe('512 B');
       expect(fileSize(2048)).toBe('2 kB');
-      expect(fileSize(1.5 * 1024 * 1024)).toBe('1.5 MB');
+      expect(fileSize(1.5 * 1024 * 1024)).toBe('1,5 MB');
     });
 
     it('formats kroner and dates in English locale when English is active', () => {

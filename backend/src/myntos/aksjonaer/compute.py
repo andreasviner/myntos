@@ -573,7 +573,7 @@ def compute_year(
         #   so a stale ``opening_year`` must never hide earlier events.
         # - ``year > opening_year``: normal forward calculation from the
         #   31.12.{opening_year} snapshot (skipping events <= 31.12.{opening_year}
-        #   so they are not double-counted) — except when no shareholder opening
+        #   so they are not double-counted); except when no shareholder opening
         #   holdings were ever entered and the class has a ``stiftelse`` event on
         #   or before 31.12.{opening_year} (e.g. class auto-created from Brreg
         #   for a later year, then recorded from founding instead).

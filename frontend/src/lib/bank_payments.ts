@@ -21,6 +21,7 @@ import type {
   SyncAllAccountsResponse,
 } from './api_bank_payments';
 import { t } from './i18n';
+import { parseNorwegianAmount } from './number_parse';
 
 export type BadgeTone = 'ok' | 'warn' | 'error' | 'neutral';
 
@@ -131,11 +132,10 @@ export function sumDecimalStrings(values: readonly string[]): string {
 }
 
 function parseOre(raw: string): bigint {
-  const trimmed = raw.trim().replace(/\s+/g, '').replace(',', '.');
-  if (!trimmed) return 0n;
-  const negative = trimmed.startsWith('-');
-  const unsigned = negative ? trimmed.slice(1) : trimmed;
-  if (!/^\d+(?:\.\d{1,2})?$/.test(unsigned)) return 0n;
+  const parsed = parseNorwegianAmount(raw, { decimals: 2, emptyAsZero: false });
+  if (parsed === null) return 0n;
+  const negative = parsed.startsWith('-');
+  const unsigned = negative ? parsed.slice(1) : parsed;
   const [wholePart, fracPart = ''] = unsigned.split('.');
   const cents = fracPart.padEnd(2, '0').slice(0, 2);
   const ore = BigInt(wholePart || '0') * 100n + BigInt(cents);
@@ -304,6 +304,7 @@ const PSD2_PAYMENT_STATUS: Record<string, StatusBadge> = {
   Scheduled: { label: 'Planlagt i bank', tone: 'neutral' },
   InProgress: { label: 'Under behandling i bank', tone: 'neutral' },
   Completed: { label: 'Betalt', tone: 'ok' },
+  PartiallyFailed: { label: 'Delvis avvist', tone: 'warn' },
   Rejected: { label: 'Avvist', tone: 'error' },
   Cancelled: { label: 'Kansellert', tone: 'neutral' },
   CustomerActionRequired: { label: 'Krever handling', tone: 'warn' },
@@ -365,7 +366,13 @@ export function isPsd2Approvable(status: string, statusReason: string | null = n
 }
 
 export function isPsd2Cancellable(status: string): boolean {
-  return status !== 'Completed' && status !== 'Cancelled' && status !== 'Rejected' && status !== 'Failed';
+  return (
+    status !== 'Completed' &&
+    status !== 'PartiallyFailed' &&
+    status !== 'Cancelled' &&
+    status !== 'Rejected' &&
+    status !== 'Failed'
+  );
 }
 
 export function canDownloadPaymentProofPdf(instr: {

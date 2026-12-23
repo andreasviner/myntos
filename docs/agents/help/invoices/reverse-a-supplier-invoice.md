@@ -22,9 +22,12 @@ reversal net to zero, and then a corrected invoice can be registered.
 
 - The role «Medlem», «Administrator» or «Eier».
 - The financial year of the invoice must be open.
-- **No payments may still stand on the invoice.** If a payment was already
-  registered, reverse the payment voucher first under «Bokfør»
+- **No ordinary bank/cash payments may still stand on the invoice.** If a
+  bank or cash payment was already registered, reverse the payment voucher
+  first under «Bokfør»
   ([Reverse a payment](https://myntos.no/llms/help/payments/reverse-a-payment.md)).
+  Automatic prepayment offset vouchers created when booking a prepaid incoming
+  EHF invoice are reversed automatically together with the supplier invoice.
 
 ## Steps
 

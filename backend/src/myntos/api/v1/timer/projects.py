@@ -125,10 +125,12 @@ async def export_prosjekt_lonnsomhet_csv(
     context: CurrentCompany,
     db: DbSession,
     active_only: Annotated[bool, Query()] = False,
+    aar: Annotated[int | None, Query(ge=2000, le=2100)] = None,
 ) -> Response:
     """Download the company's project profitability report (prosjektregnskap) as Norwegian CSV.
 
-    Exports every project (or only active projects with ``active_only=true``)
+    Exports every project (or only active projects with ``active_only=true``,
+    optionally filtered to one financial year with ``aar=YYYY``)
     as UTF-8 with BOM, semicolon (``;``) delimiters, and comma decimals ready
     for Norwegian Microsoft Excel. Columns cover billing type, fixed price,
     progress %, hours, issued revenue, draft invoices, unbilled WIP (opptjent
@@ -139,7 +141,7 @@ async def export_prosjekt_lonnsomhet_csv(
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     rows = await prosjekt_service.list_projects_profitability(
-        db, company=context.company, active_only=active_only
+        db, company=context.company, active_only=active_only, year=aar
     )
     content = prosjekt_service.render_project_profitability_csv(context.company, rows)
     return file_response(
@@ -182,13 +184,18 @@ async def get_prosjekt_lonnsomhet(
     context: CurrentCompany,
     db: DbSession,
     include_subprojects: Annotated[bool, Query()] = False,
+    aar: Annotated[int | None, Query(ge=2000, le=2100)] = None,
 ) -> ProjectProfitabilityResponse:
-    """Compute live Norwegian project profitability (prosjektregnskap), WIP, and gross margin.
+    """Compute live project profitability (prosjektregnskap), WIP, GL P&L by account, and margin.
 
     Combines exact ``Decimal`` revenue and costs:
     - ``billed_revenue_nok``: net NOK sum of issued sales invoices linked via
-      billed time entries, rebill outlays, or fixed-price ``a-konto``
-      milestones (minus any issued credit notes).
+      billed time entries, rebill outlays, fixed-price ``a-konto`` milestones,
+      or direct ``SalesDocument.project_id`` (minus issued credit notes).
+    - ``gl_dimension_revenue_nok``: additional posted GL income (``AccountType.INNTEKT``,
+      such as grants/tilskudd or cash sales) tagged with the project's
+      ``PROSJEKT`` dimension value, excluding vouchers already counted in
+      ``billed_revenue_nok``.
     - ``unbilled_wip_nok`` (opptjent ikke fakturert): for ``timepris``,
       unbilled billable hours plus unbilled rebill outlays with markup; for
       ``fastpris``, ``fixed_price_amount * progress_percent / 100 -
@@ -198,15 +205,18 @@ async def get_prosjekt_lonnsomhet(
       ``internal_cost_rate`` from ``employee_time_settings``.
     - ``direct_expenses_nok``: rebill outlay cost amounts plus posted GL
       expense lines (``AccountType.KOSTNAD``) tagged with the project's
-      ``dimension_value_id`` (excluding vouchers already linked as rebill
-      outlays so costs are never double-counted).
+      ``dimension_value_id`` (including supplier invoices, Innboks receipts,
+      and posted travel/drive claims, excluding vouchers already linked as
+      rebill outlays so costs are never double-counted).
+    - ``accounts``: per-NS 4102 account P&L breakdown (``gl_revenue_total_nok``,
+      ``gl_cost_total_nok``, ``gl_result_nok``) plus ``available_years``.
     - ``gross_margin_nok`` (dekningsbidrag), ``gross_margin_percent``
       (dekningsgrad %), and ``budget_nok_remaining`` (cost budget minus total
       cost).
 
     Pass ``include_subprojects=true`` to consolidate child projects under
-    ``project_id``. Refusals: 404 ``project_not_found``. Requires
-    ``ledger:read``.
+    ``project_id``, and optional ``aar=YYYY`` to filter to one financial year.
+    Refusals: 404 ``project_not_found``. Requires ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     prof = await prosjekt_service.project_profitability(
@@ -214,6 +224,7 @@ async def get_prosjekt_lonnsomhet(
         company=context.company,
         project_id=project_id,
         include_subprojects=include_subprojects,
+        year=aar,
     )
     return _profitability_response(prof)
 

@@ -252,8 +252,24 @@ def test_an_ungrouped_account_blocks_the_download_with_the_reason(
     client: TestClient, database_url: str
 ) -> None:
     """The file is refused, and the refusal says which account and why."""
-    company = signed_in_company(client)
-    record(client, company["id"], type_code="varekjop", gross_amount="100.00")
+    from myntos.saft import codes
+    from tests.conftest import register
+    from tests.test_faktura_api import make_company
+
+    published_year = codes.latest_published_year(THIS_YEAR)
+    session = register(client)
+    company = make_company(
+        client,
+        session["memberships"][0]["organization_id"],
+        first_financial_year=published_year,
+    )
+    record(
+        client,
+        company["id"],
+        type_code="varekjop",
+        gross_amount="100.00",
+        occurred_on=f"{published_year}-03-14",
+    )
     engine = sa.create_engine(database_url.replace("+aiosqlite", ""))
     with engine.begin() as connection:
         connection.execute(
@@ -266,9 +282,61 @@ def test_an_ungrouped_account_blocks_the_download_with_the_reason(
         )
     engine.dispose()
 
-    response = client.get(f"/api/v1/companies/{company['id']}/saft/fil?aar={THIS_YEAR}")
+    response = client.get(f"/api/v1/companies/{company['id']}/saft/fil?aar={published_year}")
     assert response.status_code == 422
     body = response.json()
     assert body["code"] == "saft_not_exportable"
     assert [f["code"] for f in body["findings"]] == ["ukjent_gruppering"]
     assert "5000" in body["findings"][0]["message"]
+
+
+def test_saft_excel_and_complete_exports_offload_cpu_building_to_thread(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SAF-T XML, Excel workbook, and complete ZIP offload CPU builders via asyncio.to_thread."""
+    import asyncio
+    import io
+    import zipfile
+    from typing import Any
+
+    from myntos.saft import codes
+
+    published_year = codes.latest_published_year(THIS_YEAR)
+    company = signed_in_company(client)
+    cid = company["id"]
+    record(
+        client,
+        cid,
+        type_code="salg_hoy_sats",
+        gross_amount="12500.00",
+        occurred_on=f"{published_year}-04-10",
+    )
+
+    offloaded: list[str] = []
+    real_to_thread = asyncio.to_thread
+
+    async def spy_to_thread(func: Any, /, *args: Any, **kwargs: Any) -> Any:
+        offloaded.append(getattr(func, "__name__", str(func)))
+        return await real_to_thread(func, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", spy_to_thread)
+
+    xml_resp = client.get(f"/api/v1/companies/{cid}/saft/fil?aar={published_year}")
+    assert xml_resp.status_code == 200, xml_resp.text
+    assert xml_resp.headers["content-type"] == "application/xml"
+    assert "build_xml" in offloaded
+    _parse(xml_resp.content)
+
+    xlsx_resp = client.get(f"/api/v1/companies/{cid}/eksport/excel?year={published_year}")
+    assert xlsx_resp.status_code == 200, xlsx_resp.text
+    assert "build_workbook" in offloaded
+    with zipfile.ZipFile(io.BytesIO(xlsx_resp.content)) as wb_zip:
+        assert "xl/workbook.xml" in wb_zip.namelist()
+
+    zip_resp = client.get(f"/api/v1/companies/{cid}/eksport/komplett")
+    assert zip_resp.status_code == 200, zip_resp.text
+    with zipfile.ZipFile(io.BytesIO(zip_resp.content)) as full_zip:
+        names = full_zip.namelist()
+        assert "README.txt" in names
+        assert f"regnskap_{published_year}.xlsx" in names

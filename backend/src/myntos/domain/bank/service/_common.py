@@ -150,7 +150,9 @@ async def get_line(
         .options(*_line_load_options())
     )
     if for_update:
-        stmt = stmt.with_for_update()
+        # Refresh the SQLAlchemy identity map from the newly locked row so callers
+        # never observe stale pre-lock attributes or match collections.
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     line = await db.scalar(stmt)
     if line is None:
         raise BankLineNotFoundError("finner ikke banklinjen")

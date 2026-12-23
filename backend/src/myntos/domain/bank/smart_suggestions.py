@@ -362,7 +362,10 @@ def _has_higher_priority_match(
     mail_suggestions: Mapping[int, Sequence[matching.IncomingMailSuggestion]] | None,
     transfer_suggestions: Mapping[int, InternalTransferSuggestion] | None,
     rule_suggestions: Mapping[int, RuleSuggestion] | None,
+    subledger_line_ids: set[int] | frozenset[int] | None = None,
 ) -> bool:
+    if subledger_line_ids and line.id in subledger_line_ids:
+        return True
     if voucher_suggestions.get(line.id):
         return True
     if supplier_suggestions.get(line.id):
@@ -392,6 +395,7 @@ def suggest_smart_lines(
     mail_suggestions: Mapping[int, Sequence[matching.IncomingMailSuggestion]] | None = None,
     transfer_suggestions: Mapping[int, InternalTransferSuggestion] | None = None,
     rule_suggestions: Mapping[int, RuleSuggestion] | None = None,
+    subledger_line_ids: set[int] | frozenset[int] | None = None,
 ) -> dict[int, SmartSuggestion]:
     """Attach built-in bank fee / interest suggestions to eligible unmatched lines."""
     found: dict[int, SmartSuggestion] = {}
@@ -407,6 +411,7 @@ def suggest_smart_lines(
             mail_suggestions=mail_suggestions,
             transfer_suggestions=transfer_suggestions,
             rule_suggestions=rule_suggestions,
+            subledger_line_ids=subledger_line_ids,
         ):
             continue
         suggestion = detect_smart_suggestion(facts(line))

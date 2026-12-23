@@ -558,15 +558,17 @@ def test_upload_and_archive_release_request_session_before_storage_and_backgroun
     orig_post = jobs.post_documents
 
     async def tracked_keep(*args: Any, **kwargs: Any) -> Any:
-        observed["keep_printouts"] = active[-1].in_transaction()
+        observed["keep_printouts"] = bool(active) and active[-1].in_transaction()
         return await orig_keep(*args, **kwargs)
 
     async def tracked_read(*args: Any, **kwargs: Any) -> None:
-        observed["jobs.read_documents"] = active[-1].in_transaction()
+        # With function-scoped DbSession, the request session has already torn down before
+        # BackgroundTasks starts; if still open, it must not hold an active transaction.
+        observed["jobs.read_documents"] = bool(active) and active[-1].in_transaction()
         await orig_read(*args, **kwargs)
 
     async def tracked_post(*args: Any, **kwargs: Any) -> None:
-        observed["jobs.post_documents"] = active[-1].in_transaction()
+        observed["jobs.post_documents"] = bool(active) and active[-1].in_transaction()
         await orig_post(*args, **kwargs)
 
     monkeypatch.setattr(intake, "keep_printouts", tracked_keep)

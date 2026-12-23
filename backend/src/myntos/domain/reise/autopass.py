@@ -31,7 +31,7 @@ MAX_AUTOPASS_CSV_BYTES = 5 * 1024 * 1024
 _SPACE_CHARS = re.compile(r"[\s\u00a0\u2009\u202f]+")
 _CURRENCY_WRAP = re.compile(r"^(?:NOK|KR\.?)\s*|\s*(?:NOK|KR\.?)$", re.IGNORECASE)
 _ISO_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$")
-_NO_DATE = re.compile(r"^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})(?:\s+.*)?$")
+_NO_DATE = re.compile(r"^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})(?:\s.*)?$")
 
 
 @dataclass(frozen=True)

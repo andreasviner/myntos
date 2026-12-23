@@ -126,10 +126,22 @@ only.
      immediately without leaving Innboks.
    - Under **Hva gjelder dokumentet?**, you can either pick from the simplified
      category list or press **Velg konto direkte** to search and select any
-     active NS 4102 **Kontonummer** from the company's chart of accounts (press
-     **Bruk kategori** to switch back). Your choice is saved on your account
-     and can also be toggled under **Din konto** (`/konto/`) → **Bokføring i
-     Innboks** → **Velg kontonummer direkte når jeg bokfører i Innboks**.
+     active or standard NS 4102 **Kontonummer** from the chart of accounts
+     (press **Bruk kategori** to switch back). Your choice is saved on your
+     account and can also be toggled under **Din konto** (`/konto/`) →
+     **Bokføring i Innboks** → **Velg kontonummer direkte når jeg bokfører i
+     Innboks**.
+   - When the company has active projects on `/timer/`, an optional
+     **Prosjekt (valgfritt)** field appears so the booked voucher flows straight
+     into the project ledger (hidden when you have no projects).
+   - **Multiple documents for one voucher:** If an e-mail arrived with several
+     attachments (for example an invoice plus a customs or delivery sheet),
+     Myntos automatically surfaces sibling attachments so you can tick them and
+     archive them together on the same voucher. You can also expand **Legg ved
+     flere dokumenter fra Innboks** to bundle other unhandled inbox items onto
+     the same voucher, or open **Koble til eksisterende bilag** below the form
+     to attach one or more unhandled inbox files onto a voucher you already
+     posted.
    When KI is enabled for the company, newly received **Innboks** items (never
    **Søppelpost**) are analysed automatically in the background with **Løynd
    Lite (0 kr)** by default (adjustable under **Sikkerhet og godkjente

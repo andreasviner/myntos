@@ -322,10 +322,11 @@ describe('ansattportal i18n runtime', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toContain('/api/v1/account/preferences');
     expect(init.method).toBe('PATCH');
-    expect(init.headers).toEqual({
+    expect(init.headers).toMatchObject({
       'Content-Type': 'application/json',
       'Accept-Language': 'en',
     });
+    expect((init.headers as Record<string, string>)['Idempotency-Key']).toMatch(/^[!-~]{1,128}$/);
     expect(init.body).toBe(JSON.stringify({ preferred_language: 'en' }));
   });
 

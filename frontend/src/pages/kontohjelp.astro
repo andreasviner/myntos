@@ -505,10 +505,11 @@ const faqSchema = [
     renderBuildingPdfCard,
     renderChatPdfCard,
   } from '../lib/chatpdf';
+  import { createUserChatMessageElement } from '../lib/chat_user_message';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { t } from '../lib/i18n';
-  import { defaultAttachmentQuestion, renderMessageAttachments } from '../lib/kiattachments';
+  import { defaultAttachmentQuestion } from '../lib/kiattachments';
   import { chartPeriodLabel, renderMarkdown } from '../lib/kichat';
   import { KI_LEVEL_NAMES, mountKiInputs, type KiInputs } from '../lib/kiinput';
   import { createLiveThinkingBlock, createSavedThinkingBlock } from '../lib/kithinking';
@@ -1085,40 +1086,26 @@ const faqSchema = [
     return card;
   }
 
-  function createAmaMessageEl(
+  function createAssistantAmaMessageEl(
     msg: KiChatMessage,
     options?: { thinkingOpen?: boolean; thinkingLabel?: string },
   ): HTMLElement {
     const wrap = document.createElement('article');
-    wrap.className = `kh-ama-msg kh-ama-msg--${msg.role}`;
+    wrap.className = 'kh-ama-msg kh-ama-msg--assistant';
 
-    if (msg.role !== 'user') {
-      const savedThinking = createSavedThinkingBlock(msg.thinking, {
-        open: options?.thinkingOpen,
-        label: options?.thinkingLabel,
-      });
-      if (savedThinking !== null) {
-        wrap.append(savedThinking);
-      }
+    const savedThinking = createSavedThinkingBlock(msg.thinking, {
+      open: options?.thinkingOpen,
+      label: options?.thinkingLabel,
+    });
+    if (savedThinking !== null) {
+      wrap.append(savedThinking);
     }
 
     const docs = msg.documents ?? [];
-    if (msg.role === 'user') {
-      const attEl = renderMessageAttachments(msg.attachments);
-      if (attEl !== null) wrap.append(attEl);
-    }
-    if (
-      msg.role === 'user' ||
-      msg.content.trim() !== '' ||
-      (msg.charts.length === 0 && docs.length === 0)
-    ) {
+    if (msg.content.trim() !== '' || (msg.charts.length === 0 && docs.length === 0)) {
       const bubble = document.createElement('div');
       bubble.className = 'kh-ama-bubble';
-      if (msg.role === 'user') {
-        bubble.textContent = msg.content;
-      } else {
-        bubble.append(renderMarkdown(msg.content));
-      }
+      bubble.append(renderMarkdown(msg.content));
       wrap.append(bubble);
     }
 
@@ -1131,7 +1118,7 @@ const faqSchema = [
       wrap.append(chartsWrap);
     }
 
-    if (msg.role !== 'user' && docs.length > 0) {
+    if (docs.length > 0) {
       const docsWrap = document.createElement('div');
       docsWrap.className = 'chat-pdfs';
       for (const doc of docs) {
@@ -1146,7 +1133,7 @@ const faqSchema = [
       wrap.append(docsWrap);
     }
 
-    if (msg.role === 'assistant' && msg.level !== null) {
+    if (msg.level !== null) {
       const meta = document.createElement('div');
       meta.className = 'kh-ama-msg-meta';
       const pill = document.createElement('span');
@@ -1234,16 +1221,11 @@ const faqSchema = [
     amaInput.style.height = '';
     kiInputs?.clearAttachments('kontohjelp-ama');
 
-    const userEl = createAmaMessageEl({
-      id: 0,
-      role: 'user',
+    const userEl = createUserChatMessageElement({
       content: text,
-      level: null,
-      requested_level: null,
-      notices: [],
-      charts: [],
       attachments: summaries,
-      created_at: new Date().toISOString(),
+      articleClass: 'kh-ama-msg kh-ama-msg--user',
+      bubbleClass: 'kh-ama-bubble',
     });
 
     const assistantWrap = document.createElement('article');
@@ -1351,7 +1333,7 @@ const faqSchema = [
           ? turn.assistant_message
           : { ...turn.assistant_message, thinking: thought.thinking };
       assistantWrap.replaceWith(
-        createAmaMessageEl(finalMsg, {
+        createAssistantAmaMessageEl(finalMsg, {
           thinkingOpen: thought.wasOpen,
           thinkingLabel: thought.label,
         }),

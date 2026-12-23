@@ -1,5 +1,7 @@
 ---
 import Mascot from '../Mascot.astro';
+import { withEyes } from '../../lib/home_mynt_face';
+import { renderMascotSvg } from '../../lib/mascot';
 
 /**
  * Vanlige spørsmål (#faq) og avsluttende registreringskort (#start)
@@ -93,6 +95,24 @@ import Mascot from '../Mascot.astro';
           avsluttet regnskapsår, Skatteetaten kontrollerer dem, og du sender dem gjennom Altinn etter
           å ha logget inn med ID-porten. For AS sendes også RF-1086 og årsregnskapet (RR-0002)
           direkte fra Myntos, helt uten gebyr.
+        </p>
+      </div>
+    </details>
+
+    <details id="faq-testforetak">
+      <summary>Kan jeg prøve Myntos uten å legge inn mitt eget selskap?</summary>
+      <div class="faq-answer">
+        <p>
+          Ja. Etter at du har opprettet konto kan du starte med et eget testforetak med ferdige
+          eksempeltall i stedet for å legge inn ditt eget selskap. Der kan du føre testbilag, lage
+          testfakturaer og klikke deg gjennom rapporter helt fritt.
+        </p>
+        <p>
+          Ingenting sendes til Altinn, EHF, bank eller e-post, og du sletter testforetaket selv med
+          ett klikk når du er ferdig, uten fem års oppbevaringsplikt.
+        </p>
+        <p class="faq-link" data-home-signup-cta>
+          <a href="/registrer/?neste=%2Fnytt-selskap%2F%3Fmodus%3Dtest">Prøv med et testforetak</a>
         </p>
       </div>
     </details>
@@ -221,12 +241,13 @@ import Mascot from '../Mascot.astro';
 
 <div class="cta card cta-banner" id="start" data-home-signup-cta>
   <div class="cta-banner-lead">
-    <Mascot pose="levert" width={94} />
+    {/* Øynene har en egen gruppe her, se lib/home_mynt_eyes.ts. */}
+    <Fragment set:html={withEyes(renderMascotSvg('levert', { width: 94 }), 'celebrate')} />
     <div class="cta-banner-copy">
       <h2 class="cta-title">Klar til å prøve?</h2>
       <p class="card-hint">
-        Det tar et minutt å komme i gang, og du kan ta med deg hele regnskapet ut igjen når som
-        helst.
+        Det tar et minutt å komme i gang. Du kan starte med et testforetak eller ditt eget selskap,
+        og ta med deg hele regnskapet ut igjen når som helst.
       </p>
     </div>
   </div>

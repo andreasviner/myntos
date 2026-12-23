@@ -170,22 +170,21 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         if (activeThreadId === thread.id) abortActiveStream();
         try {
           await api.deleteEmployeeThread(company.id, thread.id);
-          if (activeThreadId === thread.id) {
-            openThreadGen += 1;
-            activeThreadId = null;
-            const titleEl = $('active-thread-title');
-            titleEl.removeAttribute('data-no-translate');
-            titleEl.textContent = t('Ny samtale', 'New conversation');
-            $('messages-box').innerHTML = '';
-          }
-          await refreshThreads();
         } catch (err) {
-          showErr(
-            err instanceof Error
-              ? err.message
-              : t('Kunne ikke slette samtalen.', 'Could not delete conversation.'),
-          );
+          showErr(err instanceof Error ? err.message : t('Kunne ikke slette samtalen.', 'Could not delete conversation.'));
+          return;
         }
+        if (activeThreadId === thread.id) {
+          openThreadGen += 1;
+          activeThreadId = null;
+          const titleEl = $('active-thread-title');
+          titleEl.removeAttribute('data-no-translate');
+          titleEl.textContent = t('Ny samtale', 'New conversation');
+          $('messages-box').innerHTML = '';
+        }
+        await refreshThreads().catch(() => {
+          showErr(t('Samtalen ble slettet, men listen kunne ikke oppdateres. Last siden på nytt.', 'The conversation was deleted, but the list could not refresh. Reload the page.'));
+        });
       };
       list.appendChild(row);
     }
@@ -310,9 +309,10 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       const empty = box.querySelector('.empty-chat');
       if (empty) empty.remove();
 
-      const userDiv = document.createElement('div');
-      userDiv.className = 'msg msg-user';
-      userDiv.innerHTML = `<div class="msg-body" data-no-translate>${escapeHtml(content)}</div>`;
+      const userDiv = Object.assign(document.createElement('div'), { className: 'msg msg-user' });
+      const userBody = Object.assign(document.createElement('div'), { className: 'msg-body', textContent: content });
+      userBody.setAttribute('data-no-translate', '');
+      userDiv.append(userBody);
       box.appendChild(userDiv);
 
       const assistDiv = document.createElement('div');

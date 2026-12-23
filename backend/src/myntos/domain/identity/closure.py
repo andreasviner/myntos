@@ -906,6 +906,8 @@ async def purge_expired(
     Commits, unlike the rest of this module: it is called by the daily job in
     :mod:`myntos.main`, not by a request.
     """
+    from myntos.domain.identity import pitr_ledger
+
     purged: list[int] = []
     for company_id in await due_for_purge(db, today=today):
         try:
@@ -926,5 +928,6 @@ async def purge_expired(
             logger.exception("Failed to purge expired closed company %s", company_id)
             continue
         logger.warning("Purged company %s: deleted from Myntos and past its retention", company_id)
+        await pitr_ledger.record_company_purge(company_id=company_id, storage=storage)
         purged.append(company_id)
     return purged

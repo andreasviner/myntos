@@ -21,7 +21,7 @@ import json
 import logging
 import smtplib
 import ssl
-from datetime import date
+from datetime import date, timedelta
 from email.message import EmailMessage
 from html.parser import HTMLParser
 from pathlib import Path
@@ -64,7 +64,7 @@ from myntos.domain.faktura.portal_errors import InvalidPortalRequestError
 from myntos.domain.faktura.portal_models import DocumentEmailStatus
 from myntos.domain.ledger.models import Company
 from myntos.domain.server_errors.recorder import boil_down
-from tests.conftest import agent_tokens, register, write
+from tests.conftest import agent_tokens, register, verify_latest_email, write
 from tests.test_cashflow_api import create_company
 
 
@@ -1126,6 +1126,7 @@ def test_doc_mail_and_faktura_brand_helpers_respect_custom_brand_config(
 
     # 5. Recurring preview copy & mass_purring agent guard use active brand in nb and en.
     reg = register(client, email="brand-check@example.no")
+    verify_latest_email(client, email="brand-check@example.no")
     org_id = reg["memberships"][0]["organization_id"]
     cid = create_company(client, org_id, name="Brand Check AS")["id"]
     party = write(
@@ -1206,6 +1207,7 @@ def test_doc_mail_and_faktura_brand_helpers_respect_custom_brand_config(
         json={"account": "15062033158", "label": "Driftskonto"},
     )
     assert bank.status_code == 201, bank.text
+    today = date.today()
     draft = write(
         client,
         "POST",
@@ -1219,9 +1221,9 @@ def test_doc_mail_and_faktura_brand_helpers_respect_custom_brand_config(
             "buyer_city": "Oslo",
             "buyer_country": "NO",
             "buyer_is_business": True,
-            "delivery_date": "2026-12-19",
+            "delivery_date": today.isoformat(),
             "delivery_place": "Oslo",
-            "due_date": "2027-01-02",
+            "due_date": (today + timedelta(days=14)).isoformat(),
             "lines": [
                 {
                     "description": "Konsulenttjenester",

@@ -10,12 +10,10 @@ import {
   type RegisterBuyerSuggestion,
 } from '../api';
 import { el, setStatus, show } from '../dom';
-import { formatBuyerAddressLine, formatBuyerOrgnr } from '../faktura-buyer';
 import { t } from '../i18n';
 import {
   acceptRegisterBuyerSuggestion,
   describeFill,
-  dismissRegisterBuyerSuggestion,
   FILLABLE_FIELDS,
   planFill,
   planLineFill,
@@ -28,8 +26,14 @@ import {
 } from '../invoice-proposal';
 import { mountInlineThinking, type LiveThinkingController } from '../kithinking';
 import { getBuyerField, readFormField, setBuyerField, writeFormField } from './buyer_fields';
+import {
+  applyClarificationOptionToDraft,
+  buildClarificationFollowUpPrompt,
+  getDraftClarifications,
+} from './clarifications';
 import { shouldAutoOpenCompactReview } from './compact_review';
 import { setChecked, value } from './dom';
+import { renderDraftClarificationCard } from './inline_invoice_views';
 import { parseTaxSelectValue } from './labels';
 import type { FakturaContext } from './state';
 
@@ -130,47 +134,93 @@ export function applyFill(ctx: FakturaContext, plan: FillPlan): void {
 export function clearPendingBuyerSuggestion(ctx: FakturaContext): void {
   ctx.state.pendingProposal = null;
   ctx.dom.fillBuyerConfirm.hidden = true;
-  ctx.dom.fillBuyerConfirmQuestion.textContent = '';
-  ctx.dom.fillBuyerConfirmMeta.textContent = '';
-  ctx.dom.fillBuyerConfirmMeta.hidden = true;
+  ctx.dom.fillBuyerConfirm.replaceChildren();
 }
 
-export function showPendingBuyerSuggestion(ctx: FakturaContext, proposal: FakturaDraft): void {
-  const suggestion = proposal.buyer_register_suggestion;
-  if (!suggestion) return;
+function activeClarificationsForForm(
+  ctx: FakturaContext,
+  proposal: FakturaDraft,
+  previewPlan: FillPlan,
+): ReturnType<typeof getDraftClarifications> {
+  return getDraftClarifications(proposal).filter((item) => {
+    if (item.key === 'buyer_register_confirm') {
+      return shouldAskRegisterBuyerSuggestion(proposal, previewPlan);
+    }
+    if (item.key === 'buyer_candidates') {
+      return !previewPlan.buyerKept && previewPlan.partyId === null;
+    }
+    if (item.key === 'missing_buyer') {
+      return getBuyerField(ctx, 'buyer_name') === '' && ctx.dom.partySelect.value === '';
+    }
+    return true;
+  });
+}
+
+export function showPendingBuyerSuggestion(
+  ctx: FakturaContext,
+  proposal: FakturaDraft,
+  options?: { answeredCount?: number; totalSteps?: number; confirmedSuggestion?: RegisterBuyerSuggestion | null },
+): void {
+  const currentForm = formState(ctx);
+  const previewPlan = planFill(proposal, currentForm, ctx.state.parties);
+  const pending = activeClarificationsForForm(ctx, proposal, previewPlan);
+  const current = pending[0];
+  if (current === undefined) {
+    clearPendingBuyerSuggestion(ctx);
+    completeProposalFill(ctx, proposal, options?.confirmedSuggestion);
+    return;
+  }
+
+  const answeredCount = options?.answeredCount ?? 0;
+  const totalSteps = Math.max(options?.totalSteps ?? pending.length, answeredCount + pending.length);
   ctx.state.pendingProposal = proposal;
-  const orgFmt = formatBuyerOrgnr(suggestion.orgnr);
-  ctx.dom.fillBuyerConfirmQuestion.textContent = t(
-    `Mente du «${suggestion.name}» (org.nr. ${orgFmt})?`,
-    `Did you mean "${suggestion.name}" (org. no. ${orgFmt})?`,
-  );
-  const metaParts: string[] = [];
-  const hasAddress = Boolean(
-    suggestion.address_line?.trim() || suggestion.postal_code?.trim() || suggestion.city?.trim(),
-  );
-  if (hasAddress) {
-    metaParts.push(
-      formatBuyerAddressLine({
-        addressLine: suggestion.address_line ?? '',
-        postalCode: suggestion.postal_code ?? '',
-        city: suggestion.city ?? '',
-        country: suggestion.country || 'NO',
-      }),
-    );
-  }
-  if (suggestion.bankrupt) metaParts.push(t('Under konkurs', 'In bankruptcy'));
-  else if (suggestion.under_liquidation) {
-    metaParts.push(t('Under avvikling', 'Under liquidation'));
-  }
-  ctx.dom.fillBuyerConfirmMeta.textContent = metaParts.join(' · ');
-  show(ctx.dom.fillBuyerConfirmMeta, metaParts.length > 0);
-  ctx.dom.fillBuyerConfirmNo.textContent =
-    proposal.buyer_name !== null && proposal.buyer_name.trim() !== ''
-      ? t(`Nei, bruk «${proposal.buyer_name}»`, `No, keep "${proposal.buyer_name}"`)
-      : t('Nei', 'No');
   setStatus(el('#fill-status'), '');
   ctx.dom.fillBuyerConfirm.hidden = false;
-  ctx.dom.fillBuyerConfirmYes.focus();
+
+  renderDraftClarificationCard(ctx.dom.fillBuyerConfirm, current, {
+    embedded: true,
+    stepIndex: answeredCount,
+    stepTotal: totalSteps,
+    onOption: (opt) => {
+      if (opt.reply_text && !opt.patch) {
+        const fillText = el<HTMLTextAreaElement>('#fill-text');
+        const combined = buildClarificationFollowUpPrompt(fillText.value, current, opt.reply_text);
+        fillText.value = combined;
+        clearPendingBuyerSuggestion(ctx);
+        void requestProposal(ctx);
+        return;
+      }
+      const confirmedSugg =
+        current.key === 'buyer_register_confirm' && opt.patch?.buyer_suggestion_choice === 'accept'
+          ? (proposal.buyer_register_suggestion ?? options?.confirmedSuggestion ?? null)
+          : (options?.confirmedSuggestion ?? null);
+      const nextProposal = applyClarificationOptionToDraft(
+        proposal,
+        current,
+        opt,
+        ctx.state.parties,
+      );
+      showPendingBuyerSuggestion(ctx, nextProposal, {
+        answeredCount: answeredCount + 1,
+        totalSteps,
+        confirmedSuggestion: confirmedSugg,
+      });
+    },
+    onFreeText: (reply) => {
+      const fillText = el<HTMLTextAreaElement>('#fill-text');
+      const combined = buildClarificationFollowUpPrompt(fillText.value, current, reply);
+      fillText.value = combined;
+      clearPendingBuyerSuggestion(ctx);
+      void requestProposal(ctx);
+    },
+    onSkipToManual:
+      current.kind === 'input'
+        ? () => {
+            clearPendingBuyerSuggestion(ctx);
+            completeProposalFill(ctx, { ...proposal, clarifications: [] });
+          }
+        : undefined,
+  });
 }
 
 function readExistingLines(ctx: FakturaContext): {
@@ -345,10 +395,15 @@ export async function requestProposal(
     ctx.widgets.ki.answered(level, proposal.ki_level);
     const currentForm = formState(ctx);
     const effectiveProposal = shouldAutoAcceptRegisterBuyerSuggestion(proposal, currentForm)
-      ? acceptRegisterBuyerSuggestion(proposal, ctx.state.parties)
+      ? {
+          ...acceptRegisterBuyerSuggestion(proposal, ctx.state.parties),
+          clarifications: (proposal.clarifications ?? []).filter(
+            (c) => c.key !== 'buyer_register_confirm',
+          ),
+        }
       : proposal;
     const previewPlan = planFill(effectiveProposal, currentForm, ctx.state.parties);
-    if (shouldAskRegisterBuyerSuggestion(effectiveProposal, previewPlan)) {
+    if (activeClarificationsForForm(ctx, effectiveProposal, previewPlan).length > 0) {
       showPendingBuyerSuggestion(ctx, effectiveProposal);
       return;
     }
@@ -376,21 +431,6 @@ export function bindDraftAiEvents(ctx: FakturaContext): void {
     clearPendingBuyerSuggestion(ctx);
     revealFormFields(ctx);
     ctx.dom.buyerSearchInput.focus();
-  });
-
-  ctx.dom.fillBuyerConfirmYes.addEventListener('click', () => {
-    const proposal = ctx.state.pendingProposal;
-    if (proposal === null) return;
-    const suggestion = proposal.buyer_register_suggestion ?? null;
-    clearPendingBuyerSuggestion(ctx);
-    completeProposalFill(ctx, acceptRegisterBuyerSuggestion(proposal, ctx.state.parties), suggestion);
-  });
-
-  ctx.dom.fillBuyerConfirmNo.addEventListener('click', () => {
-    const proposal = ctx.state.pendingProposal;
-    if (proposal === null) return;
-    clearPendingBuyerSuggestion(ctx);
-    completeProposalFill(ctx, dismissRegisterBuyerSuggestion(proposal));
   });
 
   el('#fill-draft').addEventListener('click', () => void requestProposal(ctx));

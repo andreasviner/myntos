@@ -34,9 +34,29 @@ ORE = Decimal("0.01")
 MAX_CARD_CSV_BYTES = 5 * 1024 * 1024
 
 _SPACE_CHARS = re.compile(r"[\s\u00a0\u2009\u202f]+")
-_CURRENCY_WRAP = re.compile(r"^(?:NOK|KR\.?)\s*|\s*(?:NOK|KR\.?)$", re.IGNORECASE)
+_CURRENCY_WRAP = re.compile(
+    r"^(?:NOK|KR\.?|EUR|USD|GBP|SEK|DKK|CHF|PLN|CAD|AUD|JPY|ISK|[€$£])\s*"
+    r"|\s*(?:NOK|KR\.?|EUR|USD|GBP|SEK|DKK|CHF|PLN|CAD|AUD|JPY|ISK|[€$£])$",
+    re.IGNORECASE,
+)
+_INLINE_CURRENCY_PREFIX = re.compile(
+    r"^\s*(?:([€$£])|(KR\.?|NOK|EUR|USD|GBP|SEK|DKK|CHF|PLN|CAD|AUD|JPY|ISK)(?=\s|\d))",
+    re.IGNORECASE,
+)
+_INLINE_CURRENCY_SUFFIX = re.compile(
+    r"(?:([€$£])|(?:\b|(?<=\d))(KR\.?|NOK|EUR|USD|GBP|SEK|DKK|CHF|PLN|CAD|AUD|JPY|ISK))\s*$",
+    re.IGNORECASE,
+)
+_SYMBOL_TO_CURRENCY: dict[str, str] = {"€": "EUR", "$": "USD", "£": "GBP"}
+_NOK_HEADER_TOKENS = frozenset({"nok", "kr", "kroner"})
+_SETTLED_AMOUNT_HEADERS = frozenset(
+    {"billing_amount", "settled_amount", "accounting_amount", "belastet"}
+)
+_ORIGINAL_CURRENCY_HEADERS = frozenset(
+    {"original_currency", "orig_currency", "opprinnelig_valuta", "transaksjonsvaluta"}
+)
 _ISO_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$")
-_NO_DATE = re.compile(r"^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})(?:\s+.*)?$")
+_NO_DATE = re.compile(r"^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})(?:\s.*)?$")
 _ISO_CURRENCY = re.compile(r"^[A-Z]{3}$")
 
 
@@ -53,6 +73,7 @@ class ParsedCardRow:
     foreign_amount: Decimal | None
     receipt_missing: bool
     dedup_hash: str
+    amount_is_nok: bool = True
 
 
 @dataclass(frozen=True)
@@ -132,6 +153,16 @@ _DESC_HEADERS = (
     "detaljer",
 )
 
+_EXPLICIT_NOK_AMOUNT_HEADERS = frozenset(
+    {
+        "belop_nok",
+        "belop_i_nok",
+        "belop_kr",
+        "amount_nok",
+        "nok",
+    }
+)
+
 _AMOUNT_HEADERS = (
     "belop_nok",
     "belop_i_nok",
@@ -145,6 +176,14 @@ _AMOUNT_HEADERS = (
     "sum",
     "belastet",
     "nok",
+)
+
+_BILLING_CURRENCY_HEADERS = (
+    "billing_currency",
+    "settled_currency",
+    "accounting_currency",
+    "kontovaluta",
+    "fakturavaluta",
 )
 
 _DEBIT_HEADERS = (
@@ -379,6 +418,30 @@ def parse_decimal_amount(raw: str) -> Decimal | None:
         return None
 
 
+def _extract_inline_currency(raw: str) -> str | None:
+    """Extract an ISO currency code from inline prefixes/suffixes (e.g. ``€ 100``, ``429 kr``)."""
+    text = raw.strip()
+    if not text:
+        return None
+    for pattern in (_INLINE_CURRENCY_PREFIX, _INLINE_CURRENCY_SUFFIX):
+        match = pattern.search(text)
+        if match is not None:
+            sym, code = match.group(1), match.group(2)
+            if sym:
+                return _SYMBOL_TO_CURRENCY.get(sym)
+            if code:
+                upper = code.rstrip(".").upper()
+                return "NOK" if upper == "KR" else upper
+    return None
+
+
+def _header_is_explicit_nok(norm_header: str) -> bool:
+    """Return True when a normalized CSV column header explicitly designates NOK."""
+    if norm_header in _EXPLICIT_NOK_AMOUNT_HEADERS:
+        return True
+    return bool(set(norm_header.split("_")) & _NOK_HEADER_TOKENS)
+
+
 def _pick_col(header_index: dict[str, int], candidates: tuple[str, ...]) -> int | None:
     for name in candidates:
         if name in header_index:
@@ -459,15 +522,37 @@ def parse_card_csv(
     credit_idx = _pick_col(header_index, _CREDIT_HEADERS)
     fx_amount_idx = _pick_col(header_index, _FOREIGN_AMOUNT_HEADERS)
     currency_idx = _pick_col(header_index, _CURRENCY_HEADERS)
+    billing_currency_idx = _pick_col(header_index, _BILLING_CURRENCY_HEADERS)
     receipt_idx = _pick_col(header_index, _RECEIPT_HEADERS)
     # Keep _CARD_NO_HEADERS referenced for diagnostic enrichment if needed
     card_no_idx = _pick_col(header_index, _CARD_NO_HEADERS)
+    amount_col_norm = (
+        _normalise_header(header[amount_idx])
+        if amount_idx is not None and amount_idx < len(header)
+        else ""
+    )
+    debit_col_norm = (
+        _normalise_header(header[debit_idx])
+        if debit_idx is not None and debit_idx < len(header)
+        else ""
+    )
+    credit_col_norm = (
+        _normalise_header(header[credit_idx])
+        if credit_idx is not None and credit_idx < len(header)
+        else ""
+    )
+    currency_col_norm = (
+        _normalise_header(header[currency_idx])
+        if currency_idx is not None and currency_idx < len(header)
+        else ""
+    )
+    currency_col_is_original = currency_col_norm in _ORIGINAL_CURRENCY_HEADERS
 
     if date_idx is None or (amount_idx is None and debit_idx is None and credit_idx is None):
         raise InvalidCardStatementError("CSV-filen mangler påkrevde kolonner for dato og beløp")
 
     warnings: list[str] = []
-    parsed_pre: list[tuple[int, date, str, str, Decimal, str, Decimal | None, bool]] = []
+    parsed_pre: list[tuple[int, date, str, str, Decimal, str, Decimal | None, bool, bool]] = []
 
     for row_no, row in enumerate(raw_rows, start=2):
         if not row or not any(cell.strip() for cell in row):
@@ -479,6 +564,8 @@ def parse_card_csv(
             continue
 
         amount: Decimal | None = None
+        amount_cell_raw = ""
+        used_col_norm = ""
         if debit_idx is not None and credit_idx is not None:
             raw_ut = _cell(row, debit_idx)
             raw_inn = _cell(row, credit_idx)
@@ -486,18 +573,30 @@ def parse_card_csv(
             inn_val = parse_decimal_amount(raw_inn)
             if ut_val is not None and ut_val != ZERO:
                 amount = abs(ut_val)
+                amount_cell_raw = raw_ut
+                used_col_norm = debit_col_norm
             elif inn_val is not None and inn_val != ZERO:
                 amount = -abs(inn_val)
+                amount_cell_raw = raw_inn
+                used_col_norm = credit_col_norm
             elif amount_idx is not None:
-                amount = parse_decimal_amount(_cell(row, amount_idx))
+                amount_cell_raw = _cell(row, amount_idx)
+                amount = parse_decimal_amount(amount_cell_raw)
+                used_col_norm = amount_col_norm
         elif amount_idx is not None:
-            amount = parse_decimal_amount(_cell(row, amount_idx))
+            amount_cell_raw = _cell(row, amount_idx)
+            amount = parse_decimal_amount(amount_cell_raw)
+            used_col_norm = amount_col_norm
         elif debit_idx is not None:
-            amount = parse_decimal_amount(_cell(row, debit_idx))
+            amount_cell_raw = _cell(row, debit_idx)
+            amount = parse_decimal_amount(amount_cell_raw)
+            used_col_norm = debit_col_norm
         elif credit_idx is not None:
-            inn_val = parse_decimal_amount(_cell(row, credit_idx))
+            amount_cell_raw = _cell(row, credit_idx)
+            inn_val = parse_decimal_amount(amount_cell_raw)
             if inn_val is not None and inn_val != ZERO:
                 amount = -abs(inn_val)
+                used_col_norm = credit_col_norm
 
         if amount is None or amount == ZERO:
             warnings.append(f"Linje {row_no}: hoppet over (beløp mangler eller er 0,00)")
@@ -520,13 +619,57 @@ def parse_card_csv(
                 description = f"{description} ({card_hint})"
 
         raw_currency = _cell(row, currency_idx).upper()
-        currency = raw_currency if _ISO_CURRENCY.match(raw_currency) else "NOK"
+        inline_currency = _extract_inline_currency(amount_cell_raw)
+        raw_billing_ccy = _cell(row, billing_currency_idx).upper()
+        billing_currency = raw_billing_ccy if _ISO_CURRENCY.match(raw_billing_ccy) else None
+        if _ISO_CURRENCY.match(raw_currency):
+            currency = raw_currency
+        elif inline_currency is not None:
+            currency = inline_currency
+        elif billing_currency is not None:
+            currency = billing_currency
+        else:
+            currency = "NOK"
 
         foreign_amount: Decimal | None = None
         if fx_amount_idx is not None:
             fx_raw = parse_decimal_amount(_cell(row, fx_amount_idx))
             if fx_raw is not None and fx_raw != ZERO and currency != "NOK":
                 foreign_amount = abs(fx_raw) if amount > ZERO else -abs(fx_raw)
+
+        quantized_amount = amount.quantize(ORE)
+        # Decide whether ``amount`` is already in NOK or still denominated in a foreign currency.
+        # Explicit NOK signals (``billing_currency == "NOK"``, inline ``kr``/``NOK`` on the
+        # amount cell, NOK-labelled amount column, or a billed/settled amount column paired
+        # with an ``Original Currency`` info column) prevent multiplying a NOK figure by FX.
+        amount_is_nok = True
+        explicit_nok_signal = (
+            billing_currency == "NOK"
+            or inline_currency == "NOK"
+            or _header_is_explicit_nok(used_col_norm)
+            or (used_col_norm in _SETTLED_AMOUNT_HEADERS and currency_col_is_original)
+        )
+        if billing_currency is not None and billing_currency != "NOK":
+            amount_is_nok = False
+            currency = billing_currency
+            foreign_amount = quantized_amount
+        elif inline_currency is not None and inline_currency != "NOK":
+            amount_is_nok = False
+            currency = inline_currency
+            foreign_amount = quantized_amount
+        elif currency != "NOK" and not explicit_nok_signal and foreign_amount is None:
+            amount_is_nok = False
+            foreign_amount = quantized_amount
+        elif amount_is_nok and currency != "NOK" and foreign_amount is None:
+            # The amount is confirmed to be in NOK while the currency column only carried
+            # the merchant's original currency without a foreign amount; store as NOK so
+            # downstream booking never blocks it as an unconverted foreign-currency line.
+            orig_label = currency
+            currency = "NOK"
+            warnings.append(
+                f"Linje {row_no}: beløpet er oppgitt i NOK selv om valutakolonnen viser "
+                f"{orig_label}; importert som NOK uten valutaomregning."
+            )
 
         receipt_present = _parse_receipt_present(_cell(row, receipt_idx))
         parsed_pre.append(
@@ -535,10 +678,11 @@ def parse_card_csv(
                 tx_date,
                 merchant[:255],
                 description[:500],
-                amount.quantize(ORE),
+                quantized_amount,
                 currency,
                 foreign_amount,
                 not receipt_present,
+                amount_is_nok,
             )
         )
 
@@ -560,6 +704,7 @@ def parse_card_csv(
         currency,
         foreign_amount,
         receipt_missing,
+        amount_is_nok,
     ) in parsed_pre:
         base_key = (
             tx_date,
@@ -588,6 +733,7 @@ def parse_card_csv(
                 foreign_amount=foreign_amount,
                 receipt_missing=receipt_missing,
                 dedup_hash=dedup_hash,
+                amount_is_nok=amount_is_nok,
             )
         )
 

@@ -453,7 +453,7 @@ async def plan_canonical_voucher(
                 )
             )
 
-    # 2. Gateway / payment fees (7770, VAT code 0 — merverdiavgiftsloven § 3-6).
+    # 2. Gateway / payment fees (7770, VAT code 0; merverdiavgiftsloven § 3-6).
     default_fee_acc = (
         overrides.fee_account.strip()
         if overrides and overrides.fee_account and overrides.fee_account.strip()

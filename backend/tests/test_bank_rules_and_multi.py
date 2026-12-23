@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient
 
 from tests.conftest import PASSWORD, agent_header, join_company, register, write
 from tests.test_bank_api import ACCOUNT, APRIL, MARCH, YEAR
-from tests.test_faktura_api import create_draft, issue
+from tests.test_faktura_api import THIS_YEAR, create_draft, issue
 
 SUPPLIER_ORGNR_A = "915933149"
 SUPPLIER_ORGNR_B = "910000020"
@@ -289,7 +289,7 @@ def _supplier_invoice(
     invoice_number: str,
     gross_amount: str,
     invoice_date: str = f"{YEAR}-03-02",
-    due_date: str = f"{YEAR}-12-31",
+    due_date: str = f"{max(YEAR, THIS_YEAR) + 1}-12-31",
     payment_reference: str | None = None,
     is_credit_note: bool = False,
 ) -> dict[str, Any]:

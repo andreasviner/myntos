@@ -14,6 +14,7 @@
  */
 
 import type {
+  FakturaDraft,
   KiChatAttachmentInput,
   KiLevel,
   KiRouteDecision,
@@ -44,6 +45,13 @@ export type KiHandoff =
       createdAt: number;
     }
   | { kind: 'faktura_fyll'; companyId: number; text: string; level: KiLevel; createdAt: number }
+  | {
+      kind: 'faktura_draft_prefill';
+      companyId: number;
+      draft: FakturaDraft;
+      prompt?: string;
+      createdAt: number;
+    }
   | {
       kind: 'fast_faktura_fyll';
       companyId: number;
@@ -268,6 +276,24 @@ export function buildKiHandoff(
     };
   }
   return null;
+}
+
+/** Build a `faktura_draft_prefill` handoff so `/faktura/` opens an already-parsed AI draft without re-running the LLM. */
+export function buildFakturaDraftPrefillHandoff(
+  companyId: number,
+  draft: FakturaDraft,
+  prompt?: string,
+  now: number = Date.now(),
+): KiHandoff | null {
+  if (!Number.isInteger(companyId) || companyId <= 0) return null;
+  const trimmed = prompt?.trim() ?? '';
+  return {
+    kind: 'faktura_draft_prefill',
+    companyId,
+    draft,
+    ...(trimmed !== '' ? { prompt: trimmed } : {}),
+    createdAt: now,
+  };
 }
 
 /** Build a `fast_faktura_fyll` handoff from a validated recurring prefill (e.g. from `/ki/` chat). */

@@ -19,10 +19,14 @@ def _setup_company(
     *,
     email: str = "tilbud@example.com",
     vat_registered: bool = True,
+    first_financial_year: int | None = None,
 ) -> dict[str, object]:
     session = register(client, email=email)
     org_id = session["memberships"][0]["organization_id"]
-    return make_company(client, org_id, vat_registered=vat_registered)
+    overrides: dict[str, object] = {"vat_registered": vat_registered}
+    if first_financial_year is not None:
+        overrides["first_financial_year"] = first_financial_year
+    return make_company(client, org_id, **overrides)
 
 
 def _sample_png_bytes() -> bytes:
@@ -35,7 +39,7 @@ def _sample_png_bytes() -> bytes:
 def test_quote_crud_sequential_numbering_filters_and_zero_ledger_impact(
     client: TestClient,
 ) -> None:
-    company = _setup_company(client)
+    company = _setup_company(client, first_financial_year=(date.today() - timedelta(days=20)).year)
     cid = company["id"]
 
     # Register a customer with English invoice language default and a product.

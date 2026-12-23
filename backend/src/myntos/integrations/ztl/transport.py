@@ -144,7 +144,8 @@ def resolve_credentials() -> ZtlCredentials | None:
         _env_or_setting("ZTL_OIDC_BASE_URL", settings.ztl_oidc_base_url) or default_oidc
     ).rstrip("/")
     onboarding_base = (
-        os.environ.get("ZTL_ONBOARDING_BASE_URL", "").strip() or default_onboarding
+        _env_or_setting("ZTL_ONBOARDING_BASE_URL", settings.ztl_onboarding_base_url)
+        or default_onboarding
     ).rstrip("/")
     oauth_scope = _env_or_setting("ZTL_OAUTH_SCOPE", settings.ztl_oauth_scope) or default_scope
 
@@ -159,6 +160,20 @@ def resolve_credentials() -> ZtlCredentials | None:
         onboarding_base_url=onboarding_base,
         oauth_scope=oauth_scope,
     )
+
+
+def _compare_digest_utf8(left: str, right: str) -> bool:
+    """Constant-time string comparison safe against non-ASCII or surrogate characters.
+
+    ``hmac.compare_digest`` raises ``TypeError`` when given ``str`` containing
+    non-ASCII code points (such as raw Latin-1 header bytes or UTF-8 text like
+    ``æøå``). Comparing UTF-8 ``bytes`` refuses malformed input cleanly instead
+    of causing a 500 server error.
+    """
+    try:
+        return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
+    except UnicodeEncodeError:
+        return False
 
 
 def verify_webhook_signature(
@@ -183,7 +198,7 @@ def verify_webhook_signature(
     if expected_bearer_token:
         auth = (authorization_header or "").strip()
         expected_auth = f"Bearer {expected_bearer_token.strip()}"
-        if not hmac.compare_digest(auth.encode("utf-8"), expected_auth.encode("utf-8")):
+        if not _compare_digest_utf8(auth, expected_auth):
             return False, "invalid_bearer_token"
 
     ts_raw = (timestamp_header or "").strip()
@@ -191,6 +206,8 @@ def verify_webhook_signature(
     if not ts_raw or not sig_raw or not signing_secret:
         return False, "missing_signature_headers"
 
+    if not ts_raw.isascii():
+        return False, "invalid_timestamp"
     try:
         ts_val = int(ts_raw)
     except ValueError:
@@ -212,7 +229,7 @@ def verify_webhook_signature(
         payload_to_sign,
         hashlib.sha256,
     ).hexdigest()
-    if not hmac.compare_digest(provided_hex, expected_hex):
+    if not _compare_digest_utf8(provided_hex, expected_hex):
         return False, "signature_mismatch"
     return True, "ok"
 

@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today
 from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.models import CompanyMembership
 from myntos.domain.ledger.models import Company
@@ -108,7 +108,7 @@ async def call_purchases_or_vat_mcp_tool(
     if tool_name == "get_vat_summary":
         if not has_permission(membership.role, Permission.LEDGER_READ):
             return err_fn("manglende lesetilgang til selskapet", "permission_denied")
-        year = int(arguments.get("year") or utc_now().year)
+        year = int(arguments.get("year") or oslo_today().year)
         as_of = leverandor_service.today_in_norway()
         periods = await mva_service.year_overview(db, company=company, year=year)
         settlement_balance = await mva_service.settlement_account_balance(db, company=company)

@@ -11,12 +11,11 @@ in journal ``KJOP`` has been reversed. Nothing stores a mutable payment status.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, Query, Request, UploadFile, status
-from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
     KEY_READ,
@@ -27,6 +26,7 @@ from myntos.api.deps import (
     key_post,
 )
 from myntos.api.v1.cashflow.helpers import _removed_attachment_response
+from myntos.api.v1.leverandorfaktura_extras import router as _extras_router
 from myntos.api.v1.leverandorfaktura_schemas import (
     CreateSupplierInvoiceRequest,
     SupplierAttachmentResponse,
@@ -38,29 +38,22 @@ from myntos.api.v1.leverandorfaktura_schemas import (
 )
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import Attachment
-from myntos.domain.faktura import service as faktura_service
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES
-from myntos.domain.leverandor import prepayments as prepayments_service
-from myntos.domain.leverandor import revaluation as revaluation_service
+from myntos.domain.ledger.chart import (
+    SUPPLIER_PREPAYMENT_ACCOUNT,
+    SUPPLIER_PREPAYMENT_ALT_ACCOUNT,
+)
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.leverandor.errors import InvalidSupplierInvoiceError
 from myntos.domain.leverandor.models import SupplierInvoice
-from myntos.domain.leverandor.prepayments import (
-    PrepaymentView,
-    SupplierPrepaymentStatus,
-)
-from myntos.domain.leverandor.revaluation import (
-    FxRevaluationBooked,
-    FxRevaluationKind,
-    FxRevaluationPreview,
-)
 from myntos.domain.leverandor.service import (
     SupplierInvoiceLineInput,
     SupplierSettlement,
 )
+from myntos.domain.timer import project_dimension
 from myntos.domain.webhooks import service as webhook_service
 
 router = APIRouter(tags=["leverandørfaktura"])
@@ -115,6 +108,19 @@ def _invoice_response(
         if invoice.currency == "NOK" and invoice.nok_gross_total == Decimal("0.00")
         else invoice.nok_vat_total
     )
+    prepaid_amount = sum(
+        (
+            p.amount
+            for p in settlement.payments
+            if p.payment_account in {SUPPLIER_PREPAYMENT_ACCOUNT, SUPPLIER_PREPAYMENT_ALT_ACCOUNT}
+        ),
+        Decimal("0.00"),
+    )
+    payable_amount = (
+        invoice.gross_amount
+        if invoice.is_credit_note
+        else max(Decimal("0.00"), invoice.gross_amount - prepaid_amount)
+    )
     return SupplierInvoiceResponse(
         id=invoice.id,
         company_id=invoice.company_id,
@@ -131,6 +137,8 @@ def _invoice_response(
         exchange_rate=invoice.exchange_rate,
         exchange_rate_date=invoice.exchange_rate_date,
         gross_amount=invoice.gross_amount,
+        prepaid_amount=prepaid_amount,
+        payable_amount=payable_amount,
         net_total=net_total,
         vat_total=vat_total,
         nok_net_total=nok_net,
@@ -200,20 +208,40 @@ def _invoice_response(
     )
 
 
-def _extract_lines(payload: CreateSupplierInvoiceRequest) -> list[SupplierInvoiceLineInput]:
+async def _extract_lines(
+    db: DbSession,
+    *,
+    context: CurrentCompany,
+    payload: CreateSupplierInvoiceRequest,
+) -> list[SupplierInvoiceLineInput]:
     if payload.lines is not None:
-        return [
-            SupplierInvoiceLineInput(
-                type_code=line.type_code,
-                gross_amount=line.gross_amount,
-                tax_code=line.tax_code,
-                account_number=line.account_number,
-                description=line.description,
-                dimension_value_ids=tuple(line.dimension_value_ids),
+        resolved: list[SupplierInvoiceLineInput] = []
+        for line in payload.lines:
+            eff_project = line.project_id if line.project_id is not None else payload.project_id
+            _, dim_ids = await project_dimension.resolve_project_dimension_ids(
+                db,
+                company=context.company,
+                project_id=eff_project,
+                dimension_value_ids=line.dimension_value_ids,
             )
-            for line in payload.lines
-        ]
+            resolved.append(
+                SupplierInvoiceLineInput(
+                    type_code=line.type_code,
+                    gross_amount=line.gross_amount,
+                    tax_code=line.tax_code,
+                    account_number=line.account_number,
+                    description=line.description,
+                    dimension_value_ids=tuple(dim_ids),
+                )
+            )
+        return resolved
     if payload.type_code is not None and payload.gross_amount is not None:
+        _, dim_ids = await project_dimension.resolve_project_dimension_ids(
+            db,
+            company=context.company,
+            project_id=payload.project_id,
+            dimension_value_ids=payload.dimension_value_ids,
+        )
         return [
             SupplierInvoiceLineInput(
                 type_code=payload.type_code,
@@ -221,7 +249,7 @@ def _extract_lines(payload: CreateSupplierInvoiceRequest) -> list[SupplierInvoic
                 tax_code=payload.tax_code,
                 account_number=payload.account_number,
                 description=payload.description,
-                dimension_value_ids=tuple(payload.dimension_value_ids),
+                dimension_value_ids=tuple(dim_ids),
             )
         ]
     raise InvalidSupplierInvoiceError(
@@ -296,6 +324,7 @@ async def list_supplier_invoices(
 @router.post(
     "/companies/{company_id}/leverandorfakturaer",
     status_code=status.HTTP_201_CREATED,
+    response_model=SupplierInvoiceResponse,
     openapi_extra=key_post(
         "registrere en leverandørfaktura",
         attachments=ATTACH_TO_SUPPLIER_INVOICE,
@@ -329,6 +358,11 @@ async def create_supplier_invoice(
     ``2400`` and cost lines. ``supplier_bank_account`` is mod-11 validated when
     supplied.
 
+    Refuses accidental duplicates for the same ``(party_id, invoice_number)``
+    (case-insensitive, excluding reversed entries) with 409
+    ``duplicate_supplier_invoice`` unless ``allow_duplicate=true`` is
+    explicitly passed.
+
     To attach the supplier's PDF or receipt afterwards, upload to
     ``POST …/leverandorfakturaer/{supplier_invoice_id}/dokument``. Amounts are
     decimal strings. Needs ``ledger:write``.
@@ -339,7 +373,7 @@ async def create_supplier_invoice(
             "en API-nøkkel kan ikke sette leverandørens bankkontonummer (regel 5). "
             "Utelat supplier_bank_account eller la personen legge inn kontonummer selv."
         )
-    lines = _extract_lines(payload)
+    lines = await _extract_lines(db, context=context, payload=payload)
     invoice = await leverandor_service.register_supplier_invoice(
         db,
         company=context.company,
@@ -355,6 +389,7 @@ async def create_supplier_invoice(
         exchange_rate=payload.exchange_rate,
         exchange_rate_date=payload.exchange_rate_date,
         is_credit_note=payload.is_credit_note,
+        allow_duplicate=payload.allow_duplicate,
         created_by_user_id=user.id,
     )
     settlement = await leverandor_service.settlement_of(
@@ -573,577 +608,4 @@ async def reverse_supplier_invoice(
     )
 
 
-# --- Supplier prepayments (forskuddsbetaling til leverandør) ---------------------
-
-
-class CreateSupplierPrepaymentRequest(BaseModel):
-    """Record a supplier advance payment on account 1480 (default) or 1570."""
-
-    party_id: int
-    payment_date: date
-    amount: Decimal = Field(gt=0)
-    prepayment_account_code: Literal["1480", "1570"] = "1480"
-    payment_account_code: str = Field(default="1920", min_length=4, max_length=32)
-    description: str | None = Field(default=None, max_length=255)
-    reference: str | None = Field(default=None, max_length=128)
-
-
-class ApplySupplierPrepaymentRequest(BaseModel):
-    """Apply part or all of an open supplier prepayment against an unpaid 2400 invoice."""
-
-    supplier_invoice_id: int
-    amount: Decimal = Field(gt=0)
-    applied_date: date
-
-
-class ReversePrepaymentRequest(BaseModel):
-    """Written reason required to reverse a supplier prepayment or application."""
-
-    reason: str = Field(min_length=5, max_length=4000)
-
-
-class SupplierPrepaymentApplicationResponse(BaseModel):
-    id: int
-    prepayment_id: int
-    supplier_invoice_id: int
-    supplier_invoice_number: str
-    applied_amount: Decimal
-    applied_date: date
-    voucher_id: int
-    voucher_no: str
-    reversed_by_voucher_id: int | None
-    reversed_by_voucher_no: str | None
-    created_at: datetime
-
-
-class SupplierPrepaymentResponse(BaseModel):
-    id: int
-    company_id: int
-    party_id: int
-    supplier_name: str
-    supplier_orgnr: str | None
-    prepayment_account_code: str
-    payment_account_code: str
-    payment_date: date
-    amount: Decimal
-    applied_amount: Decimal
-    remaining_amount: Decimal
-    status: SupplierPrepaymentStatus
-    description: str
-    reference: str | None
-    voucher_id: int
-    voucher_no: str
-    reversed_by_voucher_id: int | None
-    reversed_by_voucher_no: str | None
-    created_by_id: int | None
-    created_by_name: str | None
-    created_at: datetime
-    applications: list[SupplierPrepaymentApplicationResponse]
-
-
-class SupplierPrepaymentListResponse(BaseModel):
-    company_id: int
-    open_total: Decimal
-    open_count: int
-    items: list[SupplierPrepaymentResponse]
-
-
-def _prepayment_response(view: PrepaymentView) -> SupplierPrepaymentResponse:
-    return SupplierPrepaymentResponse(
-        id=view.id,
-        company_id=view.company_id,
-        party_id=view.party_id,
-        supplier_name=view.supplier_name,
-        supplier_orgnr=view.supplier_orgnr,
-        prepayment_account_code=view.prepayment_account_code,
-        payment_account_code=view.payment_account_code,
-        payment_date=view.payment_date,
-        amount=view.amount,
-        applied_amount=view.applied_amount,
-        remaining_amount=view.remaining_amount,
-        status=view.status,
-        description=view.description,
-        reference=view.reference,
-        voucher_id=view.voucher_id,
-        voucher_no=view.voucher_no,
-        reversed_by_voucher_id=view.reversed_by_voucher_id,
-        reversed_by_voucher_no=view.reversed_by_voucher_no,
-        created_by_id=view.created_by_id,
-        created_by_name=view.created_by_name,
-        created_at=view.created_at,
-        applications=[
-            SupplierPrepaymentApplicationResponse(
-                id=app.id,
-                prepayment_id=app.prepayment_id,
-                supplier_invoice_id=app.supplier_invoice_id,
-                supplier_invoice_number=app.supplier_invoice_number,
-                applied_amount=app.applied_amount,
-                applied_date=app.applied_date,
-                voucher_id=app.voucher_id,
-                voucher_no=app.voucher_no,
-                reversed_by_voucher_id=app.reversed_by_voucher_id,
-                reversed_by_voucher_no=app.reversed_by_voucher_no,
-                created_at=app.created_at,
-            )
-            for app in view.applications
-        ],
-    )
-
-
-@router.get("/companies/{company_id}/leverandorfaktura/forskudd", openapi_extra=KEY_READ)
-async def list_supplier_prepayments(
-    context: CurrentCompany,
-    db: DbSession,
-    status_filter: Annotated[
-        Literal["apen", "delvis_avregnet", "avregnet", "reversert", "alle"],
-        Query(alias="status"),
-    ] = "alle",
-    party_id: Annotated[int | None, Query()] = None,
-) -> SupplierPrepaymentListResponse:
-    """List supplier advance payments (forskuddsbetalinger) with derived balances and applications.
-
-    Each prepayment carries its derived ``applied_amount``, ``remaining_amount``,
-    ``status`` (``apen``, ``delvis_avregnet``, ``avregnet``, or ``reversert``),
-    and full list of invoice ``applications``. Filter optionally by ``status``
-    or ``party_id``. Amounts are decimal strings. Needs ``ledger:read``.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    items, summary = await prepayments_service.list_prepayments(
-        db,
-        company=context.company,
-        party_id=party_id,
-        status_filter=status_filter,
-    )
-    return SupplierPrepaymentListResponse(
-        company_id=context.company.id,
-        open_total=summary.open_total,
-        open_count=summary.open_count,
-        items=[_prepayment_response(v) for v in items],
-    )
-
-
-@router.post(
-    "/companies/{company_id}/leverandorfaktura/forskudd",
-    status_code=status.HTTP_201_CREATED,
-    openapi_extra=key_post("føre forskuddsbetaling til leverandør"),
-)
-async def create_supplier_prepayment(
-    payload: CreateSupplierPrepaymentRequest,
-    context: CurrentCompany,
-    user: CurrentUser,
-    db: DbSession,
-) -> SupplierPrepaymentResponse:
-    """Record a VAT-free supplier advance payment (forskuddsbetaling til leverandør).
-
-    Posts an immutable balanced voucher in journal ``KJOP`` on ``payment_date``:
-    ``Debit 1480`` (Forskuddsbetaling til leverandører, default) or ``1570``
-    carrying the supplier ``party_id``, ``Credit 1920`` (or another active bank
-    account in the company's kontoplan). Enforces open financial year and
-    monthly period locks on ``payment_date``.
-
-    Refusals: 404 ``party_not_found``, 422 ``not_a_supplier``,
-    ``invalid_supplier_prepayment``, 409 ``period_locked``,
-    ``closed_financial_year``, ``inactive_account``. Needs ``ledger:write`` and
-    ``post`` scope.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    view = await prepayments_service.record_prepayment(
-        db,
-        company=context.company,
-        party_id=payload.party_id,
-        payment_date=payload.payment_date,
-        amount=payload.amount,
-        prepayment_account_code=payload.prepayment_account_code,
-        payment_account_code=payload.payment_account_code,
-        description=payload.description,
-        reference=payload.reference,
-        created_by_user_id=user.id,
-    )
-    return _prepayment_response(view)
-
-
-@router.post(
-    "/companies/{company_id}/leverandorfaktura/forskudd/{prepayment_id}/avregn",
-    status_code=status.HTTP_201_CREATED,
-    openapi_extra=key_post("avregne leverandørforskudd mot leverandørfaktura"),
-)
-async def apply_supplier_prepayment(
-    prepayment_id: int,
-    payload: ApplySupplierPrepaymentRequest,
-    context: CurrentCompany,
-    user: CurrentUser,
-    db: DbSession,
-) -> SupplierPrepaymentResponse:
-    """Apply part or all of a supplier prepayment against an unpaid 2400 supplier invoice.
-
-    Posts an immutable VAT-free voucher in journal ``KJOP`` on ``applied_date``:
-    ``Debit 2400`` (carrying the supplier ``party_id`` and
-    ``settles_supplier_invoice_pk`` so the invoice's derived ``paid_amount`` and
-    ``outstanding`` update automatically) / ``Credit 1480`` (or ``1570``, with
-    supplier ``party_id``).
-
-    Validates that both records belong to this company and the same supplier,
-    neither is reversed, ``amount`` does not exceed the prepayment's
-    ``remaining_amount`` or the invoice's ``outstanding``, and the period is
-    unlocked. Refusals: 404 ``supplier_prepayment_not_found`` /
-    ``supplier_invoice_not_found``, 422 ``prepayment_supplier_mismatch`` /
-    ``prepayment_exceeds_remaining`` / ``payment_exceeds_outstanding``, 409
-    ``prepayment_already_reversed`` / ``supplier_invoice_not_payable`` /
-    ``period_locked``. Needs ``ledger:write`` and ``post`` scope.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    view, _ = await prepayments_service.apply_prepayment(
-        db,
-        company=context.company,
-        prepayment_id=prepayment_id,
-        supplier_invoice_id=payload.supplier_invoice_id,
-        amount=payload.amount,
-        applied_date=payload.applied_date,
-        created_by_user_id=user.id,
-    )
-    return _prepayment_response(view)
-
-
-@router.post(
-    "/companies/{company_id}/leverandorfaktura/forskudd/{prepayment_id}/avregninger/{application_id}/reverser",
-    status_code=status.HTTP_201_CREATED,
-    openapi_extra=key_post("reversere avregning av leverandørforskudd"),
-)
-async def reverse_supplier_prepayment_application(
-    prepayment_id: int,
-    application_id: int,
-    payload: ReversePrepaymentRequest,
-    context: CurrentCompany,
-    user: CurrentUser,
-    db: DbSession,
-) -> SupplierPrepaymentResponse:
-    """Reverse one prepayment application via ``posting.build_reversal`` with a written reason.
-
-    Posts a mirror voucher in journal ``KJOP`` on the application's original
-    posting date (restoring both the prepayment's ``remaining_amount`` and the
-    supplier invoice's ``outstanding`` balance), enforces period locks, and
-    records ``reason`` in ``VoucherExplanation``.
-
-    Refusals: 404 ``supplier_prepayment_not_found`` /
-    ``supplier_prepayment_application_not_found``, 409
-    ``prepayment_application_already_reversed`` / ``period_locked`` /
-    ``closed_financial_year``, 422 ``invalid_supplier_prepayment``. Needs
-    ``ledger:write`` and ``post`` scope.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    view = await prepayments_service.reverse_application(
-        db,
-        company=context.company,
-        prepayment_id=prepayment_id,
-        application_id=application_id,
-        reason=payload.reason,
-        created_by_user_id=user.id,
-    )
-    return _prepayment_response(view)
-
-
-@router.post(
-    "/companies/{company_id}/leverandorfaktura/forskudd/{prepayment_id}/reverser",
-    status_code=status.HTTP_201_CREATED,
-    openapi_extra=key_post("reversere forskuddsbetaling til leverandør"),
-)
-async def reverse_supplier_prepayment(
-    prepayment_id: int,
-    payload: ReversePrepaymentRequest,
-    context: CurrentCompany,
-    user: CurrentUser,
-    db: DbSession,
-) -> SupplierPrepaymentResponse:
-    """Reverse a supplier prepayment via ``posting.build_reversal`` with a written reason.
-
-    Refuses with 409 ``prepayment_has_applications`` if any non-reversed invoice
-    applications still stand against this prepayment (reverse the applications
-    first). Enforces period locks and open financial years on the original
-    voucher date and stores ``reason`` in ``VoucherExplanation``.
-
-    Refusals: 404 ``supplier_prepayment_not_found``, 409
-    ``prepayment_has_applications`` / ``prepayment_already_reversed`` /
-    ``period_locked`` / ``closed_financial_year``, 422
-    ``invalid_supplier_prepayment``. Needs ``ledger:write`` and ``post`` scope.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    view = await prepayments_service.reverse_prepayment(
-        db,
-        company=context.company,
-        prepayment_id=prepayment_id,
-        reason=payload.reason,
-        created_by_user_id=user.id,
-    )
-    return _prepayment_response(view)
-
-
-# --- Foreign-currency rate lookup & year-end FX revaluation (valutavurdering) ----
-
-
-class SupplierExchangeRateResponse(BaseModel):
-    """Norges Bank published midkurs (NOK per 1 unit of foreign currency)."""
-
-    currency_code: str
-    quoted_on: date
-    exchange_rate: Decimal
-
-
-class FxClosingRateResponse(BaseModel):
-    """Closing exchange rate applied for one foreign currency on ``as_of_date``."""
-
-    currency: str
-    closing_rate: Decimal
-    quoted_on: date
-    source: Literal["norges_bank", "manuell"]
-
-
-class FxRevaluationItemResponse(BaseModel):
-    """One open foreign-currency receivable (1500) or payable (2400) item."""
-
-    kind: FxRevaluationKind
-    account_number: str
-    document_id: int
-    document_number: str
-    document_date: date
-    party_id: int | None
-    party_name: str
-    is_credit_note: bool
-    currency: str
-    open_foreign_amount: Decimal
-    carrying_rate: Decimal
-    carrying_nok: Decimal
-    closing_rate: Decimal
-    closing_nok: Decimal
-    unrealized_gain: Decimal
-    unrealized_loss: Decimal
-    fx_difference: Decimal
-
-
-class FxRevaluationVoucherLineResponse(BaseModel):
-    """One balanced double-entry line in the year-end FX revaluation voucher."""
-
-    account_number: str
-    account_description: str
-    party_id: int | None
-    party_name: str | None
-    description: str
-    debit: Decimal
-    credit: Decimal
-
-
-class FxRevaluationPreviewResponse(BaseModel):
-    """Read-only preview of unrealized FX gains (8060) and losses (8160) per closing date."""
-
-    company_id: int
-    as_of_date: date
-    closing_rates: list[FxClosingRateResponse]
-    items: list[FxRevaluationItemResponse]
-    total_unrealized_gain: Decimal
-    total_unrealized_loss: Decimal
-    net_fx_effect: Decimal
-    total_debit: Decimal
-    total_credit: Decimal
-    lines: list[FxRevaluationVoucherLineResponse]
-    warnings: list[str]
-
-
-class PostFxRevaluationRequest(BaseModel):
-    """Post a single balanced VAT-free year-end FX revaluation voucher on ``as_of_date``."""
-
-    as_of_date: date
-    rates: dict[str, Decimal] | None = None
-    description: str | None = Field(default=None, max_length=255)
-
-
-class FxRevaluationBookedResponse(FxRevaluationPreviewResponse):
-    """Posted year-end FX revaluation voucher plus its full item breakdown."""
-
-    voucher_id: int
-    voucher_no: str
-    journal_id: str
-    voucher_type: str
-    description: str
-
-
-def _revaluation_preview_response(
-    company_id: int, preview: FxRevaluationPreview
-) -> FxRevaluationPreviewResponse:
-    return FxRevaluationPreviewResponse(
-        company_id=company_id,
-        as_of_date=preview.as_of_date,
-        closing_rates=[
-            FxClosingRateResponse(
-                currency=r.currency,
-                closing_rate=r.closing_rate,
-                quoted_on=r.quoted_on,
-                source=r.source,
-            )
-            for r in preview.closing_rates
-        ],
-        items=[
-            FxRevaluationItemResponse(
-                kind=item.kind,
-                account_number=item.account_number,
-                document_id=item.document_id,
-                document_number=item.document_number,
-                document_date=item.document_date,
-                party_id=item.party_id,
-                party_name=item.party_name,
-                is_credit_note=item.is_credit_note,
-                currency=item.currency,
-                open_foreign_amount=item.open_foreign_amount,
-                carrying_rate=item.carrying_rate,
-                carrying_nok=item.carrying_nok,
-                closing_rate=item.closing_rate,
-                closing_nok=item.closing_nok,
-                unrealized_gain=item.unrealized_gain,
-                unrealized_loss=item.unrealized_loss,
-                fx_difference=item.fx_difference,
-            )
-            for item in preview.items
-        ],
-        total_unrealized_gain=preview.total_unrealized_gain,
-        total_unrealized_loss=preview.total_unrealized_loss,
-        net_fx_effect=preview.net_fx_effect,
-        total_debit=preview.total_debit,
-        total_credit=preview.total_credit,
-        lines=[
-            FxRevaluationVoucherLineResponse(
-                account_number=ln.account_number,
-                account_description=ln.account_description,
-                party_id=ln.party_id,
-                party_name=ln.party_name,
-                description=ln.description,
-                debit=ln.debit,
-                credit=ln.credit,
-            )
-            for ln in preview.lines
-        ],
-        warnings=list(preview.warnings),
-    )
-
-
-def _revaluation_booked_response(
-    company_id: int, booked: FxRevaluationBooked
-) -> FxRevaluationBookedResponse:
-    base = _revaluation_preview_response(company_id, booked.preview)
-    return FxRevaluationBookedResponse(
-        **base.model_dump(),
-        voucher_id=booked.voucher_id,
-        voucher_no=booked.voucher_no,
-        journal_id=booked.journal_id,
-        voucher_type=booked.voucher_type,
-        description=booked.description,
-    )
-
-
-@router.get(
-    "/companies/{company_id}/leverandorfaktura/valutakurs",
-    summary="Hent valutakurs fra Norges Bank",
-    openapi_extra=KEY_READ,
-)
-async def get_supplier_exchange_rate(
-    context: CurrentCompany,
-    valuta: Annotated[str, Query(min_length=3, max_length=3)],
-    dato: Annotated[date | None, Query()] = None,
-) -> SupplierExchangeRateResponse:
-    """Look up Norges Bank's published midkurs for foreign-currency supplier invoices.
-
-    Returns NOK per 1 unit of ``valuta`` on or before ``dato`` (defaulting to
-    today in Norway), automatically looking back up to 10 days over weekends
-    and Norwegian public holidays and dividing out Norges Bank's ``UNIT_MULT``
-    (e.g. JPY and ISK quoted per 100 units).
-
-    Refusals: 422 ``unsupported_currency`` for unknown currency codes, and 502
-    ``exchange_rate_unavailable`` when Norges Bank cannot be reached or has no
-    published rate around ``dato``. Needs ``ledger:read``.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    rate = await faktura_service.lookup_exchange_rate(
-        valuta, on=dato or leverandor_service.today_in_norway()
-    )
-    return SupplierExchangeRateResponse(
-        currency_code=rate.currency_code,
-        quoted_on=rate.quoted_on,
-        exchange_rate=rate.kroner_per_unit,
-    )
-
-
-@router.get(
-    "/companies/{company_id}/leverandorfaktura/valutavurdering",
-    summary="Forhåndsvis årsavslutning: valutavurdering",
-    openapi_extra=KEY_READ,
-)
-async def preview_fx_revaluation_endpoint(
-    context: CurrentCompany,
-    db: DbSession,
-    as_of_date: Annotated[date | None, Query()] = None,
-) -> FxRevaluationPreviewResponse:
-    """Preview year-end unrealized FX revaluation (regnskapsloven § 5-9) without posting.
-
-    Scans all open foreign-currency customer invoices (``1500 Kundefordringer``)
-    and open foreign-currency supplier invoices/credit notes (``2400 Leverandørgjeld``)
-    as of ``as_of_date`` (defaulting to ``YYYY-12-31`` of the current year),
-    fetches Norges Bank's closing midkurs per currency, compares carrying NOK
-    against closing-date NOK per open item, and separates gross unrealized FX
-    gain (``8060 Valutagevinst``, Cr) from gross unrealized FX loss
-    (``8160 Valutatap``, Dr), VAT-free.
-
-    Read-only: writes nothing to the database. Also surfaces period-lock,
-    closed-year, and duplicate-revaluation warnings. Needs ``ledger:read``.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    closing_date = as_of_date or date(leverandor_service.today_in_norway().year, 12, 31)
-    preview = await revaluation_service.preview_fx_revaluation(
-        db,
-        company=context.company,
-        as_of_date=closing_date,
-    )
-    return _revaluation_preview_response(context.company.id, preview)
-
-
-@router.post(
-    "/companies/{company_id}/leverandorfaktura/valutavurdering",
-    status_code=status.HTTP_201_CREATED,
-    summary="Bokfør årsavslutning: valutavurdering",
-    openapi_extra=key_post("bokføre valutavurdering"),
-)
-async def post_fx_revaluation_endpoint(
-    payload: PostFxRevaluationRequest,
-    context: CurrentCompany,
-    user: CurrentUser,
-    db: DbSession,
-) -> FxRevaluationBookedResponse:
-    """Post a single balanced VAT-free year-end FX revaluation voucher (regnskapsloven § 5-9).
-
-    Revalues all open foreign-currency customer receivables (``1500``) and
-    supplier payables/credit notes (``2400``) as of ``as_of_date`` using
-    caller-supplied ``rates`` (optional ``{ISO_CODE: nok_per_unit}`` dict) and
-    Norges Bank's published closing midkurs for any remaining currencies.
-
-    Posts one immutable VAT-free voucher in journal ``BILAG`` with
-    ``voucher_type="valutavurdering"``: each open item with a non-zero NOK
-    difference adjusts ``1500`` or ``2400`` (with its counterparty ``party_id``
-    and without altering invoice payment status), with gross unrealized gains
-    credited to ``8060 Valutagevinst`` and gross unrealized losses debited to
-    ``8160 Valutatap``. Enforces financial-year and monthly period locks, and
-    can be undone via standard voucher reversal
-    (``POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal``).
-
-    Refusals: 422 ``invalid_supplier_invoice`` when there are no unrealized FX
-    differences to book, 422 ``unsupported_currency`` / ``invalid_exchange_rate``,
-    502 ``exchange_rate_unavailable``, 409 ``period_locked`` /
-    ``closed_financial_year``, 403 ``permission_denied``. Needs ``ledger:write``
-    and ``post`` scope.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    booked = await revaluation_service.post_fx_revaluation(
-        db,
-        company=context.company,
-        as_of_date=payload.as_of_date,
-        rates=payload.rates,
-        description=payload.description,
-        created_by_user_id=user.id,
-        agent_key_id=context.agent_key.id if context.agent_key is not None else None,
-    )
-    return _revaluation_booked_response(context.company.id, booked)
+router.include_router(_extras_router)

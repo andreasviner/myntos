@@ -97,7 +97,7 @@ describe('buildBaseStructuredData', () => {
       (n) => n['@type'] === 'SoftwareApplication',
     )!;
 
-    expect(String(nbSoftware.disambiguatingDescription)).not.toContain('—');
+    expect(String(nbSoftware.disambiguatingDescription)).not.toContain('\u2014');
     expect(String(nbSoftware.disambiguatingDescription).toLowerCase()).not.toContain('åpen kildekode');
     expect(String(enSoftware.disambiguatingDescription).toLowerCase()).not.toContain('open source');
   });

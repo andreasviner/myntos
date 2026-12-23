@@ -1,8 +1,8 @@
 /**
  * Client-side controller for `/nytt-selskap/` supporting three setup modes:
- * 1. `selskap` — real Norwegian business with 9-digit orgnr (Altinn / manual)
- * 2. `privat`  — private individual without orgnr
- * 3. `test`    — Fiken-style blank practice test company (`is_test = true`, `?modus=test`)
+ * 1. `selskap`: real Norwegian business with 9-digit orgnr (Altinn / manual)
+ * 2. `privat`: private individual without orgnr
+ * 3. `test`: Fiken-style blank practice test company (`is_test = true`, `?modus=test`)
  */
 
 import {
@@ -73,6 +73,7 @@ export function mountNyttSelskapPage(): void {
   const testNameInput = el<HTMLInputElement>('input[name="test_name"]', testForm);
   const testOrgFormSelect = el<HTMLSelectElement>('select[name="test_org_form"]', testForm);
   const testVatCheck = el<HTMLInputElement>('input[name="test_vat_registered"]', testForm);
+  const testSeedCheck = el<HTMLInputElement>('input[name="test_seed_sample_data"]', testForm);
   const testYearInput = el<HTMLInputElement>('input[name="test_first_year"]', testForm);
   const testSuggestBtn = el<HTMLButtonElement>('#test-nytt-forslag');
   const testSubmitBtn = el<HTMLButtonElement>('#test-opprett');
@@ -308,6 +309,7 @@ export function mountNyttSelskapPage(): void {
     const chosenName = testNameInput.value.trim() || null;
     const firstYear = Number(testYearInput.value) || thisYear;
     const vatRegistered = testVatCheck.checked;
+    const seedSampleData = testSeedCheck.checked;
 
     testSubmitBtn.disabled = true;
     setStatus(testStatus, t('Oppretter testforetak …', 'Creating test company …'), 'ok');
@@ -317,6 +319,7 @@ export function mountNyttSelskapPage(): void {
       createCompany({
         organization_id: membership.organization_id,
         is_test: true,
+        seed_sample_data: seedSampleData,
         name: chosenName,
         organisation_form: orgForm,
         vat_registered: vatRegistered,
@@ -336,10 +339,15 @@ export function mountNyttSelskapPage(): void {
           `Testforetaket ${company.name} er klart`,
           `Test company ${company.name} is ready`,
         );
-        el('#ferdig-tekst').textContent = t(
-          'Kontoplanen, mva-kodene, regnskapsåret og en testkonto (1234.56.78903) er på plass. Prøv bilag, faktura og rapporter fritt. Fakturaer får ikke fakturanummer, ingenting sendes til Altinn, EHF eller e-post, og du kan slette testforetaket når som helst uten oppbevaringsplikt.',
-          'The chart of accounts, VAT codes, financial year, and a synthetic bank account (1234.56.78903) are ready. Try bookkeeping, invoices, and reports freely. Invoices get no statutory invoice numbers, nothing is sent to Altinn, EHF, or email, and you can delete the test company anytime with no 5-year retention lock.',
-        );
+        el('#ferdig-tekst').textContent = seedSampleData
+          ? t(
+              'Kontoplanen, mva-kodene, en testkonto (1234.56.78903) og ferdige eksempeltall (kunder, leverandør, bilag og fakturautkast) er på plass. Prøv bilag, faktura og rapporter fritt. Fakturaer får ikke fakturanummer, ingenting sendes til Altinn, EHF eller e-post, og du kan slette testforetaket når som helst uten oppbevaringsplikt.',
+              'The chart of accounts, VAT codes, a synthetic bank account (1234.56.78903), and sample data (customers, supplier, vouchers, and invoice drafts) are ready. Try bookkeeping, invoices, and reports freely. Invoices get no statutory invoice numbers, nothing is sent to Altinn, EHF, or email, and you can delete the test company anytime with no 5-year retention lock.',
+            )
+          : t(
+              'Kontoplanen, mva-kodene, regnskapsåret og en testkonto (1234.56.78903) er på plass. Prøv bilag, faktura og rapporter fritt. Fakturaer får ikke fakturanummer, ingenting sendes til Altinn, EHF eller e-post, og du kan slette testforetaket når som helst uten oppbevaringsplikt.',
+              'The chart of accounts, VAT codes, financial year, and a synthetic bank account (1234.56.78903) are ready. Try bookkeeping, invoices, and reports freely. Invoices get no statutory invoice numbers, nothing is sent to Altinn, EHF, or email, and you can delete the test company anytime with no 5-year retention lock.',
+            );
         configureStep3Actions(company);
         ehf.resetStep3ForNewCompany('unknown');
         setStatus(el('#ferdig-status'), '');

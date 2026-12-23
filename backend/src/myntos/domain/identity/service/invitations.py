@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -18,6 +17,7 @@ from myntos.domain.identity.errors import (
     InvalidInvitationError,
     InvitationEmailMismatchError,
     InvitationNotFoundError,
+    PermissionDeniedError,
 )
 from myntos.domain.identity.models import (
     CompanyMembership,
@@ -259,6 +259,38 @@ class InvitationDescription:
     full_name: str | None = None
 
 
+async def _inviter_can_still_grant(db: AsyncSession, invitation: OrganizationInvitation) -> bool:
+    """Verify the inviter still holds an active membership able to grant ``invitation.role``.
+
+    Defense-in-depth alongside revoking pending invitations in ``remove_member``
+    and ``change_member_role``: even if a pending row survived removal or
+    demotion of its sender, it can no longer be looked up or accepted.
+    ``invited_by_user_id is None`` is permitted because GDPR account erasure
+    deliberately clears the sender FK on already-issued company invitations
+    (docs/gdpr.md).
+    """
+    if invitation.invited_by_user_id is None:
+        return True
+    if invitation.company_id is None:
+        return False
+    inviter_membership = await db.scalar(
+        select(CompanyMembership)
+        .join(User, User.id == CompanyMembership.user_id)
+        .where(
+            CompanyMembership.company_id == invitation.company_id,
+            CompanyMembership.user_id == invitation.invited_by_user_id,
+            User.is_active.is_(True),
+        )
+    )
+    if inviter_membership is None:
+        return False
+    try:
+        access.require_can_grant_role(inviter_membership.role, invitation.role)
+    except PermissionDeniedError:
+        return False
+    return True
+
+
 async def describe_invitation(db: AsyncSession, *, token: str) -> InvitationDescription:
     """Describe a live invitation, or refuse.
 
@@ -277,6 +309,7 @@ async def describe_invitation(db: AsyncSession, *, token: str) -> InvitationDesc
         # there is nothing truthful to put on the welcome page. Refused with the
         # same words as every other unusable token.
         or invitation.company_id is None
+        or not await _inviter_can_still_grant(db, invitation)
     ):
         raise InvalidInvitationError("invitasjonen er ugyldig eller utløpt")
 
@@ -326,9 +359,12 @@ async def invitation_matches_email(
         invitation is None
         or invitation.accepted_at is not None
         or as_utc(invitation.expires_at) <= utc_now()
+        or not await _inviter_can_still_grant(db, invitation)
     ):
         return False
-    return secrets.compare_digest(invitation.email, cleaned_email)
+    # Plain normalized string comparison: email is not a secret, and
+    # secrets.compare_digest rejects non-ASCII strings (æ, ø, å) with TypeError.
+    return normalise_email(invitation.email) == cleaned_email
 
 
 async def accept_invitation(
@@ -362,6 +398,12 @@ async def accept_invitation(
         or invitation.company_id is None
     ):
         raise InvalidInvitationError("invitasjonen er ugyldig eller utløpt")
+
+    if not await _inviter_can_still_grant(db, invitation):
+        raise InvalidInvitationError(
+            "invitasjonen er ikke lenger gyldig fordi avsenderen ikke lenger har tilgang "
+            "til å invitere"
+        )
 
     if invitation.email != normalise_email(user.email):
         raise InvitationEmailMismatchError(

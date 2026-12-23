@@ -29,6 +29,7 @@ from myntos.domain.identity.models import (
     AgentKeyStop,
     AgentToken,
     User,
+    UserSession,
 )
 from myntos.domain.identity.service import is_bankid_account
 from myntos.domain.ledger import service as ledger_service
@@ -398,6 +399,7 @@ async def authorize_oauth(
     approval_scopes: Sequence[str] = (),
     code_challenge: str,
     code_challenge_method: str = "S256",
+    session: UserSession | None = None,
 ) -> IssuedAuthCode:
     """Issue a 5-minute single-use OAuth 2.1 authorization code after user consent.
 
@@ -429,7 +431,7 @@ async def authorize_oauth(
     )
     from myntos.auth import passkeys as passkey_auth
 
-    await passkey_auth.assert_company_2fa_satisfied(db, company, user)
+    await passkey_auth.assert_company_2fa_satisfied(db, company, user, session=session)
     require_permission(membership.role, Permission.AGENT_KEY_CREATE)
     if not company.agent_access_enabled:
         raise InvalidOAuthRequestError(

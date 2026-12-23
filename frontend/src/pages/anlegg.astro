@@ -36,7 +36,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
   </details>
 
-  <p class="status" id="page-status" hidden></p>
+  <p class="status" id="page-status" role="status" aria-live="polite" hidden></p>
   <div class="loading-box" id="loading">
     <Loader variant="screen" label="Henter anleggsregisteret …" />
   </div>
@@ -58,7 +58,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <tbody id="assets"></tbody>
       </table>
     </div>
-    <p class="status" id="assets-status" hidden></p>
+    <p class="status" id="assets-status" role="status" aria-live="polite" hidden></p>
   </section>
 
   {/* Skjemaet brukes både til nytt driftsmiddel og til å endre et. */}
@@ -156,7 +156,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <button type="submit" class="btn btn-primary" id="a-save">Lagre</button>
         <button type="button" class="btn btn-ghost" id="a-cancel">Avbryt</button>
       </div>
-      <p class="status" id="asset-form-status" hidden></p>
+      <p class="status" id="asset-form-status" role="status" aria-live="polite" hidden></p>
     </form>
   </section>
 
@@ -180,7 +180,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <button type="submit" class="btn btn-primary" id="d-save">Registrer avgang</button>
         <button type="button" class="btn btn-ghost" id="d-cancel">Avbryt</button>
       </div>
-      <p class="status" id="disposal-status" hidden></p>
+      <p class="status" id="disposal-status" role="status" aria-live="polite" hidden></p>
     </form>
   </section>
 
@@ -211,7 +211,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <button type="submit" class="btn btn-primary" id="w-save">Før nedskrivning</button>
         <button type="button" class="btn btn-ghost" id="w-cancel">Avbryt</button>
       </div>
-      <p class="status" id="writedown-status" hidden></p>
+      <p class="status" id="writedown-status" role="status" aria-live="polite" hidden></p>
     </form>
   </section>
 
@@ -240,7 +240,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <button type="button" class="btn btn-ghost btn-small" id="o-add">Legg til linje</button>
       <button type="button" class="btn btn-primary btn-small" id="o-save">Lagre inngående saldo</button>
     </div>
-    <p class="status" id="openings-status" hidden></p>
+    <p class="status" id="openings-status" role="status" aria-live="polite" hidden></p>
   </section>
 
   <section class="card" id="plan" hidden aria-live="polite">
@@ -285,7 +285,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <p class="card-hint" id="no-permission" hidden>
       Du kan se registeret, men det er medlemmer med skrivetilgang som fører avskrivningene.
     </p>
-    <p class="status" id="plan-status" hidden></p>
+    <p class="status" id="plan-status" role="status" aria-live="polite" hidden></p>
     <ul class="history" id="history"></ul>
   </section>
 
@@ -329,7 +329,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         Før månedlig avskrivning
       </button>
     </div>
-    <p class="status" id="monthly-status" hidden></p>
+    <p class="status" id="monthly-status" role="status" aria-live="polite" hidden></p>
     <ul class="history" id="monthly-events"></ul>
   </section>
 
@@ -366,7 +366,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h3 class="sub">Førte nedskrivninger i året</h3>
       <ul class="history" id="writedown-history"></ul>
     </div>
-    <p class="status" id="diff-status" hidden></p>
+    <p class="status" id="diff-status" role="status" aria-live="polite" hidden></p>
   </section>
 </BaseLayout>
 
@@ -520,10 +520,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import {
     NORWEGIAN_MONTHS,
     accountingMethodLabel,
-    describeTemporaryDifference,
     monthName,
     validateWritedownDraft,
   } from '../lib/anlegg';
+  import { renderTemporaryDifferencesSection } from '../lib/anlegg_tables';
+  import { YearRequestGuard } from '../lib/anlegg_year_guard';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kroner } from '../lib/format';
@@ -548,6 +549,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let editing: FixedAsset | null = null;
   let disposing: FixedAsset | null = null;
   let writingDown: FixedAsset | null = null;
+  const planGuard = new YearRequestGuard();
+  const monthlyGuard = new YearRequestGuard();
+  const diffGuard = new YearRequestGuard();
 
   /** Spurt når det tegnes, aldri tatt vare på: selskapet kan ha byttet. */
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
@@ -1063,62 +1067,82 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function refreshPlan(): Promise<void> {
-    el('#year').textContent = String(year);
+    const token = planGuard.begin(year);
+    const targetYear = token.year;
+    el('#year').textContent = String(targetYear);
     setStatus(planStatus, '');
+    plan = null;
+    postButton.disabled = true;
+    el<HTMLButtonElement>('#review').disabled = true;
     try {
-      renderPlan(await getDepreciation(company.id, year));
+      const loaded = await getDepreciation(company.id, targetYear);
+      if (!planGuard.isCurrent(token)) return;
+      renderPlan(loaded);
+      el<HTMLButtonElement>('#review').disabled = false;
       show(el('#plan'), true);
     } catch (error: unknown) {
+      if (!planGuard.isCurrent(token)) return;
       show(el('#plan'), false);
       setStatus(pageStatus, message(error, 'Vi fikk ikke hentet avskrivningene.'));
     }
   }
 
   el('#review').addEventListener('click', () => {
+    if (!planGuard.matchesLoadedYear(plan?.year)) return;
     const chosen = choices();
     if (chosen === null) {
       setStatus(planStatus, 'Et av beløpene kan ikke leses.');
       return;
     }
-    reviewDepreciation(company.id, year, chosen)
-      .then(renderPlan)
-      .catch((error: unknown) => setStatus(planStatus, message(error, 'Vi fikk ikke kontrollert avskrivningene.')));
+    const token = planGuard.begin(year);
+    reviewDepreciation(company.id, token.year, chosen)
+      .then((reviewed) => {
+        if (!planGuard.isCurrent(token)) return;
+        renderPlan(reviewed);
+      })
+      .catch((error: unknown) => {
+        if (!planGuard.isCurrent(token)) return;
+        setStatus(planStatus, message(error, 'Vi fikk ikke kontrollert avskrivningene.'));
+      });
   });
 
   postButton.addEventListener('click', () => {
     const chosen = choices();
-    if (chosen === null || plan === null) return;
+    if (chosen === null || plan === null || !planGuard.matchesLoadedYear(plan.year)) return;
+    const targetYear = plan.year;
     const correct = plan.standing !== null;
     postButton.disabled = true;
     postButton.textContent = 'Fører avskrivningene …';
-    postDepreciation(company.id, year, chosen, correct)
+    postDepreciation(company.id, targetYear, chosen, correct)
       .then(async (posted) => {
-        setStatus(pageStatus, `Avskrivningene for ${year} er ført med bilag ${posted.voucher_no}.`, 'ok');
+        setStatus(pageStatus, `Avskrivningene for ${targetYear} er ført med bilag ${posted.voucher_no}.`, 'ok');
         await Promise.all([refreshPlan(), refreshDifferences()]);
       })
       .catch((error: unknown) => {
         setStatus(planStatus, message(error, 'Vi fikk ikke ført avskrivningene.'));
-        if (plan !== null) renderPlan(plan);
+        if (plan !== null && planGuard.matchesLoadedYear(plan.year)) renderPlan(plan);
       });
   });
 
   el('#reverse').addEventListener('click', () => {
+    if (plan === null || !planGuard.matchesLoadedYear(plan.year)) return;
+    const targetYear = plan.year;
     // En reversering er et nytt bilag som står i regnskapet; den kan ikke
     // fjernes, men avskrivningene kan føres på nytt etterpå.
     if (
       !window.confirm(
         t(
-          `Reversere avskrivningene for ${year}? Bilaget blir stående, med en reversering ved siden av.`,
-          `Reverse depreciation for ${year}? The voucher remains in the ledger alongside a reversal entry.`,
+          `Reversere avskrivningene for ${targetYear}? Bilaget blir stående, med en reversering ved siden av.`,
+          `Reverse depreciation for ${targetYear}? The voucher remains in the ledger alongside a reversal entry.`,
         ),
       )
     )
       return;
     const reverse = el<HTMLButtonElement>('#reverse');
     reverse.disabled = true;
-    reverseDepreciation(company.id, year)
+    reverseDepreciation(company.id, targetYear)
       .then(async (posted) => {
-        setStatus(pageStatus, `Avskrivningene for ${year} er reversert med bilag ${posted.voucher_no}.`, 'ok');
+        setStatus(pageStatus, `Avskrivningene for ${targetYear} er reversert med bilag ${posted.voucher_no}.`, 'ok');
         await Promise.all([refreshPlan(), refreshDifferences()]);
       })
       .catch((error: unknown) => setStatus(planStatus, message(error, 'Vi fikk ikke reversert avskrivningene.')))
@@ -1227,15 +1251,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function refreshMonthly(): Promise<void> {
+    const token = monthlyGuard.begin(year);
+    const targetMonth = selectedMonth;
     setStatus(el('#monthly-status'), '');
+    monthlyPreview = null;
+    el<HTMLButtonElement>('#monthly-post').disabled = true;
     try {
-      const preview = await previewMonthlyDepreciation(company.id, year, selectedMonth);
+      const preview = await previewMonthlyDepreciation(company.id, token.year, targetMonth);
+      if (!monthlyGuard.isCurrent(token) || targetMonth !== selectedMonth) return;
       renderMonthly(preview);
       const hasLinear = (register?.assets ?? []).some(
         (a) => a.accounting_depreciation_method === 'linear_monthly',
       );
       show(el('#monthly-card'), hasLinear || preview.events.length > 0);
     } catch (error: unknown) {
+      if (!monthlyGuard.isCurrent(token)) return;
       setStatus(
         el('#monthly-status'),
         message(error, 'Vi fikk ikke hentet forhåndsvisning av månedlig avskrivning.'),
@@ -1249,11 +1279,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#monthly-post').addEventListener('click', () => {
-    if (monthlyPreview === null) return;
+    if (
+      monthlyPreview === null ||
+      !monthlyGuard.matchesLoadedYear(monthlyPreview.year) ||
+      monthlyPreview.month !== selectedMonth
+    )
+      return;
+    const targetYear = monthlyPreview.year;
+    const targetMonth = monthlyPreview.month;
     const postBtn = el<HTMLButtonElement>('#monthly-post');
     postBtn.disabled = true;
     setStatus(el('#monthly-status'), '');
-    postMonthlyDepreciation(company.id, year, selectedMonth)
+    postMonthlyDepreciation(company.id, targetYear, targetMonth)
       .then(async (res) => {
         setStatus(
           el('#monthly-status'),
@@ -1276,122 +1313,53 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // --- Regnskapsmessige og skattemessige forskjeller ---------------------------
 
   function renderDifferences(report: TemporaryDifferencesReport): void {
-    el('#diff-title').textContent = `Regnskapsmessige og skattemessige forskjeller ${report.year}`;
-    const hasItems = report.items.length > 0;
-    show(el('#diff-empty'), !hasItems);
-    show(el('#diff-table'), hasItems);
-
-    el('#diff-rows').replaceChildren(
-      ...report.items.map((item) => {
-        const tr = document.createElement('tr');
-        tr.append(
-          cell(item.description),
-          cell(item.saldogruppe),
-          cell(item.accounting_method === 'linear_monthly' ? 'Lineær mnd.' : 'Saldo'),
-          cell(kroner(item.accounting_value), true),
-          cell(kroner(item.tax_value), true),
-          cell(kroner(item.temporary_difference), true),
-          cell(kroner(item.accounting_depreciation_year), true),
-          cell(kroner(item.tax_depreciation_year), true),
-          cell(kroner(item.writedowns_year), true),
+    renderTemporaryDifferencesSection(report, {
+      mayWrite: mayWrite(),
+      onReverseWritedown: (ev) => {
+        const reason = window.prompt(
+          t(
+            `Oppgi begrunnelse for å reversere nedskrivningen (bilag ${ev.voucher_no}):`,
+            `Enter a reason for reversing the write-down (voucher ${ev.voucher_no}):`,
+          ),
+          '',
         );
-        return tr;
-      }),
-    );
-
-    if (hasItems) {
-      const footRow = document.createElement('tr');
-      footRow.append(
-        cell('Sum'),
-        cell(''),
-        cell(''),
-        cell(kroner(report.total_accounting_value), true),
-        cell(kroner(report.total_tax_value), true),
-        cell(kroner(report.total_temporary_difference), true),
-        cell(kroner(report.total_accounting_depreciation_year), true),
-        cell(kroner(report.total_tax_depreciation_year), true),
-        cell(kroner(report.total_writedowns_year), true),
-      );
-      el('#diff-totals').replaceChildren(footRow);
-
-      const info = describeTemporaryDifference(report.total_temporary_difference);
-      const taxNote =
-        info.kind === 'none'
-          ? 'Regnskapsmessige og skattemessige verdier stemmer overens.'
-          : `${info.label}: ${kroner(report.total_temporary_difference)}. Beregnet utsatt skatt (22 %): ${kroner(report.estimated_deferred_tax)}.`;
-      const postedNote = report.tax_posted
-        ? ''
-        : ' Skattemessig saldo bygger på årets forslag (ikke ført ennå).';
-      el('#diff-tax-summary').textContent = `${taxNote}${postedNote}`;
-    } else {
-      el('#diff-totals').replaceChildren();
-      el('#diff-tax-summary').textContent = '';
-    }
-
-    show(el('#writedown-history-wrap'), report.writedowns.length > 0);
-    el('#writedown-history').replaceChildren(
-      ...report.writedowns.map((ev) => {
-        const li = document.createElement('li');
-        const row = document.createElement('div');
-        row.className = 'history-row';
-        const reasonPart = ev.reason ? ` (${ev.reason})` : '';
-        const revPart = ev.reversed
-          ? ` [reversert med bilag ${ev.reversal_voucher_no ?? ''}]`
-          : '';
-        const span = document.createElement('span');
-        span.textContent =
-          `Bilag ${ev.voucher_no}, ${isoDate(ev.event_date)}: ${ev.asset_description}, ` +
-          `${kroner(ev.amount)}${reasonPart}${revPart}`;
-        row.append(span);
-        if (!ev.reversed && mayWrite()) {
-          row.append(
-            button('Reverser nedskrivning', () => {
-              const reason = window.prompt(
-                t(
-                  `Oppgi begrunnelse for å reversere nedskrivningen (bilag ${ev.voucher_no}):`,
-                  `Enter a reason for reversing the write-down (voucher ${ev.voucher_no}):`,
-                ),
-                '',
-              );
-              if (reason === null) return;
-              if (reason.trim() === '') {
-                setStatus(
-                  el('#diff-status'),
-                  'Du må oppgi en skriftlig begrunnelse for å reversere nedskrivningen.',
-                );
-                return;
-              }
-              reverseAssetWritedown(company.id, ev.asset_id, ev.id, reason.trim())
-                .then(async (res) => {
-                  setStatus(
-                    el('#diff-status'),
-                    `Nedskrivningen er reversert med bilag ${res.reversal.voucher_no}.`,
-                    'ok',
-                  );
-                  await Promise.all([refreshMonthly(), refreshDifferences()]);
-                })
-                .catch((error: unknown) =>
-                  setStatus(
-                    el('#diff-status'),
-                    message(error, 'Vi fikk ikke reversert nedskrivningen.'),
-                  ),
-                );
-            }),
+        if (reason === null) return;
+        if (reason.trim() === '') {
+          setStatus(
+            el('#diff-status'),
+            'Du må oppgi en skriftlig begrunnelse for å reversere nedskrivningen.',
           );
+          return;
         }
-        li.append(row);
-        return li;
-      }),
-    );
+        reverseAssetWritedown(company.id, ev.asset_id, ev.id, reason.trim())
+          .then(async (res) => {
+            setStatus(
+              el('#diff-status'),
+              `Nedskrivningen er reversert med bilag ${res.reversal.voucher_no}.`,
+              'ok',
+            );
+            await Promise.all([refreshMonthly(), refreshDifferences()]);
+          })
+          .catch((error: unknown) =>
+            setStatus(
+              el('#diff-status'),
+              message(error, 'Vi fikk ikke reversert nedskrivningen.'),
+            ),
+          );
+      },
+    });
   }
 
   async function refreshDifferences(): Promise<void> {
+    const token = diffGuard.begin(year);
     setStatus(el('#diff-status'), '');
     try {
-      const report = await getAssetTemporaryDifferences(company.id, year);
+      const report = await getAssetTemporaryDifferences(company.id, token.year);
+      if (!diffGuard.isCurrent(token)) return;
       renderDifferences(report);
       show(el('#diff-card'), report.items.length > 0 || report.writedowns.length > 0);
     } catch (error: unknown) {
+      if (!diffGuard.isCurrent(token)) return;
       setStatus(
         el('#diff-status'),
         message(error, 'Vi fikk ikke hentet midlertidige forskjeller.'),
