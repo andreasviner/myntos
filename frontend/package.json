@@ -20,7 +20,7 @@
     "og-image": "node scripts/generate-og-image.mjs"
   },
   "dependencies": {
-    "astro": "7.5.1"
+    "astro": "7.5.2"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
