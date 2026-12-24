@@ -15,14 +15,14 @@
     "deploy": "astro build && wrangler deploy --config wrangler.deploy.jsonc"
   },
   "dependencies": {
-    "astro": "7.5.1"
+    "astro": "7.5.2"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@astrojs/cloudflare": "^14.4.11",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12",
-    "wrangler": "^4.173.1"
+    "wrangler": "^4.176.0"
   },
   "pnpm": {
     "executionEnv": {
