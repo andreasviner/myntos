@@ -57,7 +57,11 @@ Send a one-sentence `Myntos-Note` header on every write.
    (`"76940524802"`), and existing `submissions` (pass `?year=2026` to filter).
 2. `GET /api/v1/companies/{company_id}/amelding/forhandsvis`: pass
    `?year=2026&month=3`. Review `submittable`, blocking `findings` (e.g.
-   missing `underenhet_orgnr` in payroll settings), `inntektsmottakere` (masked
+   missing `underenhet_orgnr` in payroll settings, or `mangler_yrkeskode` when
+   an active ordinary/maritime employment lacks a 7-digit STYRK-98 occupation
+   code), non-blocking advisories (e.g. `kontroller_yrkeskode_1120105` when an
+   employment still carries legacy default `"1120105"` Fylkesmann/statsforvalter),
+   `inntektsmottakere` (masked
    `fnr_masked`, employments, incomes including `fastloenn`, `timeloenn`,
    `overtidsgodtgjoerelse`, `bonus`, `provisjon`, and travel claim allowances
    `kilometergodtgjoerelseBil`, `reiseKostMedOvernatting`,
@@ -175,7 +179,7 @@ plaintext fødselsnummer.
 | Status and code | Means | Do |
 | --- | --- | --- |
 | 404 `amelding_not_found` | Submission id does not belong to this company | Read `GET /api/v1/companies/{company_id}/amelding` |
-| 409 `amelding_not_ready` | Blocking pre-flight findings (e.g. missing `underenhet_orgnr` or no employments/runs) | Fix settings in `myntos-lonn` or post the month's payroll run, then preview again |
+| 409 `amelding_not_ready` | Blocking pre-flight findings (e.g. missing `underenhet_orgnr`, ordinary/maritime employment missing 7-digit STYRK-98 `occupation_code`, or no employments/runs) | Fix settings or set the employment's STYRK-98 occupation code in `myntos-lonn`, or post the month's payroll run, then preview again |
 | 409 `amelding_already_closed` | The month already has an accepted Myntos A-melding or is marked `annet_program` | Do not re-submit over an external filing; if sending a replacement from Myntos is intentional, call `POST /api/v1/companies/{company_id}/amelding/innsendinger/{amelding_id}/angre` with the other program's `replacement_meldings_id` (from A07/Altinn) so Myntos links `erstatterMeldingsId` |
 | 409 `amelding_not_filed_elsewhere` | Tried to withdraw a row that is not an active `annet_program` mark | Only rows with `status: "annet_program"` can be withdrawn; real submissions are replaced by submitting a new A-melding |
 | 422 `invalid_amelding_data` | Invalid year/month range, malformed or scanned/encrypted PDF or A07 JSON/XML, file belongs to a different organisation number, or `import_ytd_payroll=true` was passed | Correct period parameters, verify the report matches this company's orgnr (or use JSON/XML for scanned PDFs), and omit `import_ytd_payroll` (historical accounting figures go through SAF-T or opening balance) |

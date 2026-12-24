@@ -67,6 +67,10 @@ export interface AllocationSummary {
   remainingDecimal: string;
   /** True when at least one row is valid, none exceed outstanding, and the sum equals target. */
   isExact: boolean;
+  /** True when at least one valid row is selected and a positive remainder can be booked as overpayment. */
+  canBookOverpayment: boolean;
+  /** True when ready to submit (either exact sum or valid customer overpayment enabled). */
+  canSubmit: boolean;
   /** True when any selected row has an invalid, non-positive, or over-outstanding amount. */
   hasInvalid: boolean;
   /** Count of rows whose amount exceeds that invoice's open balance. */
@@ -80,6 +84,7 @@ export interface AllocationSummary {
 export function summariseAllocations(
   targetAmount: string,
   rows: readonly AllocationRowInput[],
+  options?: { allowOverpayment?: boolean },
 ): AllocationSummary {
   const targetOre = toOre(targetAmount) ?? 0;
   let allocatedOre = 0;
@@ -102,6 +107,8 @@ export function summariseAllocations(
 
   const remainingOre = targetOre - allocatedOre;
   const isExact = rows.length > 0 && !hasInvalid && remainingOre === 0;
+  const canBookOverpayment = rows.length > 0 && !hasInvalid && remainingOre > 0;
+  const canSubmit = isExact || (Boolean(options?.allowOverpayment) && canBookOverpayment);
 
   return {
     targetOre,
@@ -110,6 +117,8 @@ export function summariseAllocations(
     allocatedDecimal: fromOre(allocatedOre),
     remainingDecimal: fromOre(remainingOre),
     isExact,
+    canBookOverpayment,
+    canSubmit,
     hasInvalid,
     overOutstandingCount,
   };

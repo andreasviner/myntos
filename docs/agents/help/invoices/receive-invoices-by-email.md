@@ -113,8 +113,14 @@ only.
    any field under **Bokfør som bilag** (use **«Tilbake til kompakt visning»**
    to return to the compact card). Under **Bokfør som bilag**, choose
    **Hvordan skal den bokføres?**:
-   - **Allerede betalt (bank eller kontant)** to post straight against bank
-     (1920) or cash (1900), or
+   - **Allerede betalt (bank, kort eller kontant)** to post straight against
+     bank (1920), credit card (2385), or cash (1900),
+   - **Betalt privat (eier eller ansatt)** when the owner or an employee paid
+     the receipt out of pocket (choose **Eier** or **Ansatt** under **Betalt
+     privat av** and optional **Navn (valgfritt)**; Myntos posts a balanced
+     voucher crediting `2060 Privatkonto` on ENK or `2910` / `2915` on an AS
+     instead of touching the company's bank account, then press **Bokfør som
+     privat utlegg**), or
    - **Ubetalt leverandørfaktura (konto 2400)** to register it in
      «Leverandørfakturaer» (requires choosing a **Leverandør** and entering
      **Fakturanummer**, plus optional **Forfallsdato**, **KID /

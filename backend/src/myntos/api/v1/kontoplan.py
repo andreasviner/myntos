@@ -12,9 +12,10 @@ from fastapi import APIRouter, Query, Response, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
+from myntos.api.files import file_response
 from myntos.core.clock import oslo_today
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.ledger import kontoplan
+from myntos.domain.ledger import kontoplan, report_csv
 from myntos.domain.ledger.errors import InvalidAccountNumberError
 from myntos.domain.ledger.models import AccountType
 from myntos.saft import codes
@@ -126,6 +127,29 @@ async def _response(db: DbSession, context: CurrentCompany, year: int) -> Kontop
     )
 
 
+def _filter_account_views(
+    views: list[kontoplan.AccountView],
+    *,
+    active_only: bool,
+    klasse: int | None,
+    sok: str | None,
+) -> list[kontoplan.AccountView]:
+    filtered = views
+    if active_only:
+        filtered = [acc for acc in filtered if acc.is_active]
+    if klasse is not None:
+        prefix = str(klasse)
+        filtered = [acc for acc in filtered if acc.number.startswith(prefix)]
+    if sok is not None and sok.strip():
+        needle = sok.strip().lower()
+        filtered = [
+            acc
+            for acc in filtered
+            if needle in acc.number.lower() or needle in acc.description.lower()
+        ]
+    return filtered
+
+
 @router.get("/companies/{company_id}/kontoplan", openapi_extra=KEY_READ)
 async def get_kontoplan(
     context: CurrentCompany,
@@ -173,12 +197,19 @@ async def get_kontoplan(
     ``closed`` is true when the year has been closed, and then no grouping in
     it may change.
 
-    ``aar`` is the financial year, defaulting to the current calendar year. A
-    year the company has no financial year for in Myntos answers 422
-    ``period_outside_books``. Needs ``ledger:read``, which every role has.
+    ``aar`` is the financial year. When omitted, defaults to the current
+    calendar year if opened, and otherwise falls back to the company's latest
+    open financial year (or latest existing year if all years are closed) so
+    the chart of accounts remains readable on 1 January before the new year is
+    opened. An explicit ``aar`` that the company has no financial year for
+    answers 422 ``period_outside_books``. Needs ``ledger:read``, which every
+    role has.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    response = await _response(db, context, aar or oslo_today().year)
+    display_year = await kontoplan.resolve_display_year(
+        db, company=context.company, requested_year=aar
+    )
+    response = await _response(db, context, display_year)
     accounts = response.accounts
     if active_only:
         accounts = [acc for acc in accounts if acc.is_active]
@@ -194,6 +225,52 @@ async def get_kontoplan(
         ]
     response.accounts = accounts
     return response
+
+
+@router.get("/companies/{company_id}/kontoplan/csv", openapi_extra=KEY_READ)
+async def get_kontoplan_csv(
+    context: CurrentCompany,
+    db: DbSession,
+    aar: int | None = Query(default=None),
+    active_only: bool = Query(default=False),
+    klasse: int | None = Query(default=None, ge=1, le=8),
+    sok: str | None = Query(default=None, max_length=100),
+) -> Response:
+    """Download only the company's chart of accounts (kontoplan) as Norwegian Excel CSV.
+
+    Exports account numbers (NS 4102), names, account types, næringsspesifikasjon
+    grouping categories/codes/labels for ``aar``, active status, and bank-account
+    marking without including vouchers or ledger balances. Uses UTF-8 with BOM,
+    semicolon delimiters, and spreadsheet formula-injection neutralization.
+
+    Supports the same optional query filters as ``GET …/kontoplan``: ``aar``
+    (defaults to the company's active display year; explicit unknown years answer
+    422 ``period_outside_books``), ``active_only``, ``klasse`` (1-8), and ``sok``.
+    Needs ``ledger:read``, which every role has.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    display_year = await kontoplan.resolve_display_year(
+        db, company=context.company, requested_year=aar
+    )
+    views = await kontoplan.list_accounts(db, company=context.company, year=display_year)
+    filtered = _filter_account_views(views, active_only=active_only, klasse=klasse, sok=sok)
+    grouping_descriptions = {
+        (entry.category, entry.code): entry.description
+        for entry in codes.grouping_entries(display_year)
+    }
+    content = report_csv.render_kontoplan_csv(
+        context.company,
+        year=display_year,
+        accounts=filtered,
+        grouping_descriptions=grouping_descriptions,
+    )
+    return file_response(
+        content,
+        media_type="text/csv; charset=utf-8",
+        filename=f"kontoplan-{display_year}.csv",
+        disposition="attachment",
+        fallback="kontoplan.csv",
+    )
 
 
 @router.get("/companies/{company_id}/kontoplan/forslag", openapi_extra=KEY_READ)
@@ -286,7 +363,10 @@ async def create_account(
         grouping=grouping,
         created_by_user_id=user.id,
     )
-    return await _response(db, context, aar or oslo_today().year)
+    display_year = await kontoplan.resolve_display_year(
+        db, company=context.company, requested_year=aar
+    )
+    return await _response(db, context, display_year)
 
 
 @router.patch(
@@ -358,7 +438,10 @@ async def update_account(
         is_active=payload.is_active,
         is_bank_account=payload.is_bank_account,
     )
-    return await _response(db, context, aar or oslo_today().year)
+    display_year = await kontoplan.resolve_display_year(
+        db, company=context.company, requested_year=aar
+    )
+    return await _response(db, context, display_year)
 
 
 @router.put(

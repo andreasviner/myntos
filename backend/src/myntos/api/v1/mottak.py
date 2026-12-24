@@ -70,13 +70,12 @@ from myntos.api.v1.mottak_schemas import (
     UpdateInboundEmailSettingsRequest,
 )
 from myntos.auth import rate_limit
+from myntos.core.brand import brand_name
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError
-from myntos.domain.ledger.models import Company
-from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.mottak import auto_ki as mottak_auto_ki
 from myntos.domain.mottak import parser as email_parser
 from myntos.domain.mottak import service as mottak_service
@@ -87,7 +86,6 @@ from myntos.domain.mottak.errors import (
     MailDocumentNotFoundError,
 )
 from myntos.domain.mottak.models import MailDocumentStatus, SenderPolicy
-from myntos.domain.notifications import service as notifications_service
 from myntos.domain.webhooks import service as webhook_service
 
 router = APIRouter(tags=["mottak"])
@@ -116,7 +114,7 @@ async def inbound_email_webhook(
     settings = get_settings()
     if not settings.inbound_email_configured or settings.inbound_email_webhook_secret is None:
         raise InboxNotAvailableError(
-            "e-postmottak er ikke konfigurert i denne installasjonen av Myntos"
+            f"e-postmottak er ikke konfigurert i denne installasjonen av {brand_name()}"
         )
 
     sent_at, digest_hex = mottak_helpers.parse_webhook_auth_headers(
@@ -150,35 +148,7 @@ async def inbound_email_webhook(
         max_per_hour=settings.inbound_email_max_per_hour,
         spam_retention_days=settings.inbound_email_spam_retention_days,
     )
-    if result.company_id is not None:
-        for doc_id in result.document_ids:
-            await webhook_service.schedule_event(
-                db,
-                request,
-                background,
-                company_id=result.company_id,
-                event_type="innkommende.mottatt",
-                resource_type="incoming_document",
-                resource_id=doc_id,
-            )
-        if result.document_ids:
-            await notifications_service.schedule_incoming_invoice_push(
-                db,
-                request,
-                background,
-                company_id=result.company_id,
-                channel="email",
-                document_id=result.document_ids[0],
-                count=len(result.document_ids),
-            )
-        if result.auto_analyze_document_ids:
-            await mottak_auto_ki.schedule_mottak_auto_analysis(
-                db,
-                request,
-                background,
-                company_id=result.company_id,
-                mail_ids=result.auto_analyze_document_ids,
-            )
+    await mottak_helpers.schedule_inbound_email_side_effects(db, request, background, result=result)
     return InboundEmailWebhookResponse(
         status=result.outcome,
         stored=result.stored,
@@ -219,13 +189,6 @@ async def get_incoming_counts(context: CurrentCompany, db: DbSession) -> Incomin
         epost_avvist=counts.epost_avvist,
         epost_mulige_duplikater=counts.epost_mulige_duplikater,
     )
-
-
-async def _allowed_senders_for(db: DbSession, company: Company) -> list[str]:
-    if getattr(company, "is_test", False):
-        return []
-    inbox = await mottak_service.ensure_inbox_address(db, company=company)
-    return mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
 
 
 @router.get("/companies/{company_id}/mottak/epost-innstillinger", openapi_extra=KEY_READ)
@@ -473,12 +436,9 @@ async def upload_mottak_files(
             resource_type="incoming_document",
             resource_id=doc.id,
         )
-    allowed = await _allowed_senders_for(db, context.company)
-    members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
-    summaries = [
-        mottak_helpers.build_mail_summary(doc, member_emails=members, allowed_senders=allowed)
-        for doc in docs
-    ]
+    summaries = await mottak_helpers.build_company_mail_summaries(
+        db, company=context.company, docs=docs, include_ap_links=False
+    )
     if not getattr(context.company, "is_test", False):
         await mottak_auto_ki.schedule_mottak_auto_analysis(
             db,
@@ -529,8 +489,6 @@ async def list_incoming_mail(
     a duplicate was detected on ingest, and concrete ``security_warnings``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    allowed = await _allowed_senders_for(db, context.company)
-    members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
     items = await mottak_service.list_mail_documents(
         db,
         company=context.company,
@@ -541,20 +499,9 @@ async def list_incoming_mail(
         limit=limit,
         offset=offset,
     )
-    ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
-        db,
-        company=context.company,
-        voucher_pks=[doc.voucher_id for doc in items if doc.voucher_id is not None],
+    return await mottak_helpers.build_company_mail_summaries(
+        db, company=context.company, docs=items, include_ap_links=True
     )
-    return [
-        mottak_helpers.build_mail_summary(
-            doc,
-            member_emails=members,
-            allowed_senders=allowed,
-            supplier_invoice_by_voucher=ap_links,
-        )
-        for doc in items
-    ]
 
 
 @router.get(
@@ -579,18 +526,8 @@ async def get_incoming_mail(
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     doc = await mottak_service.get_mail_document(db, company=context.company, mail_id=mail_id)
-    allowed = await _allowed_senders_for(db, context.company)
-    members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
-    ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
-        db,
-        company=context.company,
-        voucher_pks=[doc.voucher_id] if doc.voucher_id is not None else [],
-    )
-    return mottak_helpers.build_mail_detail(
-        doc,
-        member_emails=members,
-        allowed_senders=allowed,
-        supplier_invoice_by_voucher=ap_links,
+    return await mottak_helpers.build_company_mail_detail(
+        db, company=context.company, doc=doc, include_ap_links=True
     )
 
 
@@ -672,13 +609,18 @@ async def book_incoming_mail(
     """Book a received email invoice attachment into the ledger as a posted voucher.
 
     Posts an immutable double-entry voucher: either already paid against
-    1920/1900 (default, same rules as ``POST …/cashflow``), or when
+    1920/1900/2385 (default, same rules as ``POST …/cashflow``), or when
     ``as_supplier_invoice=true`` as an unpaid supplier invoice (or credit note)
     onto 2400 Leverandørgjeld in journal ``KJOP`` (requiring ``party_id`` and
-    ``invoice_number``). Supply ``type_code``, ``account_number`` alone, or
-    ``lines`` (2-40 composite lines, e.g. import VAT + freight) to post one
-    multi-line voucher. Files the received PDF or image into the append-only
-    bilag archive and marks the item ``bokfort`` with its ``voucher_id``.
+    ``invoice_number``), or when ``paid_privately=true`` as a private outlay
+    paid out of pocket by the owner or an employee into journal ``MANUELT``
+    (crediting 2060 Privatkonto on ENK/ANS/DA/PRIVAT, or 2910 Gjeld til
+    ansatte / 2915 Kortsiktig gjeld til aksjonær on AS/ASA/NUF/etc.; optional
+    ``paid_by_role`` ``"eier"``/``"ansatt"`` and ``paid_by_name``). Supply
+    ``type_code``, ``account_number`` alone, or ``lines`` (2-40 composite
+    lines, e.g. import VAT + freight) to post one multi-line voucher. Files the
+    received PDF or image into the append-only bilag archive and marks the item
+    ``bokfort`` with its ``voucher_id``.
 
     Irreversible once posted (needs ``post`` scope for keys; may answer 202
     ``approval_pending``). Refuses 409 ``mail_document_already_booked``, 409
@@ -721,6 +663,9 @@ async def book_incoming_mail(
         account_number=payload.account_number,
         dimension_value_ids=resolved_dims,
         as_supplier_invoice=payload.as_supplier_invoice,
+        paid_privately=payload.paid_privately,
+        paid_by_role=payload.paid_by_role,
+        paid_by_name=payload.paid_by_name,
         invoice_number=payload.invoice_number,
         due_date=payload.due_date,
         payment_reference=payload.payment_reference,
@@ -730,18 +675,8 @@ async def book_incoming_mail(
         created_by_user_id=user.id,
         created_via_agent_key_id=context.agent_key.id if context.agent_key is not None else None,
     )
-    allowed = await _allowed_senders_for(db, context.company)
-    members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
-    ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
-        db,
-        company=context.company,
-        voucher_pks=[doc.voucher_id] if doc.voucher_id is not None else [],
-    )
-    return mottak_helpers.build_mail_detail(
-        doc,
-        member_emails=members,
-        allowed_senders=allowed,
-        supplier_invoice_by_voucher=ap_links,
+    return await mottak_helpers.build_company_mail_detail(
+        db, company=context.company, doc=doc, include_ap_links=True
     )
 
 
@@ -760,9 +695,9 @@ async def dismiss_incoming_mail(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     doc = await mottak_service.dismiss_mail_document(db, company=context.company, mail_id=mail_id)
-    allowed = await _allowed_senders_for(db, context.company)
-    members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
-    return mottak_helpers.build_mail_detail(doc, member_emails=members, allowed_senders=allowed)
+    return await mottak_helpers.build_company_mail_detail(
+        db, company=context.company, doc=doc, include_ap_links=False
+    )
 
 
 @router.post(
@@ -784,9 +719,9 @@ async def reopen_incoming_mail(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     doc = await mottak_service.reopen_mail_document(db, company=context.company, mail_id=mail_id)
-    allowed = await _allowed_senders_for(db, context.company)
-    members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
-    detail = mottak_helpers.build_mail_detail(doc, member_emails=members, allowed_senders=allowed)
+    detail = await mottak_helpers.build_company_mail_detail(
+        db, company=context.company, doc=doc, include_ap_links=False
+    )
     if (
         doc.status is MailDocumentStatus.NY
         and doc.ai_analyzed_at is None
@@ -838,22 +773,12 @@ async def attach_inbox_documents_to_voucher(
         mail_ids=payload.mail_ids,
         uploaded_by_user_id=user.id,
     )
-    allowed = await _allowed_senders_for(db, context.company)
-    members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
-    ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
-        db, company=context.company, voucher_pks=[voucher.id]
+    items = await mottak_helpers.build_company_mail_summaries(
+        db, company=context.company, docs=attached, include_ap_links=True
     )
     return AttachInboxDocumentsResponse(
         voucher_id=voucher.id,
         voucher_no=voucher.transaction_id,
         attached_count=len(attached),
-        items=[
-            mottak_helpers.build_mail_summary(
-                item,
-                member_emails=members,
-                allowed_senders=allowed,
-                supplier_invoice_by_voucher=ap_links,
-            )
-            for item in attached
-        ],
+        items=items,
     )

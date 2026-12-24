@@ -39,6 +39,7 @@ from myntos.amelding.errors import InvalidAmeldingDataError
 from myntos.core.clock import utc_now
 from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.ledger.posting import ZERO
+from myntos.domain.lonn.models import EmploymentType
 
 AMELDING_NAMESPACE = "urn:ske:fastsetting:innsamling:a-meldingen:v2_3"
 
@@ -174,7 +175,16 @@ def build_a02_xml(
                 _sub(af_el, "sluttdato", af.end_date.isoformat())
             _sub(af_el, "antallTimerPerUkeSomEnFullStillingTilsvarer", f"{af.hours_per_week:.2f}")
             _sub(af_el, "avloenningstype", af.remuneration_type)
-            _sub(af_el, "yrke", af.occupation_code)
+            if af.occupation_code:
+                _sub(af_el, "yrke", af.occupation_code)
+            elif af.employment_type in (
+                EmploymentType.ORDINAERT.value,
+                EmploymentType.MARITIMT.value,
+            ):
+                raise InvalidAmeldingDataError(
+                    "kan ikke generere A02 XML uten yrkeskode (STYRK-98) for arbeidsforhold "
+                    f"{af.arbeidsforhold_id}"
+                )
             _sub(af_el, "arbeidstidsordning", af.working_time_scheme)
             _sub(af_el, "stillingsprosent", f"{af.fte_percent:.2f}")
             if af.end_date is not None and af.end_reason:

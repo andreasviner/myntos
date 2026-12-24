@@ -394,6 +394,18 @@ year-end deadlines), choose the best method in this order:
      asset, liability, or equity account in `GET …/cashflow/types` `accounts`,
      plus income accounts when `"as_supplier_invoice": false`). When both are
      sent, `"account_number"` overrides the category's default account.
+   - `payment_method` defaults to `"bank"` (`1920`), and also accepts
+     `"kredittkort"` (`2385 Kredittkortgjeld`) or `"kontant"` (`1900`).
+   - To book the receipt as a **private outlay paid out of pocket by the owner
+     or an employee** (instead of from the company's bank/cash/card), pass
+     `"paid_privately": true` with optional `"paid_by_role": "eier" | "ansatt"`
+     and `"paid_by_name"` (cannot be combined with `"as_supplier_invoice":
+     true`, and rejects income accounts). Myntos posts a balanced voucher in
+     journal `MANUELT` crediting `2060 Privatkonto` on ENK/ANS/DA/PRIVAT (or
+     `2910 Gjeld til ansatte` when `"paid_by_role": "ansatt"`), and crediting
+     `2910 Gjeld til ansatte` (or `2915 Kortsiktig gjeld til aksjonær` when
+     `"paid_by_role": "eier"`) on AS/ASA/NUF/etc., archiving the attachment on
+     that voucher.
    - To book the e-mail invoice as an **unpaid supplier invoice** onto account
      `2400` instead of an already-paid voucher, include
      `"as_supplier_invoice": true`, `"party_id"` (a supplier in `…/parties`,

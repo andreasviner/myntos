@@ -42,6 +42,7 @@ from myntos.domain.ledger.chart import (
 from myntos.domain.ledger.errors import (
     AlreadyReversedError,
     CannotReverseHereError,
+    CashFlowTypeNotAllowedError,
     ChartIncompleteError,
     InactiveAccountError,
     InvalidAccountNumberError,
@@ -123,6 +124,13 @@ async def record_cash_flow(
     lines (:func:`_allocate`).
     """
     entry_type = cashflow.get_type(type_code)
+    if (
+        entry_type.code == cashflow.PRIVATE_WITHDRAWAL_TYPE_CODE
+        and not cashflow.allows_private_withdrawal(company.organisation_form)
+    ):
+        raise CashFlowTypeNotAllowedError(
+            cashflow.private_withdrawal_refusal_message(company.organisation_form)
+        )
     landbruk.require_segment(company, entry_type.segment)
     gross = _check_gross(gross_amount)
     financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
@@ -297,6 +305,13 @@ async def record_composite(
         )
     types = [cashflow.get_type(part.type_code) for part in parts]
     for entry_type in types:
+        if (
+            entry_type.code == cashflow.PRIVATE_WITHDRAWAL_TYPE_CODE
+            and not cashflow.allows_private_withdrawal(company.organisation_form)
+        ):
+            raise CashFlowTypeNotAllowedError(
+                cashflow.private_withdrawal_refusal_message(company.organisation_form)
+            )
         landbruk.require_segment(company, entry_type.segment)
     grosses = [_check_gross(part.gross_amount) for part in parts]
     financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)

@@ -66,12 +66,8 @@ logger = logging.getLogger(__name__)
 
 def _default_not_configured_message() -> str:
     return (
-        "EØS-godkjent dokument-e-post er ikke konfigurert på denne installasjonen. "
-        f"{brand_name()} sender aldri fakturaer, tilbud, purringer eller lønnsslipper via "
-        "Cloudflare-kontoepost av hensyn til GDPR og EØS-krav. "
-        "Konfigurer en EØS-leverandør i .env med EEA_DOC_MAIL_SMTP_HOST og "
-        "EEA_DOC_MAIL_SMTP_FROM (eventuelt port, brukernavn og passord), eller "
-        "EEA_DOC_MAIL_HTTP_URL, EEA_DOC_MAIL_HTTP_API_KEY og EEA_DOC_MAIL_SMTP_FROM."
+        "E-postutsending av dokumenter er midlertidig utilgjengelig. "
+        "Prøv igjen senere, eller bruk kundelenke eller last ned PDF i stedet."
     )
 
 
@@ -758,6 +754,11 @@ async def send_document_email(
     resolved = settings if settings is not None else get_eea_doc_mail_settings()
     provider = eea_doc_mail_provider(resolved)
     if provider == "none":
+        logger.warning(
+            "EEA document mail send rejected: no EEA_DOC_MAIL_* transport configured "
+            "(set EEA_DOC_MAIL_SMTP_HOST/EEA_DOC_MAIL_SMTP_FROM or "
+            "EEA_DOC_MAIL_HTTP_URL/EEA_DOC_MAIL_HTTP_API_KEY)"
+        )
         raise DocumentMailNotConfiguredError
 
     kind = (

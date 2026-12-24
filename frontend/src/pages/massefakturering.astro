@@ -885,37 +885,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     addCustomerGroupMembers,
     createCustomerGroup,
     createMassInvoiceDrafts,
-    createShareLink,
     deleteCustomerGroup,
     exportInkassoBundle,
-    fetchInvoicePakkseddelPdf,
-    fetchQuotePakkseddelPdf,
     getAutoPurringPlan,
-    getEeaEmailStatus,
     listCustomerGroups,
-    listDocumentEmailLogs,
-    listShareLinks,
     previewDueAutoPurring,
     removeCustomerGroupMember,
-    revokeShareLink,
     runDueAutoPurring,
-    sendDocumentEmail,
     updateAutoPurringPlan,
     type AutoPurringPreview,
     type CustomerGroup,
-    type DocumentEmailLogItem,
-    type EeaEmailStatus,
     type InkassoExportBundle,
     type MassInvoiceLineInput,
-    type ShareDocumentKind,
-    type ShareLink,
   } from '../lib/api_portal';
   import { normaliseAmount } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { isoDate, kroner } from '../lib/format';
   import { t } from '../lib/i18n';
-  import { safePortalLinkUrl } from '../lib/links';
   import {
     describeMassGroupBuyerStatus,
     formatMassInvoiceResultMessage,
@@ -923,11 +910,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     parseMassBuyerTypeSelect,
     renderInkassoBundleIntoDom,
   } from '../lib/massefakturering_page';
+  import { createPortalTabController } from '../lib/massefakturering_portal';
   import {
-    formatTimestampNb,
-    readReceiptSummary,
     reminderKindLabel,
-    shareLinkStatusMeta,
     validateAutoPurringDays,
   } from '../lib/portal';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
@@ -1519,302 +1504,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   // --- Fane 3: Kundelenker, pakkseddel og EØS-dokument-e-post ---
-  const shareKindSelect = el<HTMLSelectElement>('#share-doc-kind');
-  const shareDocSelect = el<HTMLSelectElement>('#share-doc-select');
-
-  function populateShareDocumentPicker(): void {
-    const kind = shareKindSelect.value as ShareDocumentKind;
-    shareDocSelect.replaceChildren();
-    if (kind === 'faktura') {
-      if (issuedInvoices.length === 0) {
-        const opt = document.createElement('option');
-        opt.value = '';
-        opt.textContent = 'Ingen utstedte fakturaer ennå';
-        shareDocSelect.append(opt);
-      } else {
-        for (const inv of issuedInvoices) {
-          const opt = document.createElement('option');
-          opt.value = String(inv.id);
-          opt.textContent = `Faktura ${inv.document_number ?? inv.id} – ${inv.buyer_name} (${kroner(inv.gross_total)})`;
-          shareDocSelect.append(opt);
-        }
-      }
-    } else {
-      if (quotes.length === 0) {
-        const opt = document.createElement('option');
-        opt.value = '';
-        opt.textContent = 'Ingen tilbud eller ordrer ennå';
-        shareDocSelect.append(opt);
-      } else {
-        for (const q of quotes) {
-          const opt = document.createElement('option');
-          opt.value = String(q.id);
-          opt.textContent = `${q.quote_number} – ${q.buyer_name} (${kroner(q.gross_total)})`;
-          shareDocSelect.append(opt);
-        }
-      }
-    }
-  }
-
-  shareKindSelect.addEventListener('change', populateShareDocumentPicker);
-
-  function renderEeaStatus(status: EeaEmailStatus): void {
-    const badge = el('#eea-status-badge');
-    badge.textContent = status.configured
-      ? `Aktiv (${status.provider.toUpperCase()})`
-      : 'Ikke konfigurert';
-    badge.dataset.tone = status.configured ? 'ok' : 'warn';
-    el('#eea-status-guidance').textContent = status.guidance;
-  }
-
-  function renderShareLinks(links: ShareLink[]): void {
-    const tbody = el('#links-table-body');
-    tbody.replaceChildren();
-    show(el('#links-empty'), links.length === 0);
-    show(el('#links-table-wrap'), links.length > 0);
-    const writable = mayWrite();
-
-    for (const link of links) {
-      const tr = document.createElement('tr');
-      const tdDoc = document.createElement('td');
-      const kindLabel = link.document_kind === 'faktura' ? 'Faktura' : 'Tilbud';
-      tdDoc.textContent = `${kindLabel} ${link.document_number ?? link.sales_document_id ?? link.quote_id ?? ''}`;
-
-      const tdBuyer = document.createElement('td');
-      tdBuyer.textContent = link.buyer_name ?? '–';
-
-      const tdStatus = document.createElement('td');
-      const stMeta = shareLinkStatusMeta(link);
-      const badge = document.createElement('span');
-      badge.className = 'row-badge';
-      badge.dataset.tone = stMeta.tone;
-      badge.textContent = stMeta.label;
-      tdStatus.append(badge);
-
-      const tdRead = document.createElement('td');
-      tdRead.textContent = readReceiptSummary(link);
-      if (link.last_viewed_at) {
-        const sub = document.createElement('span');
-        sub.className = 'cell-sub';
-        sub.textContent = `Sist åpnet ${formatTimestampNb(link.last_viewed_at)}`;
-        tdRead.append(sub);
-      }
-
-      const tdDecision = document.createElement('td');
-      if (link.accepted_at && link.accepted_by_name) {
-        tdDecision.textContent = `Akseptert av ${link.accepted_by_name}`;
-      } else if (link.declined_reason || (link.accepted_by_name && !link.accepted_at)) {
-        tdDecision.textContent = `Avslått${link.accepted_by_name ? ` av ${link.accepted_by_name}` : ''}`;
-      } else {
-        tdDecision.textContent = '–';
-      }
-
-      const tdAct = document.createElement('td');
-      if (writable && link.is_active) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn btn-ghost btn-small';
-        btn.textContent = 'Trekk tilbake';
-        btn.addEventListener('click', () => {
-          if (!activeCompany) return;
-          btn.disabled = true;
-          void revokeShareLink(activeCompany.id, link.id)
-            .then(() => reloadShareLinksAndLogs())
-            .catch((error: unknown) => {
-              reportUnexpectedError(error);
-              setStatus(
-                el('#share-form-status'),
-                error instanceof ApiError
-                  ? error.message
-                  : 'Kunne ikke trekke tilbake kundelenken.',
-              );
-              btn.disabled = false;
-            });
-        });
-        tdAct.append(btn);
-      } else {
-        tdAct.textContent = '–';
-      }
-
-      tr.append(tdDoc, tdBuyer, tdStatus, tdRead, tdDecision, tdAct);
-      tbody.append(tr);
-    }
-  }
-
-  function renderEmailLogs(logs: DocumentEmailLogItem[]): void {
-    const tbody = el('#logs-table-body');
-    tbody.replaceChildren();
-    show(el('#logs-empty'), logs.length === 0);
-    show(el('#logs-table-wrap'), logs.length > 0);
-    for (const log of logs) {
-      const tr = document.createElement('tr');
-      const tdTime = document.createElement('td');
-      tdTime.textContent = formatTimestampNb(log.sent_at);
-      const tdKind = document.createElement('td');
-      tdKind.textContent = log.document_kind;
-      const tdTo = document.createElement('td');
-      tdTo.textContent = log.recipient_email;
-      const tdSubj = document.createElement('td');
-      tdSubj.textContent = log.subject;
-      const tdSt = document.createElement('td');
-      const badge = document.createElement('span');
-      badge.className = 'row-badge';
-      badge.dataset.tone = log.status === 'sendt' ? 'ok' : 'danger';
-      badge.textContent = log.status === 'sendt' ? 'Sendt' : 'Feilet';
-      tdSt.append(badge);
-      if (log.error_message) {
-        const sub = document.createElement('span');
-        sub.className = 'cell-sub';
-        sub.textContent = log.error_message;
-        tdSt.append(sub);
-      }
-      tr.append(tdTime, tdKind, tdTo, tdSubj, tdSt);
-      tbody.append(tr);
-    }
-  }
-
-  async function reloadShareLinksAndLogs(): Promise<void> {
-    if (!activeCompany) return;
-    const [eeaStatus, links, logs] = await Promise.all([
-      getEeaEmailStatus(activeCompany.id),
-      listShareLinks(activeCompany.id),
-      listDocumentEmailLogs(activeCompany.id),
-    ]);
-    renderEeaStatus(eeaStatus);
-    renderShareLinks(links);
-    renderEmailLogs(logs);
-  }
-
-  el('#create-share-link-btn').addEventListener('click', () => {
-    if (!activeCompany || !mayWrite()) return;
-    const statusNode = el('#share-form-status');
-    const btn = el<HTMLButtonElement>('#create-share-link-btn');
-    clearStatus(statusNode);
-
-    const kind = shareKindSelect.value as ShareDocumentKind;
-    const docId = Number(shareDocSelect.value);
-    if (!docId) {
-      setStatus(statusNode, 'Velg et dokument å dele først.');
-      return;
-    }
-    const expiry = Number(el<HTMLInputElement>('#share-expiry-days').value) || 30;
-    btn.disabled = true;
-    void createShareLink(activeCompany.id, {
-      document_kind: kind,
-      sales_document_id: kind === 'faktura' ? docId : null,
-      quote_id: kind === 'tilbud' ? docId : null,
-      expires_in_days: expiry,
-    })
-      .then(async (created) => {
-        const safeUrl = safePortalLinkUrl(created.portal_url);
-        el<HTMLInputElement>('#created-link-url').value = safeUrl ?? '';
-        el<HTMLAnchorElement>('#open-link-btn').href = safeUrl ?? '#';
-        show(el('#created-link-box'), safeUrl !== null);
-        setStatus(statusNode, 'Kundelenken er opprettet.', 'ok');
-        await reloadShareLinksAndLogs();
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          statusNode,
-          error instanceof ApiError ? error.message : 'Kunne ikke lage kundelenke.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
-  });
-
-  el('#copy-link-btn').addEventListener('click', () => {
-    const url = el<HTMLInputElement>('#created-link-url').value;
-    if (!url || !navigator.clipboard?.writeText) return;
-    void navigator.clipboard.writeText(url).then(
-      () => setStatus(el('#share-form-status'), 'Lenken er kopiert til utklippstavlen.', 'ok'),
-      () => setStatus(el('#share-form-status'), 'Kunne ikke kopiere automatisk. Kopier lenken manuelt.'),
-    );
-  });
-
-  async function downloadPakkseddel(includePrices: boolean): Promise<void> {
-    if (!activeCompany) return;
-    const statusNode = el('#share-form-status');
-    clearStatus(statusNode);
-    const kind = shareKindSelect.value as ShareDocumentKind;
-    const docId = Number(shareDocSelect.value);
-    if (!docId) {
-      setStatus(statusNode, 'Velg et dokument for å laste ned pakkseddel.');
-      return;
-    }
-    try {
-      const blob =
-        kind === 'faktura'
-          ? await fetchInvoicePakkseddelPdf(activeCompany.id, docId, includePrices)
-          : await fetchQuotePakkseddelPdf(activeCompany.id, docId, includePrices);
-      triggerDownload(blob, `pakkseddel-${kind}-${docId}.pdf`);
-    } catch (error: unknown) {
-      setStatus(
-        statusNode,
-        error instanceof ApiError ? error.message : 'Kunne ikke laste ned pakkseddel.',
-      );
-    }
-  }
-
-  el('#download-pakkseddel-btn').addEventListener('click', () => {
-    void downloadPakkseddel(false);
-  });
-
-  el('#download-pakkseddel-priced-btn').addEventListener('click', () => {
-    void downloadPakkseddel(true);
-  });
-
-  el<HTMLFormElement>('#send-email-form').addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (!activeCompany || !mayWrite()) return;
-    const statusNode = el('#email-send-status');
-    const btn = el<HTMLButtonElement>('#send-email-btn');
-    clearStatus(statusNode);
-
-    const kind = shareKindSelect.value as ShareDocumentKind;
-    const docId = Number(shareDocSelect.value);
-    const recipient = el<HTMLInputElement>('#email-recipient').value.trim();
-    if (!docId) {
-      setStatus(statusNode, 'Velg et dokument å sende.');
-      return;
-    }
-    if (!recipient) {
-      setStatus(statusNode, 'Oppgi mottakerens e-postadresse.');
-      return;
-    }
-
-    btn.disabled = true;
-    void sendDocumentEmail(activeCompany.id, {
-      document_kind: kind,
-      document_ref_id: docId,
-      recipient_email: recipient,
-      subject: el<HTMLInputElement>('#email-subject').value.trim() || null,
-      message: el<HTMLTextAreaElement>('#email-message').value.trim() || null,
-      include_pdf: el<HTMLInputElement>('#email-include-pdf').checked,
-      include_share_link: el<HTMLInputElement>('#email-include-link').checked,
-    })
-      .then(async (res) => {
-        if (res.log.status === 'sendt') {
-          setStatus(statusNode, `Dokumentet er sendt til ${res.log.recipient_email}.`, 'ok');
-          el<HTMLFormElement>('#send-email-form').reset();
-        } else {
-          setStatus(
-            statusNode,
-            `Utsending feilet: ${res.log.error_message ?? 'ukjent transportfeil'}.`,
-          );
-        }
-        await reloadShareLinksAndLogs();
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          statusNode,
-          error instanceof ApiError ? error.message : 'Kunne ikke sende dokumentet på e-post.',
-        );
-      })
-      .finally(() => {
-        btn.disabled = false;
-      });
+  const portalTab = createPortalTabController({
+    getCompany: () => activeCompany,
+    mayWrite,
+    getIssuedInvoices: () => issuedInvoices,
+    getQuotes: () => quotes,
+    getCustomers: () => customers,
+    triggerDownload,
   });
 
   // --- Oppstart ---
@@ -1853,8 +1549,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       quotes = quoteList;
 
       addMassLineRow();
-      populateShareDocumentPicker();
-      await Promise.all([reloadGroups(), reloadPurreplan(), reloadShareLinksAndLogs()]);
+      portalTab.populateShareDocumentPicker();
+      await Promise.all([reloadGroups(), reloadPurreplan(), portalTab.reloadShareLinksAndLogs()]);
 
       show(loadingBox, false);
       show(workspace, true);

@@ -8,6 +8,7 @@ import {
   type SubledgerSuggestion,
 } from '../api';
 import { bookPsd2PaymentInstruction } from '../api_bank_payments';
+import { fromOre, toOre } from '../bank-rules';
 import { setStatus } from '../dom';
 import { formatExchangeRateValue, isoDate, kroner } from '../format';
 import { t, translateText } from '../i18n';
@@ -162,6 +163,33 @@ export function invoiceSettle(ctx: BankPageContext, line: BankLine): HTMLElement
   }
   const row = node('div', undefined, 'match-strip');
   const number = invoice.document_number ?? '';
+  const lineOre = toOre(line.amount);
+  const openOre = toOre(invoice.outstanding);
+  const isOverpaid = lineOre !== null && openOre !== null && lineOre > openOre;
+
+  if (isOverpaid) {
+    const excessText = kroner(fromOre(lineOre - openOre));
+    const info = node(
+      'div',
+      `${invoiceNote(line)} ${t(
+        `Innbetalingen er ${excessText} høyere enn utestående på fakturaen.`,
+        `The payment exceeds the outstanding invoice balance by ${excessText}.`,
+      )}`,
+      'suggestion-body',
+    );
+    const overpayBtn = node(
+      'button',
+      t('Før betaling og overbetaling …', 'Post payment and overpayment …'),
+      'btn btn-primary btn-tiny',
+    );
+    overpayBtn.type = 'button';
+    overpayBtn.addEventListener('click', () => {
+      void ctx.actions.openMultiMatchDialog(line, { preselectInvoiceId: invoice.document_id });
+    });
+    row.append(info, overpayBtn);
+    return row;
+  }
+
   const info = node('div', invoiceNote(line), 'suggestion-body');
   const settle = node(
     'button',

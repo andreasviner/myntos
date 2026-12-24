@@ -356,6 +356,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tbody id="gl-compare-body"></tbody>
           </table>
         </div>
+        <div class="gl-shared-summary" id="gl-compare-shared-summary" hidden></div>
         <div class="empty-box empty-box-compact" id="gl-compare-empty" hidden>
           <Mascot pose="tom" width={92} />
           <p>
@@ -393,7 +394,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <script>
   import { normaliseAmount } from '../lib/amount';
-  import { formatLiveTimestamp } from '../lib/betalinger_dates';
   import {
     ApiError,
     getKontoplan,
@@ -417,10 +417,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listOcrImports,
     listPaymentBatches,
     settleOcrImport,
-    splitVoucherAcrossBankLines,
-    updateBankAccountGlMapping,
     uploadPain002Report,
-    type BankAccountBalanceComparison,
     type BalanceCheckStatus,
     type ManualPaymentItemInput,
     type OcrImportFile,
@@ -451,6 +448,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     sumDecimalStrings,
     type StatusBadge,
   } from '../lib/bank_payments';
+  import { createKontoavstemmingController } from '../lib/betalinger_page/kontoavstemming';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { populateCountrySelect } from '../lib/countries';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
@@ -1651,355 +1649,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- Kontoavstemming & bilagssplitt ------------------------------------------
 
-  const CURRENCIES = ['NOK', 'EUR', 'USD', 'GBP', 'SEK', 'DKK', 'CHF'];
-
-  function renderGlComparison(rows: BankAccountBalanceComparison[]): void {
-    const tbody = el<HTMLTableSectionElement>('#gl-compare-body');
-    tbody.replaceChildren();
-    show(el<HTMLElement>('#gl-compare-empty'), rows.length === 0);
-    show(el<HTMLElement>('#gl-compare-table'), rows.length > 0);
-
-    const balanceAccounts = chartAccounts.filter(
-      (a) => a.is_active && (a.account_type === 'eiendel' || a.account_type === 'gjeld'),
-    );
-
-    for (const row of rows) {
-      const tr = document.createElement('tr');
-
-      const tdAcct = document.createElement('td');
-      const strong = document.createElement('strong');
-      strong.className = 'mono';
-      strong.textContent = kontonummer(row.account);
-      tdAcct.append(strong);
-      if (row.label) {
-        const sub = document.createElement('div');
-        sub.className = 'muted small-note';
-        sub.textContent = row.label;
-        tdAcct.append(sub);
-      }
-
-      const tdCcy = document.createElement('td');
-      tdCcy.textContent = row.currency;
-
-      const tdGl = document.createElement('td');
-      tdGl.textContent = row.ledger_account_description
-        ? `${row.ledger_account_number} ${row.ledger_account_description}`
-        : row.ledger_account_number;
-
-      const tdGlBal = document.createElement('td');
-      tdGlBal.className = 'num';
-      tdGlBal.textContent = kroner(row.gl_balance);
-
-      const tdBankBal = document.createElement('td');
-      tdBankBal.className = 'num';
-      if (row.statement_closing_balance !== null) {
-        tdBankBal.textContent = kroner(row.statement_closing_balance);
-        if (row.statement_date) {
-          const d = document.createElement('div');
-          d.className = 'muted small-note';
-          d.textContent = isoDate(row.statement_date);
-          tdBankBal.append(d);
-        }
-      } else {
-        tdBankBal.textContent = '–';
-      }
-
-      const tdLiveBal = document.createElement('td');
-      tdLiveBal.className = 'num';
-      const liveCcy = (row.psd2_balance_currency || row.currency || 'NOK').toUpperCase();
-      if (row.psd2_booked_balance !== null && row.psd2_booked_balance !== undefined) {
-        const bookedEl = document.createElement('div');
-        bookedEl.textContent = formatBatchAmount(row.psd2_booked_balance, liveCcy);
-        tdLiveBal.append(bookedEl);
-        if (row.psd2_available_balance !== null && row.psd2_available_balance !== undefined) {
-          const availEl = document.createElement('div');
-          availEl.className = 'muted small-note';
-          availEl.textContent = t(
-            `Disp. ${formatBatchAmount(row.psd2_available_balance, liveCcy)}`,
-            `Avail. ${formatBatchAmount(row.psd2_available_balance, liveCcy)}`,
-          );
-          tdLiveBal.append(availEl);
-        }
-        if (row.psd2_balance_fetched_at) {
-          const fetchedEl = document.createElement('div');
-          fetchedEl.className = 'muted small-note';
-          fetchedEl.textContent = t(
-            `Hentet ${formatLiveTimestamp(row.psd2_balance_fetched_at)}`,
-            `Fetched ${formatLiveTimestamp(row.psd2_balance_fetched_at)}`,
-          );
-          tdLiveBal.append(fetchedEl);
-        }
-      } else if (row.psd2_available_balance !== null && row.psd2_available_balance !== undefined) {
-        const availEl = document.createElement('div');
-        availEl.textContent = t(
-          `Disp. ${formatBatchAmount(row.psd2_available_balance, liveCcy)}`,
-          `Avail. ${formatBatchAmount(row.psd2_available_balance, liveCcy)}`,
-        );
-        tdLiveBal.append(availEl);
-        if (row.psd2_balance_fetched_at) {
-          const fetchedEl = document.createElement('div');
-          fetchedEl.className = 'muted small-note';
-          fetchedEl.textContent = t(
-            `Hentet ${formatLiveTimestamp(row.psd2_balance_fetched_at)}`,
-            `Fetched ${formatLiveTimestamp(row.psd2_balance_fetched_at)}`,
-          );
-          tdLiveBal.append(fetchedEl);
-        }
-      } else if (row.connected_account_id !== null && row.connected_account_id !== undefined) {
-        const connEl = document.createElement('span');
-        connEl.className = 'muted small-note';
-        connEl.textContent = t('Tilkoblet', 'Connected');
-        tdLiveBal.append(connEl);
-      } else {
-        tdLiveBal.textContent = '–';
-      }
-
-      const tdDiff = document.createElement('td');
-      tdDiff.className = 'num';
-      tdDiff.textContent = row.difference !== null ? kroner(row.difference) : '–';
-      if (row.live_gl_difference !== null && row.live_gl_difference !== undefined) {
-        const liveDiffEl = document.createElement('div');
-        const isZeroLive = row.live_gl_difference === '0.00' || row.live_gl_difference === '-0.00';
-        liveDiffEl.className = `small-note ${isZeroLive ? 'psd2-live-diff-ok' : 'psd2-live-diff-warn'}`;
-        liveDiffEl.textContent = `Live PSD2: ${kroner(row.live_gl_difference)}`;
-        tdDiff.append(liveDiffEl);
-      }
-
-      const tdUnmatched = document.createElement('td');
-      tdUnmatched.className = 'num';
-      tdUnmatched.textContent = String(row.unmatched_line_count);
-
-      const tdStatus = document.createElement('td');
-      const badge = localizedReconciliationBadge(row.status);
-      tdStatus.append(makeBadge(badge.label, badge.tone));
-
-      const tdMap = document.createElement('td');
-      if (mayManage()) {
-        const wrap = document.createElement('div');
-        wrap.className = 'map-inline';
-
-        const glSelect = document.createElement('select');
-        glSelect.setAttribute(
-          'aria-label',
-          t(`Hovedbokskonto for ${row.account}`, `General ledger account for ${row.account}`),
-        );
-        for (const acc of balanceAccounts) {
-          const opt = document.createElement('option');
-          opt.value = acc.number;
-          opt.textContent = `${acc.number} ${acc.description}`;
-          if (acc.number === row.ledger_account_number) opt.selected = true;
-          glSelect.append(opt);
-        }
-        if (!balanceAccounts.some((a) => a.number === row.ledger_account_number)) {
-          const opt = document.createElement('option');
-          opt.value = row.ledger_account_number;
-          opt.textContent = row.ledger_account_number;
-          opt.selected = true;
-          glSelect.append(opt);
-        }
-
-        const ccySelect = document.createElement('select');
-        ccySelect.setAttribute(
-          'aria-label',
-          t(`Valuta for ${row.account}`, `Currency for ${row.account}`),
-        );
-        for (const code of CURRENCIES) {
-          const opt = document.createElement('option');
-          opt.value = code;
-          opt.textContent = code;
-          if (code === row.currency) opt.selected = true;
-          ccySelect.append(opt);
-        }
-
-        const saveBtn = document.createElement('button');
-        saveBtn.type = 'button';
-        saveBtn.className = 'btn btn-ghost btn-small';
-        saveBtn.textContent = t('Lagre kobling', 'Save mapping');
-        saveBtn.addEventListener('click', async () => {
-          if (company === null) return;
-          const st = el<HTMLElement>('#gl-compare-status');
-          clearStatus(st);
-          saveBtn.disabled = true;
-          saveBtn.textContent = t('Lagrer …', 'Saving …');
-          try {
-            await updateBankAccountGlMapping(company.id, row.bank_account_id, {
-              ledger_account_number: glSelect.value,
-              currency: ccySelect.value,
-            });
-            setStatus(
-              st,
-              t(
-                `Oppdaterte kobling for ${kontonummer(row.account)} til konto ${glSelect.value} (${ccySelect.value}).`,
-                `Updated mapping for ${kontonummer(row.account)} to account ${glSelect.value} (${ccySelect.value}).`,
-              ),
-              'ok',
-            );
-            await reloadGlComparison();
-          } catch (error) {
-            setStatus(
-              st,
-              errorMessage(error, t('Fikk ikke lagret koblingen.', 'Could not save the mapping.')),
-            );
-          } finally {
-            saveBtn.disabled = false;
-            saveBtn.textContent = t('Lagre kobling', 'Save mapping');
-          }
-        });
-
-        wrap.append(glSelect, ccySelect, saveBtn);
-        tdMap.append(wrap);
-      } else {
-        tdMap.textContent = '–';
-      }
-
-      tr.append(
-        tdAcct,
-        tdCcy,
-        tdGl,
-        tdGlBal,
-        tdBankBal,
-        tdLiveBal,
-        tdDiff,
-        tdUnmatched,
-        tdStatus,
-        tdMap,
-      );
-      tbody.append(tr);
-    }
-  }
-
-  async function reloadGlComparison(): Promise<void> {
-    if (company === null) return;
-    const cutoff = el<HTMLInputElement>('#gl-compare-date').value || undefined;
-    const rows = await getBankAccountReconciliation(company.id, cutoff);
-    renderGlComparison(rows);
-  }
-
-  el<HTMLInputElement>('#gl-compare-date').addEventListener('change', () => {
-    void reloadGlComparison().catch((error) => {
-      setStatus(
-        el<HTMLElement>('#gl-compare-status'),
-        errorMessage(
-          error,
-          t('Fikk ikke oppdatert kontoavstemmingen.', 'Could not refresh the account reconciliation.'),
-        ),
-      );
-    });
-  });
-
-  function renderSplitVoucherHelper(): void {
-    const card = el<HTMLElement>('#split-voucher-card');
-    show(card, mayWrite() && unmatchedVouchers.length > 0 && unmatchedBankLines.length >= 2);
-    if (card.hidden) return;
-
-    const vSelect = el<HTMLSelectElement>('#split-voucher-select');
-    vSelect.replaceChildren();
-    for (const v of unmatchedVouchers) {
-      const opt = document.createElement('option');
-      opt.value = String(v.voucher_id);
-      opt.textContent = `${v.voucher_no} · ${isoDate(v.occurred_on)} · ${localizedDirection(v.direction)} ${kroner(v.amount)} · ${v.description}`;
-      vSelect.append(opt);
-    }
-
-    const lBox = el<HTMLElement>('#split-lines-list');
-    lBox.replaceChildren();
-    for (const line of unmatchedBankLines) {
-      const row = document.createElement('label');
-      row.className = 'pick-row';
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.value = String(line.id);
-      cb.dataset.amount = line.amount;
-      cb.addEventListener('change', updateSplitTally);
-      const txt = document.createElement('span');
-      txt.className = 'pick-text';
-      txt.textContent = `${isoDate(line.booking_date)} · ${localizedDirection(line.direction)} · ${line.counterparty_name ?? line.remittance ?? line.additional_info ?? t('Banklinje', 'Bank line')}`;
-      const amt = document.createElement('span');
-      amt.className = 'pick-amount';
-      amt.textContent = kroner(line.amount);
-      row.append(cb, txt, amt);
-      lBox.append(row);
-    }
-    updateSplitTally();
-  }
-
-  function updateSplitTally(): void {
-    const checked = Array.from(
-      document.querySelectorAll<HTMLInputElement>('#split-lines-list input[type="checkbox"]:checked'),
-    );
-    const tally = el<HTMLElement>('#split-lines-tally');
-    if (checked.length === 0) {
-      show(tally, false);
-      return;
-    }
-    const total = sumDecimalStrings(checked.map((c) => c.dataset.amount ?? '0.00'));
-    tally.textContent = t(
-      `${checked.length} valgte banklinjer: ${kroner(total)}`,
-      checked.length === 1
-        ? `1 selected bank line: ${kroner(total)}`
-        : `${checked.length} selected bank lines: ${kroner(total)}`,
-    );
-    show(tally, true);
-  }
-
-  el<HTMLFormElement>('#split-voucher-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (company === null) return;
-    const statusNode = el<HTMLElement>('#split-voucher-status');
-    const btn = el<HTMLButtonElement>('#split-voucher-submit');
-    clearStatus(statusNode);
-
-    const voucherId = Number(el<HTMLSelectElement>('#split-voucher-select').value);
-    const lineIds = Array.from(
-      document.querySelectorAll<HTMLInputElement>('#split-lines-list input[type="checkbox"]:checked'),
-    ).map((c) => Number(c.value));
-
-    if (lineIds.length < 2) {
-      setStatus(
-        statusNode,
-        t(
-          'Velg minst to banklinjer som summerer til bilagsbeløpet.',
-          'Select at least two bank lines that add up to the voucher amount.',
-        ),
-      );
-      return;
-    }
-    btn.disabled = true;
-    btn.textContent = t('Avstemmer …', 'Reconciling …');
-    try {
-      const res = await splitVoucherAcrossBankLines(company.id, {
-        voucher_id: voucherId,
-        line_ids: lineIds,
-      });
-      setStatus(
-        statusNode,
-        t(
-          `Bilag ${res.voucher_no} (${kroner(res.total_amount)}) er avstemt mot ${res.lines.length} banklinjer.`,
-          `Voucher ${res.voucher_no} (${kroner(res.total_amount)}) has been reconciled against ${res.lines.length} bank lines.`,
-        ),
-        'ok',
-      );
-      [unmatchedVouchers, unmatchedBankLines] = await Promise.all([
-        listUnmatchedBankVouchers(company.id),
-        listBankLines(company.id, 'uavstemt'),
-      ]);
-      renderSplitVoucherHelper();
-      await reloadGlComparison();
-    } catch (error) {
-      setStatus(
-        statusNode,
-        errorMessage(
-          error,
-          t(
-            'Fikk ikke fordelt bilaget på banklinjene.',
-            'Could not split the voucher across the bank lines.',
-          ),
-        ),
-      );
-    } finally {
-      btn.disabled = false;
-      btn.textContent = t('Avstem valgte linjer', 'Reconcile selected lines');
-    }
+  const kontoavstemming = createKontoavstemmingController({
+    getCompany: () => company,
+    getChartAccounts: () => chartAccounts,
+    getUnmatchedVouchers: () => unmatchedVouchers,
+    setUnmatchedVouchers: (rows) => {
+      unmatchedVouchers = rows;
+    },
+    getUnmatchedBankLines: () => unmatchedBankLines,
+    setUnmatchedBankLines: (rows) => {
+      unmatchedBankLines = rows;
+    },
+    mayWrite,
+    mayManage,
+    errorMessage,
+    formatBatchAmount,
+    localizedDirection,
+    localizedReconciliationBadge,
+    makeBadge,
   });
 
   // --- Oppstart ----------------------------------------------------------------
@@ -2058,8 +1725,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       renderOcrKidSummary();
       renderBatches(loadedBatches);
       renderOcrImports(loadedOcrFiles);
-      renderGlComparison(glComp);
-      renderSplitVoucherHelper();
+      kontoavstemming.renderGlComparison(glComp);
+      kontoavstemming.renderSplitVoucherHelper();
 
       show(loadingBox, false);
       show(workspace, true);
@@ -2406,6 +2073,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   #betalinger-workspace :global(.psd2-live-diff-warn) {
     color: var(--gold);
+    font-variant-numeric: tabular-nums;
+  }
+
+  #betalinger-workspace :global(.gl-shared-summary:not([hidden])) {
+    display: grid;
+    gap: 0.65rem;
+    margin-top: 0.85rem;
+  }
+
+  #betalinger-workspace :global(.gl-shared-group) {
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+
+  #betalinger-workspace :global(.gl-shared-group-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.3rem;
+  }
+
+  #betalinger-workspace :global(.gl-shared-group-text) {
+    margin: 0;
+    font-size: 0.88rem;
+    color: var(--fg);
     font-variant-numeric: tabular-nums;
   }
 </style>

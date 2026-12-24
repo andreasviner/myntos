@@ -42,6 +42,10 @@ class BankAccountBalanceResponse(BaseModel):
     psd2_last_synced_at: datetime | None = None
     psd2_consent_status: str | None = None
     live_gl_difference: Decimal | None = None
+    shared_ledger_account: bool = False
+    shared_bank_account_count: int = 1
+    combined_bank_balance: Decimal | None = None
+    combined_difference: Decimal | None = None
 
 
 class UpdateBankAccountGlMappingRequest(BaseModel):

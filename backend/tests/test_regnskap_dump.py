@@ -228,6 +228,19 @@ def _create_populated_company(
     )
     assert bank_acc.status_code == 201, bank_acc.text
 
+    # Add a customer with an optional email so data/parter.json export coverage includes email.
+    party = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/parties",
+        json={
+            "party_type": "kunde",
+            "name": f"Kunde {name}",
+            "email": "faktura@dumpkunde.no",
+        },
+    )
+    assert party.status_code == 201, party.text
+
     # Create a product
     prod = write(
         client,
@@ -329,6 +342,9 @@ def test_myntos_dump_export_contents_sha256_isolation_and_agent_key_access(
             f"rapporter/{THIS_YEAR}/hovedbok_{THIS_YEAR}.csv",
         ):
             assert required in names, f"Missing {required}"
+
+        parter = json.loads(zf.read("data/parter.json").decode("utf-8"))
+        assert any(p.get("email") == "faktura@dumpkunde.no" for p in parter)
 
         bilag_files = [n for n in names if n.startswith(f"bilag/{THIS_YEAR}/")]
         bilag_payloads = {zf.read(n) for n in bilag_files}

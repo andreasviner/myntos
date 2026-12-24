@@ -33,9 +33,8 @@ invoice attachments, and can accept or decline an open quote directly in the bro
   Draft invoices cannot be shared until issued.
 - The role «Medlem», «Administrator» or «Eier» to create or revoke links and send email.
   A «Leser» can inspect existing links, read receipts, logs, and download pakkseddel PDFs.
-- For direct email delivery: a dedicated EEA mail transport configured in `.env`
-  (`EEA_DOC_MAIL_SMTP_HOST` + `EEA_DOC_MAIL_SMTP_FROM`, or `EEA_DOC_MAIL_HTTP_URL` +
-  `EEA_DOC_MAIL_HTTP_API_KEY`). Myntos never falls back to Cloudflare account mail for
+- For direct email delivery: document email must be enabled in this Myntos
+  deployment. Myntos never falls back to Cloudflare account mail for
   accounting documents.
 
 ## Steps: create a share link, download pakkseddel, or email a document
@@ -55,7 +54,10 @@ invoice attachments, and can accept or decline an open quote directly in the bro
    - **Packing slip**: press **«Last ned pakkseddel (uten priser)»** for warehouse/delivery
      use, or **«Last ned pakkseddel (med priser)»** to include net unit prices and line totals.
    - **Direct EEA email**: under **«Send på e-post via EØS-leverandør»**, enter
-     **«Mottakerens e-postadresse»**, optional **«Emne»** and **«Melding»**, choose whether to
+     **«Mottakerens e-postadresse»** (automatically prefilled when the customer
+     has a saved «E-post (faktura)» under «Kunder og leverandører», and saved
+     back onto the customer on the first successful send if previously empty),
+     optional **«Emne»** and **«Melding»**, choose whether to
      tick **«Legg ved PDF (og ekstra vedlegg på faktura)»** and **«Inkluder kundelenke med
      lesebekreftelse»**, then press **«Send dokument på e-post»**.
 5. Follow up in **«Kundelenker og lesebekreftelser»**:
@@ -85,7 +87,7 @@ invoice attachments, and can accept or decline an open quote directly in the bro
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «Dokumentlenken virker ikke» on `/vis-dokument/` | The link is missing `#token=...`, has expired, or was revoked | Create a new link under «Kundelenker, pakkseddel og e-post» and send the full URL |
-| «EØS-dokument-e-post er ikke konfigurert» | No dedicated EEA SMTP/HTTP transport is configured in `.env` | Configure `EEA_DOC_MAIL_*` in `.env`, or copy a kundelenke / PDF and send it manually (business invoices should go as EHF) |
+| «E-postutsending av dokumenter er midlertidig utilgjengelig …» | Direct document email delivery is not available right now | Copy a kundelenke or download the PDF and send it manually (business invoices should go as EHF) |
 | «Svarfristen har utløpt» on a shared quote | The quote's `valid_until` date has passed | Update the validity date or create a new quote before sharing a fresh link |
 
 ## Good to know

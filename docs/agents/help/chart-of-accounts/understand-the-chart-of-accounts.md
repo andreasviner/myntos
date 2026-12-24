@@ -20,6 +20,8 @@ post is written into the SAF-T file.
 ## They might ask
 
 - «Hvor finner jeg kontoplanen i Myntos?»
+- «Hvordan laster jeg ned kontoplanen?»
+- «Kan jeg eksportere bare kontoplanen uten bilag?»
 - «Hva betyr «Brukes av Myntos» i kontoplanen?»
 - «Hvilken post i næringsspesifikasjonen havner konto 6810 i?»
 - «Hvorfor er det bare to mva-kontoer (2700 og 2710) i kontoplanen?»
@@ -36,9 +38,11 @@ post is written into the SAF-T file.
    selskapet». In the «Selskapet» section, follow the link «kontoplanen»
    (`https://myntos.no/kontoplan/`).
 2. The page heading is the company's name; the year shown is at the top
-   right, with «‹» for the year before, «›» for the year after, and **«Skriv
-   ut»** to print the chart of accounts or save it as a clean black-on-white
-   PDF (with navigation chrome, buttons, and forms hidden automatically).
+   right, with «‹» for the year before, «›» for the year after, **«Last ned
+   CSV»** to download only the chart of accounts (without vouchers) as a
+   Norwegian Excel-compatible CSV file, and **«Skriv ut»** to print the chart
+   of accounts or save it as a clean black-on-white PDF (with navigation
+   chrome, buttons, and forms hidden automatically).
 3. The table lists every account by number:
    - «Konto»: the number. It never changes.
    - «Navn»: the account's name.
@@ -71,6 +75,13 @@ post is written into the SAF-T file.
 
 - A kontoplan belongs to one company. An account added here does not exist
   in the person's other companies.
+- To export only the chart of accounts without vouchers, use **«Last ned
+  CSV»** or **«Skriv ut»** on «Kontoplan» (`https://myntos.no/kontoplan/`).
+  Every role with read access sees the exact same export buttons (an
+  accountant has no separate hidden export button). For a full transfer
+  including vouchers (for example to Kronel or another program), open
+  «SAF-T» (`https://myntos.no/saft/`) and download a SAF-T file or
+  «Regnskapsdump (ZIP)» (which also includes `rapporter/kontoplan.csv`).
 - Every account, deactivated ones too, stays in the list for good once
   anything has been posted to it.
 - Myntos intentionally uses two running NS 4102 VAT accounts: **2700 Utgående

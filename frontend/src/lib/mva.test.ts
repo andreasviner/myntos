@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  elsewhereDefaultFiledOn,
   elsewhereDiscrepancyBadge,
   isMvaPausedWithFindings,
   isZeroAmount,
@@ -13,6 +14,11 @@ import {
   shouldOfferMvaPaymentLink,
   shouldShowElsewhereUnmatchedPaymentNote,
   visibleMvaPeriods,
+  withdrawOutcomeMessage,
+  withdrawSettlementSummary,
+  zeroOverdueFristerHref,
+  zeroOverduePeriods,
+  zeroOverdueSummary,
 } from './mva';
 
 describe('MVA reconciliation helpers', () => {
@@ -203,6 +209,112 @@ describe('MVA overview period visibility', () => {
       elsewhere_proposal: null,
     };
     expect(isZeroOverduePeriod(row)).toBe(false);
+  });
+
+  it('extracts zero-overdue periods, builds calm summary copy without stress accents, and targets /mva/ links', () => {
+    const periods = [
+      {
+        termin: 1,
+        fastsatt_merverdiavgift: '0.00',
+        line_count: 0,
+        is_overdue: true,
+        status: null,
+        elsewhere_proposal: null,
+      },
+      {
+        termin: 2,
+        fastsatt_merverdiavgift: '0.00',
+        line_count: 0,
+        is_overdue: true,
+        status: null,
+        elsewhere_proposal: null,
+      },
+      {
+        termin: 3,
+        fastsatt_merverdiavgift: '2500.00',
+        line_count: 1,
+        is_overdue: true,
+        status: null,
+        elsewhere_proposal: null,
+      },
+    ];
+    expect(zeroOverduePeriods(periods).map((p) => p.termin)).toEqual([1, 2]);
+    expect(zeroOverdueSummary(1)).toBe('1 MVA-termin uten bilag er ikke merket som sendt');
+    expect(zeroOverdueSummary(4)).toBe('4 MVA-terminer uten bilag er ikke merket som sendt');
+    expect(zeroOverdueFristerHref([])).toBe('/mva/');
+    expect(
+      zeroOverdueFristerHref([{ year: 2026, termin: 2, naering: null }]),
+    ).toBe('/mva/#2026-2');
+    expect(
+      zeroOverdueFristerHref([{ year: 2026, termin: 2, naering: 'alminnelig' }]),
+    ).toBe('/mva/#alminnelig-2026-2');
+    expect(
+      zeroOverdueFristerHref([
+        { year: 2026, termin: 1, naering: null },
+        { year: 2026, termin: 2, naering: null },
+      ]),
+    ).toBe('/mva/?aar=2026');
+    expect(
+      elsewhereDefaultFiledOn({ end: '2026-02-28', deadline: '2026-04-10' }, '2026-06-01'),
+    ).toBe('2026-04-10');
+    expect(
+      elsewhereDefaultFiledOn({ end: '2026-02-28', deadline: '2026-04-10' }, '2026-03-15'),
+    ).toBe('2026-03-15');
+  });
+});
+
+describe('MVA withdraw settlement summary and feedback helpers', () => {
+  it('identifies active vs already-reversed settlement vouchers', () => {
+    expect(
+      withdrawSettlementSummary({
+        settlement_voucher_id: 42,
+        settlement_voucher_no: '2026-0012',
+        settlement_reversed: false,
+      }),
+    ).toEqual({ hasActiveSettlement: true, voucherNo: '2026-0012' });
+    expect(
+      withdrawSettlementSummary({
+        settlement_voucher_id: 42,
+        settlement_voucher_no: '2026-0012',
+        settlement_reversed: true,
+      }),
+    ).toEqual({ hasActiveSettlement: false, voucherNo: '2026-0012' });
+    expect(
+      withdrawSettlementSummary({
+        settlement_voucher_id: null,
+        settlement_voucher_no: null,
+        settlement_reversed: false,
+      }),
+    ).toEqual({ hasActiveSettlement: false, voucherNo: null });
+  });
+
+  it('returns clear Norwegian feedback for reversed, kept, and absent settlement vouchers', () => {
+    expect(
+      withdrawOutcomeMessage({
+        had_settlement_voucher: true,
+        settlement_voucher_no: '2026-0012',
+        settlement_reversed: true,
+        reversal_voucher_no: '2026-0015',
+      }),
+    ).toBe(
+      'Merkingen er angret, og oppgjørsbilag 2026-0012 er reversert (bilag 2026-0015). Terminen kan sendes fra Myntos.',
+    );
+    expect(
+      withdrawOutcomeMessage({
+        had_settlement_voucher: true,
+        settlement_voucher_no: '2026-0012',
+        settlement_reversed: false,
+        reversal_voucher_no: null,
+      }),
+    ).toBe('Merkingen er angret. Oppgjørsbilag 2026-0012 står fortsatt bokført i regnskapet.');
+    expect(
+      withdrawOutcomeMessage({
+        had_settlement_voucher: false,
+        settlement_voucher_no: null,
+        settlement_reversed: false,
+        reversal_voucher_no: null,
+      }),
+    ).toBe('Merkingen er angret. Terminen kan sendes fra Myntos.');
   });
 });
 

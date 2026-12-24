@@ -62,12 +62,13 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
      «Måned», «Innsendt dato», and an optional «Merknad (valgfritt)» (and
      optionally expand «Oppgi beløp manuelt (valgfritt)» if you did not run
      that month's payroll in Myntos), and click «Lagre merking». Nothing is sent
-     to Skatteetaten and the month clears from «Over fristen» on «Frister». If
-     you later need to send a replacement A-melding from Myntos for a month
-     already sent from another program, withdrawing the mark requires the
-     previous program's `meldingsId` (from A07/Altinn) so Skatteetaten replaces
-     the earlier filing instead of counting both A-meldinger, unless you confirm
-     the mark was added by mistake and never sent to Skatteetaten.
+     to Skatteetaten and the month clears from «Over fristen» on «Frister». To
+     withdraw the mark later, click «Angre merking»: a dialog asks «Ble denne
+     a-meldingen sendt til Skatteetaten?». Choose «Ja, den ble sendt» and enter
+     «Meldings-ID fra Skatteetaten» (from A07 or Altinn) so Skatteetaten treats
+     your next submission from Myntos as a replacement instead of counting both
+     A-meldinger, or choose «Nei, den ble ikke sendt til Skatteetaten» if the
+     month was marked by mistake.
    - Every accepted or filed-elsewhere A-melding card also offers one-click
      **«Før forskuddstrekk»** (`2600`) and **«Før arbeidsgiveravgift»** (`2770`)
      links that pre-fill the payment form under «Bokfør» (`/kontantstrom/`).
@@ -105,6 +106,7 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «Virksomhetsnummer (underenhet / bedriftsnummer) mangler i lønnsinnstillingene.» | Underenhet orgnr is blank | Go to «Lønn» → «Lønnsinnstillinger», enter the 9-digit underenhet orgnr, and click «Lagre lønnsinnstillinger» |
+| «… mangler yrkeskode (STYRK-98)» | An active ordinary or maritime employment has no 7-digit STYRK-98 occupation code | Go to «Lønn» → «Ansatte og skattekort», click «Arbeidsforhold», search for the job title under «Yrkeskode (STYRK-98, Yrkeskatalogen)», and click «Lagre arbeidsforhold» |
 | «Send a-melding for <måned> <år>» is disabled or hidden | Either «År»/«Måned» was changed without clicking «Forhåndsvis periode» again, or the Altinn system user is not approved for «A-melding» | Click «Forhåndsvis periode» for the chosen month, or open «Innstillinger for selskapet» → «Altinn-tilkobling» and approve the system user, or use «Last ned A02 XML» |
 | Red difference under «Avstemming mot regnskapet (A07)» | Reported A07 totals do not match posted `LONN` entries | Check whether a payroll run was posted or reversed after the last A-melding, and send a replacement A-melding for that month |
 | «A07-rapporten gjelder organisasjonsnummer …, ikke dette selskapet.» | The uploaded A07 file was exported for another company | Export the A07 report for the active company's organisation number in Altinn and upload it again |

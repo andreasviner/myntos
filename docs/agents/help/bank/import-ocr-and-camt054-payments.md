@@ -63,7 +63,11 @@ you post all matched `innbetaling_faktura` vouchers in a single atomic click.
    currency, mapped general ledger account (`1920` by default), GL balance,
    latest `camt.053` bank balance, difference, unmatched line count and status
    («Avstemt», «Avvik» or «Mangler utskrift»). Change «Per dato» to check a
-   specific cutoff date.
+   specific cutoff date. When two or more bank accounts share the same general
+   ledger account (for example two accounts mapped to `1920`), Myntos marks
+   them «Samlet under 1920» and compares their combined bank balance against
+   the shared general ledger balance in a summary box below the table while
+   keeping each account's individual bank balance visible.
 3. If you are «Administrator» or «Eier», choose another active balance-sheet
    account (for example `1921` sparekonto, `1925` valutakonto or `2390`
    driftskreditt) and currency in the «Kobling» column and press «Lagre

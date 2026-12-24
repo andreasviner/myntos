@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from decimal import Decimal
 
-from myntos.core.formatting import format_decimal
+from myntos.core.formatting import format_decimal, format_document_date
 from myntos.domain.faktura.models import PdfStyle, SalesDocument, SalesDocumentLine
 from myntos.domain.faktura.totals import DocumentTotals, nok_restatement
 from myntos.domain.faktura.vat import VatCategory, percent
@@ -47,7 +47,7 @@ def _draw_payment_block(
     if kid_value is not None:
         columns.append((labels["kid"], kid_value))
     if document.due_date is not None:
-        columns.append((labels["due"], document.due_date.isoformat()))
+        columns.append((labels["due"], format_document_date(document.due_date, _lang(document))))
 
     intl_columns: list[tuple[str, str]] = []
     if seller_iban:
@@ -305,7 +305,7 @@ def _foot(
             y -= 12
             rate_date = getattr(document, "exchange_rate_date", None)
             rate_suffix = (
-                f" ({labels['rate_date'].lower()} {rate_date.isoformat()})"
+                f" ({labels['rate_date'].lower()} {format_document_date(rate_date, lang)})"
                 if rate_date is not None
                 else ""
             )

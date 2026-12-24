@@ -3,8 +3,8 @@
  * classes (`js/xss-through-dom`, DOM-based XSS via markdown links) from returning.
  */
 
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
@@ -12,6 +12,23 @@ import { describe, expect, it } from 'vitest';
 import { renderMarkdown, safeInternalMarkdownHref } from './kichat';
 
 const LIB_DIR = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(LIB_DIR, '../../..');
+
+function walkSourceFiles(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.astro') {
+      continue;
+    }
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...walkSourceFiles(full));
+    } else if (entry.isFile() && /\.(?:[cm]?ts|[cm]?js)$/.test(entry.name)) {
+      results.push(full);
+    }
+  }
+  return results;
+}
 
 function parseTsFile(relPath: string): ts.SourceFile {
   const fullPath = resolve(LIB_DIR, relPath);
@@ -177,11 +194,18 @@ describe('CodeQL SAST guardrails for markdown rendering and chat input isolation
     expect(drawerAssistantFn!.getText(helpDrawerSf)).not.toContain("msg.role === 'user'");
 
     const kontohjelpRaw = readFileSync(resolve(LIB_DIR, '../pages/kontohjelp.astro'), 'utf8');
-    const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(kontohjelpRaw);
-    expect(scriptMatch).not.toBeNull();
+    // Use plain string indexing instead of a `<script>...</script>` regex so CodeQL's
+    // `js/bad-tag-filter` query never flags this test file.
+    const openTag = '<script>';
+    const closeTag = '</script>';
+    const scriptStart = kontohjelpRaw.indexOf(openTag);
+    expect(scriptStart).toBeGreaterThanOrEqual(0);
+    const scriptEnd = kontohjelpRaw.indexOf(closeTag, scriptStart + openTag.length);
+    expect(scriptEnd).toBeGreaterThan(scriptStart);
+    const kontohjelpScript = kontohjelpRaw.slice(scriptStart + openTag.length, scriptEnd);
     const kontohjelpSf = ts.createSourceFile(
       'kontohjelp.astro.ts',
-      scriptMatch![1]!,
+      kontohjelpScript,
       ts.ScriptTarget.Latest,
       true,
       ts.ScriptKind.TS,
@@ -282,5 +306,61 @@ describe('CodeQL SAST guardrails for markdown rendering and chat input isolation
     } finally {
       globalThis.document = origDocument;
     }
+  });
+
+  it('forbids HTML dangerous-tag regexes across all 3 portals (prevents CodeQL js/bad-tag-filter)', () => {
+    // CodeQL flags `<script>...</script>` (and similar HTML-tag regexes) even inside
+    // Vitest files. Scan every JS/TS file under frontend/src, ansatt/src, and
+    // timelister/src via TypeScript AST so these never reach GitHub CodeQL.
+    const dangerousTags = ['script', 'style', 'iframe', 'object', 'embed', 'applet', 'svg'];
+    const hasDangerousTagPattern = (rawPattern: string): string | null => {
+      const normalized = rawPattern.toLowerCase().replace(/\\\//g, '/');
+      for (const tag of dangerousTags) {
+        if (normalized.includes(`<${tag}`) || normalized.includes(`</${tag}`)) {
+          return tag;
+        }
+      }
+      return null;
+    };
+
+    const violations: string[] = [];
+    for (const portal of ['frontend', 'ansatt', 'timelister']) {
+      const srcDir = resolve(REPO_ROOT, portal, 'src');
+      for (const filePath of walkSourceFiles(srcDir)) {
+        const text = readFileSync(filePath, 'utf8');
+        // Fast pre-filter: skip AST parsing for files that never mention any
+        // dangerous tag substring at all (keeps the full 3-portal scan <50ms).
+        if (hasDangerousTagPattern(text) === null) continue;
+        const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true);
+        const rel = relative(REPO_ROOT, filePath);
+        const visit = (node: ts.Node): void => {
+          let pattern: string | null = null;
+          if (ts.isRegularExpressionLiteral(node)) {
+            pattern = node.text;
+          } else if (
+            ts.isNewExpression(node) &&
+            ts.isIdentifier(node.expression) &&
+            node.expression.text === 'RegExp' &&
+            node.arguments &&
+            node.arguments.length > 0 &&
+            ts.isStringLiteralLike(node.arguments[0]!)
+          ) {
+            pattern = node.arguments[0]!.text;
+          }
+          if (pattern !== null) {
+            const matchedTag = hasDangerousTagPattern(pattern);
+            if (matchedTag !== null) {
+              const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+              violations.push(
+                `${rel}:${line + 1}: regex matches <${matchedTag}> tag (triggers CodeQL js/bad-tag-filter)`,
+              );
+            }
+          }
+          ts.forEachChild(node, visit);
+        };
+        visit(sf);
+      }
+    }
+    expect(violations).toEqual([]);
   });
 });

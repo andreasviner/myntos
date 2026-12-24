@@ -83,6 +83,9 @@ from myntos.api.deps_key_admission import (
 from myntos.api.deps_key_admission import (
     refuse_key as refuse_key,
 )
+from myntos.api.deps_key_admission import (
+    resolve_effective_key_scope as _resolve_effective_key_scope,
+)
 from myntos.api.key_scopes import (
     ATTACH_TO_VOUCHER as ATTACH_TO_VOUCHER,
 )
@@ -109,6 +112,12 @@ from myntos.api.key_scopes import (
 )
 from myntos.api.key_scopes import (
     KEY_MOTTAK_MAIL_EXTENSION as KEY_MOTTAK_MAIL_EXTENSION,
+)
+from myntos.api.key_scopes import (
+    KEY_POST_LABEL_EXTENSION as KEY_POST_LABEL_EXTENSION,
+)
+from myntos.api.key_scopes import (
+    KEY_POST_WHEN_EXTENSION as KEY_POST_WHEN_EXTENSION,
 )
 from myntos.api.key_scopes import (
     KEY_PREVIEW as KEY_PREVIEW,
@@ -155,6 +164,12 @@ from myntos.api.key_scopes import (
 from myntos.api.key_scopes import (
     key_write as key_write,
 )
+from myntos.api.key_scopes import (
+    post_approval_label_of as post_approval_label_of,
+)
+from myntos.api.key_scopes import (
+    post_when_of as post_when_of,
+)
 from myntos.auth import agent_keys, approvals, idempotency, integration_keys
 from myntos.auth.agent_keys import KeyAccess
 from myntos.auth.operator import NotTheOperatorError, OperatorPageOffError, is_operator_key
@@ -165,9 +180,10 @@ from myntos.core.mail import Mailer, build_mailer
 from myntos.core.security import origin_allowed_for_path
 from myntos.db.session import get_session
 from myntos.domain.identity import service
-from myntos.domain.identity.errors import NotForAgentKeysError
+from myntos.domain.identity.errors import MissingScopeError, NotForAgentKeysError
 from myntos.domain.identity.models import (
     AgentKey,
+    AgentKeyScope,
     CompanyMembership,
     OrganizationMembership,
     User,
@@ -290,7 +306,7 @@ async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Cal
         # matched route template, scope, and company as defense-in-depth; every
         # company-wall and role permission check still runs as for any key.
         route = request.scope.get("route")
-        needed = key_scope_of(route)
+        needed, _ = await _resolve_effective_key_scope(request, route)
         if needed is None:
             raise NotForAgentKeysError("dette kan ikke gjøres med en API-nøkkel")
         if (
@@ -395,6 +411,32 @@ async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Cal
 
 
 CurrentCaller = Annotated[Caller, Depends(get_caller)]
+
+
+def require_key_post_scope(caller: Caller, request: Request) -> None:
+    """Defense-in-depth check ensuring an agent key holds ``post`` (or a ``post`` approval).
+
+    Called inside ``key_write`` routes whose optional flags (such as
+    ``book_settlement`` or ``reverse_settlement``) post an immutable ledger
+    voucher. ``admit_key`` already enforces this before the handler runs; this
+    guard ensures a malformed or edge-case payload can never bypass ``post``.
+    """
+    if caller.key is None:
+        return
+    replay = request.scope.get(approvals.REPLAY_SCOPE)
+    if isinstance(replay, approvals.Replay):
+        if replay.scope == AgentKeyScope.POST.value:
+            return
+        raise MissingScopeError(
+            "nøkkelen har ikke tilgangen «post». Personen kan lage en ny nøkkel "
+            "med mer tilgang under Innstillinger for selskapet → Tilgang i Myntos."
+        )
+    if AgentKeyScope.POST in caller.key.key.scope_set:
+        return
+    raise MissingScopeError(
+        "nøkkelen har ikke tilgangen «post». Personen kan lage en ny nøkkel "
+        "med mer tilgang under Innstillinger for selskapet → Tilgang i Myntos."
+    )
 
 
 async def get_current_session(caller: CurrentCaller) -> UserSession:

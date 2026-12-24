@@ -16,7 +16,6 @@ import {
   ameldingSubmissionXmlUrl,
   pollAmeldingA03,
   recordAmeldingFiledElsewhere,
-  withdrawAmeldingFiledElsewhere,
   type AmeldingOverview,
   type AmeldingSubmission,
   type Company,
@@ -27,6 +26,7 @@ import { t } from '../i18n';
 import { formatPeriodLabel, formatPeriodLabelEn } from '../lonn';
 import { isIsoDateString, parseMonthInput, parseYearInput } from '../lonn_page/form_validation';
 import { createStatusPoller } from '../polling';
+import { createWithdrawElsewhereDialog } from './withdraw_dialog';
 
 export interface SubmissionsDeps {
   getCompany: () => Company;
@@ -46,6 +46,7 @@ export interface SubmissionsController {
 export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsController {
   const subsStatus = el<HTMLParagraphElement>('#subs-status');
   const subsPollStatus = el<HTMLParagraphElement>('#subs-poll-status');
+  const withdrawDialog = createWithdrawElsewhereDialog();
   const a03Poller = createStatusPoller();
   const autoPolledA03Ids = new Set<number>();
 
@@ -258,22 +259,11 @@ export function mountAmeldingSubmissions(deps: SubmissionsDeps): SubmissionsCont
           undoBtn.className = 'btn btn-ghost btn-small';
           undoBtn.textContent = 'Angre merking';
           undoBtn.addEventListener('click', () => {
-            undoBtn.disabled = true;
             setStatus(subsStatus, '');
-            void withdrawAmeldingFiledElsewhere(company.id, sub.id)
-              .then(() => {
-                setStatus(subsStatus, `Angret merking for ${sub.period}.`, 'ok');
-                return deps.onChanged().catch(() => undefined);
-              })
-              .catch((err: unknown) => {
-                setStatus(
-                  subsStatus,
-                  err instanceof ApiError ? err.message : 'Klarte ikke å angre merkingen.',
-                );
-              })
-              .finally(() => {
-                undoBtn.disabled = false;
-              });
+            withdrawDialog.open(company.id, sub, async () => {
+              setStatus(subsStatus, `Angret merking for ${sub.period}.`, 'ok');
+              await deps.onChanged().catch(() => undefined);
+            });
           });
           actions.append(undoBtn);
         } else {

@@ -69,6 +69,10 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'At least $1 characters. Length matters more than complex characters.',
   },
   {
+    pattern: /^Minst (\d+) tegn$/,
+    replace: 'At least $1 characters',
+  },
+  {
     pattern: /^Passordet må (?:ha|være) minst (\d+) tegn\.?$/,
     replace: 'Password must be at least $1 characters long.',
   },
@@ -745,10 +749,13 @@ const bundle: TranslationBundle = {
     'Ugyldig eller for kort PKCE code_challenge.': 'Invalid or too short PKCE code_challenge.',
 
     // --- /registrer/ ---
-    'Gratis for alltid. Opprett konto først, så kan du starte med et testforetak eller ditt eget selskap.':
-      'Free forever. Create your account first, then start with a test company or your own business.',
-    'Gratis for alltid. Opprett kontoen din først, så kan du starte med et testforetak eller sette opp ditt eget selskap på neste steg.':
-      'Free forever. Create your account first, then start with a test company or set up your own business in the next step.',
+    'Gratis for alltid. Start med et testforetak eller ditt eget selskap.':
+      'Free forever. Start with a test company or your own business.',
+    'Inkludert i Myntos': 'Included with Myntos',
+    '0 kr for alltid, ingen kort kreves': '0 kr forever, no card required',
+    'Regnskapsdata lagres i EØS': 'Accounting data stored in the EEA',
+    'Eller med e-post': 'Or with email',
+    'Med e-post': 'With email',
     'Har du konto allerede?': 'Already have an account?',
     'Invitasjonen gjelder denne adressen.': 'This invitation is for this address.',
     'En konto du oppretter med BankID, logger bare inn med BankID. Du kan bytte til e-post og passord senere, under «Din konto».':

@@ -39,7 +39,7 @@ class SammenstillingEmploymentRow:
     start_date: date
     end_date: date | None
     fte_percent: Decimal
-    occupation_code: str
+    occupation_code: str | None
 
 
 @dataclass(frozen=True)
@@ -277,17 +277,17 @@ def render_sammenstilling_pdf(data: SammenstillingData, *, language: Language = 
             start_str = _fmt_date(af.start_date, language=language)
             if en:
                 fte_str = _fmt_dec(af.fte_percent, decimal_sep=".", max_decimals=1)
+                occ_part = f"  |  Occupation: {af.occupation_code}" if af.occupation_code else ""
                 desc = (
                     f"ID {af.arbeidsforhold_id}  |  Start: {start_str}"
-                    f"  |  End: {end_str}  |  FTE: {fte_str}%  |  "
-                    f"Occupation: {af.occupation_code}"
+                    f"  |  End: {end_str}  |  FTE: {fte_str}%{occ_part}"
                 )
             else:
                 fte_str = _fmt_dec(af.fte_percent, max_decimals=1)
+                occ_part = f"  |  Yrke: {af.occupation_code}" if af.occupation_code else ""
                 desc = (
                     f"ID {af.arbeidsforhold_id}  |  Start: {start_str}"
-                    f"  |  Slutt: {end_str}  |  Stilling: {fte_str} %  |  "
-                    f"Yrke: {af.occupation_code}"
+                    f"  |  Slutt: {end_str}  |  Stilling: {fte_str} %{occ_part}"
                 )
             page.text(MARGIN, y, truncate(desc, 8.5, RIGHT_X - MARGIN), size=8.5)
             y -= 14

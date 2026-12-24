@@ -202,5 +202,51 @@ describe('formatCompositePostingPreview', () => {
     expect(ap?.replace(/\u00a0/g, ' ')).toBe(
       '2 linjer · Kredit 2400 Leverandørgjeld (1 124,00 kr)',
     );
+
+    const privateAs = formatCompositePostingPreview(
+      [
+        { type_code: 'mva_innforsel', gross_amount: '844.00' },
+        { type_code: 'varekjop', gross_amount: '280.00' },
+      ],
+      catalogue,
+      {
+        asSupplierInvoice: false,
+        paymentMethod: 'bank',
+        paidPrivately: true,
+        paidByRole: 'eier',
+        organisationForm: 'AS',
+      },
+    );
+    expect(privateAs?.replace(/\u00a0/g, ' ')).toBe(
+      'Sammensatt bilag (2 linjer) · Kredit 2915 Kortsiktig gjeld til aksjonær (1 124,00 kr)',
+    );
+  });
+
+  it('shows private outlay and credit card contra accounts in single-line previews', () => {
+    const enkOutlay = formatPostingPreview({
+      accountNumber: '6800',
+      rawAmount: '1250',
+      taxCode: VAT_25,
+      asSupplierInvoice: false,
+      paymentMethod: 'bank',
+      paidPrivately: true,
+      paidByRole: 'eier',
+      organisationForm: 'ENK',
+      isCreditNote: false,
+      isIncomeAccount: false,
+    });
+    expect(enkOutlay).toContain('Debet 6800');
+    expect(enkOutlay).toContain('Kredit 2060 Privatkonto');
+
+    const card = formatPostingPreview({
+      accountNumber: '6810',
+      rawAmount: '500',
+      taxCode: VAT_0,
+      asSupplierInvoice: false,
+      paymentMethod: 'kredittkort',
+      isCreditNote: false,
+      isIncomeAccount: false,
+    });
+    expect(card).toContain('Kredit 2385 Kredittkortgjeld');
   });
 });

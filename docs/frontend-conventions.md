@@ -672,9 +672,12 @@ Three things to keep:
 - **The signed-in overview is fetched on demand.** `index.astro` imports
   `dashboard_page.ts` only when there is a session. A static import sends every
   visitor the whole overview before anything on the page moves.
-- **Nothing runs forever.** He comes to rest when nobody touches the page, stops
-  off screen, and stands still with his hand up under `prefers-reduced-motion`
-  and without JavaScript.
+- **Nothing runs forever.** Once the opening sequence finishes, he occasionally
+  performs small idle acts (calculator, receipt, paper plane, curious look, or
+  stretch) while the visitor is active and the hero is on screen; after a minute
+  without input he yawns and falls asleep (matching the overview mascot) until
+  something moves, stops off screen, and stands still with his hand up under
+  `prefers-reduced-motion` and without JavaScript.
 
 **On the signed-in overview** he stands beside the question box
 (`mynt_overview.ts`, acts in `mynt_overview_acts.ts`). People work there, many times

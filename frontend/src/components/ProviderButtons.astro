@@ -23,14 +23,26 @@
 interface Props {
   /** `%s` is replaced by the provider's name. */
   labelTemplate?: string;
+  /**
+   * Compact horizontal SSO row on narrow screens (`< 48rem`), keeping full-width
+   * buttons on desktop and hiding the desktop divider when the parent layout
+   * already separates SSO from the email column.
+   */
+  compactMobile?: boolean;
 }
 
-const { labelTemplate = 'Fortsett med %s' } = Astro.props;
+const { labelTemplate = 'Fortsett med %s', compactMobile = false } = Astro.props;
 ---
 
 {/* Outside the block: shown when the block itself could not be filled in. */}
 <p class="status" data-provider-status hidden></p>
-<div class="provider-block" data-provider-block data-label-template={labelTemplate} hidden>
+<div
+  class="provider-block"
+  data-provider-block
+  data-label-template={labelTemplate}
+  data-compact-mobile={compactMobile ? 'true' : undefined}
+  hidden
+>
   <div class="provider-buttons" data-provider-buttons></div>
   <p class="divider"><span>eller med e-post</span></p>
 </div>
@@ -114,5 +126,82 @@ const { labelTemplate = 'Fortsett med %s' } = Astro.props;
     margin: -0.15rem 0 0.25rem;
     color: var(--muted);
     font-size: 0.85rem;
+  }
+  .provider-buttons :global(.provider-label-short) {
+    display: none;
+  }
+
+  /* Delt oppsett på /registrer/: på desktop står e-postskjemaet i egen kolonne
+     med egen overskrift, så skillelinjen under knappene trengs bare på mobil. */
+  @media (min-width: 48rem) {
+    .provider-block[data-compact-mobile='true'] .divider {
+      display: none;
+    }
+    .provider-block[data-compact-mobile='true'] .provider-buttons {
+      gap: 0.55rem;
+    }
+  }
+
+  /* Kompakt 2- eller 3-kolonners SSO-rad på mobil slik at hele skjemaet får
+     plass uten tung skrolling, mens leverandører uten ikon (f.eks. BankID) og
+     forklaringstekster beholder full bredde under raden. */
+  @media (max-width: 47.99rem) {
+    .provider-block[data-compact-mobile='true'] .divider {
+      margin: 0.9rem 0;
+    }
+    .provider-block[data-compact-mobile='true'] .provider-buttons[data-compact-count='2'] {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.45rem;
+    }
+    .provider-block[data-compact-mobile='true'] .provider-buttons[data-compact-count='3'] {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.45rem;
+    }
+    .provider-block[data-compact-mobile='true']
+      .provider-buttons:is([data-compact-count='2'], [data-compact-count='3'])
+      :global(.provider-btn-compact) {
+      gap: 0.35rem;
+      padding-inline: 0.45rem;
+      min-height: 2.75rem;
+      font-size: 0.84rem;
+      white-space: nowrap;
+    }
+    .provider-block[data-compact-mobile='true']
+      .provider-buttons:is([data-compact-count='2'], [data-compact-count='3'])
+      :global(.provider-btn-compact .provider-label-full) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    .provider-block[data-compact-mobile='true']
+      .provider-buttons:is([data-compact-count='2'], [data-compact-count='3'])
+      :global(.provider-btn-compact .provider-label-short) {
+      display: inline;
+    }
+    .provider-block[data-compact-mobile='true']
+      .provider-buttons:is([data-compact-count='2'], [data-compact-count='3'])
+      :global(.provider-btn-full),
+    .provider-block[data-compact-mobile='true']
+      .provider-buttons:is([data-compact-count='2'], [data-compact-count='3'])
+      :global(.provider-hint) {
+      grid-column: 1 / -1;
+    }
+  }
+
+  @media (max-width: 22rem) {
+    .provider-block[data-compact-mobile='true']
+      .provider-buttons[data-compact-count='3']
+      :global(.provider-btn-compact) {
+      flex-direction: column;
+      gap: 0.2rem;
+      padding: 0.45rem 0.25rem;
+      font-size: 0.76rem;
+    }
   }
 </style>

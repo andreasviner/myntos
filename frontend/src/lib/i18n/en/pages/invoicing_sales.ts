@@ -1631,6 +1631,11 @@ const EXACT: Record<string, string> = {
     'Enter a 9-digit organisation number first.',
   'Endre navn': 'Edit name',
   'Gateadresse (valgfritt)': 'Street address (optional)',
+  'E-post (faktura) (valgfritt)': 'Email (invoicing) (optional)',
+  'E-post (faktura)': 'Email (invoicing)',
+  'Brukes som standard ved utsending av faktura, tilbud og purring på e-post.':
+    'Used as the default when sending invoices, quotes, and payment reminders by email.',
+  'Søk på navn, e-post, orgnr eller nr.': 'Search by name, email, org. no., or no.',
   'F.eks. Storgata 1': 'E.g. Storgata 1',
   'Standard fakturaspråk (valgfritt)': 'Default invoice language (optional)',
   'Standard (norsk bokmål)': 'Default (Norwegian Bokmål)',
@@ -1935,6 +1940,7 @@ const EXACT: Record<string, string> = {
   'Vi fikk ikke vist PDF-en her. Bruk «Last ned PDF» i stedet.':
     'Could not display the PDF here. Use "Download PDF" instead.',
   'Marker sendt': 'Mark sent',
+  'Gjenåpne som utkast': 'Reopen as draft',
   'Gyldig til': 'Valid until',
   'Ikke oppgitt': 'Not specified',
   Bekreftet: 'Confirmed',
@@ -2063,6 +2069,14 @@ const EXACT: Record<string, string> = {
   'Ikke angitt (standard: bedrift)': 'Not specified (default: business)',
   'Kunder med norsk org.nr. regnes alltid som bedrifter. Velg «Privatperson» for medlemmer, leietakere og forbrukere uten org.nr.':
     'Customers with a Norwegian org. no. are always treated as businesses. Select "Private consumer" for members, tenants, and consumers without an org. no.',
+  'Allerede betalt (bank, kort eller kontant)': 'Already paid (bank, card, or cash)',
+  'Betalt privat (eier eller ansatt)': 'Paid privately (owner or employee)',
+  'Kredittkort (2385)': 'Credit card (2385)',
+  'Betalt privat av': 'Paid privately by',
+  Eier: 'Owner',
+  Ansatt: 'Employee',
+  'Navn (valgfritt)': 'Name (optional)',
+  'F.eks. Ola Nordmann': 'E.g. Ola Nordmann',
 };
 
 const PATTERNS: readonly PatternRule[] = [

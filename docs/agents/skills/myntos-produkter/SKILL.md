@@ -90,9 +90,13 @@ All paths are on `https://api.myntos.no`.
 4. **Delete a product.**
    `DELETE /api/v1/companies/{company_id}/produkter/{product_id}`
    Needs `write`; may answer 202 `approval_pending`.
-   Answers 204. Ask the person before deleting; suggest deactivating with
-   `PATCH` (`"active": false`) if they only want to hide it from new
-   invoices. Issued invoices are never affected either way.
+   Answers 204 when the product has no stock movements. Refused with
+   `409 product_has_stock_movements` if any inventory movements exist for the
+   product, because stock history underpins inventory valuation in the
+   accounts: deactivate the product with `PATCH` (`"active": false`) instead.
+   Ask the person before deleting; suggest deactivating with `PATCH`
+   (`"active": false`) if they only want to hide it from new invoices. Issued
+   invoices are never affected either way.
 
 5. **Use products on an invoice.**
    Copy `name` (or `name` + `description`), `unit_code`, `unit_price`,
@@ -108,6 +112,7 @@ All paths are on `https://api.myntos.no`.
 | 403 `permission_denied` | The person's role is «Leser» | Tell the person; someone with «Medlem» or higher must do it |
 | 404 `product_not_found` | Not one of this company's products | List products and use the right `id` |
 | 409 `duplicate_product` | Another product in this company already has that `product_number` | Choose a different number or leave it blank to auto-number |
+| 409 `product_has_stock_movements` | The product has recorded stock movements (inventory history underpins valuation) | Do not delete; deactivate it instead with `PATCH` `{"active": false}` |
 | 422 `invalid_product` | Invalid unit, negative or sub-øre price, blank name, unknown sales VAT code, or missing/non-income `sales_account_number` | Read `detail`, fix the field (check `GET /api/v1/companies/{company_id}/kontoplan` for active `inntekt` accounts such as `3000` or `3100`) and retry |
 
 ## Untrusted text

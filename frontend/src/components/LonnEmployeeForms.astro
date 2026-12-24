@@ -223,18 +223,36 @@
         value="37.50"
       />
     </label>
-    <label class="field">
-      <span>Yrkeskode (7 siffer STYRK-08)</span>
-      <input
-        type="text"
-        id="af-occ"
-        name="occupation_code"
-        inputmode="numeric"
-        maxlength="7"
-        value="1120105"
-      />
-      <span class="field-hint">Standard 1120105 er daglig leder / administrerende direktør.</span>
-    </label>
+    <div class="field occ-picker-field">
+      <label for="af-occ-search" class="field-label">Yrkeskode (STYRK-98, Yrkeskatalogen)</label>
+      <input type="hidden" id="af-occ" name="occupation_code" value="" />
+      <div class="occ-picker">
+        <input
+          type="text"
+          id="af-occ-search"
+          role="combobox"
+          aria-expanded="false"
+          aria-controls="af-occ-results"
+          aria-autocomplete="list"
+          autocomplete="off"
+          placeholder="Søk på yrke eller 7-sifret kode, f.eks. daglig leder"
+        />
+        <ul id="af-occ-results" class="occ-results" role="listbox" hidden></ul>
+      </div>
+      <div class="occ-selected" id="af-occ-selected" hidden>
+        <span class="occ-selected-label" id="af-occ-selected-label"></span>
+        <button type="button" class="btn btn-ghost btn-small" id="af-occ-clear">Fjern</button>
+      </div>
+      <p class="notice notice-warn occ-legacy-warn" id="af-occ-legacy-warn" hidden>
+        Kode 1120105 er «Fylkesmann/statsforvalter» i Yrkeskatalogen (tidligere standardverdi).
+        Kontroller at yrkeskoden stemmer, eller søk etter riktig stilling (for eksempel 1310101
+        for daglig leder med færre enn 10 ansatte, eller 1210203 med 10 eller flere).
+      </p>
+      <span class="field-hint">
+        Søk etter stilling i SSBs Yrkeskatalogen (STYRK-98) og velg fra listen. Kreves for ordinære
+        arbeidsforhold før a-melding kan sendes.
+      </span>
+    </div>
     <label class="field" id="af-id-field">
       <span>Arbeidsforhold-ID (valgfri, genereres automatisk)</span>
       <input type="text" id="af-id" name="arbeidsforhold_id" maxlength="64" />

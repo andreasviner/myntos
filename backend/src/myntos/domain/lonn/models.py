@@ -284,8 +284,11 @@ class Employment(Base):
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date | None] = mapped_column(Date)
     end_reason: Mapped[str | None] = mapped_column(String(64))
-    # 7-digit STYRK-08 occupation code (yrkeskode).
-    occupation_code: Mapped[str] = mapped_column(String(7), nullable=False, default="1120105")
+    # 7-digit STYRK-98 (Yrkeskatalogen, SSB Klass 145) occupation code
+    # (yrkeskode). Intentionally nullable with no default: an empty value is
+    # caught before A-melding submission rather than silently reporting a wrong
+    # occupation to Skatteetaten.
+    occupation_code: Mapped[str | None] = mapped_column(String(7), nullable=True, default=None)
     fte_percent: Mapped[Decimal] = mapped_column(
         Numeric(5, 2), nullable=False, default=Decimal("100.00")
     )

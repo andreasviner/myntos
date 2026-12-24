@@ -108,7 +108,10 @@ export function createRulesController(ctx: BankPageContext): RulesController {
     populateTaxSelectWithDefault(
       ctx,
       ruleTaxEl,
-      t('Standard for kategorien', 'Default for category'),
+      t(
+        'Ingen mva – kode 0 (standard uten kvittering)',
+        'No VAT – code 0 (default without receipt)',
+      ),
     );
     const initialParty =
       rule?.party_id !== null && rule?.party_id !== undefined ? String(rule.party_id) : '';
@@ -322,8 +325,10 @@ export function createRulesController(ctx: BankPageContext): RulesController {
     const targetLabel = rule.type_label ? translateText(rule.type_label) : rule.type_code;
     const targetParts = [
       t(`Foreslår: ${rule.type_label ?? rule.type_code}`, `Suggests: ${targetLabel}`),
+      rule.tax_code
+        ? t(`mva-kode ${rule.tax_code}`, `VAT code ${rule.tax_code}`)
+        : t('mva-kode 0 (uten mva)', 'VAT code 0 (no VAT)'),
     ];
-    if (rule.tax_code) targetParts.push(t(`mva-kode ${rule.tax_code}`, `VAT code ${rule.tax_code}`));
     if (rule.party_name) targetParts.push(rule.party_name);
     if (rule.description_template) {
       targetParts.push(

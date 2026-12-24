@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from myntos.core.formatting import format_kroner
+from myntos.core.formatting import format_document_date, format_kroner, format_orgnr
 from myntos.domain.faktura.compliance import describe_markings
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
@@ -157,16 +157,19 @@ def _header(
         meta = [(number_label, document.document_number or labels["draft"])]
         bold_meta_labels = {number_label}
 
+    raw_lang = getattr(document, "language", DEFAULT_LANGUAGE) or DEFAULT_LANGUAGE
+    lang = "en" if raw_lang == "en" else "nb"
+
     if document.issue_date is not None:
-        meta.append((labels["issue_date"], document.issue_date.isoformat()))
+        meta.append((labels["issue_date"], format_document_date(document.issue_date, lang)))
     elif not document.is_issued:
         meta.append((labels["issue_date"], labels["draft"]))
         bold_meta_labels.add(labels["issue_date"])
 
     if document.delivery_date is not None:
-        meta.append((labels["delivery_date"], document.delivery_date.isoformat()))
+        meta.append((labels["delivery_date"], format_document_date(document.delivery_date, lang)))
     if document.due_date is not None and not document.is_credit_note:
-        meta.append((labels["due_date"], document.due_date.isoformat()))
+        meta.append((labels["due_date"], format_document_date(document.due_date, lang)))
 
     kid_value = None if is_test_doc else _effective_kid(document, labels)
     if kid_value is not None:
@@ -184,7 +187,7 @@ def _header(
             bold_meta_labels.add(labels["exchange_rate"])
         rate_date = getattr(document, "exchange_rate_date", None)
         if rate_date is not None:
-            meta.append((labels["rate_date"], rate_date.isoformat()))
+            meta.append((labels["rate_date"], format_document_date(rate_date, lang)))
     if page_count > 1:
         meta.append((labels["page"], f"{page_no} {labels['page_sep']} {page_count}"))
 
@@ -223,7 +226,11 @@ def _header(
     if document.seller_orgnr:
         suffix = " MVA" if document.seller_vat_registered else ""
         page.text(
-            MARGIN, y, f"Org.nr. {document.seller_orgnr}{suffix}", size=8.5, rgb=active.ink_rgb
+            MARGIN,
+            y,
+            f"Org.nr. {format_orgnr(document.seller_orgnr)}{suffix}",
+            size=8.5,
+            rgb=active.ink_rgb,
         )
         y -= 11
     for marking in describe_markings(document):
@@ -303,7 +310,7 @@ def _header(
         document.buyer_address_line,
         " ".join(filter(None, (document.buyer_postal_code, document.buyer_city))),
         buyer_country_line,
-        f"Org.nr. {document.buyer_orgnr}" if document.buyer_orgnr else None,
+        f"Org.nr. {format_orgnr(document.buyer_orgnr)}" if document.buyer_orgnr else None,
     ):
         if value:
             page.text(MARGIN, y, value, size=8.5, rgb=active.ink_rgb)

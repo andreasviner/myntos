@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
@@ -46,6 +47,7 @@ from .schemas import (
 )
 
 router = APIRouter(tags=["utsendelse"])
+logger = logging.getLogger(__name__)
 
 _UPLOAD_CHUNK_BYTES = 64 * 1024
 
@@ -203,13 +205,11 @@ async def get_epost_status(context: CurrentCompany) -> EeaEmailStatusResponse:
     configured = is_eea_doc_mail_configured()
     provider = eea_doc_mail_provider()
     guidance = (
-        f"EØS-dokument-e-post er aktiv ({provider.upper()}). Regnskapsdokumenter sendes aldri via "
-        "Cloudflare-kontoepost."
+        "E-postutsending av dokumenter er aktiv og klar til bruk."
         if configured
         else (
-            "EØS-dokument-e-post er ikke konfigurert. Sett EEA_DOC_MAIL_SMTP_HOST og "
-            "EEA_DOC_MAIL_SMTP_FROM (eller EEA_DOC_MAIL_HTTP_URL og EEA_DOC_MAIL_HTTP_API_KEY) "
-            "i .env for å sende dokumenter direkte på e-post."
+            "E-postutsending av dokumenter er midlertidig utilgjengelig. "
+            "Bruk kundelenke eller last ned PDF i stedet."
         )
     )
     return EeaEmailStatusResponse(
@@ -255,6 +255,10 @@ async def send_dokument_epost(
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     require_non_test_company(context.company, feature="Utsending av dokument på e-post")
     if not is_eea_doc_mail_configured():
+        logger.warning(
+            "Document email send unavailable for company_id=%s: EEA_DOC_MAIL_* not configured",
+            context.company.id,
+        )
         raise DocumentMailNotConfiguredError
     if post.configured and user.email_verified_at is None:
         raise EmailVerificationRequiredError(

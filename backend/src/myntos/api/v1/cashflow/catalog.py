@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from sqlalchemy import select
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession
+from myntos.core.brand import brand_name
 from myntos.core.clock import oslo_today
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.faktura.vat import percent
@@ -39,6 +40,12 @@ from .schemas import (
 router = APIRouter(tags=["kontantstrøm"])
 
 
+def _branded_note(note: str) -> str:
+    """Substitute the active brand name in catalogue help notes."""
+    brand = brand_name()
+    return note if brand == "Myntos" else note.replace("Myntos", brand)
+
+
 @router.get("/cashflow/types", openapi_extra=KEY_READ)
 async def catalogue(user: CurrentUser) -> CatalogueResponse:
     """The selectable categories and VAT codes.
@@ -57,7 +64,7 @@ async def catalogue(user: CurrentUser) -> CatalogueResponse:
                 direction=entry.direction,
                 account_number=entry.account_number,
                 default_tax_code=entry.default_tax_code,
-                note=entry.note,
+                note=_branded_note(entry.note),
                 reverses=entry.reverses,
                 books_as=entry.books_as,
                 requires_bilag=cashflow_requires_bilag(entry.code),
@@ -92,12 +99,19 @@ async def company_catalogue(
     ``types`` are the categories a payment can be registered under, each with
     its direction (``inn`` money in, ``ut`` money out), the account it books
     to, the VAT code it assumes and a ``note`` in bokmål stating that
-    assumption, which is worth showing the person before they accept it. A
-    category with ``reverses`` set is a refund (refusjon, money back on a
-    purchase) or a kreditnota (money back to a customer). ``tax_codes`` are
-    the VAT codes this company may use: only code 0 and a few reverse-charge
-    codes when it is not VAT-registered (``vat_registered``). ``accounts`` are
-    the other accounts a category may be moved to, same type only.
+    assumption, which is worth showing the person before they accept it.
+    Property rent (``husleie``, 6300) defaults to code ``0`` (no VAT) because
+    real-estate rental is VAT-exempt unless the landlord is voluntarily
+    registered (mval. § 3-11 / § 2-3); choose code ``1`` when the invoice
+    specifies 25 % VAT. Owner withdrawal (``privatuttak``, 2060) is omitted
+    for separate legal entities (AS, ASA, SA, NUF, STI, FLI, etc.), which have
+    no private account and must use payroll, dividends, or reported shareholder
+    loans instead. A category with ``reverses`` set is a refund (refusjon,
+    money back on a purchase) or a kreditnota (money back to a customer).
+    ``tax_codes`` are the VAT codes this company may use: only code 0 and a
+    few reverse-charge codes when it is not VAT-registered
+    (``vat_registered``). ``accounts`` are the other accounts a category may
+    be moved to, same type only.
 
     A VAT code belongs to one side of a trade, and so does a category. A
     category's ``books_as`` is its side: ``inn`` a sale, ``ut`` a purchase,
@@ -185,7 +199,7 @@ async def company_catalogue(
                     account_type=seed.account_type,
                 )
     types: list[CashFlowTypeResponse] = []
-    for entry in types_for(segments=segments):
+    for entry in types_for(segments=segments, organisation_form=company.organisation_form):
         own = accounts.get(entry.account_number)
         if own is None:
             continue
@@ -198,7 +212,7 @@ async def company_catalogue(
                 direction=entry.direction,
                 account_number=entry.account_number,
                 default_tax_code=vatstatus.default_tax_code(entry.default_tax_code, registered),
-                note=entry.note,
+                note=_branded_note(entry.note),
                 reverses=entry.reverses,
                 account_type=own.account_type,
                 segment=entry.segment,

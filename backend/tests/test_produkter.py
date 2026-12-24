@@ -196,3 +196,77 @@ def test_product_permissions_and_company_isolation(client: TestClient) -> None:
         json={"name": "Ikke lov", "unit_price": "50.00"},
     )
     assert viewer_create.status_code == 403
+
+
+def test_delete_product_refused_with_409_when_stock_movements_exist(
+    client: TestClient,
+) -> None:
+    """Item 7: deleting a product with stock history returns 409 and preserves movements."""
+    from datetime import date
+
+    company = _setup_company(client)
+    cid = company["id"]
+
+    p_with_stock = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/produkter",
+        json={"name": "Kaffemaskin", "unit_price": "3000.00", "cost_price": "1500.00"},
+    ).json()
+    p_unused = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/produkter",
+        json={"name": "Engangsvare", "unit_price": "100.00"},
+    ).json()
+
+    wh = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/lager/lagre",
+        json={"code": "HOVED", "name": "Hovedlager", "is_default": True},
+    )
+    assert wh.status_code == 201, wh.text
+
+    mov = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/lager/bevegelser",
+        json={
+            "warehouse_id": wh.json()["id"],
+            "product_id": p_with_stock["id"],
+            "movement_kind": "mottak",
+            "quantity_delta": "5.000",
+            "unit_cost": "1500.00",
+            "moved_on": date.today().isoformat(),
+            "reference": "Startbeholdning",
+        },
+    )
+    assert mov.status_code == 201, mov.text
+
+    # Deleting a product with stock history is refused with 409 product_has_stock_movements.
+    blocked = write(client, "DELETE", f"/api/v1/companies/{cid}/produkter/{p_with_stock['id']}")
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["code"] == "product_has_stock_movements"
+    assert "Deaktiver produktet i stedet" in blocked.json()["detail"]
+
+    # Stock movement history remains intact.
+    movements = client.get(
+        f"/api/v1/companies/{cid}/lager/bevegelser?product_id={p_with_stock['id']}"
+    ).json()
+    assert len(movements) == 1
+    assert movements[0]["id"] == mov.json()["id"]
+
+    # Deactivating works cleanly as the recommended alternative.
+    deactivated = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/produkter/{p_with_stock['id']}",
+        json={"active": False},
+    )
+    assert deactivated.status_code == 200
+    assert deactivated.json()["active"] is False
+
+    # Deleting a product without stock movements still succeeds with 204.
+    ok_delete = write(client, "DELETE", f"/api/v1/companies/{cid}/produkter/{p_unused['id']}")
+    assert ok_delete.status_code == 204

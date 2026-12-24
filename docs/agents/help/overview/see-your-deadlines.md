@@ -73,8 +73,11 @@ it is registered for VAT, both on the company page.
    from Enhetsregisteret) are left out, and past unfiled 0 kr periods with no
    reportable VAT lines (as well as older unfiled past-deadline VAT periods
    before a later delivered VAT return, filed from Myntos or marked «Sendt fra
-   et annet program») are not shown as «Over fristen» (they stay visible on
-   `/mva/`).
+   et annet program») are not shown as red «Over fristen» rows in the table.
+   Instead, when there are unmarked past 0 kr periods inside your books, a calm
+   summary banner above the table (for example «4 MVA-terminer uten bilag er
+   ikke merket som sendt» with **«Se terminene →»**) links to `/mva/` so you
+   can either mark them as filed from another program or submit a 0 kr return.
 
 ## If something stops them
 

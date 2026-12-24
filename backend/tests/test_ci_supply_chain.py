@@ -10,6 +10,7 @@ Gitleaks checks.
 
 from __future__ import annotations
 
+import ast
 import json
 import pathlib
 import re
@@ -21,9 +22,13 @@ import yaml  # type: ignore[import-untyped]
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 DEPENDABOT_PATH = REPO_ROOT / ".github" / "dependabot.yml"
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
+CI_WORKFLOW_PATH = WORKFLOWS_DIR / "ci.yml"
 CODEQL_WORKFLOW_PATH = WORKFLOWS_DIR / "codeql.yml"
 PRE_COMMIT_PATH = REPO_ROOT / ".pre-commit-config.yaml"
 GITLEAKS_PATH = REPO_ROOT / ".gitleaks.toml"
+POSTGRES_CI_SCRIPT_PATH = REPO_ROOT / "backend" / "tests" / "verify_postgres_ci.py"
+FRONTEND_ASTRO_CONFIG_PATH = REPO_ROOT / "frontend" / "astro.config.mjs"
+PORTAL_DIRECTORIES = ("/frontend", "/ansatt", "/timelister")
 PORTAL_PACKAGE_JSONS = (
     REPO_ROOT / "frontend" / "package.json",
     REPO_ROOT / "ansatt" / "package.json",
@@ -49,9 +54,17 @@ EXPECTED_ECOSYSTEMS: frozenset[tuple[str, str]] = frozenset(
 
 VALID_INTERVALS = frozenset({"daily", "weekly", "monthly"})
 VALID_GROUP_KEYS = frozenset(
-    {"applies-to", "dependency-type", "patterns", "exclude-patterns", "update-types"}
+    {
+        "applies-to",
+        "dependency-type",
+        "group-by",
+        "patterns",
+        "exclude-patterns",
+        "update-types",
+    }
 )
 VALID_GROUP_APPLIES_TO = frozenset({"version-updates", "security-updates"})
+VALID_GROUP_BY = frozenset({"dependency-name"})
 VALID_GROUP_UPDATE_TYPES = frozenset({"major", "minor", "patch"})
 VALID_IGNORE_KEYS = frozenset({"dependency-name", "versions", "update-types"})
 VALID_IGNORE_UPDATE_TYPES = frozenset(
@@ -73,6 +86,23 @@ def _load_dependabot() -> dict[str, Any]:
     return parsed
 
 
+def _entry_directories(entry: dict[str, Any]) -> list[str]:
+    has_single = "directory" in entry
+    has_multi = "directories" in entry
+    assert has_single ^ has_multi, (
+        f"Dependabot entry must define exactly one of 'directory' or 'directories': {entry}"
+    )
+    if has_single:
+        directory = entry["directory"]
+        assert isinstance(directory, str) and directory
+        return [directory]
+    directories = entry["directories"]
+    assert isinstance(directories, list) and directories
+    assert all(isinstance(d, str) and d for d in directories)
+    assert len(set(directories)) == len(directories), f"Duplicate directories: {directories}"
+    return list(directories)
+
+
 def _updates_by_key(data: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
     updates = data.get("updates")
     assert isinstance(updates, list) and updates, "dependabot.yml must declare non-empty updates"
@@ -80,11 +110,11 @@ def _updates_by_key(data: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any
     for entry in updates:
         assert isinstance(entry, dict)
         eco = entry.get("package-ecosystem")
-        directory = entry.get("directory")
-        assert isinstance(eco, str) and isinstance(directory, str)
-        key = (eco, directory)
-        assert key not in by_key, f"Duplicate Dependabot update entry for {key}"
-        by_key[key] = entry
+        assert isinstance(eco, str) and eco
+        for directory in _entry_directories(entry):
+            key = (eco, directory)
+            assert key not in by_key, f"Duplicate Dependabot update entry for {key}"
+            by_key[key] = entry
     return by_key
 
 
@@ -125,6 +155,11 @@ def test_dependabot_covers_active_ecosystems_and_groups_minor_patch() -> None:
             assert applies_to in VALID_GROUP_APPLIES_TO, (
                 f"{key}.{group_name}: invalid applies-to {applies_to!r}"
             )
+
+            if "group-by" in cfg:
+                assert cfg["group-by"] in VALID_GROUP_BY, (
+                    f"{key}.{group_name}: invalid group-by {cfg['group-by']!r}"
+                )
 
             update_types = cfg.get("update-types")
             assert isinstance(update_types, list) and update_types, (
@@ -280,3 +315,62 @@ def test_all_three_portals_pin_the_same_astro_version() -> None:
         assert isinstance(astro_ver, str) and astro_ver, f"Missing astro in {pkg_path}"
         versions[pkg_path.parent.name] = astro_ver
     assert len(set(versions.values())) == 1, f"Astro version mismatch across portals: {versions}"
+
+
+def test_dependabot_groups_astro_across_all_three_portals() -> None:
+    """Dependabot must bump Astro across all 3 portals together instead of opening failing PRs."""
+    data = _load_dependabot()
+    updates = data["updates"]
+    npm_entries = [u for u in updates if u.get("package-ecosystem") == "npm"]
+    assert len(npm_entries) == 1, (
+        "Combine /frontend, /ansatt, and /timelister into one npm `directories:` entry so "
+        "Dependabot does not open single-portal Astro PRs that fail version-parity tests"
+    )
+    entry = npm_entries[0]
+    assert set(_entry_directories(entry)) == set(PORTAL_DIRECTORIES)
+    groups = entry.get("groups", {})
+    has_cross_portal_astro_minor = any(
+        cfg.get("group-by") == "dependency-name"
+        and "astro" in (cfg.get("patterns") or [])
+        and {"minor", "patch"} <= set(cfg.get("update-types") or [])
+        for cfg in groups.values()
+        if isinstance(cfg, dict)
+    )
+    assert has_cross_portal_astro_minor, (
+        "npm entry must define a `group-by: dependency-name` group covering `astro` minor/patch "
+        "updates across all three portals"
+    )
+
+
+def test_frontend_dockerfile_installs_ca_certificates_for_workerd() -> None:
+    """`@astrojs/cloudflare` boots workerd during `pnpm build`, which needs system CA certs."""
+    astro_cfg = FRONTEND_ASTRO_CONFIG_PATH.read_text(encoding="utf-8")
+    if "@astrojs/cloudflare" not in astro_cfg:
+        return
+    dockerfile_text = (REPO_ROOT / "frontend" / "Dockerfile").read_text(encoding="utf-8")
+    builder_stage = dockerfile_text.split("AS runtime", maxsplit=1)[0]
+    if "slim" in builder_stage:
+        assert "ca-certificates" in builder_stage, (
+            "frontend/Dockerfile builds on a slim Node image with @astrojs/cloudflare; "
+            "install ca-certificates so workerd does not abort with missing system CA certs"
+        )
+
+
+def test_ci_postgres_job_uses_checked_verification_script() -> None:
+    """Keep the CI PostgreSQL smoke test in a ruff/mypy-checked file, not inline YAML."""
+    assert POSTGRES_CI_SCRIPT_PATH.is_file(), f"Missing {POSTGRES_CI_SCRIPT_PATH}"
+    ci_text = CI_WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert "tests/verify_postgres_ci.py" in ci_text, (
+        "ci.yml backend-postgres job must run tests/verify_postgres_ci.py so local pre-push "
+        "and GitHub Actions execute the exact same linted/type-checked code"
+    )
+    script_text = POSTGRES_CI_SCRIPT_PATH.read_text(encoding="utf-8")
+    tree = ast.parse(script_text, filename=str(POSTGRES_CI_SCRIPT_PATH))
+    uses_in_transaction = any(
+        isinstance(node, ast.Attribute) and node.attr == "in_transaction" for node in ast.walk(tree)
+    )
+    assert not uses_in_transaction, (
+        "SQLAlchemy 2 returns True from conn.in_transaction() after autobegin even under "
+        "AUTOCOMMIT; assert execution_options['isolation_level'] == 'AUTOCOMMIT' and "
+        "pg_stat_activity.state == 'idle' instead"
+    )

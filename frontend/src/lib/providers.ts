@@ -144,12 +144,15 @@ export async function renderProviderButtons(
   if (block === null || list === null) return;
 
   const rawTemplate = block.dataset.labelTemplate ?? 'Fortsett med %s';
+  const compactMobile = block.dataset.compactMobile === 'true';
   const template = isEnglish()
     ? rawTemplate === 'Logg inn med %s'
       ? 'Sign in with %s'
-      : rawTemplate === 'Fortsett med %s'
-        ? 'Continue with %s'
-        : rawTemplate
+      : rawTemplate === 'Registrer med %s'
+        ? 'Sign up with %s'
+        : rawTemplate === 'Fortsett med %s'
+          ? 'Continue with %s'
+          : rawTemplate
     : rawTemplate;
 
   let providers;
@@ -170,14 +173,32 @@ export async function renderProviderButtons(
   if (providers.length === 0) return;
 
   list.replaceChildren();
+  let compactCount = 0;
   for (const provider of providers) {
     const link = document.createElement('a');
-    link.className = 'btn btn-ghost btn-block provider-btn';
-    link.href = providerStartUrl(provider.code, redirectTo, intent);
     const mark = markFor(provider.code);
+    const useCompact = compactMobile && mark !== null;
+    if (useCompact) compactCount += 1;
+    link.className = `btn btn-ghost btn-block provider-btn${
+      compactMobile ? (useCompact ? ' provider-btn-compact' : ' provider-btn-full') : ''
+    }`;
+    link.href = providerStartUrl(provider.code, redirectTo, intent);
     if (mark !== null) link.append(mark);
     // textContent, never innerHTML: the label comes from the API.
-    link.append(document.createTextNode(template.replace('%s', provider.label)));
+    const fullText = template.replace('%s', provider.label);
+    if (useCompact) {
+      const fullSpan = document.createElement('span');
+      fullSpan.className = 'provider-label-full';
+      fullSpan.textContent = fullText;
+      const shortSpan = document.createElement('span');
+      shortSpan.className = 'provider-label-short';
+      shortSpan.setAttribute('aria-hidden', 'true');
+      shortSpan.setAttribute('data-no-translate', '');
+      shortSpan.textContent = provider.label;
+      link.append(fullSpan, shortSpan);
+    } else {
+      link.append(document.createTextNode(fullText));
+    }
     list.append(link);
     const hint = hints[provider.code];
     if (hint !== undefined) {
@@ -186,6 +207,11 @@ export async function renderProviderButtons(
       line.textContent = hint;
       list.append(line);
     }
+  }
+  if (compactMobile) {
+    list.dataset.compactCount = String(compactCount);
+  } else {
+    delete list.dataset.compactCount;
   }
   block.hidden = false;
 }

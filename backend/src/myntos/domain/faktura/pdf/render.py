@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from myntos.core.brand import brand_name
+from myntos.core.formatting import format_orgnr
 from myntos.domain.faktura import kid as faktura_kid
 from myntos.domain.faktura.catalogue import unit_label
 from myntos.domain.faktura.models import (
@@ -92,7 +93,7 @@ def _continuation_header(
         page.text(
             MARGIN,
             top - 18,
-            f"Org.nr. {document.seller_orgnr}{suffix}",
+            f"Org.nr. {format_orgnr(document.seller_orgnr)}{suffix}",
             size=8,
             rgb=active.muted_rgb,
         )

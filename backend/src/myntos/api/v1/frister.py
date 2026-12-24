@@ -26,7 +26,7 @@ from datetime import date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession
 from myntos.auth import rate_limit
@@ -69,6 +69,16 @@ class FristResponse(BaseModel):
     flyttet_grunn: str | None = None
 
 
+class UnmarkedZeroMvaTermResponse(BaseModel):
+    """Past-deadline 0 kr VAT term inside the books not yet filed or marked as sent."""
+
+    year: int
+    termin: int
+    label: str
+    deadline: date
+    naering: str | None = None
+
+
 class FristerResponse(BaseModel):
     company_id: int
     today: date
@@ -82,6 +92,7 @@ class FristerResponse(BaseModel):
     skatteetaten_melding: str | None
     skatteetaten_systembruker_klar: bool
     frister: list[FristResponse]
+    unmarked_zero_mva_terms: list[UnmarkedZeroMvaTermResponse] = Field(default_factory=list)
 
 
 @router.get("/companies/{company_id}/frister", openapi_extra=KEY_READ)
@@ -182,8 +193,15 @@ async def frister(
     is not in the list.
 
     ``a_melding`` and ``sammenstillingsoppgave`` are omitted for companies with
-    neither active employees nor posted payroll runs in Myntos. Needs
-    ``ledger:read``, which every role has; a key needs ``read``.
+    neither active employees nor posted payroll runs in Myntos.
+
+    ``unmarked_zero_mva_terms`` lists past-deadline empty (0 kr) VAT periods
+    inside the company's VAT-registered books (within the past year, not
+    preceding a later delivered return) that have neither been filed nor marked
+    as sent from another program. They are kept out of ``frister`` so historical
+    empty terms do not spam individual overdue rows, yet exposed here so
+    required zero-krone VAT returns (nullmelding) are never forgotten silently.
+    Needs ``ledger:read``, which every role has; a key needs ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     company = context.company
@@ -225,6 +243,16 @@ async def frister(
                 flyttet_grunn=frist.flyttet_grunn,
             )
             for frist in found.frister
+        ],
+        unmarked_zero_mva_terms=[
+            UnmarkedZeroMvaTermResponse(
+                year=term.year,
+                termin=term.termin,
+                label=term.label,
+                deadline=term.deadline,
+                naering=term.naering,
+            )
+            for term in found.unmarked_zero_mva_terms
         ],
     )
 

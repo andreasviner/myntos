@@ -58,13 +58,17 @@ All paths are on `https://api.myntos.no`.
    - `kind` («Dokumenttype»): `"tilbud"` (default) or `"ordrebekreftelse"`.
    - `party_id` («Kunde»): optional registered customer id (`party_type: "kunde"`,
      see [myntos-parter](https://myntos.no/llms/skills/myntos-parter.md)).
-     Snapshots buyer name, orgnr, and address, and inherits `invoice_language`
-     when `language` is omitted.
+     Snapshots buyer name, orgnr, and address, inherits `invoice_language`
+     when `language` is omitted, and inherits `buyer_is_business` from the
+     customer (true if `orgnr` is set, else `party.is_business` if set, else
+     true) when `buyer_is_business` is omitted so private customers are not
+     billed as businesses.
    - Or manual buyer fields when `party_id` is omitted: `buyer_name` («Kundenavn»,
      required), `buyer_orgnr` («Org.nr.»), `buyer_address_line` («Adresse»),
      `buyer_postal_code` («Postnr.»), `buyer_city` («Poststed»),
      `buyer_country` («Land», two-letter ISO code, default `"NO"`),
-     `buyer_is_business` («Bedriftskunde», default `true`).
+     `buyer_is_business` («Bedriftskunde», optional; inherits from `party_id`
+     when set, otherwise defaults to `true`).
    - `buyer_reference` («Deres referanse»): optional contact or project ref.
    - `issue_date` («Dato»): ISO date (`YYYY-MM-DD`), defaults to today.
    - `valid_until` («Svarfrist (gyldig til)»): optional reply deadline (`>= issue_date`).
@@ -91,7 +95,10 @@ All paths are on `https://api.myntos.no`.
    `PATCH /api/v1/companies/{company_id}/tilbud/{quote_id}`
    Needs `write`; may answer 202 `approval_pending`.
    Send only fields to change; sending `lines` replaces the entire line list.
-   Refused once `status` is `fakturert` (`409 quote_not_editable`).
+   If the quote is `utlopt` and `valid_until` is extended to today, a future
+   date, or `null`, its status automatically returns to `sendt` (when
+   previously sent) or `utkast`.
+   Refused once `status` is `akseptert` or `fakturert` (`409 quote_not_editable`).
 
 5. **Download the printable PDF.**
    `GET /api/v1/companies/{company_id}/tilbud/{quote_id}/pdf`
@@ -108,6 +115,9 @@ All paths are on `https://api.myntos.no`.
    - `"akseptert"` («Akseptert»): records customer acceptance (`accepted_at`).
    - `"avslatt"` («Avslått»): marks the offer declined (`declined_at`).
    - `"utlopt"`: marks a draft or sent offer expired.
+   - `"utkast"` («Gjenåpne som utkast»): reopens a `avslatt` or `utlopt` quote
+     back to `utkast` (clearing `declined_at`) so it can be revised and resent.
+     Refused for `akseptert` and `fakturert` quotes.
    - `"ordrebekreftelse"` («Lag ordrebekreftelse»): promotes a `tilbud` to
      `kind: "ordrebekreftelse"`, marks it accepted if still open, and stores
      `delivery_date` when given.
@@ -139,7 +149,7 @@ All paths are on `https://api.myntos.no`.
 | 404 `party_not_found` | Referenced `party_id` is not in this company | List customers via myntos-parter or supply manual buyer fields |
 | 404 `product_not_found` | Referenced `product_id` is not in this company | List products via myntos-produkter |
 | 409 `quote_already_invoiced` | Quote was already converted to an invoice | Open the existing invoice at `converted_invoice_id` via myntos-faktura |
-| 409 `quote_not_editable` | Quote is already `fakturert` | Edit the draft invoice instead, or create a new quote |
+| 409 `quote_not_editable` | Quote is already `akseptert` or `fakturert` | Edit the draft invoice instead, or create a new quote |
 | 409 `quote_not_deletable` | Quote is no longer in status `utkast` | Mark it `avslatt` or `utlopt` instead of deleting |
 | 409 `invalid_quote_transition` | Transition disallowed from current status (e.g. declined or invoiced) | Check current `status` and tell the person what applies |
 | 422 `invalid_quote` | Invalid dates, mutually exclusive discounts, empty lines on conversion, invalid VAT code, non-customer party, or non-income account | Read `detail`, fix the field, and retry |

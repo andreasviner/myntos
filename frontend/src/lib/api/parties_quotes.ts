@@ -16,6 +16,8 @@ export interface Party {
   postal_code: string | null;
   city: string | null;
   country: string;
+  /** Optional billing/contact e-mail used as default recipient for invoices, quotes, and reminders. */
+  email?: string | null;
   invoice_language?: InvoiceLanguage | null;
   /** The customer's standing "Deres referanse", filled in on new invoice drafts. */
   default_buyer_reference?: string | null;
@@ -43,6 +45,7 @@ export const createParty = (
     postal_code?: string | null;
     city?: string | null;
     country?: string | null;
+    email?: string | null;
     invoice_language?: InvoiceLanguage | null;
     default_buyer_reference?: string | null;
   /** The customer's standing PO number (BT-13), filled in on new invoice drafts. */
@@ -62,6 +65,7 @@ export const updateParty = (
     postal_code?: string | null;
     city?: string | null;
     country?: string | null;
+    email?: string | null;
     invoice_language?: InvoiceLanguage | null;
     /** Left out = unchanged; null = cleared. */
     default_buyer_reference?: string | null;
@@ -78,7 +82,13 @@ export const updateParty = (
 
 export type QuoteKind = 'tilbud' | 'ordrebekreftelse';
 export type QuoteStatus = 'utkast' | 'sendt' | 'akseptert' | 'avslatt' | 'utlopt' | 'fakturert';
-export type QuoteStatusAction = 'sendt' | 'akseptert' | 'avslatt' | 'utlopt' | 'ordrebekreftelse';
+export type QuoteStatusAction =
+  | 'utkast'
+  | 'sendt'
+  | 'akseptert'
+  | 'avslatt'
+  | 'utlopt'
+  | 'ordrebekreftelse';
 
 export interface QuoteLinePayload {
   product_id?: number | null;

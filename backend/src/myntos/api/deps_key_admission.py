@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import NoReturn
 
 from fastapi import Request
@@ -13,6 +14,8 @@ from myntos.api.key_scopes import (
     approval_label_of,
     integration_purpose_of,
     key_scope_of,
+    post_approval_label_of,
+    post_when_of,
 )
 from myntos.api.psd2_gate import dynamic_psd2_label as _dynamic_psd2_label
 from myntos.auth import agent_keys, approvals, idempotency, integration_keys
@@ -29,6 +32,7 @@ from myntos.domain.identity.errors import (
     NotForIntegrationKeysError,
 )
 from myntos.domain.identity.models import (
+    AgentKeyScope,
     AgentKeyStop,
     CompanyMembership,
     OrganizationRole,
@@ -154,6 +158,75 @@ async def enforce_company_access_gates(
             raise refusal_err
 
 
+_FALSY_FLAG_STRINGS = frozenset({"", "0", "false", "f", "n", "no", "off"})
+
+
+def _is_truthy_flag(value: object) -> bool:
+    """Whether a query or JSON flag value evaluates to true (failing closed on truthy forms)."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() not in _FALSY_FLAG_STRINGS
+    return bool(value)
+
+
+async def resolve_effective_key_scope(
+    request: Request, route: object
+) -> tuple[AgentKeyScope | None, str | None]:
+    """Effective scope and optional escalated approval label for ``request`` on ``route``.
+
+    A ``key_write`` route that declares ``post_when_body`` or ``post_when_query``
+    escalates to ``AgentKeyScope.POST`` whenever that flag is true, so a key
+    holding only ``write`` can never post an immutable ledger voucher (such as a
+    VAT settlement or reversal) and a key whose ``post`` scope is ask-first
+    waits on ``/godkjenning/`` before anything is booked.
+    """
+    needed = key_scope_of(route)
+    if needed is not AgentKeyScope.WRITE:
+        return needed, None
+    post_when = post_when_of(route)
+    if post_when is None:
+        return needed, None
+
+    escalate = False
+    query_field = post_when.get("query")
+    if query_field is not None:
+        for raw_val in request.query_params.getlist(query_field):
+            if _is_truthy_flag(raw_val):
+                escalate = True
+                break
+
+    body_field = post_when.get("body")
+    if not escalate and body_field is not None:
+        raw_ct = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+        if not raw_ct or raw_ct == "application/json" or raw_ct.endswith("+json"):
+            content_length = request.headers.get("content-length")
+            max_bytes = get_settings().agent_approval_max_bytes
+            declared_ok = True
+            if content_length is not None:
+                try:
+                    declared_ok = int(content_length.strip()) <= max_bytes
+                except ValueError:
+                    declared_ok = False
+            if declared_ok:
+                raw_body = await request.body()
+                if raw_body and len(raw_body) <= max_bytes:
+                    try:
+                        parsed = json.loads(raw_body)
+                    except (ValueError, UnicodeDecodeError):
+                        parsed = None
+                    if isinstance(parsed, dict) and body_field in parsed:
+                        escalate = _is_truthy_flag(parsed[body_field])
+
+    if escalate:
+        return AgentKeyScope.POST, post_approval_label_of(route)
+    return needed, None
+
+
 async def admit_key(request: Request, db: AsyncSession, post: Mailer, access: KeyAccess) -> None:
     """Let a key through to this route, hold its request for approval, or say why not.
 
@@ -165,7 +238,7 @@ async def admit_key(request: Request, db: AsyncSession, post: Mailer, access: Ke
     A send is held even for a key that may post on its own (:func:`key_send`).
     """
     route = request.scope.get("route")
-    needed = key_scope_of(route)
+    needed, escalated_label = await resolve_effective_key_scope(request, route)
     key = access.key
     if needed is None:
         await refuse_key(
@@ -254,7 +327,7 @@ async def admit_key(request: Request, db: AsyncSession, post: Mailer, access: Ke
         and (is_preview or (needed in key.scope_set and not is_send and not always_approve_hold))
     ):
         return
-    label = dynamic_psd2_label or approval_label_of(route)
+    label = dynamic_psd2_label or escalated_label or approval_label_of(route)
     if label is None:
         # A writing, PSD2, or Mottatt-mail route without a label is a test failure
         # (test_every_writing_route_says_what_it_asks /

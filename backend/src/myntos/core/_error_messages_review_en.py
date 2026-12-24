@@ -223,6 +223,115 @@ REVIEW_EXTRA_EXACT_EN: dict[str, str] = {
         "Norwegian Anti-Money Laundering Act § 30 and cannot be deleted before the retention "
         "period expires."
     ),
+    # Feedback Dec 2026: Payroll, Sales/Products/Portal, VAT, Cashflow/Mottatt, Bank
+    "feriepengeoppgjør gjelder bare for juni (måned 6)": (
+        "Holiday pay settlement only applies to June (month 6)."
+    ),
+    "bare et utkast til lønnskjøring kan forhåndsvises som utkast": (
+        "Only a draft payroll run can be previewed as a draft."
+    ),
+    "e-postadressen er ikke gyldig": "The email address is not valid.",
+    (
+        "produktet har lagerbevegelser og kan ikke slettes fordi lagerhistorikken er grunnlag "
+        "for varelagerverdien i regnskapet. Deaktiver produktet i stedet."
+    ): (
+        "The product has stock movements and cannot be deleted because inventory history "
+        "underpins the stock valuation in the accounts. Deactivate the product instead."
+    ),
+    (
+        "E-postutsending av dokumenter er midlertidig utilgjengelig. Prøv igjen senere, eller "
+        "bruk kundelenke eller last ned PDF i stedet."
+    ): (
+        "Email delivery of documents is temporarily unavailable. Please try again later, "
+        "or use a share link or download the PDF instead."
+    ),
+    (
+        "E-postutsending av dokumenter er midlertidig utilgjengelig. Bruk kundelenke eller "
+        "last ned PDF i stedet."
+    ): (
+        "Email delivery of documents is temporarily unavailable. "
+        "Use a share link or download the PDF instead."
+    ),
+    (
+        "E-postutsending av dokumenter er midlertidig utilgjengelig. Prøv igjen senere eller "
+        "last ned PDF."
+    ): (
+        "Email delivery of documents is temporarily unavailable. Please try again later or "
+        "download the PDF."
+    ),
+    ("E-postutsending av dokumenter er midlertidig utilgjengelig og kunden kan ikke motta EHF."): (
+        "Email delivery of documents is temporarily unavailable and the customer cannot receive "
+        "EHF."
+    ),
+    "E-postutsending av dokumenter er midlertidig utilgjengelig": (
+        "Email delivery of documents is temporarily unavailable."
+    ),
+    "EHF-sending er midlertidig utilgjengelig. Prøv igjen senere eller last ned PDF.": (
+        "EHF delivery is temporarily unavailable. Please try again later or download the PDF."
+    ),
+    "merke en mva-termin som sendt fra et annet program og bokføre mva-oppgjøret": (
+        "mark a VAT period as filed from another program and post the VAT settlement"
+    ),
+    (
+        "merke avsluttede mva-terminer i et år som sendt fra et annet program og bokføre "
+        "mva-oppgjørene"
+    ): (
+        "mark ended VAT periods in a year as filed from another program and post the VAT "
+        "settlements"
+    ),
+    (
+        "angre merking av mva-termin som sendt fra et annet program og reversere "
+        "mva-oppgjørsbilaget"
+    ): ("undo a VAT period's filed-elsewhere mark and reverse the VAT settlement voucher"),
+    "importere tidligere mva-melding fra Altinn-XML og bokføre mva-oppgjøret": (
+        "import a prior VAT return from Altinn XML and post the VAT settlement"
+    ),
+    "et bilag kan ikke føres både som ubetalt leverandørfaktura og som privat utlegg": (
+        "A voucher cannot be posted both as an unpaid supplier invoice and as a private outlay."
+    ),
+    "oppgi beløp (gross_amount) når du ikke sender linjer (lines)": (
+        "Provide an amount (gross_amount) when not sending lines (lines)."
+    ),
+    "inntekt kan ikke føres som privat utlegg. Før inntekter via bank eller faktura": (
+        "Income cannot be booked as a private outlay. Record income via bank or invoice."
+    ),
+    "inntektslinjer kan ikke føres som privat utlegg. Før inntekter via bank eller faktura": (
+        "Income lines cannot be booked as a private outlay. Record income via bank or invoice."
+    ),
+    ("et sammensatt bilag må ha minst to linjer. En enkelt linje føres som et vanlig utlegg"): (
+        "A composite voucher must have at least two lines. A single line is posted as an "
+        "ordinary outlay."
+    ),
+    (
+        "linjene går i null, så utlegget har ikke noe beløp å føre mot privatkonto eller "
+        "ansattgjeld"
+    ): (
+        "The lines net to zero, so the outlay has no amount to post against the private "
+        "account or employee payable."
+    ),
+    "overbetaling med restkonto støttes bare ved innbetaling på kundefakturaer": (
+        "Overpayment with a remainder account is only supported for customer invoice payments."
+    ),
+    "en bankregel for kundefordringer (1500) må ha en valgt kunde": (
+        "A bank rule for accounts receivable (1500) must have a selected customer."
+    ),
+    "en bankregel for leverandørgjeld (2400) må ha en valgt leverandør": (
+        "A bank rule for accounts payable (2400) must have a selected supplier."
+    ),
+    (
+        "konto 1500 (Kundefordringer) krever at du velger kunde, eller avstemmer banklinjen "
+        "mot en åpen kundefaktura"
+    ): (
+        "Account 1500 (Accounts receivable) requires selecting a customer, or reconciling the "
+        "bank line against an open customer invoice."
+    ),
+    (
+        "konto 2400 (Leverandørgjeld) krever at du velger leverandør, eller avstemmer "
+        "banklinjen mot en åpen leverandørfaktura"
+    ): (
+        "Account 2400 (Accounts payable) requires selecting a supplier, or reconciling the "
+        "bank line against an open supplier invoice."
+    ),
 }
 
 REVIEW_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -395,5 +504,101 @@ REVIEW_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
             r"(\d{4}) er brukt\.$"
         ),
         r"Income year and shielding rate were not provided. Provisional rate \1% from \2 was used.",
+    ),
+    # Feedback Dec 2026: Payroll, Quotes, Cashflow, Mottatt, Bank
+    (
+        re.compile(
+            r"^kan ikke generere A02 (XML|JSON) uten yrkeskode \(STYRK-98\) for "
+            r"arbeidsforhold (.+)$"
+        ),
+        r"Cannot generate A02 \1 without an occupation code (STYRK-98) for employment \2.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) slutter i (\d{4}) og får utbetalt ([0-9.,]+) kr i feriepenger i juni, "
+            r"men (.+?) har ingen registrert feriepengeopptjening fra (\d{4})\. Velg om "
+            r"feriepengene er opptjent i (\d{4}) \(trekkfritt\) eller i (\d{4}) "
+            r"\(skattepliktig\), eller fordel beløpet mellom årene før bokføring\.$"
+        ),
+        r"\1 is leaving in \2 and is receiving \3 NOK in holiday pay in June, but \4 has no "
+        r"recorded holiday-pay accrual from \5. Choose whether the holiday pay was earned in "
+        r"\6 (tax-free) or in \7 (taxable), or split the amount between the years before posting.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) får utbetalt ([0-9.,]+) kr i feriepenger utenfor junioppgjøret, men (.+?) "
+            r"har ingen registrert feriepengeopptjening fra (\d{4})\. Velg om feriepengene er "
+            r"opptjent i (\d{4}) \(trekkfritt\) eller i (\d{4}) \(skattepliktig\), eller fordel "
+            r"beløpet mellom årene før bokføring\.$"
+        ),
+        r"\1 is receiving \2 NOK in holiday pay outside the June settlement, but \3 has no "
+        r"recorded holiday-pay accrual from \4. Choose whether the holiday pay was earned in "
+        r"\5 (tax-free) or in \6 (taxable), or split the amount between the years before posting.",
+    ),
+    (
+        re.compile(
+            r"^(.+?) får utbetalt ([0-9.,]+) kr i feriepenger uten registrert opptjening fra "
+            r"(\d{4}) i (.+?)\. Velg om feriepengene er opptjent i (\d{4}) \(trekkfritt\) eller "
+            r"i (\d{4}) \(skattepliktig\) før bokføring\.$"
+        ),
+        r"\1 is receiving \2 NOK in holiday pay with no recorded accrual from \3 in \4. Choose "
+        r"whether the holiday pay was earned in \5 (tax-free) or in \6 (taxable) before posting.",
+    ),
+    (
+        re.compile(r"^kan ikke gjenåpne som utkast fra status '([^']+)'$"),
+        r"Cannot reopen as draft from status '\1'.",
+    ),
+    (
+        re.compile(
+            r"^Et ([A-ZÆØÅ]+) er en egen juridisk person og har ikke privatkonto \(2060\)\. "
+            r"Uttak til eier føres i stedet som lønn under Lønn \(/lonn/\), vedtatt utbytte "
+            r"under Lån og utbytte \(/laan/\), eller et aksjonærlån som må innrapporteres\.$"
+        ),
+        r"A \1 is a separate legal entity and has no private account (2060). Owner payouts "
+        r"must instead be recorded as salary under Payroll (/lonn/), approved dividends under "
+        r"Loans and dividends (/laan/), or a shareholder loan that must be reported.",
+    ),
+    (
+        re.compile(
+            r"^utlegget kan ikke føres både mot og på konto (\d+)\. Velg en kostnads- eller "
+            r"balansekonto for selve kjøpet$"
+        ),
+        r"The outlay cannot be posted both to and against account \1. Choose an expense or "
+        r"balance-sheet account for the purchase itself.",
+    ),
+    (
+        re.compile(
+            r"^konto (\d+) kan ikke brukes som restkonto for overbetaling\. Velg for eksempel "
+            r"2900 \(Forskudd fra kunder\), 7740 \(Øreavrunding\) eller 3900 \(Annen "
+            r"driftsinntekt\)$"
+        ),
+        r"Account \1 cannot be used as an overpayment remainder account. Choose for example "
+        r"2900 (Customer advances), 7740 (Rounding), or 3900 (Other operating income).",
+    ),
+    (
+        re.compile(
+            r"^konto (\d+) er en bankkonto og kan ikke brukes som restkonto for overbetaling$"
+        ),
+        r"Account \1 is a bank account and cannot be used as an overpayment remainder account.",
+    ),
+    (
+        re.compile(r"^det finnes allerede en bankregel \(«(.+?)»\) med de samme treffkriteriene$"),
+        r'A bank rule ("\1") with the same matching criteria already exists.',
+    ),
+    (
+        re.compile(
+            r"^regnskapsåret (\d{4}) er avsluttet\. Gjenåpne året under Årsavslutning før "
+            r"banklinjen kan avstemmes$"
+        ),
+        r"Financial year \1 is closed. Reopen the year under Year-end closing before "
+        r"reconciling the bank line.",
+    ),
+    (
+        re.compile(
+            r"^regnskapsåret (\d{4}) er avsluttet\. Gjenåpne året under Årsavslutning før "
+            r"avstemmingen kan fjernes$"
+        ),
+        r"Financial year \1 is closed. Reopen the year under Year-end closing before "
+        r"removing the reconciliation match.",
     ),
 )

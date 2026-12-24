@@ -20,10 +20,10 @@ import {
   removeAttachmentErrorText,
 } from '../bilag-attachments';
 import {
-  duplicateRowConfirmMessage,
   groupDuplicateFiles,
   sha256Hex,
 } from '../bilag-duplicates';
+import { voucherDuplicateRowConfirmMessage as duplicateRowConfirmMessage } from '../voucher-ref';
 import {
   foldNote,
   isBulkVatEditable,

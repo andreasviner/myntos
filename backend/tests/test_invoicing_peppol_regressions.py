@@ -1230,6 +1230,8 @@ def test_recurring_auto_send_ehf_commits_reservation_before_upload(
     monkeypatch.setattr(ademico, "send", _send_check_committed)
 
     async def _run() -> str:
+        from datetime import UTC, datetime
+
         async with sessions() as db:
             comp = await db.scalar(select(Company).where(Company.id == cid))
             assert comp is not None
@@ -1238,6 +1240,7 @@ def test_recurring_auto_send_ehf_commits_reservation_before_upload(
                 storage,
                 company=comp,
                 recurring_id=tpl["id"],
+                now=datetime(2027, 2, 1, 8, 0, tzinfo=UTC),
                 commit_before_delivery=True,
             )
             return res.run.status

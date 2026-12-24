@@ -335,8 +335,7 @@ def resolve_benefit_monthly_value(
             return quantize_money(monthly_taxable_value)
         if car_list_price is None:
             raise InvalidPayrollDataError(
-                "firmabil krever enten listepris (car_list_price) eller månedlig skattepliktig "
-                "verdi (monthly_taxable_value)"
+                "firmabil krever enten listepris eller månedlig skattepliktig verdi"
             )
         if benefit_rates_for_year(year).uses_two_part_firmabil and fuel is None:
             raise InvalidPayrollDataError(

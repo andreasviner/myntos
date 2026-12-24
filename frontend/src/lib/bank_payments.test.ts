@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { BankConsent } from './api_bank_payments';
+import type { BankAccountBalanceComparison, BankConsent } from './api_bank_payments';
 import {
   SUPPORTED_PAYMENT_CURRENCIES,
+  bankAccountDisplayName,
   batchKindLabel,
   batchStatusBadge,
   canDownloadPaymentProofPdf,
@@ -12,9 +13,11 @@ import {
   evaluateBatchApproval,
   formatAutoSettledSentence,
   formatCountdownMmSs,
+  formatSharedLedgerSummary,
   formatSingleAccountSyncSummary,
   formatSyncAllSummary,
   getBankUserIdGuide,
+  groupSharedLedgerAccounts,
   hasSyncablePsd2Account,
   isPsd2Approvable,
   isPsd2Cancellable,
@@ -398,5 +401,116 @@ describe('PSD2 ZTL V2 status badges, FX countdowns, and action gates', () => {
     });
     expect(single).toContain('Synkronisert (2026-12-01–2026-12-13): 1 ny bevegelse');
     expect(single).toContain('1 faktura ble automatisk merket som betalt (KID og beløp).');
+  });
+});
+
+describe('shared GL account balance grouping (Samlet under)', () => {
+  const makeRow = (
+    overrides: Partial<BankAccountBalanceComparison>,
+  ): BankAccountBalanceComparison => ({
+    company_id: 1,
+    bank_account_id: 1,
+    account: '15062033158',
+    label: 'Driftskonto',
+    currency: 'NOK',
+    ledger_account_number: '1920',
+    ledger_account_description: 'Bankinnskudd',
+    as_of: '2026-03-31',
+    gl_balance: '15000.00',
+    statement_closing_balance: '10000.00',
+    statement_date: '2026-03-31',
+    statement_id: 10,
+    difference: '0.00',
+    unmatched_line_count: 0,
+    status: 'avstemt',
+    shared_ledger_account: true,
+    shared_bank_account_count: 2,
+    combined_bank_balance: '15000.00',
+    combined_difference: '0.00',
+    ...overrides,
+  });
+
+  it('ignores single accounts on distinct GL accounts and groups shared accounts accurately', () => {
+    const solo = makeRow({
+      bank_account_id: 9,
+      ledger_account_number: '1921',
+      shared_ledger_account: false,
+      shared_bank_account_count: 1,
+      gl_balance: '5000.00',
+      statement_closing_balance: '5000.00',
+      combined_bank_balance: '5000.00',
+      combined_difference: '0.00',
+    });
+    const drift = makeRow({
+      bank_account_id: 1,
+      account: '15062033158',
+      label: 'Driftskonto',
+      statement_closing_balance: '10000.10',
+      gl_balance: '15000.30',
+      combined_bank_balance: '15000.30',
+      combined_difference: '0.00',
+    });
+    const spare = makeRow({
+      bank_account_id: 2,
+      account: '98765432103',
+      label: 'Sparekonto',
+      statement_closing_balance: '5000.20',
+      gl_balance: '15000.30',
+      combined_bank_balance: '15000.30',
+      combined_difference: '0.00',
+    });
+
+    const groups = groupSharedLedgerAccounts([solo, drift, spare]);
+    expect(groups).toHaveLength(1);
+    const group = groups[0]!;
+    expect(group.ledgerAccountNumber).toBe('1920');
+    expect(group.accounts.map((a) => a.bank_account_id)).toEqual([1, 2]);
+    expect(group.combinedBankBalance).toBe('15000.30');
+    expect(group.combinedDifference).toBe('0.00');
+    expect(group.status).toBe('avstemt');
+    expect(group.missingStatementCount).toBe(0);
+
+    const summary = formatSharedLedgerSummary(group);
+    expect(summary).toContain('Driftskonto og Sparekonto');
+    expect(summary).toContain('1920');
+    expect(summary).toContain('Samlet banksaldo');
+    expect(summary).not.toContain('\u2014');
+  });
+
+  it('computes exact øre discrepancy and tracks missing statements gracefully', () => {
+    const drift = makeRow({
+      bank_account_id: 1,
+      label: null,
+      account: '15062033158',
+      gl_balance: '12000.00',
+      statement_closing_balance: '10000.00',
+      combined_bank_balance: undefined,
+      combined_difference: undefined,
+    });
+    const spare = makeRow({
+      bank_account_id: 2,
+      label: 'Sparekonto',
+      account: '98765432103',
+      gl_balance: '12000.00',
+      statement_closing_balance: null,
+      statement_date: null,
+      statement_id: null,
+      difference: null,
+      status: 'mangler_utskrift',
+      combined_bank_balance: undefined,
+      combined_difference: undefined,
+    });
+
+    expect(bankAccountDisplayName(drift)).toBe('1506.20.33158');
+    expect(bankAccountDisplayName(spare)).toBe('Sparekonto');
+
+    const groups = groupSharedLedgerAccounts([drift, spare]);
+    expect(groups).toHaveLength(1);
+    const group = groups[0]!;
+    expect(group.combinedBankBalance).toBe('10000.00');
+    expect(group.combinedDifference).toBe('2000.00');
+    expect(group.status).toBe('avvik');
+    expect(group.missingStatementCount).toBe(1);
+    expect(formatSharedLedgerSummary(group)).toContain('1 mangler kontoutskrift');
   });
 });

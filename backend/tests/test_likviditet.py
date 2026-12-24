@@ -916,14 +916,15 @@ def test_payroll_projection_2026_deadlines_and_no_double_counting(
         for ev in data["events"]
     ]
 
-    # Feb payday clamps day 31 -> 2026-02-28 (Sat), forskuddstrekk next business day -> 2026-03-02.
+    # Feb payday clamps day 31 -> 2026-02-28 (Sat), shifted to prior bank day 2026-02-27 (Fri);
+    # forskuddstrekk next business day -> Monday 2026-03-02.
     # Jan-feb AGA: 15.03.2026 is Sun -> Monday 2026-03-16 (only Feb projected: 7 191.00).
     # Mar payday 2026-03-31 -> forskuddstrekk 2026-04-01.
     # Apr payday clamps day 31 -> 2026-04-30 (Thursday) -> May 1 is Arbeidernes dag (Friday),
     # May 2-3 weekend -> forskuddstrekk shifts to Monday 2026-05-04!
     # Mar-apr bimonthly AGA: Friday 2026-05-15 (Mar + Apr = 2 * 7 191.00 = 14 382.00).
     assert pay_events == [
-        ("2026-02-28", "lonn", Decimal("-35000.00"), True),
+        ("2026-02-27", "lonn", Decimal("-35000.00"), True),
         ("2026-03-02", "forskuddstrekk", Decimal("-15000.00"), True),
         ("2026-03-16", "aga", Decimal("-7191.00"), True),
         ("2026-03-31", "lonn", Decimal("-35000.00"), True),

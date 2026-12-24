@@ -58,6 +58,7 @@ class PartyResponse(BaseModel):
     postal_code: str | None
     city: str | None
     country: str = "NO"
+    email: str | None = None
     invoice_language: str | None = None
     default_buyer_reference: str | None = None
     default_order_reference: str | None = None
@@ -80,6 +81,7 @@ class CreatePartyRequest(BaseModel):
     postal_code: str | None = Field(default=None, max_length=16)
     city: str | None = Field(default=None, max_length=128)
     country: str = Field(default="NO", max_length=8)
+    email: str | None = Field(default=None, max_length=255)
     invoice_language: str | None = Field(default=None, max_length=8)
     # «Standard referanse»: copied onto a new invoice draft to this customer
     # that is created without a reference of its own.
@@ -102,6 +104,7 @@ class UpdatePartyRequest(BaseModel):
     postal_code: str | None = Field(default=None, max_length=16)
     city: str | None = Field(default=None, max_length=128)
     country: str | None = Field(default=None, max_length=8)
+    email: str | None = Field(default=None, max_length=255)
     invoice_language: str | None = Field(default=None, max_length=8)
     # Both changed only when present in the body, like ``invoice_language``,
     # so a caller that predates them does not wipe them on every edit.
@@ -122,6 +125,7 @@ def _party_response(party: Party) -> PartyResponse:
         postal_code=party.postal_code,
         city=party.city,
         country=party.country,
+        email=party.email,
         invoice_language=party.invoice_language,
         default_buyer_reference=party.default_buyer_reference,
         default_order_reference=party.default_order_reference,
@@ -149,9 +153,9 @@ async def list_parties(
     supplier ledgers (kunde- og leverandørreskontro).
 
     Optional query filters: ``party_type`` (``kunde`` or ``leverandor``),
-    ``sok`` (case-insensitive search across name, party number, and orgnr),
-    ``orgnr`` (exact 9-digit Norwegian orgnr match, ignoring spaces), and
-    optional pagination via ``limit`` (1-500) and ``offset``.
+    ``sok`` (case-insensitive search across name, party number, orgnr, city,
+    and email), ``orgnr`` (exact 9-digit Norwegian orgnr match, ignoring spaces),
+    and optional pagination via ``limit`` (1-500) and ``offset``.
 
     Two numbers, and they are easy to mix up. ``id`` is the one the API takes
     back: it is what ``party_id`` means on an invoice and in
@@ -183,9 +187,9 @@ async def get_party(
     """Fetch one customer (``kunde``) or supplier (``leverandor``) by its API ``id``.
 
     Returns the party's name, ``party_type``, human-facing ``party_id`` number,
-    ``orgnr``, postal address, two-letter ISO ``country`` code, default
-    ``invoice_language``, the customer's standing invoice reference
-    and PO number (``default_buyer_reference``, ``default_order_reference``)
+    ``orgnr``, postal address, two-letter ISO ``country`` code, optional billing
+    ``email``, default ``invoice_language``, the customer's standing invoice
+    reference and PO number (``default_buyer_reference``, ``default_order_reference``)
     and whether its invoices must carry one
     (``reference_required``), and ledger balance account id. Refusals: 404
     ``party_not_found`` when unknown or belonging to another company. Needs
@@ -219,7 +223,10 @@ async def create_party(
     (``address_line`` or ``postal_code``), or the invoice cannot be issued
     (bokføringsforskriften § 5-1-2).
 
-    Optional invoicing settings for a customer: ``default_buyer_reference``
+    Optional invoicing settings for a customer: ``email`` (billing e-mail used
+    as the default recipient for invoices, quotes, recurring templates, and
+    automatic reminders; also filled in automatically on the first successful
+    document e-mail when blank), ``default_buyer_reference``
     («Deres referanse», EN 16931 BT-10) and ``default_order_reference`` (the
     customer's standing purchase order number, BT-13) are copied onto new
     invoice drafts that are created without a reference, and
@@ -233,8 +240,9 @@ async def create_party(
     this type (leave it out and one is generated); 422 ``invalid_orgnr`` when
     the number's check digit is wrong (look it up in Enhetsregisteret, or leave
     it out); 422 ``invalid_country_code`` when ``country`` is not a two-letter
-    ISO 3166-1 alpha-2 code; 422 ``invalid_language`` when ``invoice_language``
-    is neither ``"nb"`` nor ``"en"``.
+    ISO 3166-1 alpha-2 code; 422 ``invalid_email`` when ``email`` is malformed;
+    422 ``invalid_language`` when ``invoice_language`` is neither ``"nb"`` nor
+    ``"en"``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     party = await parties.create_party(
@@ -248,6 +256,7 @@ async def create_party(
         postal_code=payload.postal_code,
         city=payload.city,
         country=payload.country,
+        email=payload.email,
         invoice_language=payload.invoice_language,
         default_buyer_reference=payload.default_buyer_reference,
         default_order_reference=payload.default_order_reference,
@@ -264,10 +273,10 @@ async def create_party(
 async def update_party(
     party_pk: int, payload: UpdatePartyRequest, context: CurrentCompany, db: DbSession
 ) -> PartyResponse:
-    """Correct a customer's or supplier's name, orgnr, address, country, and language.
+    """Correct a customer's or supplier's name, orgnr, address, country, email, and language.
 
     Replaces ``name``, ``orgnr``, ``address_line``, ``postal_code`` and ``city``:
-    any of those left out is cleared, not kept. ``country``,
+    any of those left out is cleared, not kept. ``country``, ``email``,
     ``invoice_language``, ``default_buyer_reference``,
     ``default_order_reference`` and ``reference_required`` are updated only
     when included in the request body so existing callers that
@@ -285,9 +294,10 @@ async def update_party(
     Refusals: 404 ``party_not_found`` when the id is not one of this company's
     parties; 422 ``invalid_orgnr`` when the number's check digit is wrong; 422
     ``invalid_country_code`` when ``country`` is not a two-letter ISO code; 422
-    ``invalid_language`` when ``invoice_language`` is unsupported; 422
-    ``invalid_recurring_invoice`` when an AI agent key tries to edit a customer
-    linked to an active ``auto_send`` recurring invoice or pending send approval.
+    ``invalid_email`` when ``email`` is malformed; 422 ``invalid_language`` when
+    ``invoice_language`` is unsupported; 422 ``invalid_recurring_invoice`` when
+    an AI agent key tries to edit a customer linked to an active ``auto_send``
+    recurring invoice or pending send approval.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     if context.agent_key is not None:
@@ -342,6 +352,8 @@ async def update_party(
         city=payload.city,
         country=payload.country,
         update_country="country" in payload.model_fields_set and payload.country is not None,
+        email=payload.email,
+        update_email="email" in payload.model_fields_set,
         invoice_language=payload.invoice_language,
         update_invoice_language="invoice_language" in payload.model_fields_set,
         default_buyer_reference=payload.default_buyer_reference,

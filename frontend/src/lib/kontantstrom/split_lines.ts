@@ -118,6 +118,8 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
       narrowTaxSelect(ctx.taxSelect, null);
       ctx.typeNote.textContent = '';
       syncReverseChargeHint();
+      ctx.actions.syncRentVatPrompt?.();
+      ctx.actions.syncAsWithdrawalHint?.();
       return;
     }
     const entries = ctx.catalogue.types.filter((entry) => entry.direction === direction);
@@ -148,6 +150,8 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
     narrowTaxSelect(ctx.taxSelect, null);
     ctx.typeNote.textContent = '';
     syncReverseChargeHint();
+    ctx.actions.syncRentVatPrompt?.();
+    ctx.actions.syncAsWithdrawalHint?.();
   }
 
   /**
@@ -533,6 +537,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
       show(el('#account-field'), false);
     }
     syncPartialVatVisibility();
+    ctx.actions.syncRentVatPrompt?.();
     ctx.modeSwitch.hidden = ctx.editing !== null || !visible;
   }
 
@@ -611,6 +616,7 @@ export function createSplitLines(ctx: KontantstromContext): SplitLinesController
     fillAccounts(entry);
     syncPaymentMethodGuard();
     syncPartialVatVisibility();
+    ctx.actions.syncRentVatPrompt?.();
   }
 
   /**

@@ -23,8 +23,11 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.doc_mail import _validate_email_address
 from myntos.domain.faktura.errors import InvalidLanguageError
 from myntos.domain.faktura.models import SUPPORTED_LANGUAGES
+from myntos.domain.faktura.portal_errors import InvalidPortalRequestError
+from myntos.domain.identity.errors import InvalidEmailError
 from myntos.domain.ledger.chart import PAYABLES_ACCOUNT, RECEIVABLES_ACCOUNT
 from myntos.domain.ledger.country import validate_country_code
 from myntos.domain.ledger.errors import (
@@ -101,6 +104,7 @@ async def list_parties(
                 Party.party_id.ilike(pattern),
                 Party.orgnr.ilike(pattern),
                 Party.city.ilike(pattern),
+                Party.email.ilike(pattern),
             )
         )
     query = query.order_by(Party.party_type, Party.name, Party.id)
@@ -144,6 +148,20 @@ def _check_invoice_language(language: str | None) -> str | None:
     return cleaned
 
 
+def _check_email(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise InvalidEmailError("e-postadressen er ikke gyldig")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    try:
+        return _validate_email_address(cleaned, field_label="e-postadressen").lower()
+    except InvalidPortalRequestError as error:
+        raise InvalidEmailError("e-postadressen er ikke gyldig") from error
+
+
 async def create_party(
     db: AsyncSession,
     *,
@@ -156,6 +174,7 @@ async def create_party(
     postal_code: str | None = None,
     city: str | None = None,
     country: str = "NO",
+    email: str | None = None,
     invoice_language: str | None = None,
     default_buyer_reference: str | None = None,
     default_order_reference: str | None = None,
@@ -177,6 +196,7 @@ async def create_party(
         postal_code=_clean_optional_text(postal_code),
         city=_clean_optional_text(city),
         country=validate_country_code(country),
+        email=_check_email(email),
         invoice_language=_check_invoice_language(invoice_language),
         default_buyer_reference=_clean_optional_text(default_buyer_reference),
         default_order_reference=_clean_optional_text(default_order_reference),
@@ -204,6 +224,8 @@ async def update_party(
     city: str | None = None,
     country: str | None = None,
     update_country: bool = False,
+    email: str | None = None,
+    update_email: bool = False,
     invoice_language: str | None = None,
     update_invoice_language: bool = False,
     default_buyer_reference: str | None = None,
@@ -228,6 +250,8 @@ async def update_party(
     party.city = _clean_optional_text(city)
     if update_country and country is not None:
         party.country = validate_country_code(country)
+    if update_email:
+        party.email = _check_email(email)
     if update_invoice_language:
         party.invoice_language = _check_invoice_language(invoice_language)
     if update_default_buyer_reference:

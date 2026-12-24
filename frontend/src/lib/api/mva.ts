@@ -76,6 +76,11 @@ export interface MvaFiling {
   payment_due: string | null;
   payment_account: string | null;
   settlement_voucher_id: number | null;
+  settlement_voucher_no?: string | null;
+  had_settlement_voucher?: boolean | null;
+  settlement_reversed?: boolean | null;
+  reversal_voucher_id?: number | null;
+  reversal_voucher_no?: string | null;
   /**
    * What the books have not yet paid of this melding (negative: a refund still
    * to come in; `0.00` once settled), and the voucher that settled it, both
@@ -316,6 +321,14 @@ export interface Frist {
   flyttet_grunn: string | null;
 }
 
+export interface UnmarkedZeroMvaTerm {
+  year: number;
+  termin: number;
+  label: string;
+  deadline: string;
+  naering: string | null;
+}
+
 export interface Frister {
   company_id: number;
   /** Today in Norway, by the backend's clock: what `is_overdue` was decided against. */
@@ -336,6 +349,7 @@ export interface Frister {
   skatteetaten_melding: string | null;
   skatteetaten_systembruker_klar: boolean;
   frister: Frist[];
+  unmarked_zero_mva_terms?: UnmarkedZeroMvaTerm[];
 }
 
 export const getFrister = (
@@ -402,11 +416,22 @@ export const markMvaYearFiledElsewhere = (
 ): Promise<MvaYearElsewhereResult> =>
   json<MvaYearElsewhereResult>(`/api/v1/companies/${companyId}/mva/aar/annet-program`, 'POST', payload);
 
+export interface WithdrawMvaElsewhereOptions {
+  /** Also post a mirror reversal of any Myntos settlement voucher linked to this mark. */
+  reverseSettlement?: boolean;
+}
+
 /** Take a «Sendt fra et annet program» statement back. */
-export const withdrawMvaFiledElsewhere = (companyId: number, filingId: number): Promise<MvaFiling> =>
-  request<MvaFiling>(`/api/v1/companies/${companyId}/mva/innsendinger/${filingId}/angre`, {
-    method: 'POST',
-  });
+export const withdrawMvaFiledElsewhere = (
+  companyId: number,
+  filingId: number,
+  options?: WithdrawMvaElsewhereOptions,
+): Promise<MvaFiling> =>
+  json<MvaFiling>(
+    `/api/v1/companies/${companyId}/mva/innsendinger/${filingId}/angre`,
+    'POST',
+    { reverse_settlement: Boolean(options?.reverseSettlement) },
+  );
 
 export const updateMvaSettings = (
   companyId: number,

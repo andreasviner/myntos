@@ -20,7 +20,7 @@ class PortalEmploymentResponse(BaseModel):
     employment_type: str
     start_date: date
     end_date: date | None
-    occupation_code: str
+    occupation_code: str | None
     fte_percent: Decimal
     hours_per_week: Decimal
     salary_type: str

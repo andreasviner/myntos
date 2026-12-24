@@ -26,6 +26,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
+from myntos.core.brand import brand_name
 from myntos.domain.ledger.errors import LedgerError
 from myntos.domain.ledger.models import (
     TaxCode,
@@ -116,7 +117,7 @@ def rate_on(tax_code: TaxCode, on: date) -> Decimal:
     ]
     if not matches:
         raise TaxRateNotFoundError(
-            f"Myntos har ingen sats for mva-kode {tax_code.code} {on:%d.%m.%Y}. "
+            f"{brand_name()} har ingen sats for mva-kode {tax_code.code} {on:%d.%m.%Y}. "
             "Standard mva-satser gjelder fra 2022, og for tidligere år hentet fra et gammelt "
             "program gjelder satsene bare kodene filene brukte"
         )

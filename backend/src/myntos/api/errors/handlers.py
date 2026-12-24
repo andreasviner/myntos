@@ -31,6 +31,7 @@ from myntos.domain.identity.errors import (
     InvitationRateLimitedError,
 )
 from myntos.domain.ledger.errors import (
+    CashFlowTypeNotAllowedError,
     InactiveAccountError,
     TaxCodeNotAllowedError,
     UnknownCashFlowTypeError,
@@ -270,6 +271,7 @@ _UNEXPECTED_ON_READ_ERRORS: tuple[type[Exception], ...] = (
     PostingError,
     UnknownTaxCodeError,
     UnknownCashFlowTypeError,
+    CashFlowTypeNotAllowedError,
     TaxCodeNotAllowedError,
     InactiveAccountError,
 )

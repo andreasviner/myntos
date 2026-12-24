@@ -241,6 +241,11 @@ describe('product conversion, date helper, transitions, and filtering', () => {
     const expired: QuoteResponse = { ...base, id: 3, quote_number: 'T-3', status: 'sendt', is_expired: true };
     expect(filterQuotes([base, invoiced, expired], { status: 'utlopt' }).map((q) => q.id)).toEqual([3]);
     expect(filterQuotes([base, invoiced, expired], { query: 't-2' }).map((q) => q.id)).toEqual([2]);
+
+    const declined: QuoteResponse = { ...base, id: 4, quote_number: 'T-4', status: 'avslatt' };
+    expect(allowedStatusActions(declined)).toEqual(['utkast']);
+    const explicitlyExpired: QuoteResponse = { ...base, id: 5, quote_number: 'T-5', status: 'utlopt' };
+    expect(allowedStatusActions(explicitlyExpired)).toContain('utkast');
   });
 
   it('filters quote VAT codes for unregistered companies and keeps unset AI tax_code unconfirmed', () => {

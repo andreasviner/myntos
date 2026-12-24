@@ -452,6 +452,9 @@ export interface Kontoplan {
 export const getKontoplan = (companyId: number, year: number): Promise<Kontoplan> =>
   request<Kontoplan>(`/api/v1/companies/${companyId}/kontoplan?aar=${year}`);
 
+export const kontoplanCsvUrl = (companyId: number, year: number): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/kontoplan/csv${queryString({ aar: String(year) })}`;
+
 export const suggestAccount = (
   companyId: number,
   number: string,

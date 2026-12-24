@@ -336,6 +336,19 @@ const EXACT: Record<string, string> = {
   'Sendt fra et annet program': 'Submitted from another program',
   'Merking angret': 'Mark withdrawn',
   'Angre merking': 'Withdraw mark',
+  'Angre merking av a-melding': 'Withdraw A-melding mark',
+  'Ble denne a-meldingen sendt til Skatteetaten?':
+    'Was this A-melding submitted to Skatteetaten?',
+  'Ja, den ble sendt': 'Yes, it was submitted',
+  'Nei, den ble ikke sendt til Skatteetaten': 'No, it was not submitted to Skatteetaten',
+  'Meldings-ID fra Skatteetaten': 'Meldings-ID from Skatteetaten',
+  'F.eks. fra A07 eller Altinn': 'E.g. from A07 or Altinn',
+  'Meldings-ID er fylt ut fra registreringen. Kontroller at den stemmer med Skatteetaten.':
+    'Meldings-ID was pre-filled from the record. Verify that it matches Skatteetaten.',
+  'Skatteetaten legger sammen flere opprinnelige a-meldinger for samme måned. Når du oppgir meldings-ID fra den forrige innsendingen, sender Myntos neste a-melding som erstatningsmelding slik at ingenting rapporteres dobbelt.':
+    'Skatteetaten adds multiple original A-meldinger for the same month together. When you enter the meldings-ID from the previous filing, Myntos sends the next A-melding as a replacement so nothing is double-reported.',
+  'Merkingen blir angret som feilregistrert, og du kan deretter sende en ny a-melding for måneden fra Myntos.':
+    'The mark will be withdrawn as entered by mistake, and you can then submit a new A-melding for the month from Myntos.',
   'Bekreftet levert hos Skatteetaten via A07.': 'Confirmed delivered to Skatteetaten via A07.',
   'Registrert som sendt fra et annet program.': 'Recorded as submitted from another program.',
   'Bekreftet via A07 fra Skatteetaten': 'Confirmed via A07 from Skatteetaten',
@@ -931,9 +944,17 @@ const EXACT: Record<string, string> = {
     'Enter 0 if you vary the amount from month to month or use hourly wages. You can always adjust the amount in each payroll run.',
   'Stillingsprosent (%)': 'FTE percentage (%)',
   'Timer per uke (100 % stilling)': 'Hours per week (100% FTE)',
-  'Yrkeskode (7 siffer STYRK-08)': 'Occupation code (7-digit STYRK-08)',
-  'Standard 1120105 er daglig leder / administrerende direktør.':
-    'Default 1120105 is Managing Director / CEO.',
+  'Yrkeskode (STYRK-98, Yrkeskatalogen)': 'Occupation code (STYRK-98, Yrkeskatalogen)',
+  'Søk på yrke eller 7-sifret kode, f.eks. daglig leder':
+    'Search by occupation or 7-digit code, e.g. daglig leder',
+  'Kode 1120105 er «Fylkesmann/statsforvalter» i Yrkeskatalogen (tidligere standardverdi). Kontroller at yrkeskoden stemmer, eller søk etter riktig stilling (for eksempel 1310101 for daglig leder med færre enn 10 ansatte, eller 1210203 med 10 eller flere).':
+    'Code 1120105 is "County Governor (Fylkesmann/statsforvalter)" in Yrkeskatalogen (a previous default). Verify that this code is correct, or search for the right occupation (for example 1310101 for managing director with fewer than 10 employees, or 1210203 with 10 or more).',
+  'Søk etter stilling i SSBs Yrkeskatalogen (STYRK-98) og velg fra listen. Kreves for ordinære arbeidsforhold før a-melding kan sendes.':
+    'Search for a job title in Statistics Norway’s Yrkeskatalogen (STYRK-98) and select from the list. Required for ordinary employments before submitting A-melding.',
+  'Yrkeskode (STYRK-98) må være 7 siffer. Søk etter stillingstittel og velg fra listen, eller la feltet stå tomt til senere.':
+    'Occupation code (STYRK-98) must be 7 digits. Search by job title and select from the list, or leave blank for now.',
+  'Nettolønn til utbetaling': 'Net pay to disburse',
+  'Slett utkast til lønnskjøring': 'Delete payroll draft',
   'Arbeidsforhold-ID (valgfri, genereres automatisk)':
     'Employment ID (optional, generated automatically)',
   'Lagre arbeidsforhold': 'Save employment',

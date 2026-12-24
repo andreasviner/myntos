@@ -94,6 +94,46 @@ describe('summariseAllocations (1-to-many invoice settlement)', () => {
     expect(suggestAllocation('450.50', 80000)).toBe('450,50');
     expect(suggestAllocation('450.50', 0)).toBe('450,50');
   });
+
+  it('supports optional customer overpayment remainder when bank line exceeds invoice totals', () => {
+    const base = summariseAllocations('5010.00', [
+      { amount: '5 000,00', outstanding: '5000.00' },
+    ]);
+    expect(base.isExact).toBe(false);
+    expect(base.remainingOre).toBe(1000);
+    expect(base.remainingDecimal).toBe('10.00');
+    expect(base.canBookOverpayment).toBe(true);
+    expect(base.canSubmit).toBe(false);
+
+    const allowed = summariseAllocations(
+      '5010.00',
+      [{ amount: '5 000,00', outstanding: '5000.00' }],
+      { allowOverpayment: true },
+    );
+    expect(allowed.isExact).toBe(false);
+    expect(allowed.canBookOverpayment).toBe(true);
+    expect(allowed.canSubmit).toBe(true);
+
+    // Invalid row (exceeding invoice outstanding) still blocks submission even with allowOverpayment.
+    const invalid = summariseAllocations(
+      '5010.00',
+      [{ amount: '5 005,00', outstanding: '5000.00' }],
+      { allowOverpayment: true },
+    );
+    expect(invalid.hasInvalid).toBe(true);
+    expect(invalid.canBookOverpayment).toBe(false);
+    expect(invalid.canSubmit).toBe(false);
+
+    // Negative remaining (over-allocated) cannot book overpayment.
+    const overAllocated = summariseAllocations(
+      '4000.00',
+      [{ amount: '4 500,00', outstanding: '5000.00' }],
+      { allowOverpayment: true },
+    );
+    expect(overAllocated.remainingOre).toBe(-50000);
+    expect(overAllocated.canBookOverpayment).toBe(false);
+    expect(overAllocated.canSubmit).toBe(false);
+  });
 });
 
 describe('summariseComposite (bank-line-to-composite split)', () => {

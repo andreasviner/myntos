@@ -788,8 +788,12 @@ and dynamic period placeholders (`{periode}`, `{måned}`, `{år}`, `{kvartal}`,
   before today. Needs `write`; may answer 202 `approval_pending`.
 - `POST /api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}/kjor`
   executes one template immediately according to its `automation_mode` (issues
-  and sends when `"auto_send"`, otherwise creates a draft). Declared `key_send`:
-  always waits for the person's approval on `/godkjenning/`.
+  and sends when `"auto_send"` and `next_issue_date` is today or earlier,
+  otherwise creates a draft). If triggered manually on an `"auto_send"` template
+  whose `next_issue_date` is still in the future, Myntos creates an editable
+  draft dated today (`status: "utkast"`) without issuing, sending, or advancing
+  `next_issue_date`, so no future-dated invoice is posted accidentally.
+  Declared `key_send`: always waits for the person's approval on `/godkjenning/`.
 
 **Refund an issued credit note (utbetaling / refusjon).** When a customer has
 already paid an invoice that is later credited (in full or in part) and the

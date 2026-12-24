@@ -55,6 +55,7 @@ from datetime import date, datetime
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.brand import brand_name
 from myntos.core.clock import oslo_today, utc_now
 from myntos.domain.arsoppgjor import accounts as closing_accounts
 from myntos.domain.ledger.chart import (
@@ -155,8 +156,8 @@ def check_may_be_bank(account: Account) -> None:
         return
     if account.account_number in LOCKED_ACCOUNTS:
         raise AccountInUseError(
-            f"konto {account.account_number} brukes av Myntos til noe annet og kan ikke være "
-            "en bankkonto"
+            f"konto {account.account_number} brukes av {brand_name()} til noe annet og kan ikke "
+            "være en bankkonto"
         )
     if account.account_number[:1] not in ("1", "2"):
         raise InvalidAccountNumberError(
@@ -398,6 +399,42 @@ async def get_account(db: AsyncSession, *, company: Company, account_pk: int) ->
     return account
 
 
+async def resolve_display_year(
+    db: AsyncSession,
+    *,
+    company: Company,
+    requested_year: int | None,
+    today: date | None = None,
+) -> int:
+    """Resolve which financial year to display for ``GET/POST/PATCH /kontoplan``.
+
+    An explicit ``requested_year`` is returned unchanged so a year outside the
+    company's books still refuses with :class:`PeriodOutsideBooksError`. When
+    omitted, prefers the current calendar year if it exists, then the latest
+    open financial year (for instance on 1 January before the new year has been
+    opened), then the latest existing financial year, and finally the current
+    calendar year.
+    """
+    if requested_year is not None:
+        return requested_year
+    current_year = (today or oslo_today()).year
+    years = list(
+        await db.scalars(
+            select(FinancialYear)
+            .where(FinancialYear.company_id == company.id)
+            .order_by(FinancialYear.year.desc())
+        )
+    )
+    if any(fy.year == current_year for fy in years):
+        return current_year
+    for fy in years:
+        if fy.closed_at is None:
+            return fy.year
+    if years:
+        return years[0].year
+    return current_year
+
+
 async def _year(db: AsyncSession, company: Company, year: int) -> FinancialYear:
     found = await db.scalar(
         select(FinancialYear).where(
@@ -405,7 +442,7 @@ async def _year(db: AsyncSession, company: Company, year: int) -> FinancialYear:
         )
     )
     if found is None:
-        raise PeriodOutsideBooksError(f"selskapet har ikke noe regnskapsår {year} i Myntos")
+        raise PeriodOutsideBooksError(f"selskapet har ikke noe regnskapsår {year} i {brand_name()}")
     return found
 
 
@@ -609,14 +646,15 @@ async def update_account(
     if is_active is not None and is_active != account.is_active:
         if not is_active and account.account_number in LOCKED_ACCOUNTS:
             raise AccountInUseError(
-                f"konto {account.account_number} brukes av Myntos selv og kan ikke deaktiveres"
+                f"konto {account.account_number} brukes av {brand_name()} selv og kan ikke "
+                "deaktiveres"
             )
         account.is_active = is_active
     if is_bank_account is not None and is_bank_account != counts_as_bank(account):
         if not is_bank_account and account.account_number in PAYMENT_ACCOUNTS:
             raise AccountInUseError(
-                f"konto {account.account_number} er der Myntos fører betalinger, og regnes "
-                "alltid med i banken"
+                f"konto {account.account_number} er der {brand_name()} fører betalinger, og "
+                "regnes alltid med i banken"
             )
         if is_bank_account:
             check_may_be_bank(account)
@@ -630,7 +668,7 @@ async def delete_account(db: AsyncSession, *, company: Company, account_pk: int)
     account = await get_account(db, company=company, account_pk=account_pk)
     if account.account_number in LOCKED_ACCOUNTS:
         raise AccountInUseError(
-            f"konto {account.account_number} brukes av Myntos selv og kan ikke slettes"
+            f"konto {account.account_number} brukes av {brand_name()} selv og kan ikke slettes"
         )
     reason = await _history(db, account)
     if reason is not None:

@@ -433,6 +433,31 @@
   margin: 0.75rem 0;
   font-variant-numeric: tabular-nums;
 }
+.bank-dialog .overpay-box:not([hidden]) {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg-tint);
+  margin: 0 0 0.85rem;
+}
+.bank-dialog .overpay-box .check-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+  font-weight: 560;
+  color: var(--fg-strong);
+  cursor: pointer;
+}
+.bank-dialog .overpay-box .check-field input[type='checkbox'] {
+  margin-top: 0.15rem;
+  accent-color: var(--accent);
+}
+.bank-dialog .overpay-account-wrap:not([hidden]) .field {
+  margin-bottom: 0;
+}
 .bank-dialog .tally-ok {
   color: var(--positive);
 }

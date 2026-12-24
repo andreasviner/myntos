@@ -500,6 +500,12 @@ async def period(
     )
     closed_at = await service.financial_year_closed_at(db, company, period_.year)
     settlement_balance = await service.settlement_account_balance(db, company)
+    settlement_pks = [
+        f.settlement_transaction_pk for f in filings if f.settlement_transaction_pk is not None
+    ]
+    settlement_infos = (
+        await service.settlement_voucher_info(db, company, settlement_pks) if settlement_pks else {}
+    )
     return PeriodResponse(
         company_id=company.id,
         year=period_.year,
@@ -558,6 +564,11 @@ async def period(
                 current_hash=current_hash,
                 current_fastsatt=booked,
                 settlement=paid.get(marked.id),
+                settlement_info=(
+                    settlement_infos.get(marked.settlement_transaction_pk)
+                    if marked.settlement_transaction_pk is not None
+                    else None
+                ),
             )
         ),
         elsewhere_proposal=_proposal_response(proposal),
@@ -567,6 +578,11 @@ async def period(
                 current_hash=current_hash,
                 current_fastsatt=booked,
                 settlement=paid.get(filing.id),
+                settlement_info=(
+                    settlement_infos.get(filing.settlement_transaction_pk)
+                    if filing.settlement_transaction_pk is not None
+                    else None
+                ),
             )
             for filing in filings
         ],
@@ -601,9 +617,11 @@ async def period_reconciliation(
        recently filed return before its payment deadline.
     3. **Prior-period pattern deviations:** compares sales basis, net VAT and
        active SAF-T MVA codes against the previous 1 to 3 active/filed terms of
-       the same ``naering``, flagging swings exceeding 50 % and 10 000 kr,
-       unusual flips from payable VAT to a refund, and previously regular SAF-T
-       codes dropping to 0.
+       the same ``naering``, flagging swings exceeding 50 % and 10 000 kr once
+       at least 2 prior terms provide a non-trivial baseline (so a single small
+       start-up period does not cause noisy percentage swings), unusual flips
+       from payable VAT to a refund, and previously regular SAF-T codes
+       dropping to 0.
     4. **Exemptions, registration and «Mottatt» inbox:** reminds a
        VAT-registered company to verify exemption basis for sales booked with
        codes ``5``/``6``, flags VAT account postings on a non-VAT-registered

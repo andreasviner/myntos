@@ -37,6 +37,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.formatting import format_kroner as _kroner
+from myntos.domain.bank import account_booking as bank_account_booking
 from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.errors import BankLineAlreadyMatchedError, BankMatchMismatchError
 from myntos.domain.bank.models import BankStatementLine
@@ -49,18 +50,24 @@ from myntos.domain.faktura.errors import (
 from myntos.domain.faktura.models import SalesDocument
 from myntos.domain.faktura.payments import PaymentState
 from myntos.domain.faktura.service import get_document
-from myntos.domain.ledger import parties, posting
+from myntos.domain.ledger import kontoplan, landbruk, parties, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
     BANK_ACCOUNT,
+    CASH_ACCOUNT,
+    CUSTOMER_ADVANCE_ACCOUNT,
     INVOICE_PAYMENT_VOUCHER_TYPE,
     PAYABLES_ACCOUNT,
     RECEIVABLES_ACCOUNT,
     SUPPLIER_PAYMENT_VOUCHER_TYPE,
 )
-from myntos.domain.ledger.errors import ChartIncompleteError, InactiveAccountError
-from myntos.domain.ledger.models import Company, Transaction, TransactionLine
+from myntos.domain.ledger.errors import (
+    ChartIncompleteError,
+    InactiveAccountError,
+    InvalidAccountNumberError,
+)
+from myntos.domain.ledger.models import Account, Company, Party, Transaction, TransactionLine
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.leverandor.errors import SupplierInvoiceNotPayableError
@@ -95,6 +102,8 @@ async def settle_multiple_invoices_from_line(
     customer_allocations: Sequence[CustomerInvoiceAllocation] = (),
     supplier_allocations: Sequence[SupplierInvoiceAllocation] = (),
     description: str | None = None,
+    allow_overpayment: bool = False,
+    overpayment_account_number: str | None = None,
     created_by_user_id: int | None = None,
     today: date | None = None,
 ) -> tuple[BankStatementLine, Transaction]:
@@ -121,8 +130,14 @@ async def settle_multiple_invoices_from_line(
             line=line,
             allocations=customer_allocations,
             description=description,
+            allow_overpayment=allow_overpayment,
+            overpayment_account_number=overpayment_account_number,
             created_by_user_id=created_by_user_id,
             today=today,
+        )
+    if allow_overpayment or (overpayment_account_number and overpayment_account_number.strip()):
+        raise BankMatchMismatchError(
+            "overbetaling med restkonto støttes bare ved innbetaling på kundefakturaer"
         )
     return await _settle_supplier_invoices(
         db,
@@ -135,6 +150,47 @@ async def settle_multiple_invoices_from_line(
     )
 
 
+async def _resolve_overpayment_account(
+    db: AsyncSession,
+    *,
+    company: Company,
+    overpayment_account_number: str | None,
+) -> Account:
+    """Resolve and validate the credit account for a customer overpayment remainder.
+
+    Defaults safely to ``2900`` (Forskudd fra kunder), auto-seeding standard
+    NS 4102 accounts on demand while refusing locked VAT/bank/closing accounts
+    and subledger control accounts ``1500``/``2400``.
+    """
+    target = (overpayment_account_number or "").strip() or CUSTOMER_ADVANCE_ACCOUNT
+    if (
+        target
+        in {
+            RECEIVABLES_ACCOUNT,
+            PAYABLES_ACCOUNT,
+            BANK_ACCOUNT,
+            CASH_ACCOUNT,
+        }
+        or target in kontoplan.LOCKED_ACCOUNTS
+    ):
+        raise InvalidAccountNumberError(
+            f"konto {target} kan ikke brukes som restkonto for overbetaling. "
+            "Velg for eksempel 2900 (Forskudd fra kunder), 7740 (Øreavrunding) eller "
+            "3900 (Annen driftsinntekt)"
+        )
+    account = await bank_account_booking.ensure_eligible_account(
+        db,
+        company=company,
+        account_number=target,
+        segments=landbruk.segments_for(company),
+    )
+    if account.is_bank_account:
+        raise InvalidAccountNumberError(
+            f"konto {target} er en bankkonto og kan ikke brukes som restkonto for overbetaling"
+        )
+    return account
+
+
 async def _settle_customer_invoices(
     db: AsyncSession,
     *,
@@ -144,6 +200,8 @@ async def _settle_customer_invoices(
     description: str | None,
     created_by_user_id: int | None,
     today: date | None,
+    allow_overpayment: bool = False,
+    overpayment_account_number: str | None = None,
 ) -> tuple[BankStatementLine, Transaction]:
     seen_ids: set[int] = set()
     checked: list[tuple[int, Decimal]] = []
@@ -223,7 +281,9 @@ async def _settle_customer_invoices(
             )
 
     allocated_total = sum((amount for _, amount in checked), ZERO)
-    if allocated_total != line.amount:
+    remainder = (line.amount - allocated_total).quantize(posting.ORE)
+    overpayment_enabled = allow_overpayment or bool((overpayment_account_number or "").strip())
+    if remainder < ZERO or (remainder > ZERO and not overpayment_enabled):
         raise BankMatchMismatchError(
             f"summen av fordelingen ({_kroner(allocated_total)} kr) må være nøyaktig lik "
             f"banklinjen ({_kroner(line.amount)} kr)"
@@ -233,6 +293,13 @@ async def _settle_customer_invoices(
         db, company, line.booking_date.year, on=line.booking_date
     )
     journal = await ledger_service._cash_journal(db, company)
+    overpayment_account: Account | None = None
+    if remainder > ZERO:
+        overpayment_account = await _resolve_overpayment_account(
+            db,
+            company=company,
+            overpayment_account_number=overpayment_account_number,
+        )
     accounts = await ledger_service._accounts_by_number(db, company)
     bank_gl = (await bank_service._payment_account_for_line(db, line)) or BANK_ACCOUNT
     for number in (bank_gl, RECEIVABLES_ACCOUNT):
@@ -255,12 +322,15 @@ async def _settle_customer_invoices(
             credit=ZERO,
         )
     ]
+    resolved_parties_by_id: dict[int, Party] = {}
     for doc, (_, amount) in zip(docs, checked, strict=True):
         party = (
             None
             if doc.party_id is None
             else await parties.get_party(db, company=company, party_pk=doc.party_id)
         )
+        if party is not None:
+            resolved_parties_by_id[party.id] = party
         line_desc = f"Innbetaling faktura {doc.document_number}, {doc.buyer_name}"[
             :_DESCRIPTION_LENGTH
         ]
@@ -272,6 +342,31 @@ async def _settle_customer_invoices(
                 debit=ZERO,
                 credit=amount,
                 settles_document_pk=doc.id,
+            )
+        )
+
+    if remainder > ZERO and overpayment_account is not None:
+        # Attach customer party on 2900 (Forskudd fra kunder) when all settled
+        # invoices belong to one customer, matching record_invoice_payment and
+        # SAF-T _CUSTOMER_ADVANCE_ACCOUNTS rules.
+        overpay_party = (
+            next(iter(resolved_parties_by_id.values()))
+            if overpayment_account.account_number == CUSTOMER_ADVANCE_ACCOUNT
+            and len(resolved_parties_by_id) == 1
+            else None
+        )
+        overpay_desc = (
+            f"Forskudd fra kunde (overbetaling), {voucher_desc}"
+            if overpayment_account.account_number == CUSTOMER_ADVANCE_ACCOUNT
+            else f"Overbetaling / restbeløp, {voucher_desc}"
+        )[:_DESCRIPTION_LENGTH]
+        voucher_lines.append(
+            TransactionLine(
+                account=overpayment_account,
+                party=overpay_party,
+                description=overpay_desc,
+                debit=ZERO,
+                credit=remainder,
             )
         )
 

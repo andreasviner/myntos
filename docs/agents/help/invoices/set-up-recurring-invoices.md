@@ -97,8 +97,12 @@ effects.
 
 - **Preview a saved template:** press «Forhåndsvis» on any row.
 - **Run a single template now:** press «Opprett utkast nå» (for draft modes) or
-  «Kjør nå» (for automatic sending, after confirmation). Myntos creates or
-  issues/sends the invoice and advances «Neste fakturadato» by one interval.
+  «Kjør nå» (for automatic sending, after confirmation). When «Neste fakturadato»
+  is today or earlier, Myntos creates or issues/sends the invoice and advances
+  «Neste fakturadato» by one interval. If you press «Kjør nå» while «Neste
+  fakturadato» is still in the future, Myntos creates an editable draft dated
+  today instead of posting or sending a future-dated invoice, leaving «Neste
+  fakturadato» unchanged so you can review and choose when to issue it.
 - **Create all due drafts:** press «Opprett forfalte utkast» at the top of the
   «Faste fakturaer og abonnement» card.
 - **Audit past runs:** press «Historikk» on any row to see scheduled dates,

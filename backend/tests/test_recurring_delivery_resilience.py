@@ -538,8 +538,12 @@ async def test_sweep_records_clean_domain_error_when_eea_mail_unconfigured(
         )
         assert len(runs) == 1
         assert runs[0].status == RecurringRunStatus.FEILET.value
-        assert "EØS-dokument-e-post er ikke konfigurert" in (runs[0].error_message or "")
-        assert "Uventet feil" not in (runs[0].error_message or "")
+        err = runs[0].error_message or ""
+        assert "E-postutsending av dokumenter er midlertidig utilgjengelig" in err
+        assert "installasjonen" not in err
+        assert "EEA_DOC_MAIL" not in err
+        assert ".env" not in err
+        assert "Uventet feil" not in err
 
 
 async def test_phase2_unexpected_email_exception_still_updates_run_and_logs(

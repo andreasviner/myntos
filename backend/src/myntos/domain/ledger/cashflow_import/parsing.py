@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 
+from myntos.core.brand import brand_name
 from myntos.domain.ledger import kontoplan, vatstatus
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES, CashFlowDirection, CashFlowType
 from myntos.domain.ledger.chart import NO_VAT_CODE, TAX_CODES_BY_CODE
@@ -300,7 +301,7 @@ def _resolve_category(
         chosen_acct = acct_match.group(1)
         if chosen_acct != entry_type.account_number:
             if chosen_acct in kontoplan.LOCKED_ACCOUNTS:
-                return None, None, f"konto {chosen_acct} er reservert av Myntos"
+                return None, None, f"konto {chosen_acct} er reservert av {brand_name()}"
             chosen_type = active_account_types.get(chosen_acct)
             base_type = active_account_types.get(entry_type.account_number)
             if chosen_type is None:

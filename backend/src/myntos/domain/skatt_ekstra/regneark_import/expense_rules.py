@@ -26,7 +26,11 @@ def _available_expense_types(company: Company) -> list[CashFlowType]:
     segments = landbruk.segments_for(company)
     return [
         t
-        for t in cashflow.types_for(CashFlowDirection.UT, segments=segments)
+        for t in cashflow.types_for(
+            CashFlowDirection.UT,
+            segments=segments,
+            organisation_form=company.organisation_form,
+        )
         if t.books_as is CashFlowDirection.UT and not t.is_refund and not t.deducts_from_sale
     ]
 

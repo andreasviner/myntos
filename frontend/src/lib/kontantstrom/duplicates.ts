@@ -1,11 +1,14 @@
 import { checkDuplicateDocuments, type DuplicateDocumentMatch } from '../api';
 import {
-  duplicateVoucherHref,
-  duplicateVoucherSummary,
   duplicateWarningHeading,
   groupDuplicateFiles,
   sha256Hex,
 } from '../bilag-duplicates';
+import {
+  formatVoucherRef,
+  voucherDuplicateHref,
+  voucherDuplicateSummary,
+} from '../voucher-ref';
 import { el, show } from '../dom';
 import { isKiAvailable } from '../features';
 import { fileSize } from '../format';
@@ -141,7 +144,7 @@ export function createFileDuplicates(ctx: KontantstromContext): FileDuplicatesCo
       fileSpan.className = 'dup-item-file';
       fileSpan.textContent = group.filename;
       const extraText = extra > 0 ? t(` (+ ${extra} til)`, ` (+ ${extra} more)`) : '';
-      line.append(fileSpan, ` · ${duplicateVoucherSummary(first)}${extraText}`);
+      line.append(fileSpan, ` · ${voucherDuplicateSummary(first)}${extraText}`);
 
       const actions = document.createElement('p');
       actions.className = 'dup-item-actions';
@@ -157,8 +160,9 @@ export function createFileDuplicates(ctx: KontantstromContext): FileDuplicatesCo
         actions.append(showBtn);
       } else {
         const link = document.createElement('a');
-        link.href = duplicateVoucherHref(first);
-        link.textContent = t(`Åpne bilag ${first.voucher_no}`, `Open voucher ${first.voucher_no}`);
+        link.href = voucherDuplicateHref(first);
+        const ref = formatVoucherRef(first);
+        link.textContent = t(`Åpne bilag ${ref}`, `Open voucher ${ref}`);
         actions.append(link);
       }
 

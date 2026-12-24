@@ -24,11 +24,13 @@ import { createRegister } from './register';
 import { createSplitLines } from './split_lines';
 import { activeDimensions, createKontantstromContext } from './state';
 import { createSuggestions } from './suggestions';
+import { createTypePrompts } from './type_prompts';
 
 export function initKontantstromPage(): void {
   const ctx = createKontantstromContext();
 
   const splitLines = createSplitLines(ctx);
+  const typePrompts = createTypePrompts(ctx);
   const partyCombobox = createPartyCombobox(ctx);
   const duplicates = createFileDuplicates(ctx);
   const suggestions = createSuggestions(ctx);
@@ -43,6 +45,8 @@ export function initKontantstromPage(): void {
     syncPaymentMethodGuard: splitLines.syncPaymentMethodGuard,
     syncReverseChargeHint: splitLines.syncReverseChargeHint,
     syncPartialVatVisibility: splitLines.syncPartialVatVisibility,
+    syncRentVatPrompt: typePrompts.syncRentVatPrompt,
+    syncAsWithdrawalHint: typePrompts.syncAsWithdrawalHint,
     fillTypes: splitLines.fillTypes,
     dimensionSelects: splitLines.dimensionSelects,
     chosenDimensions: splitLines.chosenDimensions,
@@ -205,6 +209,7 @@ export function initKontantstromPage(): void {
             }
           }
           splitLines.syncPartialVatVisibility();
+          typePrompts.syncRentVatPrompt();
           for (const lineTax of ctx.lineList.querySelectorAll<HTMLSelectElement>('.line-tax')) {
             const prevLineTax = lineTax.value;
             const row = lineTax.closest<HTMLElement>('.line-item');

@@ -52,6 +52,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </p>
     <p class="notice" id="wound-up" hidden></p>
 
+    <div class="zero-mva-banner" id="zero-mva-banner" hidden>
+      <div class="zero-mva-copy">
+        <p class="zero-mva-title" id="zero-mva-title"></p>
+        <p class="card-hint">
+          Mva-registrerte selskaper må også levere 0 kr-melding for terminer uten bilag. Merk dem
+          som sendt fra annet program eller lever 0 kr-melding under Mva-melding.
+        </p>
+      </div>
+      <div class="zero-mva-actions">
+        <a class="btn btn-soft btn-small" id="zero-mva-link" href="/mva/">Se terminene →</a>
+      </div>
+    </div>
+
     <div class="card">
       <div class="table-scroll">
         <table class="data">
@@ -173,6 +186,36 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     background: var(--gold-soft);
     color: var(--fg);
   }
+  .zero-mva-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    margin: 0 0 1rem;
+    padding: 0.9rem 1.15rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--gold-line);
+    background: var(--gold-soft);
+    font-size: 0.92rem;
+  }
+  .zero-mva-copy {
+    display: grid;
+    gap: 0.25rem;
+    max-width: 66ch;
+  }
+  .zero-mva-copy p {
+    margin: 0;
+  }
+  .zero-mva-title {
+    font-weight: 650;
+    color: var(--fg-strong);
+  }
+  .zero-mva-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
   .meta-note {
     margin-top: 1rem;
     color: var(--muted);
@@ -290,6 +333,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate } from '../lib/format';
   import { distance, placeFor, shiftText, sourceLabel, statusText, toneOf } from '../lib/frister';
+  import { zeroOverdueFristerHref, zeroOverdueSummary } from '../lib/mva';
   import { formatOsloDateTime } from '../lib/perioder';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -407,6 +451,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       );
     }
     show(woundUp, found.wound_up_on !== null);
+
+    const unmarkedZeroTerms = found.unmarked_zero_mva_terms ?? [];
+    const zeroBanner = el('#zero-mva-banner');
+    show(zeroBanner, unmarkedZeroTerms.length > 0);
+    if (unmarkedZeroTerms.length > 0) {
+      el('#zero-mva-title').textContent = zeroOverdueSummary(unmarkedZeroTerms.length);
+      el<HTMLAnchorElement>('#zero-mva-link').href = zeroOverdueFristerHref(unmarkedZeroTerms);
+    }
 
     // Hvor ferskt svaret om årsregnskapet er: det er Enhetsregisterets, fra sist Myntos spurte.
     const registerNote = el('#register-note');

@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -180,19 +180,30 @@ def _filtered(
             .exists()
         )
     if search:
-        pattern = f"%{search.strip()}%"
-        query = query.where(
-            or_(
-                Transaction.description.ilike(pattern),
-                Transaction.transaction_id.ilike(pattern),
-                select(TransactionLine.id)
-                .where(
-                    TransactionLine.transaction_pk == Transaction.id,
-                    TransactionLine.description.ilike(pattern),
-                )
-                .exists(),
+        cleaned_search = search.strip()
+        pattern = f"%{cleaned_search}%"
+        search_clauses = [
+            Transaction.description.ilike(pattern),
+            Transaction.transaction_id.ilike(pattern),
+            select(TransactionLine.id)
+            .where(
+                TransactionLine.transaction_pk == Transaction.id,
+                TransactionLine.description.ilike(pattern),
             )
-        )
+            .exists(),
+        ]
+        stripped_ref = cleaned_search
+        if stripped_ref.lower().startswith("bilag "):
+            stripped_ref = stripped_ref[6:].strip()
+        ref_parts = stripped_ref.split(None, 1)
+        if len(ref_parts) == 2 and ref_parts[0].isalnum():
+            search_clauses.append(
+                and_(
+                    Journal.journal_id.ilike(ref_parts[0]),
+                    Transaction.transaction_id.ilike(f"%{ref_parts[1].strip()}%"),
+                )
+            )
+        query = query.where(or_(*search_clauses))
     if with_documents:
         query = query.where(
             select(Attachment.id)

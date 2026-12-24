@@ -38,6 +38,7 @@ from myntos.api.deps import (
 from myntos.api.files import file_response
 from myntos.api.v1 import open_banking_ztl as ztl_api
 from myntos.api.v1.bank_payments_helpers import (
+    _balance_comparison_response,
     _batch_response,
     _consent_response,
     _localize_open_banking_message,
@@ -134,7 +135,11 @@ async def list_bank_account_reconciliation(
     Returns exact ``Decimal`` GL closing balances (cumulative posted debit minus credit up to
     ``as_of``), latest statement closing balance on or before ``as_of``, exact difference in NOK,
     count of unmatched bank lines on that account, and reconciliation status (``avstemt``,
-    ``avvik``, or ``mangler_utskrift``). Needs ``ledger:read``.
+    ``avvik``, or ``mangler_utskrift``). When multiple bank accounts share the same GL account
+    (``shared_ledger_account: true``, ``shared_bank_account_count >= 2``), their statement
+    balances are summed into ``combined_bank_balance`` and compared together against the shared
+    GL balance (``combined_difference`` and ``difference``), while each row keeps its own
+    ``statement_closing_balance`` visible. Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     rows = await bank_service.compare_all_bank_account_balances(
@@ -143,34 +148,7 @@ async def list_bank_account_reconciliation(
         as_of=per_dato,
         include_psd2=can_see_psd2(request, context),
     )
-    return [
-        BankAccountBalanceResponse(
-            company_id=r.company_id,
-            bank_account_id=r.bank_account_id,
-            account=r.account,
-            label=r.label,
-            currency=r.currency,
-            ledger_account_number=r.ledger_account_number,
-            ledger_account_description=r.ledger_account_description,
-            as_of=r.as_of,
-            gl_balance=r.gl_balance,
-            statement_closing_balance=r.statement_closing_balance,
-            statement_date=r.statement_date,
-            statement_id=r.statement_id,
-            difference=r.difference,
-            unmatched_line_count=r.unmatched_line_count,
-            status=r.status,
-            connected_account_id=r.connected_account_id,
-            psd2_booked_balance=r.psd2_booked_balance,
-            psd2_available_balance=r.psd2_available_balance,
-            psd2_balance_currency=r.psd2_balance_currency,
-            psd2_balance_fetched_at=r.psd2_balance_fetched_at,
-            psd2_last_synced_at=r.psd2_last_synced_at,
-            psd2_consent_status=r.psd2_consent_status,
-            live_gl_difference=r.live_gl_difference,
-        )
-        for r in rows
-    ]
+    return [_balance_comparison_response(r) for r in rows]
 
 
 @router.patch(

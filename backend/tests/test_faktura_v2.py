@@ -425,8 +425,8 @@ def test_english_invoice_pdf_inherits_party_language_and_keeps_norwegian_legal_m
     assert "Bill to" in text
     assert "Total due" in text
     assert "Account number" in text
-    # Mandatory Norwegian § 5-1 legal disclosures remain verbatim.
-    assert "Org.nr. 910000004 MVA" in text
+    # Mandatory Norwegian § 5-1 legal disclosures remain verbatim (with spaced org.nr.).
+    assert "Org.nr. 910 000 004 MVA" in text
     assert "Foretaksregisteret" in text
 
     # English credit note inherits "en".

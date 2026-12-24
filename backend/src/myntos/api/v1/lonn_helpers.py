@@ -431,9 +431,9 @@ def _run_response(
         if ln_resp.requires_holiday_pay_year_choice:
             warnings.append(
                 f"{ln_resp.employee_name} får utbetalt {ln_resp.holiday_pay_payout:.2f} kr i "
-                f"feriepenger uten registrert opptjening fra {run.year - 1} i Myntos. Oppgi "
-                f'holiday_pay_earning_year ("prior" for {run.year - 1} trekkfritt, eller '
-                f'"current" for {run.year} skattepliktig) før bokføring.'
+                f"feriepenger uten registrert opptjening fra {run.year - 1} i Myntos. Velg om "
+                f"feriepengene er opptjent i {run.year - 1} (trekkfritt) eller i {run.year} "
+                "(skattepliktig) før bokføring."
             )
     return PayrollRunResponse(
         id=run.id,

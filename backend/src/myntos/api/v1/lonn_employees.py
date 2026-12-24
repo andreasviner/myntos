@@ -368,9 +368,13 @@ async def create_employment(
     """Create an employment contract (arbeidsforhold) for an employee.
 
     Required for A-melding reporting and automatic fixed monthly salary
-    calculation. ``occupation_code`` must be a 7-digit STYRK-08 code (default
-    ``1120105`` for daglig leder). ``arbeidsforhold_id`` is generated
-    automatically if omitted. Needs ``ledger:write``; keys need ``write``.
+    calculation. ``occupation_code`` is an optional 7-digit STYRK-98
+    (Yrkeskatalogen, SSB Klass 145) code (for example ``1310101`` for daglig
+    leder with fewer than 10 employees, or ``1210203`` with 10 or more). When
+    omitted or blank, ``null`` is stored (no fabricated default); active
+    ordinary and maritime employments require an occupation code before
+    A-melding submission. ``arbeidsforhold_id`` is generated automatically if
+    omitted. Needs ``ledger:write``; keys need ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     start_date = _parse_employment_date(payload.start_date, error_message=_START_DATE_ERROR)
@@ -415,8 +419,10 @@ async def update_employment(
 ) -> EmploymentResponse:
     """Update an existing employment (start date, salary, FTE %, occupation code, or end date).
 
-    Refusals: 404 ``employment_not_found``, 422 ``invalid_payroll_data``. Needs
-    ``ledger:write``; keys need ``write``.
+    Pass a 7-digit STYRK-98 (Yrkeskatalogen) ``occupation_code`` to set or
+    change it, or pass ``null`` / ``""`` to clear it (omitting the field leaves
+    it unchanged). Refusals: 404 ``employment_not_found``, 422
+    ``invalid_payroll_data``. Needs ``ledger:write``; keys need ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     start_date = (
@@ -449,6 +455,7 @@ async def update_employment(
         fte_percent=fte_percent,
         hours_per_week=hours_per_week,
         occupation_code=payload.occupation_code,
+        update_occupation_code="occupation_code" in payload.model_fields_set,
         salary_type=payload.salary_type,
         remuneration_type=payload.remuneration_type,
         end_date=end_date,

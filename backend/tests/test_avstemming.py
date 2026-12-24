@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -171,7 +171,7 @@ def _post_manual(
 
 
 def _check_by_code(report: dict[str, Any], code: str) -> dict[str, Any]:
-    return next(item for item in report["checks"] if item["code"] == code)
+    return cast(dict[str, Any], next(item for item in report["checks"] if item["code"] == code))
 
 
 # ---------------------------------------------------------------------------

@@ -561,3 +561,44 @@ def test_every_account_the_year_end_close_names_is_locked() -> None:
         *closing.CLOSING_ACCOUNTS,
     }
     assert named <= kontoplan.LOCKED_ACCOUNTS
+
+
+def test_kontoplan_csv_export_filters_formula_defence_and_isolation(client: TestClient) -> None:
+    from tests.conftest import register
+
+    session = register(client)
+    organization_id = session["memberships"][0]["organization_id"]
+    mine = create_company(client, organization_id)
+    theirs = create_company(client, organization_id, orgnr=OTHER_ORGNR, name="Andre AS")
+    assert (
+        add(client, mine["id"], number="6820", description="=SUM(A1:A2) Hosting").status_code == 201
+    )
+    assert add(client, theirs["id"], number="6821", description="Hemmelig konto").status_code == 201
+
+    resp = client.get(f"/api/v1/companies/{mine['id']}/kontoplan/csv?aar={THIS_YEAR}")
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("text/csv")
+    assert f"kontoplan-{THIS_YEAR}.csv" in resp.headers["content-disposition"]
+    raw = resp.content
+    assert raw.startswith(b"\xef\xbb\xbf")  # UTF-8 BOM for Norwegian Excel
+    text = raw.decode("utf-8-sig")
+    assert (
+        "Kontonummer;Navn;Kontotype;Grupperingskategori;Grupperingskode;Næringsspesifikasjon;Status;Bankkonto"
+        in text
+    )
+    assert "6820;'=SUM(A1:A2) Hosting;" in text  # formula-injection neutralized
+    assert "1920;" in text and ";Aktiv;Ja" in text
+    assert "6821;" not in text  # other company stays strictly out
+
+    filtered = client.get(
+        f"/api/v1/companies/{mine['id']}/kontoplan/csv?aar={THIS_YEAR}&klasse=6&sok=hosting"
+    )
+    assert filtered.status_code == 200
+    f_text = filtered.content.decode("utf-8-sig")
+    assert "6820;" in f_text
+    assert "1920;" not in f_text
+
+    # Unknown year refuses consistently with GET /kontoplan.
+    bad_year = client.get(f"/api/v1/companies/{mine['id']}/kontoplan/csv?aar=1999")
+    assert bad_year.status_code == 422
+    assert bad_year.json()["code"] == "period_outside_books"

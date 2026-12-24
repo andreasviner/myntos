@@ -249,6 +249,15 @@ class BookIncomingMailRequest(BaseModel):
     # Book onto 2400 Leverandørgjeld as an unpaid supplier invoice instead of a
     # paid cash-flow entry against 1920/1900. Requires party_id and invoice_number.
     as_supplier_invoice: bool = False
+    # Book as a private outlay paid out of pocket by the owner or an employee
+    # instead of from the company's bank/cash/credit card. Credits 2060
+    # Privatkonto on ENK/ANS/DA/PRIVAT (or 2910 when paid_by_role="ansatt"),
+    # and credits 2910 Gjeld til ansatte (or 2915 Kortsiktig gjeld til aksjonær
+    # when paid_by_role="eier") on AS/ASA/NUF/etc. Cannot be combined with
+    # as_supplier_invoice=true.
+    paid_privately: bool = False
+    paid_by_role: Literal["eier", "ansatt"] | None = None
+    paid_by_name: str | None = Field(default=None, max_length=200)
     invoice_number: str | None = Field(default=None, max_length=128)
     due_date: date | None = None
     payment_reference: str | None = Field(default=None, max_length=64)

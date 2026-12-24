@@ -220,6 +220,8 @@ const EXACT: Record<string, string> = {
   'Minstebeløp (kr, valgfritt)': 'Minimum amount (NOK, optional)',
   'Maksbeløp (kr, valgfritt)': 'Maximum amount (NOK, optional)',
   'Mva-kode (valgfritt)': 'VAT code (optional)',
+  'Uten valgt mva-kode bokføres regelen med kode 0 (ingen mva-fradrag), fordi en banklinje ikke er et mva-bilag.':
+    'Without a selected VAT code, the rule posts with code 0 (no VAT deduction), because a bank line is not a VAT voucher.',
   'Motpart (valgfritt)': 'Counterparty (optional)',
   'Beskrivelsesmal (valgfritt)': 'Description template (optional)',
   'F.eks. Bankgebyr {motpart}': 'E.g. Bank fee {motpart}',
@@ -238,6 +240,10 @@ const EXACT: Record<string, string> = {
   'Banklinje:': 'Bank line:',
   'Fordelt:': 'Allocated:',
   'Gjenstår:': 'Remaining:',
+  'Bokfør overbetaling på egen restkonto': 'Post overpayment to a separate remainder account',
+  'Restkonto for overbetaling': 'Remainder account for overpayment',
+  'Standard er 2900 Forskudd fra kunder, slik at beløpet vises som gjeld til kunden til det tilbakebetales eller motregnes.':
+    'Default is 2900 Customer advances, so the amount is recorded as owed to the customer until refunded or offset.',
   'Standardtekst brukes hvis tomt': 'Default description used if blank',
   'Bokfør fordeling': 'Post allocation',
   'Del opp i sammensatt bilag': 'Split into compound voucher',

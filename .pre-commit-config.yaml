@@ -44,4 +44,4 @@ repos:
         entry: uv run --directory backend pytest -q -n 0 tests/test_ci_supply_chain.py
         language: system
         pass_filenames: false
-        files: ^(\.github/dependabot\.yml|\.github/workflows/.*\.ya?ml|\.gitleaks\.toml|\.pre-commit-config\.yaml|(backend|frontend)/Dockerfile|backend/tests/test_ci_supply_chain\.py)$
+        files: ^(\.github/dependabot\.yml|\.github/workflows/.*\.ya?ml|\.gitleaks\.toml|\.pre-commit-config\.yaml|(backend|frontend)/Dockerfile|frontend/astro\.config\.mjs|backend/tests/(test_ci_supply_chain|verify_postgres_ci)\.py)$

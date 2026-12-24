@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
@@ -96,6 +96,10 @@ class BankAccountBalanceComparison:
     psd2_last_synced_at: datetime | None = None
     psd2_consent_status: str | None = None
     live_gl_difference: Decimal | None = None
+    shared_ledger_account: bool = False
+    shared_bank_account_count: int = 1
+    combined_bank_balance: Decimal | None = None
+    combined_difference: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -174,6 +178,35 @@ async def update_bank_account_gl_mapping(
     return bank_account
 
 
+async def _gl_balance_as_of(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    gl_number: str,
+    cutoff: date,
+) -> Decimal:
+    """Cumulative posted debit minus credit on ``gl_number`` up to ``cutoff``."""
+    row = (
+        await db.execute(
+            select(
+                func.coalesce(func.sum(TransactionLine.debit), ZERO),
+                func.coalesce(func.sum(TransactionLine.credit), ZERO),
+            )
+            .join(Account, Account.id == TransactionLine.account_id)
+            .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company_id,
+                Account.company_id == company_id,
+                Account.account_number == gl_number,
+                Transaction.posted_at.is_not(None),
+                Transaction.transaction_date <= cutoff,
+            )
+        )
+    ).one()
+    return (Decimal(str(row[0])) - Decimal(str(row[1]))).quantize(_ORE)
+
+
 async def compare_all_bank_account_balances(
     db: AsyncSession,
     *,
@@ -181,7 +214,17 @@ async def compare_all_bank_account_balances(
     as_of: date | None = None,
     include_psd2: bool = True,
 ) -> list[BankAccountBalanceComparison]:
-    """Compare every registered bank account on ``company`` against its mapped GL account."""
+    """Compare every registered bank account on ``company`` against its mapped GL account.
+
+    When multiple physical bank accounts share the same general ledger account
+    (for example a current account and a savings account both mapped to ``1920``),
+    the ledger only holds their combined balance. Comparing each bank account
+    individually against the whole ``1920`` balance would show a false
+    discrepancy on every row even when the books agree. Shared accounts are
+    therefore aggregated per ``ledger_account_number`` for ``combined_bank_balance``,
+    ``combined_difference``, ``difference``, and ``status``, while preserving
+    each account's own ``statement_closing_balance`` and PSD2 balances.
+    """
     accounts = list(
         await db.scalars(
             select(CompanyBankAccount)
@@ -192,9 +235,9 @@ async def compare_all_bank_account_balances(
     connected_map = (
         await connected_accounts_by_bank_account(db, company=company) if include_psd2 else {}
     )
-    results: list[BankAccountBalanceComparison] = []
+    raw_results: list[BankAccountBalanceComparison] = []
     for bank_account in accounts:
-        results.append(
+        raw_results.append(
             await _compare_single_account(
                 db,
                 company=company,
@@ -204,7 +247,137 @@ async def compare_all_bank_account_balances(
                 include_psd2=include_psd2,
             )
         )
-    return results
+
+    # Group by mapped GL account so shared-ledger bank accounts compare their
+    # combined bank balance against the shared GL balance.
+    by_gl: dict[str, list[BankAccountBalanceComparison]] = {}
+    for item in raw_results:
+        by_gl.setdefault(item.ledger_account_number, []).append(item)
+
+    gl_overrides: dict[int, BankAccountBalanceComparison] = {}
+    for gl_number, group in by_gl.items():
+        if len(group) == 1:
+            single = group[0]
+            gl_overrides[single.bank_account_id] = replace(
+                single,
+                shared_ledger_account=False,
+                shared_bank_account_count=1,
+                combined_bank_balance=single.statement_closing_balance,
+                combined_difference=single.difference,
+            )
+            continue
+
+        count = len(group)
+        with_stmt = [item for item in group if item.statement_closing_balance is not None]
+        nok_psd2 = [
+            item
+            for item in group
+            if item.psd2_booked_balance is not None
+            and (item.psd2_balance_currency or item.currency).upper() == camt.NOK
+        ]
+
+        if with_stmt:
+            group_cutoff = as_of or max(item.as_of for item in with_stmt)
+            matching_row = next((item for item in group if item.as_of == group_cutoff), None)
+            group_gl_balance = (
+                matching_row.gl_balance
+                if matching_row is not None
+                else await _gl_balance_as_of(
+                    db, company_id=company.id, gl_number=gl_number, cutoff=group_cutoff
+                )
+            )
+            combined_bank = sum(
+                (
+                    item.statement_closing_balance
+                    for item in with_stmt
+                    if item.statement_closing_balance is not None
+                ),
+                ZERO,
+            ).quantize(_ORE)
+            combined_diff = (group_gl_balance - combined_bank).quantize(_ORE)
+            combined_live_diff: Decimal | None = None
+            if nok_psd2:
+                combined_psd2 = sum(
+                    (
+                        item.psd2_booked_balance
+                        for item in nok_psd2
+                        if item.psd2_booked_balance is not None
+                    ),
+                    ZERO,
+                ).quantize(_ORE)
+                combined_live_diff = (group_gl_balance - combined_psd2).quantize(_ORE)
+
+            for item in group:
+                has_nok_psd2 = (
+                    item.psd2_booked_balance is not None
+                    and (item.psd2_balance_currency or item.currency).upper() == camt.NOK
+                )
+                row_live_diff = combined_live_diff if has_nok_psd2 else item.live_gl_difference
+                if item.statement_closing_balance is not None:
+                    row_status: BalanceCheckStatus = "avstemt" if combined_diff == ZERO else "avvik"
+                    gl_overrides[item.bank_account_id] = replace(
+                        item,
+                        as_of=group_cutoff,
+                        gl_balance=group_gl_balance,
+                        difference=combined_diff,
+                        status=row_status,
+                        live_gl_difference=row_live_diff,
+                        shared_ledger_account=True,
+                        shared_bank_account_count=count,
+                        combined_bank_balance=combined_bank,
+                        combined_difference=combined_diff,
+                    )
+                else:
+                    gl_overrides[item.bank_account_id] = replace(
+                        item,
+                        as_of=group_cutoff,
+                        gl_balance=group_gl_balance,
+                        difference=None,
+                        status="mangler_utskrift",
+                        live_gl_difference=row_live_diff,
+                        shared_ledger_account=True,
+                        shared_bank_account_count=count,
+                        combined_bank_balance=combined_bank,
+                        combined_difference=combined_diff,
+                    )
+        else:
+            combined_live_diff = None
+            if nok_psd2:
+                group_cutoff = as_of or max(item.as_of for item in nok_psd2)
+                matching_row = next((item for item in group if item.as_of == group_cutoff), None)
+                group_gl_balance = (
+                    matching_row.gl_balance
+                    if matching_row is not None
+                    else await _gl_balance_as_of(
+                        db, company_id=company.id, gl_number=gl_number, cutoff=group_cutoff
+                    )
+                )
+                combined_psd2 = sum(
+                    (
+                        item.psd2_booked_balance
+                        for item in nok_psd2
+                        if item.psd2_booked_balance is not None
+                    ),
+                    ZERO,
+                ).quantize(_ORE)
+                combined_live_diff = (group_gl_balance - combined_psd2).quantize(_ORE)
+            for item in group:
+                has_nok_psd2 = (
+                    item.psd2_booked_balance is not None
+                    and (item.psd2_balance_currency or item.currency).upper() == camt.NOK
+                )
+                gl_overrides[item.bank_account_id] = replace(
+                    item,
+                    live_gl_difference=(
+                        combined_live_diff if has_nok_psd2 else item.live_gl_difference
+                    ),
+                    shared_ledger_account=True,
+                    shared_bank_account_count=count,
+                    combined_bank_balance=None,
+                    combined_difference=None,
+                )
+
+    return [gl_overrides[item.bank_account_id] for item in raw_results]
 
 
 async def _compare_single_account(
@@ -242,25 +415,9 @@ async def _compare_single_account(
         )
     )
 
-    row = (
-        await db.execute(
-            select(
-                func.coalesce(func.sum(TransactionLine.debit), ZERO),
-                func.coalesce(func.sum(TransactionLine.credit), ZERO),
-            )
-            .join(Account, Account.id == TransactionLine.account_id)
-            .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
-            .join(Journal, Journal.id == Transaction.journal_id)
-            .where(
-                Journal.company_id == company.id,
-                Account.company_id == company.id,
-                Account.account_number == gl_number,
-                Transaction.posted_at.is_not(None),
-                Transaction.transaction_date <= cutoff,
-            )
-        )
-    ).one()
-    gl_balance = (Decimal(str(row[0])) - Decimal(str(row[1]))).quantize(_ORE)
+    gl_balance = await _gl_balance_as_of(
+        db, company_id=company.id, gl_number=gl_number, cutoff=cutoff
+    )
 
     unmatched_query = select(func.count(BankStatementLine.id)).where(
         BankStatementLine.company_id == company.id,

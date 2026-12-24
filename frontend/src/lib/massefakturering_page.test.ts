@@ -9,8 +9,10 @@ import {
 import {
   customerClassificationBadge,
   customerTypeSelectValue,
+  filterParties,
   parseCustomerTypeSelect,
 } from './parter_page';
+import { resolveDefaultEmailForDocument } from './massefakturering_portal';
 
 describe('parter & massefakturering private vs business classification (#6)', () => {
   it('maps Party.is_business to and from form select values cleanly', () => {
@@ -114,5 +116,68 @@ describe('parter & massefakturering private vs business classification (#6)', ()
       ],
     });
     expect(msg).toContain('2 som privatperson');
+  });
+
+  it('filters parties by email and resolves default portal email from customer record (Item 4)', () => {
+    const customers = [
+      {
+        id: 10,
+        party_id: '10001',
+        party_type: 'kunde' as const,
+        name: 'Fjord Design AS',
+        orgnr: '915933149',
+        email: 'faktura@fjorddesign.no',
+        address_line: 'Storgata 1',
+        postal_code: '0155',
+        city: 'Oslo',
+        country: 'NO',
+        is_business: true,
+        invoice_language: null,
+        balance_account_id: 1,
+        default_buyer_reference: null,
+        default_order_reference: null,
+        reference_required: false,
+        created_at: '2026-12-20T00:00:00Z',
+      },
+      {
+        id: 11,
+        party_id: '10002',
+        party_type: 'kunde' as const,
+        name: 'Uten Epost AS',
+        orgnr: null,
+        email: null,
+        address_line: null,
+        postal_code: null,
+        city: 'Bergen',
+        country: 'NO',
+        is_business: false,
+        invoice_language: null,
+        balance_account_id: 1,
+        default_buyer_reference: null,
+        default_order_reference: null,
+        reference_required: false,
+        created_at: '2026-12-20T00:00:00Z',
+      },
+    ];
+
+    expect(filterParties(customers, 'fjorddesign.no', '').map((p) => p.id)).toEqual([10]);
+    expect(
+      resolveDefaultEmailForDocument(
+        'faktura',
+        50,
+        [{ id: 50, party_id: 10 } as never],
+        [],
+        customers,
+      ),
+    ).toBe('faktura@fjorddesign.no');
+    expect(
+      resolveDefaultEmailForDocument(
+        'tilbud',
+        60,
+        [],
+        [{ id: 60, party_id: 11 } as never],
+        customers,
+      ),
+    ).toBe('');
   });
 });

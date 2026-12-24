@@ -856,8 +856,9 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
             <label class="field" for="mail-book-mode">
               <span>Hvordan skal den bokføres?</span>
               <select id="mail-book-mode">
-                <option value="paid">Allerede betalt (bank eller kontant)</option>
+                <option value="paid">Allerede betalt (bank, kort eller kontant)</option>
                 <option value="supplier_invoice">Ubetalt leverandørfaktura (konto 2400)</option>
+                <option value="private_outlay">Betalt privat (eier eller ansatt)</option>
               </select>
             </label>
 
@@ -942,6 +943,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
                 <span>Betalt via</span>
                 <select id="mail-book-method">
                   <option value="bank">Bank (1920)</option>
+                  <option value="kredittkort">Kredittkort (2385)</option>
                   <option value="kontant">Kontant (1900)</option>
                 </select>
               </label>
@@ -949,6 +951,27 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
                 <span>Forfallsdato</span>
                 <input type="date" id="mail-book-due-date" />
               </label>
+            </div>
+            <div class="mail-private-outlay-box" id="mail-private-outlay-wrap" hidden>
+              <div class="form-row form-row-pair">
+                <label class="field" for="mail-book-paid-by-role">
+                  <span>Betalt privat av</span>
+                  <select id="mail-book-paid-by-role">
+                    <option value="eier">Eier</option>
+                    <option value="ansatt">Ansatt</option>
+                  </select>
+                </label>
+                <label class="field" for="mail-book-paid-by-name">
+                  <span>Navn (valgfritt)</span>
+                  <input
+                    type="text"
+                    id="mail-book-paid-by-name"
+                    maxlength="200"
+                    placeholder="F.eks. Ola Nordmann"
+                  />
+                </label>
+              </div>
+              <p class="field-hint" id="mail-private-outlay-hint"></p>
             </div>
             <p class="field-hint tax-reverse-hint" id="mail-tax-reverse-hint" hidden></p>
 
@@ -1144,10 +1167,13 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
     wireMottakInboxControls,
   } from '../lib/mottak_inbox_controls';
   import {
-    describePrepaidInvoice,
-    renderEhfAmountStrip,
-    SUPPORTED_EHF_FX_CURRENCIES,
-  } from '../lib/mottak_prepaid';
+    parseMailBookingMode,
+    parseMailPaymentMethod,
+    parsePaidByRole,
+    syncEhfBookingModeDom,
+    syncMailBookingModeDom,
+  } from '../lib/mottak_booking_mode';
+  import { renderEhfAmountStrip } from '../lib/mottak_prepaid';
   import { wireMailDetailActions } from '../lib/mottak_mail_actions';
   import {
     mountMottakQuickSupplier,
@@ -1781,9 +1807,12 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
   }
 
   function syncMailIncomeNote(): void {
-    const asAp = el<HTMLSelectElement>('#mail-book-mode').value === 'supplier_invoice';
+    const mode = parseMailBookingMode(el<HTMLSelectElement>('#mail-book-mode').value);
     const picked = directAccountMode ? (mailAccountPicker?.getSelectedAccount() ?? null) : null;
-    show(mailAccountIncomeNote, !asAp && picked !== null && picked.account_type === 'inntekt');
+    show(
+      mailAccountIncomeNote,
+      mode === 'paid' && picked !== null && picked.account_type === 'inntekt',
+    );
   }
 
   function applyDirectAccountSelection(
@@ -1855,8 +1884,20 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
       return;
     }
     const isEhf = target === 'ehf';
-    const asAp =
-      el<HTMLSelectElement>(isEhf ? '#book-mode' : '#mail-book-mode').value === 'supplier_invoice';
+    const mailMode = isEhf
+      ? (el<HTMLSelectElement>('#book-mode').value === 'supplier_invoice'
+          ? 'supplier_invoice'
+          : 'paid')
+      : parseMailBookingMode(el<HTMLSelectElement>('#mail-book-mode').value);
+    const asAp = mailMode === 'supplier_invoice';
+    const paidPrivately = !isEhf && mailMode === 'private_outlay';
+    const paidByRole = paidPrivately
+      ? parsePaidByRole(el<HTMLSelectElement>('#mail-book-paid-by-role').value)
+      : null;
+    const organisationForm = selskap?.organisation_form ?? null;
+    const paymentMethod = parseMailPaymentMethod(
+      el<HTMLSelectElement>(isEhf ? '#book-method' : '#mail-book-method').value,
+    );
 
     if (!isEhf && mailCompositeCtrl?.isActive()) {
       const compPreview = formatCompositePostingPreview(
@@ -1864,7 +1905,10 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
         catalogue,
         {
           asSupplierInvoice: asAp,
-          paymentMethod: el<HTMLSelectElement>('#mail-book-method').value as 'bank' | 'kontant',
+          paymentMethod,
+          paidPrivately,
+          paidByRole,
+          organisationForm,
         },
       );
       node.textContent = compPreview ?? '';
@@ -1898,11 +1942,12 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
       rawAmount: el<HTMLInputElement>(isEhf ? '#book-amount' : '#mail-book-amount').value,
       taxCode: taxObj,
       asSupplierInvoice: asAp,
-      paymentMethod: el<HTMLSelectElement>(isEhf ? '#book-method' : '#mail-book-method').value as
-        | 'bank'
-        | 'kontant',
+      paymentMethod,
+      paidPrivately,
+      paidByRole,
+      organisationForm,
       isCreditNote: isEhf && selectedEhf?.document_type === 'kreditnota',
-      isIncomeAccount: !isEhf && !asAp && isIncomeAccount,
+      isIncomeAccount: !isEhf && mailMode === 'paid' && isIncomeAccount,
     });
     node.textContent = preview ?? '';
     show(node, preview !== null);
@@ -2043,108 +2088,29 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
   }
 
   function syncEhfBookingMode(): void {
-    const asAp = el<HTMLSelectElement>('#book-mode').value === 'supplier_invoice';
-    show(el('#book-due-date-wrap'), asAp);
-    show(el('#book-kid-wrap'), asAp);
-    show(el('#book-method-wrap'), !asAp);
-    show(el('#book-supplier-wrap'), !asAp);
-    el('#book-date-label').textContent = asAp
-      ? t('Fakturadato', 'Invoice date')
-      : t('Betalingsdato', 'Payment date');
-    const submitBtn = el<HTMLButtonElement>('#book-submit');
-    submitBtn.textContent = asAp
-      ? t('Bokfør som ubetalt leverandørfaktura', 'Post as unpaid supplier invoice')
-      : t('Bokfør bilag', 'Post voucher');
-
-    const doc = selectedEhf;
-    const isFullyPrepaid =
-      doc !== null &&
-      describePrepaidInvoice({
-        gross_amount: doc.gross_amount,
-        prepaid_amount: doc.prepaid_amount,
-        payable_amount: doc.payable_amount,
-        currency: doc.currency,
-        isCreditNote: doc.document_type === 'kreditnota',
-      }).isFullyPrepaid;
-    const showPayNow =
-      asAp && doc !== null && doc.document_type !== 'kreditnota' && !isFullyPrepaid && canPayViaPsd2();
-    show(el('#book-pay-now-btn'), showPayNow);
-    submitBtn.classList.toggle('btn-primary', !showPayNow);
-    submitBtn.classList.toggle('btn-soft', showPayNow);
-    const isForeign = doc !== null && doc.currency !== 'NOK';
-    const isSupportedFx = isForeign && SUPPORTED_EHF_FX_CURRENCIES.has(doc.currency.toUpperCase());
-    const amountInput = el<HTMLInputElement>('#book-amount');
-    const amountLabel = el('#book-amount-label');
-    const currencyHint = el('#book-currency-hint');
-    const fxRow = el('#book-fx-row');
-
-    if (asAp && isSupportedFx && doc !== null) {
-      show(fxRow, true);
-      amountInput.required = false;
-      amountLabel.textContent = t('Beløp i NOK (valgfritt)', 'Amount in NOK (optional)');
-      currencyHint.textContent = t(
-        `Fakturaen er i ${doc.currency}. La beløp i NOK stå tomt for å bokføre på konto 2400 i ${doc.currency} med Norges Banks midkurs, eller oppgi valutakurs manuelt.`,
-        `This invoice is in ${doc.currency}. Leave the NOK amount empty to post to account 2400 in ${doc.currency} using Norges Bank's exchange rate, or enter an exchange rate manually.`,
-      );
-      show(currencyHint, true);
-    } else if (isForeign && doc !== null) {
-      show(fxRow, false);
-      amountInput.required = true;
-      amountLabel.textContent = t('Beløp i NOK (inkl. mva)', 'Amount in NOK (incl. VAT)');
-      currencyHint.textContent = t(
-        `Fakturaen er i ${doc.currency}. Skriv inn beløpet i norske kroner (NOK) slik det ble betalt fra banken.`,
-        `This invoice is in ${doc.currency}. Enter the amount in Norwegian kroner (NOK) as paid from the bank.`,
-      );
-      show(currencyHint, true);
-    } else {
-      show(fxRow, false);
-      amountInput.required = true;
-      amountLabel.textContent = t('Beløp i NOK (inkl. mva)', 'Amount in NOK (incl. VAT)');
-      show(currencyHint, false);
-    }
-    syncMoreDetailsBadges();
-    updatePostingPreview('ehf');
+    syncEhfBookingModeDom({
+      selectedEhf,
+      canPayViaPsd2: canPayViaPsd2(),
+      syncMoreDetailsBadges,
+      updatePostingPreview: () => updatePostingPreview('ehf'),
+    });
   }
 
   function syncMailBookingMode(): void {
-    const asAp = el<HTMLSelectElement>('#mail-book-mode').value === 'supplier_invoice';
-    show(el('#mail-due-date-wrap'), asAp);
-    show(el('#mail-invoice-number-wrap'), asAp);
-    show(mailMoreDetails, asAp);
-    show(el('#mail-book-method-wrap'), !asAp);
-    el('#mail-book-date-label').textContent = asAp
-      ? t('Fakturadato', 'Invoice date')
-      : t('Dato', 'Date');
-    el('#mail-book-party-label').textContent = asAp
-      ? t('Leverandør', 'Supplier')
-      : t('Leverandør (valgfritt)', 'Supplier (optional)');
-    const submitBtn = el<HTMLButtonElement>('#mail-book-submit');
-    submitBtn.textContent = asAp
-      ? t('Bokfør som ubetalt leverandørfaktura', 'Post as unpaid supplier invoice')
-      : t('Bokfør bilag', 'Post voucher');
-    const showPayNow = asAp && canPayViaPsd2();
-    show(el('#mail-book-pay-now-btn'), showPayNow);
-    submitBtn.classList.toggle('btn-primary', !showPayNow);
-    submitBtn.classList.toggle('btn-soft', showPayNow);
-    if (catalogue !== null && mailAccountPicker !== null) {
-      const { clearedIncompatible } = mailAccountPicker.setAccounts(
-        eligibleDirectAccounts(catalogue.accounts, { allowIncome: !asAp }),
-      );
-      if (clearedIncompatible && directAccountMode) {
-        narrowTaxSelect(mailTaxSelect, 'ut');
-        syncMailReverseChargeHint();
-        setStatus(
-          mailDetailStatus,
-          t(
-            'Inntektskonto kan ikke brukes på ubetalt leverandørfaktura (konto 2400). Velg en kostnads- eller balansekonto.',
-            'Income accounts cannot be used on an unpaid supplier invoice (account 2400). Choose an expense or balance-sheet account.',
-          ),
-        );
-      }
-    }
-    syncMailIncomeNote();
-    syncMoreDetailsBadges();
-    updatePostingPreview('mail');
+    syncMailBookingModeDom({
+      catalogue,
+      organisationForm: selskap?.organisation_form ?? null,
+      directAccountMode,
+      mailAccountPicker,
+      mailTaxSelect,
+      mailMoreDetails,
+      mailDetailStatus,
+      canPayViaPsd2: canPayViaPsd2(),
+      syncMailReverseChargeHint,
+      syncMailIncomeNote,
+      syncMoreDetailsBadges,
+      updatePostingPreview: () => updatePostingPreview('mail'),
+    });
   }
 
   function updateDetailTopbar(
@@ -2392,6 +2358,8 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
       mailCompositeCtrl?.close();
       mailQuickSupplier?.reset();
       el<HTMLSelectElement>('#mail-book-mode').value = 'paid';
+      el<HTMLSelectElement>('#mail-book-paid-by-role').value = 'eier';
+      el<HTMLInputElement>('#mail-book-paid-by-name').value = '';
       syncMailBookingMode();
       populateTypeSelect(mailTypeSelect, 'faktura');
       mailAccountPicker?.setAccounts(
@@ -2980,6 +2948,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
     el<HTMLInputElement>('#mail-book-bank-account').addEventListener('input', syncMoreDetailsBadges);
     el<HTMLSelectElement>('#book-mode').addEventListener('change', syncEhfBookingMode);
     el<HTMLSelectElement>('#mail-book-mode').addEventListener('change', syncMailBookingMode);
+    el<HTMLSelectElement>('#mail-book-paid-by-role').addEventListener('change', syncMailBookingMode);
 
     document.addEventListener(LANG_EVENT, () => {
       if (selskap === null) return;
@@ -2992,6 +2961,7 @@ import QuickSupplierPanel from '../components/QuickSupplierPanel.astro';
       mailCompositeCtrl?.refreshLabels();
       syncEhfReverseChargeHint();
       syncMailReverseChargeHint();
+      syncMailBookingMode();
       syncMoreDetailsBadges();
       syncPostingPreviews();
     });

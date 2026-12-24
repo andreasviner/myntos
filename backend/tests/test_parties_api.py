@@ -297,3 +297,69 @@ def test_agent_key_cannot_redirect_customer_on_active_auto_send_recurring_invoic
         json={"name": "Fast Kunde Oppdatert AS", "orgnr": "910000039"},
     )
     assert allowed_human.status_code == 200, allowed_human.text
+
+
+def test_party_email_crud_validation_search_and_partial_patch(client: TestClient) -> None:
+    """Item 4: optional Party.email validation, search, and safe partial PATCH."""
+    company = signed_in_company(client)
+    cid = company["id"]
+
+    # Invalid email rejected with 422 invalid_email.
+    bad = add_party(client, cid, party_type="kunde", name="Ugyldig AS", email="ikke-en-epost")
+    assert bad.status_code == 422, bad.text
+    assert bad.json()["code"] == "invalid_email"
+
+    # Valid email is stripped/lowercased and returned.
+    created = add_party(
+        client,
+        cid,
+        party_type="kunde",
+        name="Epost Kunde AS",
+        email="  Faktura@EpostKunde.NO  ",
+    )
+    assert created.status_code == 201, created.text
+    party = created.json()
+    assert party["email"] == "faktura@epostkunde.no"
+
+    # Searchable via ?sok=.
+    found = client.get(f"/api/v1/companies/{cid}/parties?sok=epostkunde.no").json()
+    assert [p["id"] for p in found] == [party["id"]]
+
+    # PATCH omitting email preserves the existing email.
+    patched_keep = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/parties/{party['id']}",
+        json={"name": "Epost Kunde AS", "city": "Bergen"},
+    )
+    assert patched_keep.status_code == 200, patched_keep.text
+    assert patched_keep.json()["email"] == "faktura@epostkunde.no"
+
+    # PATCH with a new email updates it; invalid email fails 422.
+    patched_bad = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/parties/{party['id']}",
+        json={"name": "Epost Kunde AS", "email": "ugyldig"},
+    )
+    assert patched_bad.status_code == 422
+    assert patched_bad.json()["code"] == "invalid_email"
+
+    patched_new = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/parties/{party['id']}",
+        json={"name": "Epost Kunde AS", "email": "regnskap@epostkunde.no"},
+    )
+    assert patched_new.status_code == 200, patched_new.text
+    assert patched_new.json()["email"] == "regnskap@epostkunde.no"
+
+    # PATCH with email=null clears it.
+    patched_clear = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/parties/{party['id']}",
+        json={"name": "Epost Kunde AS", "email": None},
+    )
+    assert patched_clear.status_code == 200, patched_clear.text
+    assert patched_clear.json()["email"] is None

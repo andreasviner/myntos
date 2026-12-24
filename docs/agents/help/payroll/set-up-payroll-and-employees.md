@@ -63,8 +63,11 @@ one.
    arbeidsforhold» to add an additional contract). Fill in «Startdato» (backdate
    if you plan to register earlier months this year), «Fast månedslønn (kr)»
    (enter `0` if salary varies month to month or is hourly), «Stillingsprosent
-   (%)», «Timer per uke (100 % stilling)», and «Yrkeskode (7 siffer STYRK-08)»
-   (default `1120105` is daglig leder). Click «Lagre arbeidsforhold».
+   (%)», «Timer per uke (100 % stilling)», and search under «Yrkeskode
+   (STYRK-98, Yrkeskatalogen)» by job title or 7-digit code to select the right
+   occupation from Statistics Norway's Yrkeskatalogen (there is no automatic
+   default; for example `1310101` is daglig leder with fewer than 10 employees
+   and `1210203` is daglig leder with 10 or more). Click «Lagre arbeidsforhold».
 5. Set the employee's tax card in one of two ways:
    - If the company has an approved Altinn system user, click «Hent skattekort
      fra Skatteetaten» at the top of «Ansatte og skattekort».
@@ -79,7 +82,7 @@ one.
 | --- | --- | --- |
 | «Krypteringsnøkkel for fødselsnummer (`PAYROLL_PII_ENCRYPTION_KEY`) er ikke satt opp i denne installasjonen.» | Self-hosted deployment has no Fernet key configured | Set `PAYROLL_PII_ENCRYPTION_KEY` in `.env` and restart the backend |
 | «ugyldig fødselsnummer / D-nummer» | Check digits failed mod-11 validation | Re-check all 11 digits |
-| «ugyldig yrkeskode (STYRK-08)» | Occupation code must be 7 digits | Use a valid 7-digit STYRK-08 code (for example `1120105`) |
+| «Yrkeskode (STYRK-98) må være 7 siffer» | Occupation code must be 7 digits from SSB's Yrkeskatalogen | Search by job title in «Yrkeskode (STYRK-98, Yrkeskatalogen)» and select a 7-digit code (for example `1310101` or `1210203`) |
 
 ## Good to know
 

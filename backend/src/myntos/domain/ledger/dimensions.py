@@ -65,6 +65,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.core.brand import brand_name
 from myntos.domain.ledger import driftsgrener, landbruk
 from myntos.domain.ledger.chart import CLOSING_JOURNAL_ID, OPENING_JOURNAL_ID
 from myntos.domain.ledger.errors import LedgerError
@@ -469,7 +470,7 @@ async def add_suggested(
     offered = driftsgrener.FARM_SETS.get(kind)
     if offered is None:
         raise InvalidDimensionError(
-            f"Myntos har ingen standardliste for {kind}. Velg DRIFTSGR eller AVDELING"
+            f"{brand_name()} har ingen standardliste for {kind}. Velg DRIFTSGR eller AVDELING"
         )
     by_code = {code.code: code for code in offered}
     unknown = [code for code in codes if code not in by_code]

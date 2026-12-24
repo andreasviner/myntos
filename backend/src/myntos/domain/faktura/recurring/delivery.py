@@ -118,7 +118,14 @@ async def plan_delivery_channels(
 
     if channel == RecurringDeliveryChannel.EHF.value:
         if not peppol_configured:
-            raise InvalidRecurringInvoiceError("Peppol-tilgangspunkt er ikke konfigurert")
+            logger.warning(
+                "Recurring EHF blocked for company_id=%s template_id=%s: Peppol AP not configured",
+                company.id,
+                template.id,
+            )
+            raise InvalidRecurringInvoiceError(
+                "EHF-sending er midlertidig utilgjengelig. Prøv igjen senere eller last ned PDF."
+            )
         if not company_peppol_verified:
             raise InvalidRecurringInvoiceError(
                 "selskapet må aktivere e-faktura (EHF) før automatisk EHF-sending"
@@ -132,8 +139,15 @@ async def plan_delivery_channels(
         if not template.recipient_email:
             raise InvalidRecurringInvoiceError("mottakerens e-postadresse mangler på malen")
         if not doc_mail.is_eea_doc_mail_configured():
+            logger.warning(
+                "Recurring email blocked for company_id=%s template_id=%s: "
+                "EEA_DOC_MAIL_* not configured",
+                company.id,
+                template.id,
+            )
             raise InvalidRecurringInvoiceError(
-                "EØS-dokument-e-post er ikke konfigurert på denne installasjonen"
+                "E-postutsending av dokumenter er midlertidig utilgjengelig. "
+                "Prøv igjen senere eller last ned PDF."
             )
         _validate_planned_email_addresses(company, template)
         return False, True, peppol_setup_required
@@ -148,8 +162,15 @@ async def plan_delivery_channels(
         if not template.recipient_email:
             raise InvalidRecurringInvoiceError("mottakerens e-postadresse mangler på malen")
         if not doc_mail.is_eea_doc_mail_configured():
+            logger.warning(
+                "Recurring EHF+email blocked for company_id=%s template_id=%s: "
+                "EEA_DOC_MAIL_* not configured",
+                company.id,
+                template.id,
+            )
             raise InvalidRecurringInvoiceError(
-                "EØS-dokument-e-post er ikke konfigurert på denne installasjonen"
+                "E-postutsending av dokumenter er midlertidig utilgjengelig. "
+                "Prøv igjen senere eller last ned PDF."
             )
         _validate_planned_email_addresses(company, template)
         await peppol_service.require_ehf_monthly_quota(db, company_id=company.id)
@@ -171,8 +192,14 @@ async def plan_delivery_channels(
         raise InvalidRecurringInvoiceError(
             "kunden kan ikke motta EHF og malen mangler e-postadresse for automatisk utsending"
         )
+    logger.warning(
+        "Recurring AUTO delivery blocked for company_id=%s template_id=%s: "
+        "EEA_DOC_MAIL_* not configured and buyer cannot receive EHF",
+        company.id,
+        template.id,
+    )
     raise InvalidRecurringInvoiceError(
-        "EØS-dokument-e-post er ikke konfigurert og kunden kan ikke motta EHF"
+        "E-postutsending av dokumenter er midlertidig utilgjengelig og kunden kan ikke motta EHF."
     )
 
 

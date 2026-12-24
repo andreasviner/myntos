@@ -1,5 +1,5 @@
 import type { DocumentRead, InvoiceSuggestion } from '../api';
-import { isDuplicateWarningLine } from '../bilag-duplicates';
+import { isDuplicateVoucherWarningLine as isDuplicateWarningLine } from '../voucher-ref';
 import {
   DEFAULT_MISSING_BILAG_MESSAGE,
   aiFillLabel,

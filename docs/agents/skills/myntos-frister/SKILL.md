@@ -89,7 +89,11 @@ to approve.
 2. **Tell the person what is due, missed first.** Lead with any row where
    `is_overdue` is true, then the next two or three. Give the date and the
    `label`, and the `note` where there is one: it says what Myntos cannot do
-   or know about that row.
+   or know about that row. If `unmarked_zero_mva_terms` is non-empty, also
+   mention calmly that there are past VAT periods with no vouchers (0 kr) not
+   yet marked as filed, because VAT-registered companies must still file a
+   0 kr return (the person can either mark them as filed from another program
+   or submit a 0 kr return through `myntos-mva`).
 
 3. **For a row Myntos can file** (`files_from_myntos: true`), offer to
    prepare it:
@@ -139,8 +143,12 @@ VAT period with no reportable VAT lines (0 kr) and no validation attempt, or an
 older unfiled past-deadline VAT period preceding a later delivered return for
 the same melding (filed from Myntos or marked `annet_program`), is omitted from
 the overdue list so pre-registration, pre-migration, skipped, or empty 0 kr
-periods do not show as «Over fristen» (they remain visible on `/mva/`).
-Upcoming deadlines are always shown even when their current amount is 0 kr.
+periods do not show as «Over fristen» in `frister`. Any empty 0 kr overdue
+periods that fall inside the company's active books and VAT registration window
+(and are not superseded by a later delivered return) are returned separately in
+`unmarked_zero_mva_terms` so neither the person nor you forget a required 0 kr
+return. Upcoming deadlines are always shown even when their current amount is
+0 kr.
 
 A VAT period from before the company's books in Myntos is `null`: the old
 program filed it, or did not, and Myntos cannot see which. If it was filed
@@ -164,6 +172,12 @@ program»), or you can through myntos-mva.
 - `skatteetaten_status` and `skatteetaten_melding`: outcome of the optional
   Skatteetaten Frister API lookup (`ikke_hentet`, `hentet`, `ikke_konfigurert`,
   `mangler_systembruker`, or `utilgjengelig`).
+- `unmarked_zero_mva_terms`: past-deadline VAT periods with zero vouchers that
+  fall inside the company's books and VAT registration window and have not been
+  filed or marked as `annet_program` (nor superseded by a later delivered
+  return). Each item carries `year`, `termin`, `label`, `deadline`, and
+  `naering`. Shown as a calm summary banner on `/frister/` and `/mva/` so
+  statutory 0 kr returns are never forgotten.
 
 To read Altinn letters, receipts, or open tax/VAT claims from Skatteetaten, use
 [myntos-meldinger](https://myntos.no/llms/skills/myntos-meldinger.md).

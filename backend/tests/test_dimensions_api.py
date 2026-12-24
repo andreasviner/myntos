@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fastapi.testclient import TestClient
 
@@ -36,7 +36,9 @@ def _dimension(
         client, "POST", _path(company_id), json={"code": code, "description": description}
     )
     assert response.status_code == 201, response.text
-    return next(item for item in response.json() if item["code"] == code.upper())
+    return cast(
+        dict[str, Any], next(item for item in response.json() if item["code"] == code.upper())
+    )
 
 
 def _value(

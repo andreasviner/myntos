@@ -48,7 +48,7 @@ export const COIN_GEOMETRY = {
   notchInnerOverlap: 1.5,
   rimClipInset: 2.2,
   limbStroke: 4.8,
-  shadowY: 171,
+  shadowY: 165.5,
 } as const;
 
 export interface MilledNotch {

@@ -46,8 +46,9 @@ just the same when KI is switched off).
      filed elsewhere, or a balance remains open on account `2740` past its due
      date.
    - **Changes against earlier terms**: sales basis or net VAT shifted by more
-     than 50 % and more than 10 000 kr compared with the previous 1 to 3
-     terms, the return flipped from payable VAT to a refund, or a previously
+     than 50 % and more than 10 000 kr compared with the previous 2 to 3
+     terms (once a non-trivial baseline exists), the return flipped from payable
+     VAT to a refund compared with the previous 1 to 3 terms, or a previously
      regular SAF-T VAT code dropped to 0.
    - **Exempt or zero-rated sales** (code `5` or `6`): reminder to verify that
      documentation for the VAT exemption or exception is in place.

@@ -8,7 +8,7 @@ from datetime import date
 from decimal import Decimal
 
 from myntos.domain.frister.rules import Kind, Recipient
-from myntos.domain.frister.types import WINDOW, DoneBy, Frist, _shown
+from myntos.domain.frister.types import WINDOW, DoneBy, Frist, UnmarkedZeroMvaTerm, _shown
 from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.models import Company, CompanyRegisterSnapshot
 from myntos.domain.mva import melding as melding_module
@@ -258,7 +258,7 @@ def _collect_mva_line_window(
     return setup_by_company, companies_needing_lines, min_line_date, max_line_date
 
 
-def _mva_from_loaded(
+def _mva_and_zero_terms_from_loaded(
     company: Company,
     today: date,
     books_start: date | None,
@@ -267,8 +267,9 @@ def _mva_from_loaded(
     filings: Sequence[MvaFiling],
     company_lines: Sequence[_ReportableLine],
     years: Sequence[int],
-) -> list[Frist]:
+) -> tuple[list[Frist], list[UnmarkedZeroMvaTerm]]:
     found: list[Frist] = []
+    unmarked_zero: list[UnmarkedZeroMvaTerm] = []
     snapshot_unit = (
         snapshot.unit if snapshot is not None and isinstance(snapshot.unit, dict) else None
     )
@@ -346,10 +347,26 @@ def _mva_from_loaded(
                             )
                         # Past deadline with nothing filed, no check/submission
                         # attempt, and zero reportable VAT in the books (0 kr).
-                        # Leave ``done`` unknown so pre-registration,
-                        # pre-migration, or empty 0 kr terms do not fill up
-                        # «Frister» and «Neste frister» with false overdue rows.
-                        done, done_by = (False, None) if has_activity else (None, None)
+                        # Keep ``done`` unknown so historical 0 kr terms do not
+                        # flood «Frister» as individual overdue rows, while
+                        # recording them in ``unmarked_zero`` so required zero
+                        # returns are still surfaced calmly instead of vanishing.
+                        if has_activity:
+                            done, done_by = False, None
+                        else:
+                            done, done_by = None, None
+                            if today - WINDOW <= deadline < today:
+                                unmarked_zero.append(
+                                    UnmarkedZeroMvaTerm(
+                                        year=year,
+                                        termin=termin.index,
+                                        label=termin.label,
+                                        deadline=deadline,
+                                        naering=(
+                                            year_naering.category.value if setup.is_split else None
+                                        ),
+                                    )
+                                )
                     else:
                         done, done_by = False, None
                 else:
@@ -378,4 +395,46 @@ def _mva_from_loaded(
                 )
                 if _shown(frist, today):
                     found.append(frist)
+    unmarked_zero.sort(key=lambda item: (item.deadline, item.year, item.termin))
+    return found, unmarked_zero
+
+
+def filter_delivered_zero_mva_terms(
+    terms: Sequence[UnmarkedZeroMvaTerm],
+    delivered_keys: Sequence[tuple[int, int, str | None]],
+) -> tuple[UnmarkedZeroMvaTerm, ...]:
+    """Drop unmarked 0 kr VAT terms that Skatteetaten confirmed delivered (or older ones)."""
+    if not terms or not delivered_keys:
+        return tuple(terms)
+    is_split = any(t.naering is not None for t in terms)
+    latest_by_naering: dict[str | None, tuple[int, int]] = {}
+    for year, termin, naering in delivered_keys:
+        bucket = naering if is_split else None
+        key = (year, termin)
+        prev = latest_by_naering.get(bucket)
+        if prev is None or key > prev:
+            latest_by_naering[bucket] = key
+    return tuple(
+        term
+        for term in terms
+        if (
+            latest_by_naering.get(term.naering if is_split else None) is None
+            or (term.year, term.termin) > latest_by_naering[term.naering if is_split else None]
+        )
+    )
+
+
+def _mva_from_loaded(
+    company: Company,
+    today: date,
+    books_start: date | None,
+    snapshot: CompanyRegisterSnapshot | None,
+    setup: naering_module.Naeringer,
+    filings: Sequence[MvaFiling],
+    company_lines: Sequence[_ReportableLine],
+    years: Sequence[int],
+) -> list[Frist]:
+    found, _ = _mva_and_zero_terms_from_loaded(
+        company, today, books_start, snapshot, setup, filings, company_lines, years
+    )
     return found

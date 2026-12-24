@@ -55,6 +55,27 @@ from ._common import (
 # --- Reconciling -------------------------------------------------------------------
 
 
+async def _assert_line_period_open(
+    db: AsyncSession,
+    *,
+    company: Company,
+    on: date,
+    action: str,
+) -> None:
+    """Refuse bank reconciliation changes inside a locked month or closed financial year."""
+    await period_locks.require_period_open(db, company=company, on=on)
+    financial_year = await db.scalar(
+        select(FinancialYear).where(
+            FinancialYear.company_id == company.id,
+            FinancialYear.year == on.year,
+        )
+    )
+    if financial_year is not None and financial_year.closed_at is not None:
+        raise ClosedFinancialYearError(
+            f"regnskapsåret {on.year} er avsluttet. Gjenåpne året under Årsavslutning før {action}"
+        )
+
+
 def _net_on_accounts(voucher: Transaction, account_numbers: set[str]) -> Decimal | None:
     """Signed net movement of ``voucher`` across ``account_numbers``, or ``None`` if none/zero."""
     has_line = False
@@ -369,18 +390,12 @@ async def match_multiple_vouchers(
     if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
 
-    await period_locks.require_period_open(db, company=company, on=line.booking_date)
-    financial_year = await db.scalar(
-        select(FinancialYear).where(
-            FinancialYear.company_id == company.id,
-            FinancialYear.year == line.booking_date.year,
-        )
+    await _assert_line_period_open(
+        db,
+        company=company,
+        on=line.booking_date,
+        action="banklinjen kan avstemmes",
     )
-    if financial_year is not None and financial_year.closed_at is not None:
-        raise ClosedFinancialYearError(
-            f"regnskapsåret {line.booking_date.year} er avsluttet. "
-            "Gjenåpne året under Årsavslutning før banklinjen kan avstemmes"
-        )
 
     rev_ids = await reversed_vouchers(db, unique_pks)
     for voucher in vouchers:
@@ -501,13 +516,23 @@ async def match_multiple_vouchers(
 async def remove_match(db: AsyncSession, *, company: Company, line_pk: int) -> BankStatementLine:
     """Undo a reconciliation. The voucher(s) stay exactly as they were.
 
-    Allowed because the link is our claim and not the ledger's: a match
-    confirmed against the wrong one of two identical payments is a mistake in
-    the reconciliation, and it is corrected by moving the link. A voucher that
-    was *posted* from the line stays posted; if that is what was wrong, the
-    register's reversal is the way to undo it.
+    Allowed in open periods because the link is our claim and not the ledger's:
+    a match confirmed against the wrong one of two identical payments is a
+    mistake in the reconciliation, and it is corrected by moving the link.
+    Refused inside a locked month or closed financial year (409
+    ``period_locked`` / ``closed_financial_year``), including any paired
+    transfer or split-voucher sibling lines, so closed-period reconciliations
+    cannot be altered silently. A voucher that was *posted* from the line stays
+    posted; if that is what was wrong, the register's reversal is the way to
+    undo it.
     """
     line = await get_line(db, company=company, line_pk=line_pk, for_update=True)
+    await _assert_line_period_open(
+        db,
+        company=company,
+        on=line.booking_date,
+        action="avstemmingen kan fjernes",
+    )
     if line.match_kind == MATCH_SPLIT_VOUCHER:
         split_row = await db.scalar(
             select(BankVoucherSplitLine).where(
@@ -524,18 +549,25 @@ async def remove_match(db: AsyncSession, *, company: Company, line_pk: int) -> B
                     )
                 )
             )
-            await db.execute(
-                delete(BankVoucherSplitLine).where(
-                    BankVoucherSplitLine.company_id == company.id,
-                    BankVoucherSplitLine.transaction_pk == split_row.transaction_pk,
-                )
-            )
             siblings = list(
                 await db.scalars(
                     select(BankStatementLine).where(
                         BankStatementLine.company_id == company.id,
                         BankStatementLine.id.in_(sibling_line_ids),
                     )
+                )
+            )
+            for sibling in siblings:
+                await _assert_line_period_open(
+                    db,
+                    company=company,
+                    on=sibling.booking_date,
+                    action="avstemmingen kan fjernes",
+                )
+            await db.execute(
+                delete(BankVoucherSplitLine).where(
+                    BankVoucherSplitLine.company_id == company.id,
+                    BankVoucherSplitLine.transaction_pk == split_row.transaction_pk,
                 )
             )
             for sibling in siblings:
@@ -554,18 +586,25 @@ async def remove_match(db: AsyncSession, *, company: Company, line_pk: int) -> B
         )
         if pair_row is not None:
             paired_ids = [pair_row.from_line_id, pair_row.to_line_id]
-            await db.execute(
-                delete(BankLineTransferPair).where(
-                    BankLineTransferPair.company_id == company.id,
-                    BankLineTransferPair.id == pair_row.id,
-                )
-            )
             paired_lines = list(
                 await db.scalars(
                     select(BankStatementLine).where(
                         BankStatementLine.company_id == company.id,
                         BankStatementLine.id.in_(paired_ids),
                     )
+                )
+            )
+            for paired in paired_lines:
+                await _assert_line_period_open(
+                    db,
+                    company=company,
+                    on=paired.booking_date,
+                    action="avstemmingen kan fjernes",
+                )
+            await db.execute(
+                delete(BankLineTransferPair).where(
+                    BankLineTransferPair.company_id == company.id,
+                    BankLineTransferPair.id == pair_row.id,
                 )
             )
             for paired in paired_lines:

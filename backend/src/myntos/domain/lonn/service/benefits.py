@@ -321,8 +321,7 @@ def _validate_deduction_amounts(
 ) -> tuple[Decimal | None, Decimal | None, Decimal | None, Decimal]:
     if monthly_amount is None and percent_of_gross is None:
         raise InvalidPayrollDataError(
-            "trekket må ha enten et fast månedsbeløp (monthly_amount) eller en prosentsats "
-            "(percent_of_gross)"
+            "trekket må ha enten et fast månedsbeløp eller en prosentsats av bruttolønn"
         )
     if monthly_amount is not None and percent_of_gross is not None:
         raise InvalidPayrollDataError(
@@ -341,10 +340,10 @@ def _validate_deduction_amounts(
     clean_debt: Decimal | None = None
     if total_debt_amount is not None:
         if total_debt_amount <= ZERO:
-            raise InvalidPayrollDataError("samlet gjeldsbeløp (total_debt_amount) må være over 0")
+            raise InvalidPayrollDataError("samlet gjeldsbeløp må være over 0")
         clean_debt = quantize_money(total_debt_amount)
     if deducted_so_far < ZERO:
-        raise InvalidPayrollDataError("trukket hittil (deducted_so_far) kan ikke være negativt")
+        raise InvalidPayrollDataError("trukket hittil kan ikke være negativt")
     return clean_mo, clean_pct, clean_debt, quantize_money(deducted_so_far)
 
 
@@ -621,7 +620,7 @@ async def update_pay_code(
     if amelding_beskrivelse is not None:
         cleaned_am = amelding_beskrivelse.strip()[:64]
         if not cleaned_am:
-            raise InvalidPayrollDataError("amelding_beskrivelse kan ikke være tom")
+            raise InvalidPayrollDataError("a-meldingsbeskrivelse kan ikke være tom")
         row.amelding_beskrivelse = cleaned_am
     if active is not None:
         row.active = active

@@ -229,13 +229,16 @@ async def update_produkt(
 async def delete_produkt(product_id: int, context: CurrentCompany, db: DbSession) -> None:
     """Remove a product from the company's product register.
 
-    Safe at any time because issued invoices copy product values onto their own
-    lines rather than referencing this table. To keep a product for reference
-    without showing it in invoice pickers, send ``PATCH …/produkter/{product_id}``
-    with ``{"active": false}`` instead.
+    Issued invoices copy product values onto their own lines rather than
+    referencing this table, so products without stock history can be deleted
+    safely. If the product has recorded inventory movements (``lager``),
+    deletion is refused with 409 ``product_has_stock_movements`` to preserve
+    stock valuation history in the accounts; deactivate the product instead via
+    ``PATCH …/produkter/{product_id}`` with ``{"active": false}``.
 
-    Refusals: 404 ``product_not_found`` when the id is not in this company.
-    Requires ``ledger:write``.
+    Refusals: 404 ``product_not_found`` when the id is not in this company;
+    409 ``product_has_stock_movements`` when stock movements exist for this
+    product. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     await produkt_service.delete_product(db, company=context.company, product_id=product_id)

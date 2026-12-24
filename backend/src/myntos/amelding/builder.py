@@ -35,6 +35,7 @@ from myntos.domain.lonn import aga, benefits, pii
 from myntos.domain.lonn import service as lonn_service
 from myntos.domain.lonn.models import (
     Employee,
+    EmploymentType,
     NavRefundClaim,
     NavRefundStatus,
     PayrollRun,
@@ -43,6 +44,17 @@ from myntos.domain.lonn.models import (
     PayrollVariableKind,
 )
 from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind, TravelClaim
+
+# Employment types that require a 7-digit STYRK-98 occupation code in A-melding.
+_OCCUPATION_REQUIRED_TYPES: frozenset[str] = frozenset(
+    {
+        EmploymentType.ORDINAERT.value,
+        EmploymentType.MARITIMT.value,
+    }
+)
+
+# Former buggy application default ("Fylkesmann/statsforvalter" in STYRK-98).
+_LEGACY_DEFAULT_OCCUPATION_CODE = "1120105"
 
 # Matches Skatteetaten's A02 XSD pattern for arbeidsforholdId.
 _ARBEIDSFORHOLD_ID_RE = re.compile(r"^[0-9a-zA-Z_.-]{1,64}$")
@@ -67,7 +79,7 @@ class AmeldingArbeidsforhold:
     start_date: date
     end_date: date | None
     end_reason: str | None
-    occupation_code: str
+    occupation_code: str | None
     fte_percent: Decimal
     hours_per_week: Decimal
     remuneration_type: str
@@ -407,6 +419,52 @@ async def build_amelding(
                             else (
                                 f"{emp.full_name} har en arbeidsforhold-ID med ugyldige tegn for "
                                 "a-melding (kun bokstavene A-Z, tall og _, . eller - er tillatt)."
+                            )
+                        ),
+                    )
+                )
+            if af.employment_type in _OCCUPATION_REQUIRED_TYPES and not af.occupation_code:
+                findings.append(
+                    AmeldingFinding(
+                        code="mangler_yrkeskode",
+                        blocking=True,
+                        message=(
+                            (
+                                f"{emp.full_name} is missing an occupation code (STYRK-98) on "
+                                f"employment {af.arbeidsforhold_id}. Select an occupation code "
+                                "on /lonn/ before submitting A-melding."
+                            )
+                            if en
+                            else (
+                                f"{emp.full_name} mangler yrkeskode (STYRK-98) på arbeidsforhold "
+                                f"{af.arbeidsforhold_id}. Velg yrkeskode under Lønn før du sender "
+                                "a-melding."
+                            )
+                        ),
+                    )
+                )
+            elif af.occupation_code == _LEGACY_DEFAULT_OCCUPATION_CODE:
+                findings.append(
+                    AmeldingFinding(
+                        code="kontroller_yrkeskode_1120105",
+                        blocking=False,
+                        message=(
+                            (
+                                f"{emp.full_name} has occupation code 1120105 "
+                                "(Fylkesmann/statsforvalter) on employment "
+                                f"{af.arbeidsforhold_id}. Verify on /lonn/ whether this code came "
+                                "from an older default and should be changed (for example 1310101 "
+                                "for managing director with fewer than 10 employees, or 1210203 "
+                                "with 10 or more)."
+                            )
+                            if en
+                            else (
+                                f"{emp.full_name} står med yrkeskode 1120105 "
+                                "(Fylkesmann/statsforvalter) på arbeidsforhold "
+                                f"{af.arbeidsforhold_id}. Kontroller under Lønn om koden stammer "
+                                "fra den gamle standardverdien og bør endres (for eksempel "
+                                "1310101 for daglig leder med færre enn 10 ansatte, eller 1210203 "
+                                "med 10 eller flere)."
                             )
                         ),
                     )

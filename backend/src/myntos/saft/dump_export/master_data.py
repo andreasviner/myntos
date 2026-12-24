@@ -162,7 +162,7 @@ async def _export_parties(
                 "postal_code": party.postal_code or "",
                 "city": party.city or "",
                 "country": party.country or "NO",
-                "email": "",
+                "email": party.email or "",
                 "phone": "",
                 "bank_account": "",
                 "iban": "",

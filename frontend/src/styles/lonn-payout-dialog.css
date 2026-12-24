@@ -157,3 +157,43 @@ dialog.payout-dialog::backdrop {
     grid-template-columns: 1fr;
   }
 }
+
+dialog.run-confirm-dialog {
+  width: min(30rem, calc(100vw - 2rem));
+}
+.run-confirm-summary {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.55rem;
+  margin: 0 0 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+.run-confirm-summary > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+}
+.run-confirm-summary dt {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.run-confirm-summary dd {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 650;
+  color: var(--fg-strong);
+  font-variant-numeric: tabular-nums;
+}
+.run-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}

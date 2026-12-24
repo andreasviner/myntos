@@ -108,7 +108,7 @@ export function mottakCompactSubtitle(options: {
   source: 'ehf' | 'epost' | 'opplasting';
   dateIso: string | null;
   dueDateIso?: string | null;
-  bookingMode: 'supplier_invoice' | 'paid';
+  bookingMode: 'supplier_invoice' | 'paid' | 'private_outlay';
   paymentMethod?: string;
   compositeLineCount?: number;
 }): string {
@@ -134,7 +134,9 @@ export function mottakCompactSubtitle(options: {
   } else if (options.dateIso) {
     parts.push(compactDate(options.dateIso));
   }
-  if (options.bookingMode === 'paid' && options.paymentMethod) {
+  if (options.bookingMode === 'private_outlay') {
+    parts.push(t('Privat utlegg', 'Private outlay'));
+  } else if (options.bookingMode === 'paid' && options.paymentMethod) {
     parts.push(compactPaymentMethodLabel(options.paymentMethod));
   }
   return parts.join(' · ');
@@ -574,7 +576,8 @@ export function buildMottakCompactSnapshot(inputs: MottakSnapshotInputs): Mottak
 
   const mode = el<HTMLSelectElement>(isEhf ? '#book-mode' : '#mail-book-mode').value as
     | 'supplier_invoice'
-    | 'paid';
+    | 'paid'
+    | 'private_outlay';
   const amount = el<HTMLInputElement>(isEhf ? '#book-amount' : '#mail-book-amount').value.trim();
   const occurredOn = el<HTMLInputElement>(isEhf ? '#book-date' : '#mail-book-date').value.trim();
   const dueDate = el<HTMLInputElement>(isEhf ? '#book-due-date' : '#mail-book-due-date').value.trim();
@@ -647,9 +650,13 @@ export function buildMottakCompactSnapshot(inputs: MottakSnapshotInputs): Mottak
   const bookingModeLabel =
     mode === 'supplier_invoice'
       ? t('Ubetalt leverandørfaktura (2400)', 'Unpaid supplier invoice (2400)')
-      : paymentMethod === 'kontant'
-        ? t('Allerede betalt (Kontant)', 'Already paid (Cash)')
-        : t('Allerede betalt (Bank)', 'Already paid (Bank)');
+      : mode === 'private_outlay'
+        ? t('Betalt privat (utlegg)', 'Paid privately (outlay)')
+        : paymentMethod === 'kontant'
+          ? t('Allerede betalt (Kontant)', 'Already paid (Cash)')
+          : paymentMethod === 'kredittkort'
+            ? t('Allerede betalt (Kredittkort)', 'Already paid (Credit card)')
+            : t('Allerede betalt (Bank)', 'Already paid (Bank)');
 
   const warningParts: string[] = [];
   if (mailDoc) {

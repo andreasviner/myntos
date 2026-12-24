@@ -14,6 +14,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.holidays import (
+    next_norwegian_business_day,
+    previous_norwegian_business_day,
+)
 from myntos.domain.ledger import kontoplan
 from myntos.domain.ledger.bankkonto import validate_bank_account
 from myntos.domain.ledger.chart import (
@@ -118,11 +122,16 @@ def _validate_country(raw: str | None) -> str:
     return cleaned
 
 
-def _validate_occupation_code(raw: str) -> str:
+def _validate_occupation_code(raw: str | None) -> str | None:
+    if raw is None:
+        return None
     cleaned = raw.strip()
+    if not cleaned:
+        return None
     if not _OCCUPATION_RE.match(cleaned):
         raise InvalidPayrollDataError(
-            "yrkeskode (STYRK-08) må være 7 siffer (for eksempel 1120105 for daglig leder)"
+            "yrkeskode (STYRK-98) må være 7 siffer (for eksempel 1310101 for daglig leder med "
+            "færre enn 10 ansatte)"
         )
     return cleaned
 
@@ -178,7 +187,7 @@ def _validate_gl_account_code(raw: str) -> str:
     cleaned = raw.strip()
     if not _GL_ACCOUNT_RE.match(cleaned):
         raise InvalidPayrollDataError(
-            "regnskapskonto (gl_account) må være en 4-sifret NS 4102-konto (1000-8999)"
+            "regnskapskonto må være en 4-sifret NS 4102-konto (1000-8999)"
         )
     return cleaned
 
@@ -413,8 +422,20 @@ class PayrollPreview:
 
 
 def _default_payday(year: int, month: int, preferred_day: int) -> date:
+    """Return the suggested payday for ``(year, month)`` on a Norwegian bank day.
+
+    When the preferred day (clamped to the month's length) falls on a Saturday,
+    Sunday, or Norwegian public holiday, moves back to the last preceding
+    Norwegian bank day. If stepping backward would leave ``(year, month)`` (for
+    instance preferred day 1 on 1 January or 1 May), uses the first Norwegian
+    bank day inside the month instead so the payday stays within the period.
+    """
     last_day = calendar.monthrange(year, month)[1]
-    return date(year, month, min(preferred_day, last_day))
+    raw = date(year, month, min(preferred_day, last_day))
+    candidate = previous_norwegian_business_day(raw)
+    if candidate.year != year or candidate.month != month:
+        return next_norwegian_business_day(raw)
+    return candidate
 
 
 def _active_employments_for_period(

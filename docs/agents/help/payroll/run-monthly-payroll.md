@@ -36,7 +36,8 @@ the run with a written reason and creating a new run.
 1. Open «Lønn» (`https://myntos.no/lonn/`) and scroll to «Lønnskjøringer».
 2. Under «Ny lønnskjøring», choose «År», «Måned» (including earlier months in the
    current year), and «Utbetalingsdato (bilagsdato)» (which updates automatically
-   when you switch month).
+   when you switch month, shifting backward to the preceding Norwegian business
+   day whenever the default payday falls on a weekend or public holiday).
 3. Tick the seasonal option only when applicable:
    - In June: tick «Feriepengeoppgjør (juni: utbetaler opptjente feriepenger fra
      i fjor)» to settle prior-year accrued holiday pay from account `2940`.
@@ -68,8 +69,11 @@ the run with a written reason and creating a new run.
    pay, «Skattetrekk (kr)» (when enabled or set on the draft), or per-run extra
    tax withholding («Avansert: ekstra skattetrekk») directly inside the draft
    before posting, click «Juster utkast» and then «Lagre og beregn på nytt». To
-   cancel an unposted draft, click «Slett utkast». When ready to post
-   permanently to the general ledger, click «Bokfør lønnskjøring».
+   cancel an unposted draft, click «Slett utkast» and confirm in the dialog
+   showing «Periode», «Nettolønn til utbetaling», and «Forskuddstrekk». When
+   ready to post permanently to the general ledger, click «Bokfør lønnskjøring»
+   and confirm the summary in the dialog (a posted run cannot be edited or
+   deleted, only reversed with a written reason).
 9. Once posted (`Bokført`), click «Lønnsslipp PDF» beside each employee to
    download their payslip (arbeidsmiljøloven § 14-15 (5)).
 10. Pay net salary to each employee and pay forskuddstrekk directly to

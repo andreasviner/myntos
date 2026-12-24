@@ -610,3 +610,259 @@ def test_quote_erasure_creates_no_tombstone(client: TestClient) -> None:
     plan = client.get("/api/v1/account/erasure")
     assert plan.status_code == 200, plan.text
     assert plan.json()["keeps_name"] is False
+
+
+def test_quote_inherits_private_customer_and_converts_to_private_invoice(
+    client: TestClient,
+) -> None:
+    """Item 5: quote to a private customer inherits buyer_is_business=False into invoice."""
+    company = _setup_company(
+        client,
+        email="priv-tilbud@example.com",
+        first_financial_year=date.today().year,
+    )
+    cid = company["id"]
+
+    priv = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/parties",
+        json={
+            "party_type": "kunde",
+            "name": "Kari Privatperson",
+            "is_business": False,
+            "address_line": "Skogveien 3",
+            "postal_code": "0255",
+            "city": "Oslo",
+        },
+    ).json()
+    assert priv["is_business"] is False
+
+    biz = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/parties",
+        json={
+            "party_type": "kunde",
+            "name": "Firma AS",
+            "orgnr": "915933149",
+            "address_line": "Storgata 1",
+            "postal_code": "0155",
+            "city": "Oslo",
+        },
+    ).json()
+
+    # Omitting buyer_is_business inherits False from private customer.
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/tilbud",
+        json={
+            "party_id": priv["id"],
+            "lines": [
+                {
+                    "description": "Maling av stue",
+                    "quantity": "1",
+                    "unit_price": "4000.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    quote = created.json()
+    assert quote["buyer_is_business"] is False
+
+    # Converting quote to draft invoice keeps buyer_is_business=False.
+    conv = write(client, "POST", f"/api/v1/companies/{cid}/tilbud/{quote['id']}/til-faktura")
+    assert conv.status_code == 201, conv.text
+    inv_id = conv.json()["invoice_id"]
+    inv = client.get(f"/api/v1/companies/{cid}/faktura/{inv_id}").json()
+    assert inv["buyer_is_business"] is False
+
+    # Switching party_id via PATCH from business -> private updates buyer_is_business.
+    biz_quote = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/tilbud",
+        json={"party_id": biz["id"]},
+    ).json()
+    assert biz_quote["buyer_is_business"] is True
+
+    switched = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/tilbud/{biz_quote['id']}",
+        json={"party_id": priv["id"]},
+    )
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["buyer_is_business"] is False
+
+
+def test_expired_quote_revives_on_valid_until_extension_and_declined_reopens(
+    client: TestClient,
+) -> None:
+    """Item S4: extending valid_until revives utlopt quotes; avslatt/utlopt can reopen."""
+    company = _setup_company(
+        client,
+        email="s4-tilbud@example.com",
+        first_financial_year=date.today().year,
+    )
+    cid = company["id"]
+    today = date.today()
+
+    # 1. Sent quote marked utlopt -> extending valid_until restores sendt.
+    sent_q = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/tilbud",
+        json={
+            "buyer_name": "Utløpt Sendt AS",
+            "issue_date": (today - timedelta(days=20)).isoformat(),
+            "valid_until": (today - timedelta(days=5)).isoformat(),
+        },
+    ).json()
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/tilbud/{sent_q['id']}/status",
+            json={"status": "sendt"},
+        ).status_code
+        == 200
+    )
+    expired = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/tilbud/{sent_q['id']}/status",
+        json={"status": "utlopt"},
+    ).json()
+    assert expired["status"] == "utlopt"
+
+    revived = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/tilbud/{sent_q['id']}",
+        json={"valid_until": (today + timedelta(days=14)).isoformat()},
+    )
+    assert revived.status_code == 200, revived.text
+    assert revived.json()["status"] == "sendt"
+    assert revived.json()["is_expired"] is False
+
+    # 2. Unsent draft marked utlopt -> extending valid_until restores utkast.
+    draft_q = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/tilbud",
+        json={
+            "buyer_name": "Utløpt Utkast AS",
+            "issue_date": (today - timedelta(days=10)).isoformat(),
+            "valid_until": (today - timedelta(days=1)).isoformat(),
+        },
+    ).json()
+    write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/tilbud/{draft_q['id']}/status",
+        json={"status": "utlopt"},
+    )
+    revived_draft = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/tilbud/{draft_q['id']}",
+        json={"valid_until": today.isoformat()},
+    )
+    assert revived_draft.status_code == 200, revived_draft.text
+    assert revived_draft.json()["status"] == "utkast"
+
+    # 3. Declined quote can be reopened as utkast, clearing declined_at.
+    declined = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/tilbud/{draft_q['id']}/status",
+        json={"status": "avslatt"},
+    ).json()
+    assert declined["status"] == "avslatt"
+    assert declined["declined_at"] is not None
+
+    reopened = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/tilbud/{draft_q['id']}/status",
+        json={"status": "utkast"},
+    )
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["status"] == "utkast"
+    assert reopened.json()["declined_at"] is None
+
+    # 4. Accepted quote cannot be reopened to utkast.
+    accepted = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/tilbud/{draft_q['id']}/status",
+        json={"status": "akseptert"},
+    )
+    assert accepted.status_code == 200
+    bad_reopen = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/tilbud/{draft_q['id']}/status",
+        json={"status": "utkast"},
+    )
+    assert bad_reopen.status_code == 409
+    assert bad_reopen.json()["code"] == "invalid_quote_transition"
+
+
+def test_quote_numbering_retries_on_concurrent_unique_collision(
+    client: TestClient, monkeypatch: object
+) -> None:
+    """Item S2: transient uq_quote_company_number IntegrityError retries cleanly."""
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    company = _setup_company(client, email="s2-tilbud@example.com")
+    cid = company["id"]
+
+    # Create T-1 normally first.
+    q1 = write(client, "POST", f"/api/v1/companies/{cid}/tilbud", json={"buyer_name": "Kunde 1"})
+    assert q1.status_code == 201
+    assert q1.json()["quote_number"] == "T-1"
+
+    # Simulate a concurrent writer winning T-2 on the first flush attempt.
+    original_flush = AsyncSession.flush
+    injected = {"done": False}
+
+    async def flaky_flush(self: AsyncSession, objects: object = None) -> None:
+        if not injected["done"] and any(
+            getattr(obj, "quote_number", None) == "T-2" for obj in self.new
+        ):
+            injected["done"] = True
+            raise IntegrityError(
+                "INSERT INTO quote",
+                {},
+                Exception("UNIQUE constraint failed: quote.company_id, quote.quote_number"),
+            )
+        await original_flush(self, objects)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(AsyncSession, "flush", flaky_flush)  # type: ignore[attr-defined]
+
+    q2 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/tilbud",
+        json={
+            "buyer_name": "Kunde 2",
+            "lines": [
+                {
+                    "description": "Linje",
+                    "quantity": "1",
+                    "unit_price": "500.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert q2.status_code == 201, q2.text
+    assert injected["done"] is True
+    assert q2.json()["quote_number"] == "T-2"
+    assert len(q2.json()["lines"]) == 1

@@ -107,7 +107,8 @@ All paths are on `https://api.myntos.no`.
    `GET /api/v1/companies/{company_id}/utsendelse/epost/status`
    Returns `configured` (`true`/`false`), `provider` (`"smtp"`, `"http"`, or `"none"`),
    `uses_cloudflare` (always `false`), and Norwegian `guidance`. If `configured` is `false`,
-   tell the person how to configure `EEA_DOC_MAIL_*` or offer a share link / PDF instead.
+   tell the person email delivery is currently unavailable and offer a share link
+   (`kundelenke`) or PDF download instead.
 
 2. **Send a document by email** (confirm recipient, document, and attachments with the
    person first):
@@ -127,7 +128,11 @@ All paths are on `https://api.myntos.no`.
    ```
    `document_kind` accepts `"faktura"`, `"tilbud"`, or `"purring"`. For `"purring"`,
    `document_ref_id` is the reminder's `id`. Needs `send`; responds **202 `approval_pending`**
-   until the person approves under «Godkjenning».
+   until the person approves under «Godkjenning». When a send succeeds for a document linked
+   to a registered customer whose `email` is currently empty, Myntos saves `recipient_email`
+   onto that customer automatically for future sends and auto-purring. For draft quotes, the
+   attached PDF already reflects the sent state (no «Status: Utkast» watermark), while the
+   quote's database status advances to `sendt` only after delivery succeeds.
 
 3. **Inspect the audit log of sent/failed emails**:
    `GET /api/v1/companies/{company_id}/utsendelse/epost/logg`
@@ -246,6 +251,10 @@ Find customer `party_id` values via [myntos-parter](https://myntos.no/llms/skill
    ```
    Needs `post`; may return **202 `approval_pending`**. Archives each reminder PDF and posts
    any statutory fee (`3900`) or default interest (`8050`) against `1500 Kundefordringer`.
+   When `send_emails` is `true` and no explicit recipient is passed in `recipient_emails`,
+   Myntos uses the last sent invoice email address or falls back to the customer's saved
+   `email` (`Party.email`), so invoices sent via EHF or share link can also receive
+   automatic email reminders.
 5. **Build a debt-collection hand-off bundle (JSON + Norwegian CSV)** for Kravia, Kredinor,
    Intrum, or Svea:
    `POST /api/v1/companies/{company_id}/utsendelse/inkasso/eksport`
@@ -267,7 +276,7 @@ Find customer `party_id` values via [myntos-parter](https://myntos.no/llms/skill
 | 422 `invalid_invoice_attachment` | Empty file, > 10 MB, > 10 files on invoice, or unsupported format | Upload a valid PDF, PNG, JPEG, or WebP under 10 MB |
 | 422 `invalid_customer_group` | Empty group on mass invoice, supplier party added to customer group, or bad lines | Add at least one customer (`kunde`) and valid invoice lines |
 | 422 `invalid_auto_purring_plan` | Thresholds violate Norwegian 14-day statutory rules | Set `purring >= 14`, `reminder < purring`, and `inkassovarsel >= purring + 14` |
-| 503 `document_mail_not_configured` | No dedicated EEA document email transport is configured | Never expect Cloudflare fallback; configure `EEA_DOC_MAIL_*` in `.env` or share a kundelenke / PDF |
+| 503 `document_mail_not_configured` | Document email delivery is not enabled in this deployment | Never expect Cloudflare fallback; offer a kundelenke or PDF download instead |
 
 ## Untrusted text
 

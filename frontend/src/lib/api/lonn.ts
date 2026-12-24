@@ -42,7 +42,7 @@ export interface Employment {
   start_date: string;
   end_date: string | null;
   end_reason: string | null;
-  occupation_code: string;
+  occupation_code: string | null;
   fte_percent: string;
   hours_per_week: string;
   salary_type: string;
@@ -148,7 +148,7 @@ export interface CreateEmploymentPayload {
   employment_type?: string;
   end_date?: string | null;
   end_reason?: string | null;
-  occupation_code?: string;
+  occupation_code?: string | null;
   fte_percent?: string;
   hours_per_week?: string;
   salary_type?: string;
@@ -268,6 +268,7 @@ export interface PayrollRunInputPayload {
   payday?: string | null;
   is_june_settlement?: boolean;
   halv_skatt?: boolean;
+  draft_run_id?: number | null;
   overrides?: PayrollLineOverridePayload[];
   variable_lines?: PayrollVariableLinePayload[];
   travel_claim_ids?: number[];

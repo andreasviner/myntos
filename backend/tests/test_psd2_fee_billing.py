@@ -557,14 +557,11 @@ def test_fee_agreement_human_only_role_isolation_version_and_erasure(
 
     async def _load_agreement() -> BankPaymentFeeAgreement | None:
         async with sessions() as db:
-            return cast(
-                BankPaymentFeeAgreement | None,
-                await db.scalar(
-                    select(BankPaymentFeeAgreement).where(
-                        BankPaymentFeeAgreement.company_id == cid_a
-                    )
-                ),
+            agreement = await db.scalar(
+                select(BankPaymentFeeAgreement).where(BankPaymentFeeAgreement.company_id == cid_a)
             )
+            assert agreement is None or isinstance(agreement, BankPaymentFeeAgreement)
+            return agreement
 
     assert client.portal is not None
     row = client.portal.call(_load_agreement)

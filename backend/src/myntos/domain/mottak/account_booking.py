@@ -22,6 +22,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.brand import brand_name
 from myntos.domain.ledger import cashflow, kontoplan, landbruk, vatstatus
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
@@ -57,7 +58,7 @@ async def _resolve_account_type(
     """Validate ``account_number`` against ``company``'s kontoplan and return its type."""
     if account_number in kontoplan.LOCKED_ACCOUNTS:
         raise InvalidAccountNumberError(
-            f"konto {account_number} brukes av Myntos selv og kan ikke velges for et bilag"
+            f"konto {account_number} brukes av {brand_name()} selv og kan ikke velges for et bilag"
         )
     account = await db.scalar(
         select(Account).where(
@@ -95,11 +96,14 @@ def _exact_type_for_account(
     prefer_reversal: bool,
     segments: frozenset[str],
     registered: bool,
+    organisation_form: str | None = None,
 ) -> str | None:
     """Find a catalogue type whose own account is ``account_number``, if any."""
     candidates = [
         entry
-        for entry in cashflow.types_for(direction, segments=segments)
+        for entry in cashflow.types_for(
+            direction, segments=segments, organisation_form=organisation_form
+        )
         if entry.account_number == account_number
         and (books_as is None or entry.books_as is books_as)
         and (registered or entry.code not in vatstatus.REGISTERED_ONLY_TYPES)
@@ -188,6 +192,7 @@ async def resolve_booking_target(
                 prefer_reversal=True,
                 segments=segments,
                 registered=registered,
+                organisation_form=company.organisation_form,
             )
             fallback = {
                 AccountType.KOSTNAD: "refusjon_annen_kostnad",
@@ -203,6 +208,7 @@ async def resolve_booking_target(
                 prefer_reversal=False,
                 segments=segments,
                 registered=registered,
+                organisation_form=company.organisation_form,
             )
             fallback = {
                 AccountType.KOSTNAD: "annen_kostnad",

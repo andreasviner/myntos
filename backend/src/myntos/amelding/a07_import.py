@@ -82,7 +82,6 @@ logger = logging.getLogger(__name__)
 
 _OCCUPATION_RE = re.compile(r"^[0-9]{7}$")
 _VALID_EMPLOYMENT_TYPES: frozenset[str] = frozenset(e.value for e in EmploymentType)
-_DEFAULT_OCCUPATION_CODE = "1120105"
 
 
 @dataclass(frozen=True)
@@ -93,7 +92,7 @@ class A07ImportEmploymentPreview:
     employment_type: str
     start_date: date
     end_date: date | None
-    occupation_code: str
+    occupation_code: str | None
     fte_percent: Decimal
     hours_per_week: Decimal
     action: str  # "opprettes" | "eksisterer"
@@ -452,7 +451,7 @@ async def apply_a07_report(
             occ = (
                 af.occupation_code
                 if (af.occupation_code and _OCCUPATION_RE.match(af.occupation_code))
-                else _DEFAULT_OCCUPATION_CODE
+                else None
             )
             fte = (
                 af.fte_percent if ZERO <= af.fte_percent <= Decimal("100.00") else Decimal("100.00")

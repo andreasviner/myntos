@@ -243,7 +243,7 @@ async def create_employment(
     employment_type: str = EmploymentType.ORDINAERT.value,
     end_date: date | None = None,
     end_reason: str | None = None,
-    occupation_code: str = "1120105",
+    occupation_code: str | None = None,
     fte_percent: Decimal = Decimal("100.00"),
     hours_per_week: Decimal = Decimal("37.50"),
     salary_type: str = "fastloenn",
@@ -332,6 +332,7 @@ async def update_employment(
     fte_percent: Decimal | None = None,
     hours_per_week: Decimal | None = None,
     occupation_code: str | None = None,
+    update_occupation_code: bool = False,
     salary_type: str | None = None,
     remuneration_type: str | None = None,
     end_date: date | None = None,
@@ -358,7 +359,7 @@ async def update_employment(
         if hours_per_week <= ZERO or hours_per_week > Decimal("168"):
             raise InvalidPayrollDataError("antall timer per uke for 100 % stilling må være over 0")
         emp.hours_per_week = hours_per_week.quantize(Decimal("0.01"))
-    if occupation_code is not None:
+    if update_occupation_code or occupation_code is not None:
         emp.occupation_code = _validate_occupation_code(occupation_code)
     if salary_type is not None:
         clean_salary_type = salary_type.strip()

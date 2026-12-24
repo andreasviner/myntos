@@ -39,7 +39,7 @@ from myntos.domain.faktura.portal_models import (
     DocumentEmailLog,
     DocumentEmailStatus,
 )
-from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.models import Company, Party
 from myntos.domain.ledger.posting import ZERO
 from myntos.storage.base import DocumentStorage
 
@@ -361,7 +361,12 @@ async def _last_sent_invoice_emails(
     company_id: int,
     document_ids: Sequence[int],
 ) -> dict[int, str]:
-    """Resolve the last successfully sent customer email per invoice for scheduled purring."""
+    """Resolve recipient email per invoice: last sent invoice email, else saved ``Party.email``.
+
+    Invoices delivered via EHF, paper, or share link have no prior email log row,
+    so falling back to the customer's registered ``Party.email`` allows scheduled
+    reminders to reach them automatically without re-entering the address.
+    """
     ids = list(dict.fromkeys(document_ids))
     if not ids:
         return {}
@@ -381,6 +386,27 @@ async def _last_sent_invoice_emails(
     for doc_id, email in rows:
         if doc_id not in resolved and email and email.strip():
             resolved[int(doc_id)] = email.strip()
+
+    missing_ids = [doc_id for doc_id in ids if doc_id not in resolved]
+    if missing_ids:
+        party_rows = (
+            await db.execute(
+                select(SalesDocument.id, Party.email)
+                .join(
+                    Party,
+                    (Party.id == SalesDocument.party_id) & (Party.company_id == company_id),
+                )
+                .where(
+                    SalesDocument.company_id == company_id,
+                    SalesDocument.id.in_(missing_ids),
+                    Party.email.is_not(None),
+                )
+            )
+        ).all()
+        for doc_id, party_email in party_rows:
+            if doc_id not in resolved and party_email and party_email.strip():
+                resolved[int(doc_id)] = party_email.strip()
+
     return resolved
 
 
@@ -651,7 +677,7 @@ async def run_due_auto_purring(
                 skipped_missing_email.append(item.document_id)
                 email_error = "Kunden mangler registrert e-postadresse"
             elif not is_eea_doc_mail_configured():
-                email_error = "EØS-dokument-e-post er ikke konfigurert"
+                email_error = "E-postutsending av dokumenter er midlertidig utilgjengelig"
             else:
                 pending_emails.append((idx, record.reminder.id, target_email))
 

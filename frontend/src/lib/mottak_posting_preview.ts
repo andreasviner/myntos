@@ -9,16 +9,57 @@ import { normaliseAmount } from './amount';
 import type { CompanyCatalogue, TaxCode } from './api';
 import { kroner } from './format';
 import { t } from './i18n';
+import { isSeparateLegalEntityForm } from './kontantstrom/type_prompts';
 import { netOf } from './lines';
 
 const VAT_ONLY_CODES = new Set(['14', '15']);
+
+export type MailPaymentMethod = 'bank' | 'kredittkort' | 'kontant';
+export type PaidByRole = 'eier' | 'ansatt';
+
+export interface OutlayContraAccount {
+  accountNumber: '2060' | '2910' | '2915';
+  label: string;
+}
+
+/** Resolve which contra account a private outlay credits for a given company and payer role. */
+export function resolvePrivateOutlayContra(
+  organisationForm: string | null | undefined,
+  paidByRole: PaidByRole | null | undefined,
+): OutlayContraAccount {
+  if (paidByRole === 'ansatt') {
+    return {
+      accountNumber: '2910',
+      label: t('2910 Gjeld til ansatte', '2910 Payable to employees'),
+    };
+  }
+  if (!isSeparateLegalEntityForm(organisationForm)) {
+    return {
+      accountNumber: '2060',
+      label: t('2060 Privatkonto', '2060 Owner private account'),
+    };
+  }
+  if (paidByRole === 'eier') {
+    return {
+      accountNumber: '2915',
+      label: t('2915 Kortsiktig gjeld til aksjonær', '2915 Short-term shareholder loan'),
+    };
+  }
+  return {
+    accountNumber: '2910',
+    label: t('2910 Gjeld til ansatte', '2910 Payable to employees'),
+  };
+}
 
 export interface PostingPreviewInput {
   accountNumber: string | null;
   rawAmount: string;
   taxCode: TaxCode | null;
   asSupplierInvoice: boolean;
-  paymentMethod: 'bank' | 'kontant';
+  paymentMethod: MailPaymentMethod;
+  paidPrivately?: boolean;
+  paidByRole?: PaidByRole | null;
+  organisationForm?: string | null;
   /** True for EHF credit notes (flips debit/credit sides). */
   isCreditNote: boolean;
   /** True when booking directly to an income (3xxx) account on a paid receipt. */
@@ -75,9 +116,13 @@ export function formatPostingPreview(input: PostingPreviewInput): string | null 
 
   const contraLabel = input.asSupplierInvoice
     ? t('2400 Leverandørgjeld', '2400 Accounts payable')
-    : input.paymentMethod === 'kontant'
-      ? t('1900 Kontant', '1900 Cash')
-      : t('1920 Bank', '1920 Bank');
+    : input.paidPrivately
+      ? resolvePrivateOutlayContra(input.organisationForm, input.paidByRole).label
+      : input.paymentMethod === 'kontant'
+        ? t('1900 Kontant', '1900 Cash')
+        : input.paymentMethod === 'kredittkort'
+          ? t('2385 Kredittkortgjeld', '2385 Credit card liability')
+          : t('1920 Bank', '1920 Bank');
 
   const grossText = kroner(oreToDecimal(grossOre));
   const netText = kroner(oreToDecimal(netOre));
@@ -119,7 +164,13 @@ export interface CompositePostingPreviewLine {
 export function formatCompositePostingPreview(
   lines: readonly CompositePostingPreviewLine[],
   catalogue: Pick<CompanyCatalogue, 'types'>,
-  options: { asSupplierInvoice: boolean; paymentMethod: 'bank' | 'kontant' },
+  options: {
+    asSupplierInvoice: boolean;
+    paymentMethod: MailPaymentMethod;
+    paidPrivately?: boolean;
+    paidByRole?: PaidByRole | null;
+    organisationForm?: string | null;
+  },
 ): string | null {
   if (lines.length < 2) return null;
   const mapped = lines.map((line) => {
@@ -141,8 +192,13 @@ export function formatCompositePostingPreview(
       `${count} lines · Credit 2400 Accounts payable (${grossText})`,
     );
   }
-  const contraLabel =
-    options.paymentMethod === 'kontant' ? t('1900 Kontant', '1900 Cash') : t('1920 Bank', '1920 Bank');
+  const contraLabel = options.paidPrivately
+    ? resolvePrivateOutlayContra(options.organisationForm, options.paidByRole).label
+    : options.paymentMethod === 'kontant'
+      ? t('1900 Kontant', '1900 Cash')
+      : options.paymentMethod === 'kredittkort'
+        ? t('2385 Kredittkortgjeld', '2385 Credit card liability')
+        : t('1920 Bank', '1920 Bank');
   return net.direction === 'inn'
     ? t(
         `Sammensatt bilag (${count} linjer) · Debet ${contraLabel} (${grossText})`,

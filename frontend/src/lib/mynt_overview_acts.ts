@@ -5,10 +5,8 @@
  */
 
 import {
-  ARMS_UP,
   BEHIND,
   HAND_UP,
-  ON_THE_GROUND,
   blink,
   inOrder,
   lonn,
@@ -20,14 +18,13 @@ import type { Act } from './mynt_acts';
 import { REST } from './mynt_rig';
 import type { Pose } from './mynt_rig';
 
+export { ASLEEP, AT_EASE, DOZE_OFF, WAKE_UP } from './mynt_acts';
+
 /** He leans a little towards the question box while somebody writes in it. */
 export const leaning = (towards: number): Partial<Pose> => ({
   tilt: REST.tilt + 6 * towards,
   bx: 2.5 * towards,
 });
-
-/** Back to where he stands. */
-export const AT_EASE: Act = [{ at: 0, to: stand() }];
 
 /** Half a wave: up, three small swings, and down. */
 export const GREET: Act = inOrder(
@@ -103,46 +100,4 @@ export const NOD: Act = inOrder(
   { at: 430, to: { by: 0 } },
   blink(460),
   { at: 900, to: stand() },
-);
-
-/** Sitting on the ground with his feet out, leaning a little, with his eyes shut. */
-export const ASLEEP: Partial<Pose> = {
-  by: 18,
-  tilt: 9,
-  r1: 66,
-  r2: 38,
-  l1: 116,
-  l2: 146,
-  rfx: 22,
-  lfx: -22,
-  toe: -74,
-  // Not quite shut, or the line that is left is too thin to see.
-  lid: 0.84,
-  mw: 5,
-  md: 4,
-};
-
-/** Nobody has touched anything for minutes: heavy eyes, a yawn, and down he goes. */
-export const DOZE_OFF: Act = inOrder(
-  { at: 0, to: stand({ lid: 0.45, ey: 1.4, md: 5, mw: 7 }) },
-  { at: 420, to: { lid: 0.15 } },
-  { at: 620, to: { lid: 0.6, tilt: 2 } },
-  { at: 900, to: { ...ARMS_UP, lid: 1, tall: 1.03, by: -3, tilt: -5, grin: 0.95, mw: 6, md: 12, ey: 0 } },
-  { at: 1650, to: { r1: 60, r2: 112, l1: 130, l2: 68, lid: 0.5, tall: 0.985, by: 2, tilt: 0, grin: 0, mw: 7, md: 5 } },
-  { at: 2050, to: { ...stand(ASLEEP), lid: 0.6, tilt: 0 } },
-  { at: 2600, to: { tilt: 6, lid: 0.85 } },
-  { at: 2900, to: { tilt: 0, lid: 0.55 } },
-  { at: 3250, to: stand(ASLEEP) },
-  { at: 3800 },
-);
-
-/** Something moved: up with a start, a look to each side, and as if nothing had happened. */
-export const WAKE_UP: Act = inOrder(
-  { at: 0, to: stand({ r1: -8, r2: -58, l1: 188, l2: 238, by: -9, tall: 1.035, tilt: 0, rfx: 5, rfy: -9, lfx: -5, lfy: -9, toe: 24, mw: 4, md: 6, grin: 0.7 }) },
-  { at: 210, to: { ...ON_THE_GROUND, by: 4, tall: 0.975, r1: 40, r2: 90, l1: 150, l2: 92, grin: 0, mw: 6, md: 4 } },
-  { at: 380, to: { by: 0, tall: 1, ex: -3.2 } },
-  { at: 620, to: { ex: 3.2 } },
-  { at: 860, to: stand({ md: 10, mw: 10 }) },
-  blink(900),
-  { at: 1250, to: stand() },
 );

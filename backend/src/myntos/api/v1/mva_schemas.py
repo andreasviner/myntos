@@ -112,6 +112,15 @@ class FilingResponse(BaseModel):
     payment_due: date | None
     payment_account: str | None
     settlement_voucher_id: int | None
+    # Human-readable bilagsnummer of ``settlement_voucher_id`` when present.
+    settlement_voucher_no: str | None = None
+    # Populated on ``…/angre`` (withdraw): whether the withdrawn statement had
+    # a Myntos-booked settlement voucher, whether it was reversed in this step,
+    # and the linked reversal voucher when reversed.
+    had_settlement_voucher: bool | None = None
+    settlement_reversed: bool | None = None
+    reversal_voucher_id: int | None = None
+    reversal_voucher_no: str | None = None
     # What the books have not yet paid of this melding, and the voucher that
     # settled it, recognised by their amounts on 2740 (service.payments). Both
     # null on a melding that was not filed or has since been corrected; after
@@ -381,6 +390,16 @@ class YearElsewhereResponse(BaseModel):
     marked_count: int
     skipped_count: int
     filings: list[FilingResponse]
+
+
+class WithdrawElsewherePayload(BaseModel):
+    """Optional body for taking back a «Sendt fra et annet program» statement."""
+
+    # When true and the statement also posted a Myntos MVA settlement voucher
+    # (``settlement_voucher_id``), posts a linked mirror reversal voucher in the
+    # same transaction. Defaults to false so existing callers keep working
+    # without altering the ledger unless explicitly asked.
+    reverse_settlement: bool = False
 
 
 class MvaRegisterStatusResponse(BaseModel):

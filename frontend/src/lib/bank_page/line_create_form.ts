@@ -43,9 +43,7 @@ import {
   type BankPageContext,
 } from './state';
 import {
-  hasPositiveOpenBalance,
   isSubledgerSettlementType,
-  missingSubledgerPartyConfirmMessage,
   populateLineTypeSelect,
   subledgerTargetForType,
   syncSubledgerPartyField,
@@ -606,19 +604,6 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): Line
     }
 
     const effType = effectiveTypeCode();
-    const subledgerTarget = subledgerTargetForType(effType);
-    if (subledgerTarget !== null && chosenParty === null) {
-      const openMap =
-        subledgerTarget.partyType === 'kunde'
-          ? ctx.customerOpenBalances
-          : ctx.supplierOpenBalances;
-      if (hasPositiveOpenBalance(openMap)) {
-        if (!window.confirm(missingSubledgerPartyConfirmMessage(subledgerTarget.partyType))) {
-          partySelect.focus();
-          return;
-        }
-      }
-    }
     submit.disabled = true;
     status.hidden = true;
     const isSubledger = isSubledgerSettlementType(effType);

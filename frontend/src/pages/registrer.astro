@@ -1,5 +1,4 @@
 ---
-import Mascot from '../components/Mascot.astro';
 import ProviderButtons from '../components/ProviderButtons.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
@@ -9,19 +8,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   description="Gratis norsk regnskap. Opprett konto med e-post, Google, Microsoft, Apple eller BankID, og start med et testforetak eller ditt eget selskap på neste steg."
   chrome="minimal"
 >
-  <div class="auth-page">
-    <div class="auth-head">
-      <div>
-        <h1>Opprett konto</h1>
-        <p class="lead" id="register-lead">
-          Gratis for alltid. Opprett konto først, så kan du starte med et testforetak eller ditt
-          eget selskap.
-        </p>
-      </div>
-      <Mascot pose="velkommen" width={104} />
-    </div>
-
-    <div class="card">
+  <div class="register-page">
+    <div class="register-alerts">
       <p class="status" id="status" role="alert" hidden></p>
 
       {/* Hjelp når Google eller Microsoft treffer en BankID-konto: hvis noen
@@ -31,118 +19,414 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         Har du aldri opprettet en konto med BankID? Da kan du få frigjort en ubekreftet
         e-postadresse via <a href="/glemt-passord/">Glemt passord</a>.
       </p>
+    </div>
 
-      <div class="already-signed-in" id="already-signed-in" role="status" hidden>
-        <p class="already-signed-in-text">
-          Du er allerede logget inn som <strong id="already-signed-in-user" data-no-translate></strong>.
-        </p>
-        <p class="already-signed-in-hint">
-          Vil du legge til et nytt selskap på den samme kontoen, gjør du det uten å opprette en ny
-          bruker.
-        </p>
-        <div class="already-signed-in-actions">
-          <a class="btn btn-primary btn-block" href="/">Gå til oversikten</a>
-          <a
-            class="btn btn-soft btn-block"
-            href="/nytt-selskap/"
-            id="already-signed-in-add-company"
-            data-books-only
-          >
-            Legg til selskap
-          </a>
-          <button class="btn btn-ghost btn-block" type="button" id="already-signed-in-logout">
-            Logg ut
-          </button>
-        </div>
-      </div>
-
-      <div id="register-step">
-        <ProviderButtons labelTemplate="Registrer med %s" />
-
-        <form id="register-form" novalidate>
-          <label class="field">
-            <span>Navn</span>
-            <input type="text" name="full_name" autocomplete="name" required />
-          </label>
-          <label class="field">
-            <span>E-postadresse</span>
-            <input type="email" name="email" autocomplete="username" required />
-            {/* Tomt til vanlig. En invitasjon fyller det ut, fordi kontoen da må
-                ha nettopp den adressen for at invitasjonen skal kunne brukes. */}
-            <span class="field-hint" id="email-hint"></span>
-          </label>
-          <label class="field">
-            <span>Passord</span>
-            <input type="password" name="password" autocomplete="new-password" required />
-            {/* The minimum is filled in from the API. See the script below. Until
-                it arrives the hint says nothing it might have to take back. */}
-            <span class="field-hint" id="password-hint">Lengde teller mer enn krøllete tegn.</span>
-          </label>
-          <div class="turnstile-slot" id="turnstile-slot" hidden></div>
-          <button class="btn btn-primary btn-block" type="submit" id="submit">Opprett konto</button>
-        </form>
+    <div class="card already-card" id="already-signed-in" role="status" hidden>
+      <p class="already-signed-in-text">
+        Du er allerede logget inn som <strong id="already-signed-in-user" data-no-translate></strong>.
+      </p>
+      <p class="already-signed-in-hint">
+        Vil du legge til et nytt selskap på den samme kontoen, gjør du det uten å opprette en ny
+        bruker.
+      </p>
+      <div class="already-signed-in-actions">
+        <a class="btn btn-primary btn-block" href="/">Gå til oversikten</a>
+        <a
+          class="btn btn-soft btn-block"
+          href="/nytt-selskap/"
+          id="already-signed-in-add-company"
+          data-books-only
+        >
+          Legg til selskap
+        </a>
+        <button class="btn btn-ghost btn-block" type="button" id="already-signed-in-logout">
+          Logg ut
+        </button>
       </div>
     </div>
 
-    {/* Samtykket må stå der kontoen faktisk opprettes, også for
-        leverandørinnlogging, som er knappene over skjemaet. Nøytral klasse og
-        id (ikke «consent») slik at utvidelser som blokkerer informasjonskapsel-
-        bannere aldri fjerner vilkårslenken fra DOM-en. */}
-    <p class="terms-note" id="register-terms">
-      Ved å opprette en konto godtar du <a href="/vilkar/">bruksvilkårene</a> og
-      <a href="/personvern/">personvernerklæringen</a>.
-    </p>
+    <div id="register-step">
+      <div class="register-grid">
+        <div class="register-intro">
+          <h1>Opprett konto</h1>
+          <p class="register-lead" id="register-lead">
+            Gratis for alltid. Start med et testforetak eller ditt eget selskap.
+          </p>
+        </div>
 
-    <p class="switch" id="auth-switch">Har du konto allerede? <a href="/logg-inn/">Logg inn</a>.</p>
+        <div class="register-surface">
+          <div class="register-sso">
+            <ProviderButtons labelTemplate="Registrer med %s" compactMobile />
+            <ul class="register-facts" aria-label="Inkludert i Myntos">
+              <li>
+                <svg
+                  class="register-fact-icon"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.1"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path d="M3.2 8.4 6.4 11.4 12.8 4.8"></path>
+                </svg>
+                <span>0 kr for alltid, ingen kort kreves</span>
+              </li>
+              <li>
+                <svg
+                  class="register-fact-icon"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.1"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path d="M3.2 8.4 6.4 11.4 12.8 4.8"></path>
+                </svg>
+                <span>Regnskapsdata lagres i EØS</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="register-email">
+            <h2 class="register-email-title" id="register-email-title">Eller med e-post</h2>
+
+            <form id="register-form" novalidate>
+              <label class="field">
+                <span>Navn</span>
+                <input type="text" name="full_name" autocomplete="name" required />
+              </label>
+              <label class="field">
+                <span>E-postadresse</span>
+                <input type="email" name="email" autocomplete="username" required />
+                {/* Tomt til vanlig. En invitasjon fyller det ut, fordi kontoen da må
+                    ha nettopp den adressen for at invitasjonen skal kunne brukes. */}
+                <span class="field-hint" id="email-hint" hidden></span>
+              </label>
+              <label class="field">
+                <span class="field-label-row">
+                  <span>Passord</span>
+                  {/* Minstekravet hentes fra API-et under, slik at teksten alltid
+                      stemmer med det serveren faktisk håndhever. */}
+                  <span class="field-inline-hint" id="password-hint"></span>
+                </span>
+                <input type="password" name="password" autocomplete="new-password" required />
+              </label>
+              <div class="turnstile-slot" id="turnstile-slot" hidden></div>
+              <button class="btn btn-primary btn-block" type="submit" id="submit">
+                Opprett konto
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      {/* Samtykket må stå der kontoen faktisk opprettes, også for
+          leverandørinnlogging. Nøytral klasse og id (ikke «consent») slik at
+          utvidelser som blokkerer informasjonskapsel-bannere aldri fjerner
+          vilkårslenken fra DOM-en. */}
+      <div class="register-foot">
+        <p class="terms-note" id="register-terms">
+          Ved å opprette en konto godtar du <a href="/vilkar/">bruksvilkårene</a> og
+          <a href="/personvern/">personvernerklæringen</a>.
+        </p>
+
+        <p class="switch" id="auth-switch">Har du konto allerede? <a href="/logg-inn/">Logg inn</a>.</p>
+      </div>
+    </div>
   </div>
 </BaseLayout>
 
 <style>
-  .auth-page {
-    max-width: 26rem;
+  :global(main.page:has(.register-page)) {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding-block: 1.5rem 2.25rem;
+  }
+
+  .register-page {
+    width: 100%;
+    max-width: 48.5rem;
     margin: 0 auto;
   }
-  .already-signed-in {
+
+  .register-alerts :global(.status:not([hidden])) {
+    margin-bottom: 0.9rem;
+  }
+
+  .status-help {
+    margin: -0.35rem 0 1rem;
+    font-size: 0.9rem;
+  }
+
+  .already-card {
+    max-width: 26rem;
+    margin: 0 auto;
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
   }
+
   .already-signed-in-text {
     margin: 0;
     font-size: 0.95rem;
     color: var(--fg);
   }
+
   .already-signed-in-hint {
     margin: 0;
     font-size: 0.88rem;
     color: var(--muted);
   }
+
   .already-signed-in-actions {
     display: flex;
     flex-direction: column;
     gap: 0.55rem;
     margin-top: 0.2rem;
   }
-  .turnstile-slot {
-    margin: 0.25rem 0 0.9rem;
+
+  /* Desktop: bredt, rolig to-kolonnekort (SSO til venstre, e-post til høyre)
+     slik at hele siden holder seg over bretten uten ekstra klikk. */
+  .register-grid {
+    display: grid;
+    grid-template-columns: 20.75rem minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    background: var(--surface);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    overflow: hidden;
   }
-  .status-help {
-    margin: -0.25rem 0 1rem;
-    font-size: 0.9rem;
+
+  .register-surface {
+    display: contents;
   }
-  .terms-note {
-    text-align: center;
-    margin-top: 1rem;
-    font-size: 0.85rem;
+
+  .register-intro {
+    grid-column: 1;
+    grid-row: 1;
+    background: var(--surface-2);
+    border-right: 1px solid var(--border);
+    padding: 2rem 1.8rem 0;
+  }
+
+  .register-intro h1 {
+    margin: 0;
+    font-size: clamp(1.55rem, 1.35rem + 0.5vw, 1.78rem);
+    line-height: 1.12;
+    letter-spacing: -0.028em;
+  }
+
+  .register-lead {
+    margin: 0.5rem 0 0;
+    font-size: 0.92rem;
+    line-height: 1.48;
     color: var(--muted);
   }
+
+  .register-sso {
+    grid-column: 1;
+    grid-row: 2;
+    background: var(--surface-2);
+    border-right: 1px solid var(--border);
+    padding: 1.25rem 1.8rem 1.75rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1.25rem;
+  }
+
+  .register-facts {
+    list-style: none;
+    margin: 0;
+    padding: 1rem 0 0;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+
+  .register-facts li {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .register-fact-icon {
+    width: 0.9rem;
+    height: 0.9rem;
+    flex-shrink: 0;
+    color: var(--accent);
+  }
+
+  .register-email {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    background: var(--surface);
+    padding: 1.95rem 2.05rem 1.8rem;
+  }
+
+  .register-email-title {
+    margin: 0 0 1rem;
+    font-size: 1rem;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    color: var(--fg);
+  }
+
+  .register-page .field {
+    margin-bottom: 0.85rem;
+  }
+
+  .register-page .field > .field-label-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.32rem;
+  }
+
+  .register-page .field-inline-hint {
+    font-weight: 400;
+    font-size: 0.8rem;
+    color: var(--faint, var(--muted));
+    white-space: nowrap;
+  }
+
+  .turnstile-slot {
+    margin: 0.3rem 0 0.85rem;
+  }
+
+  .register-foot {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-top: 0.95rem;
+    padding-inline: 0.25rem;
+  }
+
+  .terms-note {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+
   .terms-note a {
     color: var(--muted);
   }
+
   .switch {
-    text-align: center;
-    margin-top: 1.25rem;
-    font-size: 0.95rem;
+    margin: 0;
+    font-size: 0.88rem;
+    white-space: nowrap;
+    color: var(--fg);
+  }
+
+  .switch a {
+    font-weight: 600;
+  }
+
+  /* Mobil: ren overskrift over et samlet, kompakt kort med 3-på-rad SSO-knapper. */
+  @media (max-width: 47.99rem) {
+    :global(main.page:has(.register-page)) {
+      justify-content: flex-start;
+      padding-block: 1.15rem 1.75rem;
+    }
+
+    .register-page {
+      max-width: 26rem;
+    }
+
+    .register-grid {
+      display: block;
+      background: transparent;
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
+      overflow: visible;
+    }
+
+    .register-intro {
+      background: transparent;
+      border-right: 0;
+      padding: 0 0 0.8rem;
+    }
+
+    .register-intro h1 {
+      font-size: 1.5rem;
+    }
+
+    /* Standardingressen skjules på mobil slik at hele skjemaet får plass på
+       samme skjerm; kontekstmeldinger for invitasjon og testforetak vises. */
+    .register-lead:not([data-context-lead='1']) {
+      display: none;
+    }
+
+    .register-lead[data-context-lead='1'] {
+      margin-top: 0.3rem;
+      font-size: 0.88rem;
+    }
+
+    .register-surface {
+      display: block;
+      background: var(--surface);
+      border: 1px solid var(--card-border);
+      border-radius: var(--radius);
+      padding: 1.15rem 1.15rem 1.2rem;
+      box-shadow: var(--shadow);
+    }
+
+    .register-sso {
+      background: transparent;
+      border-right: 0;
+      padding: 0;
+      display: block;
+    }
+
+    .register-facts {
+      display: none;
+    }
+
+    .register-email {
+      background: transparent;
+      padding: 0;
+    }
+
+    .register-email-title {
+      display: none;
+    }
+
+    .register-page .field {
+      margin-bottom: 0.72rem;
+    }
+
+    .turnstile-slot {
+      margin: 0.25rem 0 0.75rem;
+    }
+
+    .register-foot {
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 0.65rem;
+      margin-top: 0.85rem;
+      padding-inline: 0.25rem;
+    }
+
+    .switch {
+      white-space: normal;
+      font-size: 0.9rem;
+    }
   }
 </style>
 
@@ -207,7 +491,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   if (invited !== null && invited !== '') {
     emailField.value = invited;
     const emailHint = maybe('#email-hint');
-    if (emailHint !== null) emailHint.textContent = 'Invitasjonen gjelder denne adressen.';
+    if (emailHint !== null) {
+      emailHint.textContent = 'Invitasjonen gjelder denne adressen.';
+      show(emailHint, true);
+    }
   }
   const isTestSignup = (() => {
     try {
@@ -225,20 +512,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     (invited !== null && invited !== '') ||
     (explicitNext !== null && explicitNext.startsWith('/invitasjon'))
   ) {
-    const registerLead = maybe('#register-lead');
+    const registerLead = maybe<HTMLParagraphElement>('#register-lead');
     if (registerLead !== null) {
       registerLead.textContent = t(
         'Opprett kontoen din, så kommer du rett tilbake til invitasjonen.',
         'Create your account and you will return straight to the invitation.',
       );
+      registerLead.dataset.contextLead = '1';
     }
   } else if (isTestSignup) {
-    const registerLead = maybe('#register-lead');
+    const registerLead = maybe<HTMLParagraphElement>('#register-lead');
     if (registerLead !== null) {
       registerLead.textContent = t(
         'Gratis for alltid. Opprett konto først, så går du rett til et testforetak med eksempeltall.',
         'Free forever. Create your account first, then go straight to a test company with sample data.',
       );
+      registerLead.dataset.contextLead = '1';
     }
   }
 
@@ -317,26 +606,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // cannot end up promising a rule the server does not apply. Both requests hit
   // the same cached call in lib/api.
   void getProviders()
-    .then(({ password_min_length: minimum, turnstile_site_key: siteKey, email_delivery: mailed }) => {
-      const passwordHint = maybe('#password-hint');
-      if (passwordHint !== null) {
-        passwordHint.textContent = `Minst ${minimum} tegn. Lengde teller mer enn krøllete tegn.`;
-      }
-      // Advisory only: the form is novalidate, and the server has the last word.
-      passwordField.minLength = minimum;
-      showIfPresent(
-        maybe('#bankid-frigjor-hjelp'),
-        mailed && callbackError === 'email_belongs_to_bankid_account',
-      );
-      if (siteKey) {
-        const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
-        turnstile = mountTurnstile(turnstileSlot, {
-          siteKey,
-          language: currentLanguage(),
-          theme,
-        });
-      }
-    })
+    .then(
+      ({
+        providers,
+        password_min_length: minimum,
+        turnstile_site_key: siteKey,
+        email_delivery: mailed,
+      }) => {
+        if (providers.length === 0) {
+          const emailTitle = maybe('#register-email-title');
+          if (emailTitle !== null) emailTitle.textContent = t('Med e-post', 'With email');
+        }
+        const passwordHint = maybe('#password-hint');
+        if (passwordHint !== null) {
+          passwordHint.textContent = t(`Minst ${minimum} tegn`, `At least ${minimum} characters`);
+        }
+        // Advisory only: the form is novalidate, and the server has the last word.
+        passwordField.minLength = minimum;
+        showIfPresent(
+          maybe('#bankid-frigjor-hjelp'),
+          mailed && callbackError === 'email_belongs_to_bankid_account',
+        );
+        if (siteKey) {
+          const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+          turnstile = mountTurnstile(turnstileSlot, {
+            siteKey,
+            language: currentLanguage(),
+            theme,
+          });
+        }
+      },
+    )
     .catch(() => {
       // Not worth an error message: the rule is stated on rejection anyway.
     });

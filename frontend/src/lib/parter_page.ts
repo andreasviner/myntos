@@ -58,7 +58,8 @@ export function filterParties(
   return parties.filter((party) => {
     if (kind !== '' && party.party_type !== kind) return false;
     if (q !== '') {
-      const hay = `${party.name} ${party.party_id} ${party.orgnr ?? ''} ${party.city ?? ''}`.toLowerCase();
+      const hay =
+        `${party.name} ${party.party_id} ${party.orgnr ?? ''} ${party.email ?? ''} ${party.city ?? ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;

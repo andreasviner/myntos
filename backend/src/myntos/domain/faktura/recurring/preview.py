@@ -613,12 +613,12 @@ async def preview_recurring(
             elif not eea_email_configured:
                 blockers.append(
                     (
-                        "EEA document email is not configured on this installation, and the "
+                        "Email delivery of documents is temporarily unavailable, and the "
                         "customer cannot receive EHF."
                     )
                     if en
                     else (
-                        "EØS-dokument-e-post er ikke konfigurert på denne installasjonen, og "
+                        "E-postutsending av dokumenter er midlertidig utilgjengelig, og "
                         "kunden kan ikke motta EHF."
                     )
                 )
@@ -627,9 +627,9 @@ async def preview_recurring(
                 will_send_ehf = True
             elif not peppol_configured:
                 blockers.append(
-                    "This installation does not have a Peppol access point configured."
+                    "EHF delivery is temporarily unavailable."
                     if en
-                    else "Denne installasjonen har ikke et Peppol-tilgangspunkt konfigurert."
+                    else "EHF-sending er midlertidig utilgjengelig."
                 )
             elif not company_peppol_verified:
                 blockers.append(
@@ -677,9 +677,9 @@ async def preview_recurring(
                 )
             elif not eea_email_configured:
                 blockers.append(
-                    "EEA document email is not configured on this installation."
+                    "Email delivery of documents is temporarily unavailable."
                     if en
-                    else "EØS-dokument-e-post er ikke konfigurert på denne installasjonen."
+                    else "E-postutsending av dokumenter er midlertidig utilgjengelig."
                 )
             else:
                 will_send_email = True
@@ -698,9 +698,9 @@ async def preview_recurring(
         elif channel == RecurringDeliveryChannel.EHF_OG_EPOST.value:
             if not peppol_configured:
                 blockers.append(
-                    "This installation does not have a Peppol access point configured."
+                    "EHF delivery is temporarily unavailable."
                     if en
-                    else "Denne installasjonen har ikke et Peppol-tilgangspunkt konfigurert."
+                    else "EHF-sending er midlertidig utilgjengelig."
                 )
             elif not company_peppol_verified:
                 blockers.append(
@@ -736,9 +736,9 @@ async def preview_recurring(
                 )
             elif not eea_email_configured:
                 blockers.append(
-                    "EEA document email is not configured on this installation."
+                    "Email delivery of documents is temporarily unavailable."
                     if en
-                    else "EØS-dokument-e-post er ikke konfigurert på denne installasjonen."
+                    else "E-postutsending av dokumenter er midlertidig utilgjengelig."
                 )
             else:
                 will_send_email = True

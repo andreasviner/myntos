@@ -32,6 +32,11 @@ import {
   type MottakAccountPickerController,
 } from './mottak_account_picker';
 import { runMailKiAnalysis, type MailKiThinkingController } from './mottak_ai_panel';
+import {
+  parseMailBookingMode,
+  parseMailPaymentMethod,
+  parsePaidByRole,
+} from './mottak_booking_mode';
 import type { MottakCompositeController } from './mottak_composite';
 import { supplierInvoiceToPsd2Summary } from './mottak_ehf_actions';
 import {
@@ -247,7 +252,9 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
     if (selectedMail === null) return;
     const mailId = selectedMail.id;
     const occurredOn = el<HTMLInputElement>('#mail-book-date').value;
-    const asSupplierInvoice = el<HTMLSelectElement>('#mail-book-mode').value === 'supplier_invoice';
+    const bookingMode = parseMailBookingMode(el<HTMLSelectElement>('#mail-book-mode').value);
+    const asSupplierInvoice = bookingMode === 'supplier_invoice';
+    const paidPrivately = bookingMode === 'private_outlay';
     const rawParty = mailPartySelect.value;
     const invoiceNumber = el<HTMLInputElement>('#mail-book-invoice-number').value.trim();
     const comp = getCompositeCtrl();
@@ -313,6 +320,12 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
     mailBookSubmit.disabled = true;
     const projectId = getSelectedProjectId?.() ?? null;
     const extraMailIds = getExtraMailIds?.() ?? [];
+    const paidByRole = paidPrivately
+      ? parsePaidByRole(el<HTMLSelectElement>('#mail-book-paid-by-role').value)
+      : null;
+    const paidByName = paidPrivately
+      ? el<HTMLInputElement>('#mail-book-paid-by-name').value.trim() || null
+      : null;
     void bookIncomingMail(getCompany().id, mailId, {
       ...(payloadLines !== null
         ? { lines: payloadLines }
@@ -323,12 +336,19 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
             tax_code: mailTaxSelect.value || null,
           }),
       occurred_on: occurredOn,
-      payment_method: el<HTMLSelectElement>('#mail-book-method').value as 'bank' | 'kontant',
+      payment_method: parseMailPaymentMethod(el<HTMLSelectElement>('#mail-book-method').value),
       party_id: rawParty ? Number(rawParty) : null,
       description: el<HTMLInputElement>('#mail-book-desc').value.trim() || null,
       ...(projectId !== null ? { project_id: projectId } : {}),
       ...(extraMailIds.length > 0 ? { extra_mail_ids: extraMailIds } : {}),
       as_supplier_invoice: asSupplierInvoice,
+      ...(paidPrivately
+        ? {
+            paid_privately: true,
+            paid_by_role: paidByRole,
+            paid_by_name: paidByName,
+          }
+        : {}),
       invoice_number: asSupplierInvoice ? invoiceNumber : null,
       due_date: asSupplierInvoice
         ? el<HTMLInputElement>('#mail-book-due-date').value || occurredOn
@@ -477,7 +497,7 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
                 tax_code: mailTaxSelect.value || null,
               }),
           occurred_on: occurredOn,
-          payment_method: el<HTMLSelectElement>('#mail-book-method').value as 'bank' | 'kontant',
+          payment_method: parseMailPaymentMethod(el<HTMLSelectElement>('#mail-book-method').value),
           party_id: Number(rawParty),
           description: el<HTMLInputElement>('#mail-book-desc').value.trim() || null,
           ...(projectId !== null ? { project_id: projectId } : {}),

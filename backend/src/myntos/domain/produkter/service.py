@@ -19,6 +19,7 @@ from myntos.domain.ledger.posting import ZERO
 from myntos.domain.produkter.errors import (
     DuplicateProductError,
     InvalidProductError,
+    ProductHasStockMovementsError,
     ProductNotFoundError,
 )
 from myntos.domain.produkter.models import Product
@@ -294,9 +295,28 @@ async def delete_product(db: AsyncSession, *, company: Company, product_id: int)
     """Delete a product from ``company``'s register.
 
     Issued invoices copy product fields onto ``sales_document_line`` rather than
-    holding a foreign key to ``product``, so deleting a product never alters
-    historical bookkeeping.
+    holding a foreign key to ``product``, so deleting an unused product never
+    alters historical invoicing. Products that have recorded inventory
+    movements (:class:`~myntos.domain.lager.models.StockMovement`) are refused
+    with :class:`ProductHasStockMovementsError` (HTTP 409) because those
+    movements underpin stock valuation in the accounts; deactivate the product
+    (``active = False``) instead.
     """
+    from myntos.domain.lager.models import StockMovement
+
     product = await get_product(db, company=company, product_id=product_id)
+    has_movements = await db.scalar(
+        select(StockMovement.id)
+        .where(
+            StockMovement.company_id == company.id,
+            StockMovement.product_id == product.id,
+        )
+        .limit(1)
+    )
+    if has_movements is not None:
+        raise ProductHasStockMovementsError(
+            "produktet har lagerbevegelser og kan ikke slettes fordi lagerhistorikken er "
+            "grunnlag for varelagerverdien i regnskapet. Deaktiver produktet i stedet."
+        )
     await db.delete(product)
     await db.flush()

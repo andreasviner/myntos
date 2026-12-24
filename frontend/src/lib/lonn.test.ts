@@ -122,7 +122,7 @@ describe('payroll display helpers', () => {
         monthlySalary: '55 000,50',
         ftePercent: '80,5',
         hoursPerWeek: '37,5',
-        occupationCode: ' 1120105 ',
+        occupationCode: ' 1310101 ',
         arbeidsforholdId: ' ',
       }),
     ).toEqual({
@@ -132,7 +132,7 @@ describe('payroll display helpers', () => {
         monthly_salary: '55000.50',
         fte_percent: '80.5',
         hours_per_week: '37.5',
-        occupation_code: '1120105',
+        occupation_code: '1310101',
         arbeidsforhold_id: null,
         salary_type: 'fastloenn',
         remuneration_type: 'fastloenn',
@@ -147,7 +147,7 @@ describe('payroll display helpers', () => {
         monthlySalary: '0',
         ftePercent: '100',
         hoursPerWeek: '37.50',
-        occupationCode: '1120105',
+        occupationCode: '',
         arbeidsforholdId: 'AF-1',
         salaryType: 'timeloenn',
         endDate: '2026-11-30',
@@ -160,7 +160,7 @@ describe('payroll display helpers', () => {
         monthly_salary: '0',
         fte_percent: '100',
         hours_per_week: '37.50',
-        occupation_code: '1120105',
+        occupation_code: null,
         arbeidsforhold_id: 'AF-1',
         salary_type: 'timeloenn',
         remuneration_type: 'timeloenn',
@@ -169,12 +169,26 @@ describe('payroll display helpers', () => {
       },
     });
 
+    const badOcc = validateEmploymentDraft({
+      startDate: '2026-01-01',
+      monthlySalary: '55000',
+      ftePercent: '100',
+      hoursPerWeek: '37.50',
+      occupationCode: '13101',
+      arbeidsforholdId: '',
+    });
+    expect(badOcc.ok).toBe(false);
+    if (!badOcc.ok) {
+      expect(badOcc.error).toContain('STYRK-98');
+      expect(badOcc.error).toContain('7 siffer');
+    }
+
     const emptySalary = validateEmploymentDraft({
       startDate: '2026-01-01',
       monthlySalary: '  ',
       ftePercent: '100.00',
       hoursPerWeek: '37.50',
-      occupationCode: '1120105',
+      occupationCode: '1310101',
       arbeidsforholdId: '',
     });
     expect(emptySalary.ok).toBe(false);
@@ -185,7 +199,7 @@ describe('payroll display helpers', () => {
       monthlySalary: '55 000 kr',
       ftePercent: '100.00',
       hoursPerWeek: '37.50',
-      occupationCode: '1120105',
+      occupationCode: '1310101',
       arbeidsforholdId: '',
     });
     expect(krSalary.ok).toBe(true);
@@ -196,7 +210,7 @@ describe('payroll display helpers', () => {
       monthlySalary: '55 000 eur',
       ftePercent: '100.00',
       hoursPerWeek: '37.50',
-      occupationCode: '1120105',
+      occupationCode: '1310101',
       arbeidsforholdId: '',
     });
     expect(invalidSalary.ok).toBe(false);
@@ -207,7 +221,7 @@ describe('payroll display helpers', () => {
       monthlySalary: '55000',
       ftePercent: '100',
       hoursPerWeek: '37.50',
-      occupationCode: '1120105',
+      occupationCode: '1310101',
       arbeidsforholdId: '',
       endDate: '2026-05-01',
     });
@@ -219,7 +233,7 @@ describe('payroll display helpers', () => {
       monthlySalary: '55000',
       ftePercent: '150',
       hoursPerWeek: '37.50',
-      occupationCode: '1120105',
+      occupationCode: '1310101',
       arbeidsforholdId: '',
     });
     expect(badFte.ok).toBe(false);
@@ -230,7 +244,7 @@ describe('payroll display helpers', () => {
       monthlySalary: '55000',
       ftePercent: '100',
       hoursPerWeek: '0',
-      occupationCode: '1120105',
+      occupationCode: '1310101',
       arbeidsforholdId: '',
     });
     expect(badHours.ok).toBe(false);
@@ -241,18 +255,36 @@ describe('payroll display helpers', () => {
       monthlySalary: '55000',
       ftePercent: '100',
       hoursPerWeek: '37.50',
-      occupationCode: '1120105',
+      occupationCode: '1310101',
       arbeidsforholdId: '',
     });
     expect(missingDate.ok).toBe(false);
     if (!missingDate.ok) expect(missingDate.error).toContain('startdato');
   });
 
-  it('computes default paydays clamped to month length for previous and leap months', () => {
-    expect(defaultPaydayForPeriod(2026, 1, 25)).toBe('2026-01-25');
-    expect(defaultPaydayForPeriod(2026, 2, 31)).toBe('2026-02-28');
+  it('computes default paydays clamped to month length and shifted off weekends and Norwegian holidays', () => {
+    // 2026-01-25 is Sunday -> Friday 2026-01-23
+    expect(defaultPaydayForPeriod(2026, 1, 25)).toBe('2026-01-23');
+    // 2026-02-28 is Saturday -> Friday 2026-02-27
+    expect(defaultPaydayForPeriod(2026, 2, 31)).toBe('2026-02-27');
+    // 2024-02-29 is Thursday (leap year business day)
     expect(defaultPaydayForPeriod(2024, 2, 31)).toBe('2024-02-29');
+    // 2026-04-30 is Thursday (business day)
     expect(defaultPaydayForPeriod(2026, 4, 31)).toBe('2026-04-30');
+    // 2026-04-02 is Skjærtorsdag -> Wednesday 2026-04-01
+    expect(defaultPaydayForPeriod(2026, 4, 2)).toBe('2026-04-01');
+    // 2026-05-14 is Kristi himmelfartsdag -> Wednesday 2026-05-13
+    expect(defaultPaydayForPeriod(2026, 5, 14)).toBe('2026-05-13');
+    // 2027-05-17 is 17. mai (Monday) -> Friday 2027-05-14
+    expect(defaultPaydayForPeriod(2027, 5, 17)).toBe('2027-05-14');
+    // 2026-05-25 is 2. pinsedag (Monday) -> Friday 2026-05-22
+    expect(defaultPaydayForPeriod(2026, 5, 25)).toBe('2026-05-22');
+    // 2026-12-25 is 1. juledag (Friday) -> Thursday 2026-12-24
+    expect(defaultPaydayForPeriod(2026, 12, 25)).toBe('2026-12-24');
+    // Preferred day 1 on 1. januar (Thursday) stays inside January -> Friday 2026-01-02
+    expect(defaultPaydayForPeriod(2026, 1, 1)).toBe('2026-01-02');
+    // Preferred day 1 on 1. mai (Friday) stays inside May -> Monday 2026-05-04
+    expect(defaultPaydayForPeriod(2026, 5, 1)).toBe('2026-05-04');
     expect(defaultPaydayForPeriod(2026, 13, 25)).toBe('');
   });
 

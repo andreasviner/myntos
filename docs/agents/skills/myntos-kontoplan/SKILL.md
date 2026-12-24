@@ -32,6 +32,7 @@ with them.
 - «Slett kontoen jeg la til ved en feil»
 - «Oversikten viser null inn og ut, men banken vår står på 2390»
 - «Hvilken post i næringsspesifikasjonen havner konto 6820 i?»
+- «Hvordan laster jeg ned kontoplanen?» / «Eksporter bare kontoplanen uten bilag»
 
 ## Before you start
 
@@ -52,10 +53,13 @@ a key back to the person.
   person, percent-encoded UTF-8 (`Myntos-Note: Ny%20konto%206820%20Hosting`).
   If the request has to wait for their approval, that sentence is what they
   read.
-- Every call takes the year as `aar` (default: the current calendar year),
-  and every change answers with the whole kontoplan for that year. It must be
-  a financial year the company has in Myntos, or the answer is 422
-  `period_outside_books` and nothing is changed.
+- Every call takes an optional year as `aar`, and every change answers with the
+  whole kontoplan for that year. When `aar` is omitted, Myntos uses the current
+  calendar year if it exists, and otherwise falls back to the company's latest
+  open financial year (or latest existing year if all years are closed), so
+  `GET …/kontoplan` keeps working on 1 January before the new year is opened.
+  Passing an explicit `aar` that the company does not have answers 422
+  `period_outside_books` and changes nothing.
 
 ## Steps
 
@@ -87,6 +91,11 @@ And for each account:
 
 To say what a post is, look its `category` and `code` up in `groupings` and
 use the `description`.
+
+To download only the chart of accounts (without vouchers or balances) as a
+Norwegian Excel-compatible CSV file (UTF-8 with BOM, semicolon-delimited),
+call `GET /api/v1/companies/{company_id}/kontoplan/csv?aar=2026` (accepting
+the same optional `active_only`, `klasse`, and `sok` filters; needs `read`).
 
 ### Add an account
 

@@ -266,10 +266,11 @@ _BASE: tuple[CashFlowType, ...] = (
         label="Leie av lokaler",
         direction=CashFlowDirection.UT,
         account_number="6300",
-        default_tax_code="1",
+        default_tax_code=NO_VAT_CODE,
         note=(
-            "Standardvalget forutsetter at utleier er frivillig registrert for mva. "
-            "Står det ingen mva på fakturaen, velg «ingen mva»."
+            "Utleie av fast eiendom er som hovedregel unntatt fra mva (mval. § 3-11), "
+            "så standardvalget er uten mva. Står det 25 % mva på fakturaen fra en frivillig "
+            "registrert utleier, velg kode 1 (25 % fradrag)."
         ),
     ),
     CashFlowType(
@@ -722,21 +723,60 @@ def get_type(code: str) -> CashFlowType:
         raise UnknownCashFlowTypeError(f"ukjent type: {code!r}") from error
 
 
+#: Organisation forms that are separate legal entities and therefore have no
+#: personal private account (2060 Privatkonto). Owners take money out through
+#: payroll (/lonn/), approved dividends (/laan/), or documented expense
+#: reimbursements rather than ENK-style ``privatuttak``.
+NON_PRIVATE_ACCOUNT_FORMS: frozenset[str] = frozenset(
+    {"AS", "ASA", "SA", "NUF", "STI", "FLI", "BA", "BRL", "BBL", "IKS", "KF", "SF", "KS"}
+)
+
+PRIVATE_WITHDRAWAL_TYPE_CODE = "privatuttak"
+
+
+def allows_private_withdrawal(organisation_form: str | None) -> bool:
+    """Whether ``organisation_form`` may use 2060 Privatkonto / ``privatuttak``.
+
+    Sole proprietorships (ENK), partnerships (ANS, DA), private profiles
+    (PRIVAT), and companies without a registered organisation form may use
+    ``privatuttak``. Separate legal entities (AS, ASA, SA, NUF, STI, FLI, etc.)
+    have no private account.
+    """
+    form = (organisation_form or "").strip().upper()
+    return form not in NON_PRIVATE_ACCOUNT_FORMS
+
+
+def private_withdrawal_refusal_message(organisation_form: str | None) -> str:
+    """Norwegian Bokmål refusal message when a separate legal entity attempts ``privatuttak``."""
+    form = (organisation_form or "").strip().upper() or "AS"
+    return (
+        f"Et {form} er en egen juridisk person og har ikke privatkonto (2060). "
+        "Uttak til eier føres i stedet som lønn under Lønn (/lonn/), vedtatt utbytte "
+        "under Lån og utbytte (/laan/), eller et aksjonærlån som må innrapporteres."
+    )
+
+
 def types_for(
-    direction: CashFlowDirection | None = None, *, segments: frozenset[str] = frozenset()
+    direction: CashFlowDirection | None = None,
+    *,
+    segments: frozenset[str] = frozenset(),
+    organisation_form: str | None = None,
 ) -> list[CashFlowType]:
-    """The catalogue, optionally narrowed to one direction.
+    """The catalogue, optionally narrowed to one direction and legal form.
 
     ``segments`` are the add-ons whose categories to include beside everyone's;
     :func:`myntos.domain.ledger.landbruk.segments_for` says which a company has.
-    Left empty it is the catalogue every business sees, which is what a caller
-    that knows no company (signup, the shared catalogue) must get.
+    ``organisation_form`` hides ``privatuttak`` for separate legal entities
+    (AS, ASA, SA, NUF, STI, FLI, etc.) that have no 2060 Privatkonto. Left
+    empty it returns the shared catalogue (signup, unauthenticated preview).
     """
+    allow_private = allows_private_withdrawal(organisation_form)
     return [
         t
         for t in _TYPES
         if (direction is None or t.direction is direction)
         and (t.segment is None or t.segment in segments)
+        and (allow_private or t.code != PRIVATE_WITHDRAWAL_TYPE_CODE)
     ]
 
 
@@ -842,12 +882,16 @@ _validate_catalogue()
 
 __all__ = [
     "CASH_FLOW_TYPES",
+    "NON_PRIVATE_ACCOUNT_FORMS",
     "NO_DOCUMENT_ALLOWED_TYPES",
+    "PRIVATE_WITHDRAWAL_TYPE_CODE",
     "SUBLEDGER_SETTLEMENT_ACCOUNTS",
     "CashFlowDirection",
     "CashFlowType",
+    "allows_private_withdrawal",
     "get_type",
     "is_subledger_settlement",
+    "private_withdrawal_refusal_message",
     "requires_bilag",
     "types_for",
 ]

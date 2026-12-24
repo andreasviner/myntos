@@ -8,6 +8,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.brand import brand_name
 from myntos.core.clock import utc_now
 from myntos.domain.ledger import dimensions, kontoplan
 from myntos.domain.ledger.models import Account, AccountType, Company, TaxCode
@@ -132,7 +133,8 @@ async def _validate_account_for_purchase(
         raise InvalidAutopostRuleError(f"konto {cleaned} er deaktivert i kontoplanen")
     if account.account_number in kontoplan.LOCKED_ACCOUNTS:
         raise InvalidAutopostRuleError(
-            f"konto {cleaned} er reservert av Myntos og kan ikke brukes i en konteringsregel"
+            f"konto {cleaned} er reservert av {brand_name()} og kan ikke brukes i en "
+            "konteringsregel"
         )
     if account.account_type not in (AccountType.KOSTNAD, AccountType.EIENDEL, AccountType.GJELD):
         raise InvalidAutopostRuleError(

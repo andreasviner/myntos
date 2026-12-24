@@ -482,16 +482,24 @@ async def settle_multiple_invoices_from_line(
       and ``settles_supplier_invoice_pk``, and credit ``1920`` Bank for the full
       bank line amount (reversed for incoming supplier credit-note refunds).
 
-    The sum of all allocated amounts (decimal strings, whole øre) must equal the
-    bank line's amount to the exact øre, and each allocation must be positive
-    and no greater than what remains open on that invoice.
+    The sum of all allocated amounts (decimal strings, whole øre) must normally
+    equal the bank line's amount to the exact øre, and each allocation must be
+    positive and no greater than what remains open on that invoice. When a
+    customer overpays (bank line exceeds the allocated customer invoice total),
+    pass ``allow_overpayment=true`` (and optionally
+    ``overpayment_account_number``, defaulting safely to ``2900`` Forskudd fra
+    kunder, auto-seeded if absent, or another active non-locked account such as
+    ``7740`` Øreavrunding or ``3900`` Annen driftsinntekt) to credit the exact
+    remainder onto that account in the same balanced voucher.
 
     Refuses empty or mixed allocations, duplicate invoice ids, wrong direction,
-    or sum mismatch (422 ``bank_match_mismatch``), already matched lines (409
-    ``bank_line_already_matched``), draft/credited/written-off/reversed or
-    already paid invoices (409 ``not_payable``,
-    ``supplier_invoice_not_payable``), overpayment on any invoice (422
-    ``payment_exceeds_outstanding``), future booking date (422
+    or sum mismatch (422 ``bank_match_mismatch``), locked/bank/subledger
+    overpayment accounts (422 ``invalid_account_number``), unknown or inactive
+    overpayment accounts (404 ``account_not_found``, 409 ``inactive_account``),
+    already matched lines (409 ``bank_line_already_matched``),
+    draft/credited/written-off/reversed or already paid invoices (409
+    ``not_payable``, ``supplier_invoice_not_payable``), overpayment on any
+    invoice (422 ``payment_exceeds_outstanding``), future booking date (422
     ``payment_in_future``), locked periods or closed years (409
     ``period_locked``, ``closed_financial_year``), and ids outside this company
     (404 ``bank_line_not_found``, ``invoice_not_found``,
@@ -512,6 +520,8 @@ async def settle_multiple_invoices_from_line(
             for a in payload.supplier_allocations
         ],
         description=payload.description,
+        allow_overpayment=payload.allow_overpayment,
+        overpayment_account_number=payload.overpayment_account_number,
         created_by_user_id=user.id,
     )
     invoices = await bank_service.invoices_by_kid(

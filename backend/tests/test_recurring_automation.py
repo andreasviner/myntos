@@ -1096,3 +1096,165 @@ def test_recurring_inherits_company_default_bcc_and_allows_template_override(
     )
     assert override_prev.status_code == 200, override_prev.text
     assert override_prev.json()["delivery"]["bcc_email"] == "spesial@selger.no"
+
+
+def test_manual_run_on_future_auto_send_creates_draft_and_preserves_schedule(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Item 6: 'Run now' on a future-dated auto_send recurring invoice creates an
+    editable draft dated today instead of posting a future-dated invoice."""
+    from myntos.domain.faktura.payments import today_in_norway
+
+    captured = _configure_fake_eea_smtp(monkeypatch)
+    company = signed_in_company(client)
+    verify_latest_email(client)
+    cid = company["id"]
+    _complete_recurring_setup(client, cid, channel="epost")
+    customer = _customer(client, cid, name="Fremtid Kunde AS", orgnr=None)
+
+    today = today_in_norway()
+    future_date = today + timedelta(days=20)
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faste-fakturaer",
+        json={
+            "party_id": customer["id"],
+            "title": "Fremtidig abonnement",
+            "interval": "maanedlig",
+            "next_issue_date": future_date.isoformat(),
+            "payment_terms_days": 14,
+            "buyer_is_business": False,
+            "automation_mode": "auto_send",
+            "delivery_channel": "epost",
+            "recipient_email": "fremtid@kunde.no",
+            "lines": [
+                {
+                    "description": "Abonnement {periode}",
+                    "quantity": "1",
+                    "unit_price": "1000.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    tpl = created.json()
+
+    run_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faste-fakturaer/{tpl['id']}/kjor",
+    )
+    assert run_resp.status_code == 201, run_resp.text
+    body = run_resp.json()
+    assert body["document"]["status"] == "utkast"
+    assert body["document"]["document_number"] is None
+    assert body["document"]["issue_date"] == today.isoformat()
+    assert body["run"]["status"] == "utkast"
+    assert "frem i tid" in (body["run"]["delivery_summary"] or "")
+    assert body["template"]["next_issue_date"] == future_date.isoformat()
+    assert captured == []
+
+
+def test_recurring_patch_preserves_anchor_day_31_and_defaults_party_email(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Items S1, 4 & S3: unchanged Feb 28 keeps anchor_day=31, Party.email defaults
+    recipient_email, and preview blockers never leak installation internals."""
+    company = signed_in_company(client)
+    cid = company["id"]
+    _complete_recurring_setup(client, cid, channel="epost")
+
+    party = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/parties",
+        json={
+            "party_type": "kunde",
+            "name": "Ankerdag Kunde AS",
+            "orgnr": "915933149",
+            "email": "abo@ankerdag.no",
+            "address_line": "Storgata 1",
+            "postal_code": "0155",
+            "city": "Oslo",
+        },
+    ).json()
+
+    # Omit recipient_email -> defaults from Party.email.
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faste-fakturaer",
+        json={
+            "party_id": party["id"],
+            "title": "Månedlig 31.",
+            "interval": "maanedlig",
+            "next_issue_date": "2026-01-31",
+            "payment_terms_days": 14,
+            "automation_mode": "auto_utkast",
+            "delivery_channel": "epost",
+            "lines": [
+                {
+                    "description": "Leie {periode}",
+                    "quantity": "1",
+                    "unit_price": "2000.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    tpl = created.json()
+    assert tpl["recipient_email"] == "abo@ankerdag.no"
+
+    # Generate Jan -> next_issue_date advances to 2026-02-28 (anchor_day remains 31).
+    gen1 = write(client, "POST", f"/api/v1/companies/{cid}/faste-fakturaer/{tpl['id']}/generer")
+    assert gen1.status_code == 201, gen1.text
+    assert gen1.json()["template"]["next_issue_date"] == "2026-02-28"
+
+    # PATCH saving the unchanged 2026-02-28 date alongside another edit preserves anchor_day=31.
+    patched = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/faste-fakturaer/{tpl['id']}",
+        json={"title": "Månedlig 31. oppdatert", "next_issue_date": "2026-02-28"},
+    )
+    assert patched.status_code == 200, patched.text
+
+    gen2 = write(client, "POST", f"/api/v1/companies/{cid}/faste-fakturaer/{tpl['id']}/generer")
+    assert gen2.status_code == 201, gen2.text
+    assert gen2.json()["template"]["next_issue_date"] == "2026-03-31"
+
+    # Item S3: preview blockers when mail is unconfigured never mention installation/env vars.
+    monkeypatch.delenv("EEA_DOC_MAIL_SMTP_HOST", raising=False)
+    monkeypatch.delenv("EEA_DOC_MAIL_HTTP_URL", raising=False)
+    prev = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faste-fakturaer/forhandsvis",
+        json={
+            "party_id": party["id"],
+            "title": "Test S3",
+            "interval": "maanedlig",
+            "next_issue_date": "2026-04-01",
+            "automation_mode": "auto_send",
+            "delivery_channel": "epost",
+            "recipient_email": "abo@ankerdag.no",
+            "lines": [
+                {
+                    "description": "Tjeneste",
+                    "quantity": "1",
+                    "unit_price": "100.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert prev.status_code == 200, prev.text
+    blockers_text = " ".join(prev.json()["delivery"]["blockers"])
+    assert "installasjonen" not in blockers_text
+    assert "EEA_DOC_MAIL" not in blockers_text
+    assert ".env" not in blockers_text

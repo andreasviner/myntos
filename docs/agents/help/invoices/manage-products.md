@@ -53,7 +53,10 @@ never changes invoices that have already been issued.
    (synlig i fakturaskjemaet)» and press «Lagre endringer» to hide it without
    deleting it.
 3. Press «Slett» and confirm to remove a product permanently. Already issued
-   invoices keep their own line details untouched.
+   invoices keep their own line details untouched. If the product has recorded
+   stock movements («Lager»), Myntos refuses deletion to preserve inventory
+   valuation history: deactivate the product instead by unticking «Aktivt
+   produkt».
 
 ## Steps: pick a product on an invoice
 
@@ -69,6 +72,7 @@ never changes invoices that have already been issued.
 | «Du har lesetilgang» | Their role is «Leser» | Ask an «Administrator» or «Eier» for a role that may write |
 | «Produktnr. er allerede i bruk» | Another product in the company uses that number | Pick a different number or leave «Produktnr.» blank |
 | «Ugyldig salgskonto» | The account number does not exist, is inactive, or is not an income account | Open «Kontoplan» and check that the account is active and of type income (`3xxx`) |
+| «produktet har lagerbevegelser og kan ikke slettes …» | Inventory movements exist for this product | Press «Endre», untick «Aktivt produkt (synlig i fakturaskjemaet)», and press «Lagre endringer» to deactivate it instead |
 
 ## Good to know
 

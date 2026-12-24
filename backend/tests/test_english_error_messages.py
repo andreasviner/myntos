@@ -18,18 +18,16 @@ def test_wave1_error_and_warning_translations_have_zero_norwegian_leaks() -> Non
 
     samples = (
         (
-            "det finnes allerede en bokført lønnskjøring for 2026-03. Bekreft med "
-            "allow_duplicate=true hvis du vil opprette en ekstra kjøring eller korreksjon "
-            "for samme måned."
+            "det finnes allerede en bokført lønnskjøring for 2026-03. Bekreft at du vil "
+            "opprette en ekstra kjøring eller korreksjon for samme måned."
         ),
         (
             "det finnes allerede et utkast til lønnskjøring for 2026-03. Endre eller slett "
-            "det eksisterende utkastet, eller bekreft med allow_duplicate=true for en ekstra "
-            "kjøring."
+            "det eksisterende utkastet, eller bekreft at du vil opprette en ekstra kjøring."
         ),
         (
             "det finnes allerede en bokført ordinær lønnskjøring for 2026-03 for Ola Nordmann. "
-            "Bekreft med allow_duplicate=true hvis du vil bokføre fastlønn på nytt i samme måned."
+            "Bekreft at du vil bokføre fastlønn på nytt i samme måned."
         ),
         (
             "feriepenger for Ola Nordmann er allerede utbetalt i 2026 (48000.00 kr) og kan ikke "
@@ -42,8 +40,7 @@ def test_wave1_error_and_warning_translations_have_zero_norwegian_leaks() -> Non
         ),
         (
             "Det finnes allerede en bokført lønnskjøring for 2026-03. Kontroller at ordinær "
-            "lønn ikke kjøres dobbelt, og bekreft med allow_duplicate=true hvis dette er en "
-            "ekstra kjøring eller korreksjon."
+            "lønn ikke kjøres dobbelt før du oppretter en ekstra kjøring eller korreksjon."
         ),
         (
             "Det finnes allerede et utkast til lønnskjøring for 2026-03. Oppdater eksisterende "

@@ -123,6 +123,8 @@ const go = ({ x, y }: Point, degrees: number, length: number): Point => ({
   y: y + Math.sin(rad(degrees)) * length,
 });
 const n = (value: number): string => String(Math.round(value * 100) / 100);
+/** Scale factors apply to the whole coin (~88 units), so two decimals snaps by ~1% (3–4 px) per breath. */
+const s = (value: number): string => String(Math.round(value * 10_000) / 10_000);
 
 /** A point that sits on the coin, after the coin has moved and leaned. */
 function onCoin(point: Point, { bx, by, tilt }: Pose): Point {
@@ -224,15 +226,15 @@ export function draw(pose: Pose, { right, left, held }: Figure, prop: Prop | nul
   const smile = `M${n(mouth - mw)} 106Q${n(mouth)} ${n(106 + md)} ${n(mouth + mw)} 106`;
   const grip = prop === null ? { x: 0, y: 0 } : GRIPS[prop].right;
   return {
-    shadow: `translate(${n(112 + bx)} 171) scale(${n(1 + Math.min(0, by) / 55)} 1)`,
+    shadow: `translate(${n(112 + bx)} 165.5) scale(${s(1 + Math.min(0, by) / 55)} 1)`,
     legRight: leg(pose, 'right'),
     legLeft: leg(pose, 'left'),
     armRight: curve(right),
     armLeft: curve(left),
     body:
-      `translate(${n(bx)} ${n(by)}) translate(${COIN.x} ${foot}) scale(${n(wide)} ${n(tall)}) ` +
+      `translate(${n(bx)} ${n(by)}) translate(${COIN.x} ${foot}) scale(${s(wide)} ${s(tall)}) ` +
       `translate(${-COIN.x} ${-foot}) rotate(${n(tilt)} ${COIN.x} ${COIN.y})`,
-    eyes: `translate(${n(COIN.x + ex)} ${n(92.5 + ey)}) scale(1 ${n(1 - 0.92 * Math.max(0, Math.min(1, lid)))}) translate(${-COIN.x} -92.5)`,
+    eyes: `translate(${n(COIN.x + ex)} ${n(92.5 + ey)}) scale(1 ${s(1 - 0.92 * Math.max(0, Math.min(1, lid)))}) translate(${-COIN.x} -92.5)`,
     mouth: grin > 0.03 ? `${smile}Q${n(mouth)} ${n(106 + md * (1 - grin))} ${n(mouth - mw)} 106Z` : smile,
     held: `translate(${n(held.x)} ${n(held.y)}) rotate(${n(held.turn)}) translate(${-grip.x} ${-grip.y})`,
     waves: `translate(${n(right.to.x - 176)} ${n(right.to.y - 68)})`,

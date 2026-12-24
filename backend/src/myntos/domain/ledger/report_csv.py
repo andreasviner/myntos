@@ -18,10 +18,11 @@ from __future__ import annotations
 
 import csv
 import io
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import Decimal
 
+from myntos.domain.ledger.kontoplan import AccountView
 from myntos.domain.ledger.models import AccountType, Company, PartyType
 from myntos.domain.ledger.report import Line, LineKind, PeriodFigures, YearFigures
 from myntos.domain.ledger.statutory import (
@@ -593,6 +594,54 @@ def render_vat_report_csv(company: Company, report: VatReport) -> bytes:
                 _fmt_amount(ln.output_vat),
                 _fmt_amount(ln.input_vat),
                 _fmt_amount(ln.net_vat),
+            ]
+        )
+    return _encode_csv(rows)
+
+
+# --- 6. Kontoplan (chart of accounts) --------------------------------------------
+
+
+def render_kontoplan_csv(
+    company: Company,
+    *,
+    year: int,
+    accounts: Sequence[AccountView],
+    grouping_descriptions: Mapping[tuple[str, str], str],
+) -> bytes:
+    """Export only the company's chart of accounts (kontoplan) as Norwegian Excel CSV."""
+    rows = _company_header(company, "Kontoplan", str(year))
+    rows.append(
+        [
+            "Kontonummer",
+            "Navn",
+            "Kontotype",
+            "Grupperingskategori",
+            "Grupperingskode",
+            "Næringsspesifikasjon",
+            "Status",
+            "Bankkonto",
+        ]
+    )
+    for acc in accounts:
+        cat = acc.grouping_category or ""
+        code = acc.grouping_code or ""
+        if cat == "NA" and code == "NA":
+            post_label = "Ingen post (NA)"
+        elif cat and code:
+            post_label = grouping_descriptions.get((cat, code), "")
+        else:
+            post_label = ""
+        rows.append(
+            [
+                _safe_text(acc.number),
+                _safe_text(acc.description),
+                _ACCOUNT_TYPE_LABELS.get(acc.account_type, acc.account_type.value),
+                _safe_text(cat),
+                _safe_text(code),
+                _safe_text(post_label),
+                "Aktiv" if acc.is_active else "Deaktivert",
+                "Ja" if acc.is_bank_account else "Nei",
             ]
         )
     return _encode_csv(rows)

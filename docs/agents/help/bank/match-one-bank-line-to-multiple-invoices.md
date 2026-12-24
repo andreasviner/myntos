@@ -42,7 +42,12 @@ own customer or supplier) and reconciles the bank line in the same step.
    (or the remaining portion of the bank line), and you can adjust any row's
    amount for a partial payment.
 5. Check the summary bar: «Gjenstår» must reach `0,00 kr` to the exact øre, and
-   no row may exceed that invoice's open balance.
+   no row may exceed that invoice's open balance. If a customer overpaid
+   (meaning «Gjenstår» is positive after ticking the invoice(s) they paid),
+   tick «Kunden betalte … for mye – bokfør restbeløpet på egen konto» and
+   choose «Restkonto for overbetaling» (default «Skylder kunden (2900 Forskudd
+   fra kunder)», or e.g. «Øreavrunding (7740)» or «Annen driftsinntekt
+   (3900)»).
 6. Optionally enter «Beskrivelse (valgfritt)», then press «Bokfør fordeling».
 7. The bank line moves to reconciled («Ført fra denne linjen som bilag …»), and
    every settled invoice updates to «Betalt» or «Delvis betalt» automatically.
@@ -51,7 +56,7 @@ own customer or supplier) and reconciles the bank line in the same step.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Bokfør fordeling» stays disabled | The selected shares do not add up to the exact bank line amount, or a share exceeds an invoice's open balance | Adjust the amounts until «Gjenstår» is `0,00 kr`, or check whether part of the transfer belongs to another invoice |
+| «Bokfør fordeling» stays disabled | The selected shares do not add up to the exact bank line amount (and overpayment booking is not enabled), or a share exceeds an invoice's open balance | Adjust the amounts until «Gjenstår» is `0,00 kr`, or tick the overpayment checkbox when the customer paid too much |
 | «Ett eller flere beløp er høyere enn utestående på fakturaen.» | One row is larger than what is still owed on that invoice | Lower that row to at most the open balance shown next to the invoice |
 | «Ingen ubetalte kundefakturaer å fordele på.» or «Ingen ubetalte leverandørfakturaer å fordele på.» | No open invoices exist for that direction yet | Issue the customer invoice on «Faktura» or register the supplier bill on «Leverandørfakturaer» first |
 | «Måneden er låst» | The bank line's booking date falls in a locked accounting period | Unlock the month under «Perioder og logg» before posting |

@@ -39,6 +39,8 @@ from myntos.domain.lonn.models import (
     CustomPayCode,
     Employee,
     PayCodeCategory,
+    PayrollRun,
+    PayrollRunStatus,
     PayrollVariableKind,
 )
 from myntos.domain.reise.errors import TravelClaimNotFoundError
@@ -203,9 +205,7 @@ def _validate_variable_lines(
                 "provisjon, tillegg, trekk, styrehonorar, frilanser eller kaar."
             )
         if item.is_net_deduction and kind != PayrollVariableKind.TREKK.value:
-            raise InvalidPayrollDataError(
-                "trekk i nettolønn (is_net_deduction) kan bare brukes når type er «trekk»"
-            )
+            raise InvalidPayrollDataError("trekk i nettolønn kan bare brukes når type er «trekk»")
         if item.is_net_deduction and item.feriepenger_eligible is True:
             raise InvalidPayrollDataError("trekk i nettolønn kan ikke inngå i feriepengegrunnlaget")
 
@@ -226,8 +226,7 @@ def _validate_variable_lines(
         if kind in (PayrollVariableKind.TIMELONN.value, PayrollVariableKind.OVERTID.value):
             if item.hours is None or item.hours <= ZERO or item.rate is None or item.rate <= ZERO:
                 raise InvalidPayrollDataError(
-                    "timelønn og overtid krever både antall timer (hours) og timesats (rate) "
-                    "større enn 0"
+                    "timelønn og overtid krever både antall timer og timesats større enn 0"
                 )
             clean_hours = item.hours.quantize(Decimal("0.01"))
             clean_rate = quantize_money(item.rate)
@@ -245,7 +244,8 @@ def _validate_variable_lines(
         elif item.hours is not None or item.rate is not None:
             if item.hours is None or item.hours <= ZERO or item.rate is None or item.rate <= ZERO:
                 raise InvalidPayrollDataError(
-                    "når timer eller sats oppgis, må både hours og rate være større enn 0"
+                    "når timer eller sats oppgis, må både antall timer og timesats "
+                    "være større enn 0"
                 )
             clean_hours = item.hours.quantize(Decimal("0.01"))
             clean_rate = quantize_money(item.rate)
@@ -332,6 +332,7 @@ async def _load_travel_claims_for_payroll(
     travel_claim_ids: Sequence[int],
     employees: Sequence[Employee],
     allow_run_id: int | None = None,
+    allow_draft_period: tuple[int, int] | None = None,
 ) -> list[tuple[TravelClaim, Employee]]:
     """Validate and resolve travel claims to include in a payroll run."""
     if not travel_claim_ids:
@@ -351,6 +352,30 @@ async def _load_travel_claims_for_payroll(
         )
     )
     by_id = {c.id: c for c in rows}
+    linked_draft_run_ids: set[int] = set()
+    if allow_draft_period is not None:
+        candidate_run_ids = sorted(
+            {
+                c.payroll_run_id
+                for c in rows
+                if c.payroll_run_id is not None and c.payroll_run_id != allow_run_id
+            }
+        )
+        if candidate_run_ids:
+            # Read-only previews for a period allow inspecting travel claims that
+            # belong to an unposted draft in the same period so previewing draft
+            # edits never fails with a spurious 409 conflict.
+            linked_draft_run_ids = set(
+                await db.scalars(
+                    select(PayrollRun.id).where(
+                        PayrollRun.company_id == company.id,
+                        PayrollRun.id.in_(candidate_run_ids),
+                        PayrollRun.status == PayrollRunStatus.UTKAST.value,
+                        PayrollRun.year == allow_draft_period[0],
+                        PayrollRun.month == allow_draft_period[1],
+                    )
+                )
+            )
     resolved: list[tuple[TravelClaim, Employee]] = []
     for cid in travel_claim_ids:
         claim = by_id.get(cid)
@@ -358,7 +383,11 @@ async def _load_travel_claims_for_payroll(
             raise TravelClaimNotFoundError("finner ikke reiseregningen i dette selskapet")
         if claim.claim_type == ClaimType.KJOREBOK.value:
             raise InvalidPayrollDataError("ENK kjørebok kan ikke tas med i lønnskjøring")
-        if claim.payroll_run_id is not None and claim.payroll_run_id != allow_run_id:
+        if (
+            claim.payroll_run_id is not None
+            and claim.payroll_run_id != allow_run_id
+            and claim.payroll_run_id not in linked_draft_run_ids
+        ):
             raise PayrollRunConflictError(
                 f"reiseregning nr. {claim.claim_number} er allerede koblet til en lønnskjøring "
                 "og kan ikke utbetales to ganger"
@@ -385,7 +414,7 @@ async def _load_travel_claims_for_payroll(
         if emp is None:
             raise InvalidPayrollDataError(
                 f"reiseregning nr. {claim.claim_number} ({claim.claimant_name}) må kobles til "
-                "en aktiv ansatt (employee_id) før den kan tas med i lønnskjøring"
+                "en aktiv ansatt før den kan tas med i lønnskjøring"
             )
         resolved.append((claim, emp))
     return resolved

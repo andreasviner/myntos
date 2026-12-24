@@ -293,6 +293,32 @@ def test_the_post_runs_the_review_again(client: TestClient) -> None:
     assert client.get(_path(company["id"])).json()["entries"] == []
 
 
+def test_unbalanced_finding_formats_amounts_in_norwegian_and_english(client: TestClient) -> None:
+    """Manual voucher imbalance findings use locale currency formatting (never raw «400.00»)."""
+    company = signed_in_company(client)
+    payload = _voucher([_line("6800", debit="1400.00"), _line("2400", credit="1000.00")])
+
+    review_nb = _review(client, company["id"], payload)
+    ubalanse_nb = next(f for f in review_nb["findings"] if f["code"] == "ubalanse")
+    assert "1 400,00 kr" in ubalanse_nb["message"]
+    assert "1 000,00 kr" in ubalanse_nb["message"]
+    assert "400,00 kr" in ubalanse_nb["message"]
+    assert "400.00" not in ubalanse_nb["message"]
+
+    res_en = write(
+        client,
+        "POST",
+        _path(company["id"], "/kontroll"),
+        json=payload,
+        headers={"Accept-Language": "en"},
+    )
+    assert res_en.status_code == 200, res_en.text
+    ubalanse_en = next(f for f in res_en.json()["findings"] if f["code"] == "ubalanse")
+    assert "1,400.00 NOK" in ubalanse_en["message"]
+    assert "1,000.00 NOK" in ubalanse_en["message"]
+    assert "400.00 NOK" in ubalanse_en["message"]
+
+
 def test_a_manual_voucher_stays_out_of_the_register_and_the_register_cannot_reverse_it(
     client: TestClient,
 ) -> None:
