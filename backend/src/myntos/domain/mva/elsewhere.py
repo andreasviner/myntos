@@ -48,9 +48,11 @@ from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, selectinload
 
 from myntos.core.clock import utc_now
+from myntos.domain.ledger import posting
+from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     IMPORT_JOURNAL_ID,
     INPUT_VAT_ACCOUNT,
@@ -228,20 +230,114 @@ async def record(
     return filing
 
 
+@dataclass(frozen=True)
+class WithdrawResult:
+    """Outcome of taking back a «Sendt fra et annet program» statement."""
+
+    filing: MvaFiling
+    had_settlement_voucher: bool
+    settlement_voucher_no: str | None
+    settlement_reversed: bool
+    reversal_voucher_id: int | None
+    reversal_voucher_no: str | None
+
+
 async def withdraw(
-    db: AsyncSession, filing: MvaFiling, *, user_id: int | None, key_id: int | None
-) -> MvaFiling:
-    """Take a statement back. The row stays, ``opphevet``, with who and when."""
+    db: AsyncSession,
+    filing: MvaFiling,
+    *,
+    company: Company,
+    user_id: int | None,
+    key_id: int | None,
+    reverse_settlement: bool = False,
+) -> WithdrawResult:
+    """Take a statement back. The row stays, ``opphevet``, with who and when.
+
+    When the statement also posted a Myntos MVA settlement voucher
+    (``filing.settlement_transaction_pk``), reports its voucher number and
+    optionally posts a linked mirror reversal in the same transaction when
+    ``reverse_settlement=True`` (subject to open financial year and period-lock
+    checks). Imported settlement vouchers from SAF-T (``elsewhere.voucher_pk``)
+    are never reversed here.
+    """
     if filing.status != FilingStatus.ANNET_PROGRAM.value or filing.elsewhere is None:
         raise NotFiledElsewhereError(
             "bare en termin som er merket som sendt fra et annet program, kan angres"
         )
+    settlement: Transaction | None = None
+    existing_reversal: Transaction | None = None
+    if filing.settlement_transaction_pk is not None:
+        settlement = await db.scalar(
+            select(Transaction)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Transaction.id == filing.settlement_transaction_pk,
+                Journal.company_id == company.id,
+                Transaction.posted_at.is_not(None),
+            )
+            .options(
+                selectinload(Transaction.lines).selectinload(TransactionLine.account),
+                selectinload(Transaction.lines).selectinload(TransactionLine.tax_code),
+                selectinload(Transaction.lines).selectinload(TransactionLine.party),
+                selectinload(Transaction.lines).selectinload(TransactionLine.analysis),
+            )
+        )
+        if settlement is not None:
+            existing_reversal = await db.scalar(
+                select(Transaction)
+                .join(Journal, Journal.id == Transaction.journal_id)
+                .where(
+                    Journal.company_id == company.id,
+                    Transaction.reverses_transaction_pk == settlement.id,
+                    Transaction.posted_at.is_not(None),
+                )
+            )
+
+    reversal_voucher_id: int | None = (
+        existing_reversal.id if existing_reversal is not None else None
+    )
+    reversal_voucher_no: str | None = (
+        existing_reversal.transaction_id if existing_reversal is not None else None
+    )
+    settlement_reversed = False
+
+    if reverse_settlement and settlement is not None and existing_reversal is None:
+        await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+        financial_year = await ledger_service.ensure_financial_year(
+            db, company, settlement.financial_year, on=settlement.gl_posting_date
+        )
+        reversal = posting.build_reversal(
+            settlement,
+            transaction_id=await ledger_service._next_voucher_number(
+                db, settlement.journal_id, financial_year.year
+            ),
+            gl_posting_date=settlement.gl_posting_date,
+            period=settlement.period,
+            financial_year=financial_year.year,
+            description=f"Reversering av {settlement.description}"[:255],
+        )
+        reversal.reverses_transaction_pk = settlement.id
+        reversal.created_by_user_id = user_id
+        posting.post(reversal)
+        db.add(reversal)
+        await db.flush()
+        settlement_reversed = True
+        reversal_voucher_id = reversal.id
+        reversal_voucher_no = reversal.transaction_id
+
     filing.status = FilingStatus.OPPHEVET.value
     filing.elsewhere.withdrawn_at = utc_now()
     filing.elsewhere.withdrawn_by_user_id = user_id
     filing.elsewhere.withdrawn_via_agent_key_id = key_id
     await db.flush()
-    return filing
+    return WithdrawResult(
+        filing=filing,
+        had_settlement_voucher=settlement is not None,
+        settlement_voucher_no=settlement.transaction_id if settlement is not None else None,
+        settlement_reversed=settlement_reversed,
+        reversal_voucher_id=reversal_voucher_id,
+        reversal_voucher_no=reversal_voucher_no,
+    )
 
 
 # --- Proposals from the import -------------------------------------------------------

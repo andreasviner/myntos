@@ -14,6 +14,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from myntos.core.formatting import format_document_date, format_orgnr
 from myntos.domain.faktura.models import DEFAULT_LANGUAGE
 from myntos.domain.faktura.pdf import (
     BOLD as BOLD,
@@ -177,8 +178,10 @@ def _header(
     page_no: int,
     page_count: int,
     logo: LogoImage | None = None,
+    status_override: QuoteStatus | None = None,
 ) -> float:
     labels = _labels(quote)
+    lang = _lang(quote)
     top = PAGE_HEIGHT - MARGIN
     right = PAGE_WIDTH - MARGIN
 
@@ -193,19 +196,20 @@ def _header(
     )
     meta: list[tuple[str, str]] = [
         (number_label, quote.quote_number),
-        (labels["date"], quote.issue_date.isoformat()),
+        (labels["date"], format_document_date(quote.issue_date, lang)),
     ]
     if quote.valid_until is not None and quote.kind is QuoteKind.TILBUD:
-        meta.append((labels["valid_until"], quote.valid_until.isoformat()))
+        meta.append((labels["valid_until"], format_document_date(quote.valid_until, lang)))
     if quote.delivery_date is not None:
-        meta.append((labels["delivery_date"], quote.delivery_date.isoformat()))
-    if quote.status in (
+        meta.append((labels["delivery_date"], format_document_date(quote.delivery_date, lang)))
+    effective_status = status_override if status_override is not None else quote.status
+    if effective_status in (
         QuoteStatus.UTKAST,
         QuoteStatus.AKSEPTERT,
         QuoteStatus.AVSLATT,
         QuoteStatus.UTLOPT,
     ):
-        status_label = labels.get(f"status_{quote.status.value}", quote.status.value)
+        status_label = labels.get(f"status_{effective_status.value}", effective_status.value)
         meta.append((labels["status"], status_label))
     if page_count > 1:
         meta.append((labels["page"], f"{page_no} {labels['page_sep']} {page_count}"))
@@ -229,7 +233,7 @@ def _header(
 
     if company.orgnr:
         suffix = " MVA" if company.vat_registered else ""
-        page.text(MARGIN, y, f"Org.nr. {company.orgnr}{suffix}", size=8.5)
+        page.text(MARGIN, y, f"Org.nr. {format_orgnr(company.orgnr)}{suffix}", size=8.5)
         y -= 11
     if company.in_foretaksregisteret:
         page.text(MARGIN, y, "Foretaksregisteret", size=8.5, bold=True)
@@ -261,7 +265,7 @@ def _header(
         quote.buyer_address_line,
         " ".join(filter(None, (quote.buyer_postal_code, quote.buyer_city))),
         buyer_country_line,
-        f"Org.nr. {quote.buyer_orgnr}" if quote.buyer_orgnr else None,
+        f"Org.nr. {format_orgnr(quote.buyer_orgnr)}" if quote.buyer_orgnr else None,
     ):
         if value:
             page.text(MARGIN, y, value, size=8.5)
@@ -392,18 +396,35 @@ def _paginate(
     computed: DocumentTotals,
     *,
     logo: LogoImage | None = None,
+    status_override: QuoteStatus | None = None,
 ) -> list[list[QuoteLine]]:
     probe_first = _Page()
     start_first = _table_head(
         probe_first,
         quote,
-        _header(probe_first, quote, company, page_no=1, page_count=2, logo=logo),
+        _header(
+            probe_first,
+            quote,
+            company,
+            page_no=1,
+            page_count=2,
+            logo=logo,
+            status_override=status_override,
+        ),
     )
     probe_next = _Page()
     start_next = _table_head(
         probe_next,
         quote,
-        _header(probe_next, quote, company, page_no=2, page_count=2, logo=logo),
+        _header(
+            probe_next,
+            quote,
+            company,
+            page_no=2,
+            page_count=2,
+            logo=logo,
+            status_override=status_override,
+        ),
     )
     foot_height = _foot_height(quote, computed)
     line_floor = MARGIN + 24
@@ -429,11 +450,22 @@ def _paginate(
     return pages
 
 
-def render(quote: Quote, company: Company, *, logo: LogoImage | None = None) -> bytes:
-    """Render ``quote`` as pure-Python PDF bytes, optionally with ``company``'s logo."""
+def render(
+    quote: Quote,
+    company: Company,
+    *,
+    logo: LogoImage | None = None,
+    status_override: QuoteStatus | None = None,
+) -> bytes:
+    """Render ``quote`` as pure-Python PDF bytes, optionally with ``company``'s logo.
+
+    Pass ``status_override=QuoteStatus.SENDT`` when rendering the outgoing email
+    attachment for a draft quote so the customer receives a clean offer without
+    ``Status: Utkast`` while the database status waits for delivery confirmation.
+    """
     computed = quote_totals(quote)
     labels = _labels(quote)
-    chunks = _paginate(quote, company, computed, logo=logo)
+    chunks = _paginate(quote, company, computed, logo=logo, status_override=status_override)
     foot_height = _foot_height(quote, computed)
     pages: list[_Page] = []
 
@@ -459,6 +491,7 @@ def render(quote: Quote, company: Company, *, logo: LogoImage | None = None) -> 
                 page_no=index + 1,
                 page_count=len(chunks),
                 logo=logo,
+                status_override=status_override,
             ),
         )
         for line in chunk:

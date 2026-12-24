@@ -137,9 +137,12 @@ async def preview_payroll_run(
     AGA (including zone 1a 850 000 kr fribeløp tracking), feriepenger accrual
     (including 60+ 6G cap), OTP pension, hourly/variable lines (``variable_lines``),
     approved AS travel claims (``travel_claim_ids``), optional June holiday-pay
-    settlement (``is_june_settlement=true``), and the exact debit/credit lines
-    that would hit journal ``LONN``. Stores nothing. Needs ``ledger:write``;
-    agent keys run this immediately with ``write`` scope (preview).
+    settlement (``is_june_settlement=true``), optional ``draft_run_id`` when
+    previewing edits to an existing ``utkast`` draft (also allows previewing
+    travel claims already linked to an unposted draft in the same period), and
+    the exact debit/credit lines that would hit journal ``LONN``. Stores
+    nothing. Needs ``ledger:write``; agent keys run this immediately with
+    ``write`` scope (preview).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     year = _parse_int_in_range(
@@ -160,6 +163,7 @@ async def preview_payroll_run(
         overrides=_to_overrides(payload.overrides),
         variable_lines=_to_variable_lines(payload.variable_lines),
         travel_claim_ids=payload.travel_claim_ids,
+        draft_run_id=payload.draft_run_id,
     )
     return PayrollPreviewResponse(
         year=prev.year,

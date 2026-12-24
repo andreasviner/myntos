@@ -58,7 +58,8 @@ They need the role «Medlem» or more, and the form open on
 | A supplier refunded a purchase | «Penger inn» | In the group «Penger tilbake på et kjøp», the same type the purchase was booked as |
 | The company paid money back to a customer | «Penger ut» | In the group «Kreditnota til en kunde», the same type the sale was booked as |
 | The owner put their own money in | «Penger inn» | «Innskudd fra eier» |
-| The owner took money out for themselves | «Penger ut» | «Uttak til eier» |
+| The owner took money out for themselves (ENK, ANS, DA) | «Penger ut» | «Uttak til eier» (omitted for AS and other separate legal entities, which use payroll under «Lønn» or dividends under «Lån og utbytte») |
+| Rent for business premises | «Penger ut» | «Leie av lokaler» (defaults to code 0 without VAT; choose «Ja, 25 % MVA (utleier er frivillig registrert)» if the invoice charges 25 % VAT) |
 | A loan was paid out to the company | «Penger inn» | «Nytt lån» |
 | A loan instalment was paid | «Penger ut» | «Avdrag på lån» (the interest part as «Renter og lånekostnad», in the same bilag with «Del opp i flere linjer») |
 | One payment that is several things: a settlement with deductions, a payout less fees, two VAT rates on one receipt | either | «Del opp i flere linjer», one type per line: [Split a payment into several lines](https://myntos.no/llms/help/payments/split-a-payment-into-lines.md) |
@@ -80,8 +81,16 @@ They need the role «Medlem» or more, and the form open on
   supplier's refund as «Annen inntekt» leaves the cost and the VAT deduction
   standing; the refund type reverses both.
 - The owner's own money is neither income nor cost, and is not taxed as
-  either. «Innskudd fra eier» and «Uttak til eier» keep it out of the
-  company's result.
+  either. In an ENK, «Innskudd fra eier» and «Uttak til eier» keep it out of
+  the company's result. In an AS (which is a separate legal entity with no
+  `2060 Privatkonto`), «Uttak til eier» is hidden and refused; use payroll
+  (`/lonn/`), approved dividends (`/laan/`), or a reported shareholder loan
+  instead.
+- **Property rent («Leie av lokaler»)** defaults to code `0` (no VAT) because
+  renting real estate is VAT-exempt unless the landlord is voluntarily
+  registered (mval. § 3-11 / § 2-3). On a VAT-registered company, Myntos asks
+  «Er det MVA på fakturaen?» right below the category so you can switch to
+  code `1` (25 % VAT) in one press when the invoice charges VAT.
 - A large purchase booked as a «Større anskaffelse (driftsmiddel)» is not a
   cost this year: it is written off over the years it lasts. When a bilag
   shows an expense of 30 000 kroner or more, Myntos says so under the form.

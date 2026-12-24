@@ -392,28 +392,47 @@ export async function runGenerateSingle(ctx: FakturaContext, tpl: RecurringInvoi
 }
 
 export async function runExecuteSingle(ctx: FakturaContext, tpl: RecurringInvoice): Promise<void> {
+  const isFutureDate = tpl.next_issue_date > todayIso();
   const confirmed = window.confirm(
-    t(
-      `Utstede og sende «${tpl.title}» til ${tpl.party_name} nå? Fakturaen får fakturanummer, bokføres og sendes etter malens innstillinger.`,
-      `Issue and send "${tpl.title}" to ${tpl.party_name} now? The invoice will receive a number, be posted to the ledger, and be delivered according to the template settings.`,
-    ),
+    isFutureDate
+      ? t(
+          `Neste fakturadato for «${tpl.title}» (${isoDate(tpl.next_issue_date)}) ligger frem i tid. Vil du opprette et fakturautkast datert i dag i stedet? Ingenting bokføres eller sendes før du godkjenner utkastet.`,
+          `The next invoice date for "${tpl.title}" (${isoDate(tpl.next_issue_date)}) is in the future. Create an invoice draft dated today instead? Nothing is posted or sent until you approve the draft.`,
+        )
+      : t(
+          `Utstede og sende «${tpl.title}» til ${tpl.party_name} nå? Fakturaen får fakturanummer, bokføres og sendes etter malens innstillinger.`,
+          `Issue and send "${tpl.title}" to ${tpl.party_name} now? The invoice will receive a number, be posted to the ledger, and be delivered according to the template settings.`,
+        ),
   );
   if (!confirmed) return;
   const statusTarget = el('#recurring-preview-card').hidden
     ? ctx.dom.recurringStatus
     : el('#recurring-preview-status');
-  setStatus(statusTarget, t('Utsteder og sender faktura …', 'Issuing and sending invoice …'), 'ok');
+  setStatus(
+    statusTarget,
+    isFutureDate
+      ? t('Oppretter fakturautkast …', 'Creating invoice draft …')
+      : t('Utsteder og sender faktura …', 'Issuing and sending invoice …'),
+    'ok',
+  );
   try {
     const result = await executeRecurringInvoice(ctx.state.company.id, tpl.id);
     clearRecurringPreview();
     await Promise.all([ctx.actions.refresh(), refreshRecurring(ctx)]);
     const summary = result.run.delivery_summary ?? t('Utstedt.', 'Issued.');
+    const message =
+      result.document.status === 'utkast'
+        ? t(
+            `Opprettet fakturautkast for «${tpl.title}»: ${summary}. Gå til fanen Fakturaer for å se over og utstede.`,
+            `Created invoice draft for "${tpl.title}": ${summary}. Go to the Invoices tab to review and issue.`,
+          )
+        : t(
+            `Faktura ${result.document.document_number ?? ''} for «${tpl.title}»: ${summary}`,
+            `Invoice ${result.document.document_number ?? ''} for "${tpl.title}": ${summary}`,
+          );
     setStatus(
       ctx.dom.recurringStatus,
-      t(
-        `Faktura ${result.document.document_number ?? ''} for «${tpl.title}»: ${summary}`,
-        `Invoice ${result.document.document_number ?? ''} for "${tpl.title}": ${summary}`,
-      ),
+      message,
       result.run.status === 'delvis_sendt' ? 'error' : 'ok',
     );
   } catch (error: unknown) {

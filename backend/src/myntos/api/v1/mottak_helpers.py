@@ -8,7 +8,7 @@ import json
 import time
 from typing import Any, Literal, cast
 
-from fastapi import Request
+from fastapi import BackgroundTasks, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.api.v1.cashflow.schemas import CompositeLineRequest
@@ -20,7 +20,9 @@ from myntos.api.v1.mottak_schemas import (
 )
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
+from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.service import CompositePart
+from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.mottak import address as address_rules
 from myntos.domain.mottak import auto_ki as mottak_auto_ki
 from myntos.domain.mottak import parser as email_parser
@@ -29,6 +31,8 @@ from myntos.domain.mottak import spam as mottak_spam
 from myntos.domain.mottak.duplicates import DuplicateReason
 from myntos.domain.mottak.errors import InvalidInboundEmailError, InvalidWebhookSignatureError
 from myntos.domain.mottak.models import CompanyInboxAddress, IncomingMailDocument
+from myntos.domain.notifications import service as notifications_service
+from myntos.domain.webhooks import service as webhook_service
 
 _WEBHOOK_MAX_SKEW_SECONDS = 300
 _HEX_CHARS = frozenset("0123456789abcdefABCDEF")
@@ -333,3 +337,103 @@ async def build_composite_parts(
             )
         )
     return parts
+
+
+async def allowed_senders_for(db: AsyncSession, company: Company) -> list[str]:
+    if getattr(company, "is_test", False):
+        return []
+    inbox = await mottak_service.ensure_inbox_address(db, company=company)
+    return mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
+
+
+async def build_company_mail_detail(
+    db: AsyncSession,
+    *,
+    company: Company,
+    doc: IncomingMailDocument,
+    include_ap_links: bool = True,
+) -> IncomingMailDetailResponse:
+    """Hydrate sender trust, allowlist, and optional AP voucher links for one mail document."""
+    allowed = await allowed_senders_for(db, company)
+    members = await mottak_service.verified_member_emails(db, company_id=company.id)
+    ap_links: dict[int, int] | None = None
+    if include_ap_links:
+        ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
+            db,
+            company=company,
+            voucher_pks=[doc.voucher_id] if doc.voucher_id is not None else [],
+        )
+    return build_mail_detail(
+        doc,
+        member_emails=members,
+        allowed_senders=allowed,
+        supplier_invoice_by_voucher=ap_links,
+    )
+
+
+async def build_company_mail_summaries(
+    db: AsyncSession,
+    *,
+    company: Company,
+    docs: list[IncomingMailDocument],
+    include_ap_links: bool = True,
+) -> list[IncomingMailSummaryResponse]:
+    """Hydrate sender trust, allowlist, and optional AP voucher links for a list of mail docs."""
+    allowed = await allowed_senders_for(db, company)
+    members = await mottak_service.verified_member_emails(db, company_id=company.id)
+    ap_links: dict[int, int] | None = None
+    if include_ap_links:
+        ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
+            db,
+            company=company,
+            voucher_pks=[doc.voucher_id for doc in docs if doc.voucher_id is not None],
+        )
+    return [
+        build_mail_summary(
+            doc,
+            member_emails=members,
+            allowed_senders=allowed,
+            supplier_invoice_by_voucher=ap_links,
+        )
+        for doc in docs
+    ]
+
+
+async def schedule_inbound_email_side_effects(
+    db: AsyncSession,
+    request: Request,
+    background: BackgroundTasks,
+    *,
+    result: Any,
+) -> None:
+    """Schedule webhooks, push notifications, and background KI analysis after email intake."""
+    if result.company_id is None:
+        return
+    for doc_id in result.document_ids:
+        await webhook_service.schedule_event(
+            db,
+            request,
+            background,
+            company_id=result.company_id,
+            event_type="innkommende.mottatt",
+            resource_type="incoming_document",
+            resource_id=doc_id,
+        )
+    if result.document_ids:
+        await notifications_service.schedule_incoming_invoice_push(
+            db,
+            request,
+            background,
+            company_id=result.company_id,
+            channel="email",
+            document_id=result.document_ids[0],
+            count=len(result.document_ids),
+        )
+    if result.auto_analyze_document_ids:
+        await mottak_auto_ki.schedule_mottak_auto_analysis(
+            db,
+            request,
+            background,
+            company_id=result.company_id,
+            mail_ids=result.auto_analyze_document_ids,
+        )

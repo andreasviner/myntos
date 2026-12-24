@@ -34,6 +34,7 @@ describe('front page hero artwork', () => {
     expect(mynt.match(/data-mynt="key"/g)).toHaveLength(KEYS.length);
     expect(mynt.match(/data-mynt="figure"/g)).toHaveLength(KEYS.length);
     expect(mynt.match(/data-mynt="piece"/g)).toHaveLength(CONFETTI.length);
+    expect(mynt.match(/class="mynt-z"/g)).toHaveLength(3);
   });
 
   it('draws a whole number of ticks, so a turned edge lands on the same picture', () => {

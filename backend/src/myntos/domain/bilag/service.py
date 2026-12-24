@@ -456,10 +456,11 @@ def format_duplicate_warning(
     """Human-readable advisory warning when an uploaded file matches an existing voucher."""
     label = sanitise_filename(filename) if filename else match.filename
     desc = match.description.strip()
+    ref = f"{match.journal_id} {match.voucher_no}" if match.journal_id else match.voucher_no
     if language == "en":
         when = match.occurred_on.isoformat()
-        detail = f"voucher {match.voucher_no}, {when}" + (f": {desc}" if desc else "")
+        detail = f"voucher {ref}, {when}" + (f": {desc}" if desc else "")
         return f'"{label}" may already have been uploaded ({detail}).'
     when = match.occurred_on.strftime("%d.%m.%Y")
-    detail = f"bilag {match.voucher_no}, {when}" + (f": {desc}" if desc else "")
+    detail = f"bilag {ref}, {when}" + (f": {desc}" if desc else "")
     return f"«{label}» er kanskje allerede lastet opp ({detail})."

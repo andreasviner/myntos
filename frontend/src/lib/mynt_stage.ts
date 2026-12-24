@@ -27,7 +27,14 @@ function painter(svg: SVGSVGElement): (frame: Frame) => void {
 
   const layer = (name: string) => svg.querySelector(`[data-mynt-layer="${name}"]`);
   const [behind, front] = [layer('behind'), layer('front')];
-  const [shadow, body, eyes, joy, mouth] = ['shadow', 'body', 'eyes', 'joy', 'mouth'].map(part);
+  const [shadow, body, eyes, closed, joy, mouth] = [
+    'shadow',
+    'body',
+    'eyes',
+    'closed',
+    'joy',
+    'mouth',
+  ].map(part);
   const [legLeft, legRight, armLeft, armRight] = ['legLeft', 'legRight', 'armLeft', 'armRight'].map(part);
   const [held, check, flying, trail, waves] = ['held', 'check', 'flying', 'trail', 'waves'].map(part);
   const props = [...svg.querySelectorAll<SVGElement>('[data-mynt-prop]')];
@@ -50,7 +57,8 @@ function painter(svg: SVGSVGElement): (frame: Frame) => void {
     set(armRight!, 'd', frame.armRight);
     set(body!, 'transform', frame.body);
     set(eyes!, 'transform', frame.eyes);
-    show(eyes!, !frame.happy);
+    show(eyes!, !frame.happy && !frame.closed);
+    show(closed!, frame.closed);
     show(joy!, frame.happy);
     set(mouth!, 'd', frame.mouth);
     set(mouth!, 'fill-opacity', frame.mouth.endsWith('Z') ? '1' : '0');
@@ -93,7 +101,12 @@ export interface Stage {
 }
 
 /** `area` is what has to be on screen for him to move. */
-export function stage(svg: SVGSVGElement, area: Element, mynt: Actor): Stage {
+export function stage(
+  svg: SVGSVGElement,
+  area: Element,
+  mynt: Actor,
+  onVisible?: () => void,
+): Stage {
   const paint = painter(svg);
   let onScreen = true;
   let frame = 0;
@@ -112,8 +125,11 @@ export function stage(svg: SVGSVGElement, area: Element, mynt: Actor): Stage {
     if (frame === 0 && onScreen) frame = requestAnimationFrame(run);
   };
   new IntersectionObserver((entries) => {
-    onScreen = entries.at(-1)?.isIntersecting === true;
+    const visible = entries.at(-1)?.isIntersecting === true;
+    const returned = visible && !onScreen;
+    onScreen = visible;
     wake();
+    if (returned) onVisible?.();
   }).observe(area);
 
   return {

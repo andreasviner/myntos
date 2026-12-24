@@ -96,6 +96,10 @@ class BankRuleNotFoundError(BankStatementError):
     """No such bank rule on this company. Same answer for one next door."""
 
 
+class DuplicateBankRuleError(BankStatementError):
+    """A bank rule with the same matching criteria already exists on this company."""
+
+
 class InvalidBankRuleError(BankStatementError):
     """The bank rule definition is invalid or inconsistent.
 

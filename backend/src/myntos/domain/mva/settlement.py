@@ -192,10 +192,14 @@ async def _settled_already(
 ) -> VatBalances:
     """What earlier filings of this term of this melding already moved onto 2740.
 
-    Read from the settlement vouchers those filings point at, not from the VAT
-    accounts: with two meldinger the accounts hold both meldingers' VAT for the
-    same dates and cannot say whose a krone is.
+    Read from the settlement vouchers those filings point at, plus any posted
+    reversals of those settlement vouchers, rather than from the VAT accounts:
+    with two meldinger the accounts hold both meldingers' VAT for the same dates
+    and cannot say whose a krone is. Including reversals guarantees that
+    reversing a settlement voucher (for example when undoing «Sendt fra et annet
+    program») restores the term's unsettled VAT balance cleanly.
     """
+    base = _settlement_vouchers(company, termin, category)
     rows = await db.execute(
         select(
             Account.account_number,
@@ -203,9 +207,16 @@ async def _settled_already(
             func.sum(TransactionLine.credit),
         )
         .join(TransactionLine, TransactionLine.account_id == Account.id)
+        .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
+        .join(Journal, Journal.id == Transaction.journal_id)
         .where(
             Account.company_id == company.id,
-            TransactionLine.transaction_pk.in_(_settlement_vouchers(company, termin, category)),
+            Journal.company_id == company.id,
+            Transaction.posted_at.is_not(None),
+            or_(
+                Transaction.id.in_(base),
+                Transaction.reverses_transaction_pk.in_(base),
+            ),
             Account.account_number.in_(
                 (OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, IMPORT_INPUT_VAT_ACCOUNT)
             ),
@@ -245,14 +256,20 @@ async def _rounding_to_settle(
     from myntos.domain.mva import service as mva_service
 
     melding = await mva_service.build_melding(db, company, termin, naering, setup)
+    base = _settlement_vouchers(company, termin, naering.category)
     debit, credit = (
         await db.execute(
             select(func.sum(TransactionLine.debit), func.sum(TransactionLine.credit))
             .join(Account, Account.id == TransactionLine.account_id)
+            .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
+            .join(Journal, Journal.id == Transaction.journal_id)
             .where(
                 Account.company_id == company.id,
-                TransactionLine.transaction_pk.in_(
-                    _settlement_vouchers(company, termin, naering.category)
+                Journal.company_id == company.id,
+                Transaction.posted_at.is_not(None),
+                or_(
+                    Transaction.id.in_(base),
+                    Transaction.reverses_transaction_pk.in_(base),
                 ),
                 Account.account_number == ROUNDING_ACCOUNT,
             )
@@ -765,6 +782,70 @@ async def post_settlement_for_filing(
         filing.error = None
         await db.flush()
     return settlement
+
+
+@dataclass(frozen=True)
+class SettlementVoucherInfo:
+    """Voucher number and reversal state for one linked MVA settlement voucher."""
+
+    voucher_id: int
+    voucher_no: str
+    is_reversed: bool
+    reversal_voucher_id: int | None
+    reversal_voucher_no: str | None
+
+
+async def settlement_voucher_info(
+    db: AsyncSession, company: Company, voucher_pks: Sequence[int]
+) -> dict[int, SettlementVoucherInfo]:
+    """Batch-resolve voucher numbers and reversal status for linked settlement vouchers."""
+    unique_pks = sorted({int(pk) for pk in voucher_pks if pk is not None})
+    if not unique_pks:
+        return {}
+    tx_rows = (
+        await db.execute(
+            select(Transaction.id, Transaction.transaction_id)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company.id,
+                Transaction.id.in_(unique_pks),
+                Transaction.posted_at.is_not(None),
+            )
+        )
+    ).all()
+    if not tx_rows:
+        return {}
+    found_pks = [int(pk) for pk, _ in tx_rows]
+    rev_rows = (
+        await db.execute(
+            select(
+                Transaction.reverses_transaction_pk,
+                Transaction.id,
+                Transaction.transaction_id,
+            )
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company.id,
+                Transaction.reverses_transaction_pk.in_(found_pks),
+                Transaction.posted_at.is_not(None),
+            )
+            .order_by(Transaction.id.desc())
+        )
+    ).all()
+    reversals: dict[int, tuple[int, str]] = {}
+    for orig_pk, rev_id, rev_no in rev_rows:
+        if orig_pk is not None:
+            reversals.setdefault(int(orig_pk), (int(rev_id), str(rev_no)))
+    return {
+        int(pk): SettlementVoucherInfo(
+            voucher_id=int(pk),
+            voucher_no=str(vno),
+            is_reversed=int(pk) in reversals,
+            reversal_voucher_id=reversals[int(pk)][0] if int(pk) in reversals else None,
+            reversal_voucher_no=reversals[int(pk)][1] if int(pk) in reversals else None,
+        )
+        for pk, vno in tx_rows
+    }
 
 
 async def unsettled_terms(db: AsyncSession, company: Company, year: int) -> list[str]:

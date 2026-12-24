@@ -43,7 +43,7 @@ All paths are on `https://api.myntos.no`.
 
 1. **Look first.** `GET /api/v1/companies/{company_id}/parties`, optionally
    narrowed with `?party_type=kunde` or `?party_type=leverandor`, `?sok=<text>`
-   (case-insensitive match on name, orgnr, party_id, or city), `?orgnr=<9 digits>`
+   (case-insensitive match on name, orgnr, email, party_id, or city), `?orgnr=<9 digits>`
    (exact match ignoring spaces), and optional pagination `limit` (1–500) and
    `offset`. To fetch one party directly by its primary key, call
    `GET /api/v1/companies/{company_id}/parties/{party_pk}` (404 `party_not_found`
@@ -52,7 +52,11 @@ All paths are on `https://api.myntos.no`.
      `party_id` on an invoice ([myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md)).
    - `party_id`: the number people see and say, «kunde nr. 10003». Generated
      from 10000 for customers and from 20000 for suppliers.
-   - `party_type`, `name`, `orgnr`, `address_line`, `postal_code`, `city`,
+   - `party_type`, `name`, `orgnr`, `email` (optional billing/contact email,
+     used as the default recipient when sending invoices, quotes, recurring
+     invoices, and automatic payment reminders by email; auto-filled on the
+     first successful document email send when previously empty),
+     `address_line`, `postal_code`, `city`,
      `country` (two-letter ISO 3166-1 alpha-2 code, default `"NO"`),
      `invoice_language` (`"nb"`, `"en"`, or `null`),
      `default_buyer_reference` (string or `null`), `default_order_reference`
@@ -104,6 +108,9 @@ All paths are on `https://api.myntos.no`.
    - `orgnr` («Organisasjonsnummer (valgfritt)»): nine digits, spaces allowed.
      The check digit is verified. Leave it out for a private person or a
      foreign company, which have none.
+   - `email` («E-post (faktura) (valgfritt)»): optional email address used as
+     the default recipient for invoice, quote, recurring-invoice, and
+     auto-purring emails.
    - `address_line` («Gateadresse (valgfritt)»): street address.
    - `postal_code` («Postnummer»), `city` («Poststed»).
    - `country` («Land»): two-letter ISO 3166-1 alpha-2 country code (defaults to
@@ -137,15 +144,16 @@ All paths are on `https://api.myntos.no`.
 4. **Correct.** `PATCH /api/v1/companies/{company_id}/parties/{party_pk}`,
    where `party_pk` is the party's `id`. Needs `write`; may answer 202
    `approval_pending` (myntos-godkjenning). The body is `name` (required),
-   `orgnr`, `address_line`, `postal_code`, `city`, optional `country`, and
-   optional `invoice_language`, `default_buyer_reference`,
+   `orgnr`, `address_line`, `postal_code`, `city`, optional `email`, optional
+   `country`, and optional `invoice_language`, `default_buyer_reference`,
    `default_order_reference` and
    `reference_required`. **`name`, `orgnr`, `address_line`,
    `postal_code` and `city` are replaced together: any of those left out is
-   emptied.** `country`, `invoice_language`, `default_buyer_reference`,
+   emptied.** `email`, `country`, `invoice_language`, `default_buyer_reference`,
    `default_order_reference` and
    `reference_required` are changed only when included in the body
-   (a default sent as `null` is cleared). Send the current value of every field you are not changing,
+   (sending `null` or `""` for `email`, or `null` for a default reference,
+   clears it). Send the current value of every field you are not changing,
    read from step 1.
 
    The type and the number cannot be changed. If a party was registered as the
@@ -166,6 +174,7 @@ All paths are on `https://api.myntos.no`.
 | 404 `party_not_found` | Not one of this company's parties | List again and use the `id` |
 | 409 `duplicate_party` | That `party_id` is taken for this type | Leave `party_id` out and let Myntos number it |
 | 422 `invalid_orgnr` | Not nine digits, or the check digit is wrong | Look it up in Enhetsregisteret or ask the person; leave it out if there is none |
+| 422 `invalid_email` | `email` is not a valid email address | Fix the address or omit it / send `null` |
 | 422 `invalid_country_code` | Not a two-letter ISO 3166-1 alpha-2 country code | Send a two-letter code such as `"NO"`, `"SE"`, `"DE"`, `"GB"`, or `"US"` |
 | 422 `invalid_language` | Unsupported `invoice_language` | Send `"nb"`, `"en"`, or `null` |
 | 422 with a `detail` list | The body failed validation (no name, a wrong `party_type`, a field too long) | Read `detail`, fix, send again |

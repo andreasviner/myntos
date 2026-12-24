@@ -66,7 +66,7 @@ class AmeldingArbeidsforholdResponse(BaseModel):
     start_date: date
     end_date: date | None
     end_reason: str | None
-    occupation_code: str
+    occupation_code: str | None
     fte_percent: Decimal
     hours_per_week: Decimal
     remuneration_type: str
@@ -174,7 +174,7 @@ class A07ImportEmploymentResponse(BaseModel):
     employment_type: str
     start_date: date
     end_date: date | None
-    occupation_code: str
+    occupation_code: str | None
     fte_percent: Decimal
     hours_per_week: Decimal
     action: str

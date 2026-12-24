@@ -52,7 +52,10 @@ all suggested lines together with «Bokfør alle forslag»).
    rule with «Minstebeløp (kr, valgfritt)» and «Maksbeløp (kr, valgfritt)».
 5. Optionally set «Mva-kode (valgfritt)», «Motpart (valgfritt)», any active
    company dimension, and «Beskrivelsesmal (valgfritt)» (supports `{motpart}`,
-   `{melding}`, `{tekst}`, `{dato}` and `{belop}`).
+   `{melding}`, `{tekst}`, `{dato}` and `{belop}`). If you leave «Mva-kode
+   (valgfritt)» on «Ingen mva – kode 0 (standard uten kvittering)», the rule
+   always suggests and posts with VAT code `0` (no VAT deduction), because a
+   bank line by itself is not a VAT voucher.
 6. Press «Lagre bankregel».
 
 ### Confirm and post suggestions
@@ -67,7 +70,9 @@ all suggested lines together with «Bokfør alle forslag»).
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| A line has no «Regelforslag» even though a rule matches its text | An existing voucher suggestion, an open customer invoice KID match or an open supplier invoice match already takes precedence | Confirm or settle the real match instead so nothing is double-booked |
+| A line has no «Regelforslag» even though a rule matches its text | An existing voucher suggestion, an open customer invoice KID match, an open supplier invoice match, an open subledger match, an Innboks receipt, or an internal transfer between your own bank accounts already takes precedence | Confirm, settle, or reconcile the real match instead so nothing is double-booked |
+| «det finnes allerede en bankregel (…) med de samme treffkriteriene» | Another bank rule on this company already uses the exact same direction, text, counterparty, and amount criteria | Edit or reuse the existing rule instead of saving a duplicate |
+| «en bankregel for leverandørgjeld (2400) må ha en valgt leverandør» (or `1500` customer) | Rules targeting subledger control accounts `1500` or `2400` require a fixed customer or supplier | Choose the customer or supplier under «Motpart (valgfritt)» |
 | «Fyll inn minst tekstfilter eller motpart, så regelen ikke treffer alle linjer.» | Neither «Tekst inneholder» nor «Motpart inneholder» was filled in | Add a text or counterparty keyword that identifies the payment |
 | «Kategorien går motsatt vei av retningen på regelen.» | The chosen category is an income type on an outgoing rule, or vice versa | Match «Retning» and «Kategori» |
 | «Måneden er låst» when pressing «Bokfør forslag» | The bank line's booking date falls in a locked accounting period | Unlock the period under «Perioder og logg» first if you need to post there |

@@ -105,13 +105,16 @@ Send a one-sentence `Myntos-Note` header on every write.
    withhold more than the official skattekort, never less) and is stored
    separately from the tax card so Skatteetaten refreshes never overwrite it.
 5. `POST /api/v1/companies/{company_id}/lonn/ansatte/{employee_id}/arbeidsforhold`:
-   create an employment contract (`start_date`, `monthly_salary`,
-   `occupation_code` 7-digit STYRK-08 default `"1120105"`, `fte_percent`,
-   `hours_per_week`, `salary_type`).
+   create an employment contract (`start_date`, `monthly_salary`, optional
+   `occupation_code` 7-digit STYRK-98 / Yrkeskatalogen code with no default,
+   e.g. `"1310101"` for daglig leder in a company with fewer than 10 employees
+   or `"1210203"` for 10 or more; omit or pass `null` if unknown, though
+   ordinary and maritime employments require an occupation code before
+   A-melding submission), `fte_percent`, `hours_per_week`, `salary_type`.
 6. `PATCH /api/v1/companies/{company_id}/lonn/arbeidsforhold/{employment_id}`:
-   adjust `start_date`, salary, FTE %, occupation code, or set `end_date` /
-   `end_reason`. Backdating `start_date` allows registering payroll runs for
-   earlier months in the year.
+   adjust `start_date`, salary, FTE %, occupation code (pass `null` or `""` to
+   clear, omit to keep), or set `end_date` / `end_reason`. Backdating
+   `start_date` allows registering payroll runs for earlier months in the year.
 7. Tax cards:
    - Electronic fetch (when `systembruker_skattekort_klar` is true):
      `POST /api/v1/companies/{company_id}/lonn/skattekort/hent` with
@@ -195,7 +198,11 @@ Send a one-sentence `Myntos-Note` header on every write.
 2. `POST /api/v1/companies/{company_id}/lonn/kjoringer/forhandsvis`: preview the
    calculation and planned balanced `LONN` voucher lines without saving (runs
    immediately for keys with `write` scope). Supports `year`, `month`, optional
-   `payday`, `is_june_settlement` (June only), `halv_skatt` (Nov/Dec only),
+   `payday` (defaults to the company's preferred payday shifted backward to the
+   preceding Norwegian business day if it falls on a weekend or public
+   holiday), optional `draft_run_id` (when previewing an existing unposted
+   draft that already links travel claims), `is_june_settlement` (June only),
+   `halv_skatt` (Nov/Dec only),
    per-employee `overrides` (`base_salary`, `bonus`, `other_taxable`,
    `vacation_deduction`, `holiday_pay_payout`, plus optional holiday-pay
    earning-year attribution `holiday_pay_earning_year` (`"prior"`, `"current"`,
@@ -331,7 +338,7 @@ reversing every past month:
 | 409 `duplicate_employee` | Employee with that `fnr` already exists on this company | Read `GET /api/v1/companies/{company_id}/lonn/ansatte?include_inactive=true` and update instead |
 | 409 `payroll_run_state` | Tried to edit or delete a posted run, post a non-draft, or reverse an unposted/already reversed run | Use `POST …/reverser` for posted runs |
 | 409 `period_locked` / `closed_financial_year` | The month or year of `payday` is locked or closed | Ask an admin to unlock the month under «Periodelås og hendelseslogg» before posting or reversing |
-| 422 `invalid_payroll_data` | Invalid fnr/orgnr/STYRk-08 code, negative amount, `halv_skatt` outside Nov/Dec, `is_june_settlement` outside June, or unresolved holiday-pay earning year | Fix the field named in `detail` (set `holiday_pay_earning_year` or explicit prior/same-year split if prompted) |
+| 422 `invalid_payroll_data` | Invalid fnr/orgnr/STYRK-98 occupation code, negative amount, `halv_skatt` outside Nov/Dec, `is_june_settlement` outside June, or unresolved holiday-pay earning year | Fix the field named in `detail` (set `holiday_pay_earning_year` or explicit prior/same-year split if prompted) |
 | 502 `skattekort_remote` | Skatteetaten or Maskinporten rejected the tax-card fetch | Read `detail`; retry later or register tax cards manually |
 | 503 `payroll_pii_not_available` | Deployment lacks `PAYROLL_PII_ENCRYPTION_KEY` | Inform the person that employee PII encryption is not configured on this installation |
 | 503 `skattekort_not_available` | Skattekort API unconfigured or systembruker missing `ske-skattekort-til-arbeidsgiver` | Use manual tax-card entry or ask an admin to approve Altinn systembruker |

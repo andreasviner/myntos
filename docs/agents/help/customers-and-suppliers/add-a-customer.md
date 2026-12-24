@@ -35,7 +35,9 @@ On the customer page:
 2. Look in the list on the right that the customer is not there already.
 3. In «Legg til», choose «Kunde».
 4. Fill in «Navn», and «Organisasjonsnummer (valgfritt)» if it is a Norwegian
-   business. Optionally fill in «Gateadresse (valgfritt)», «Postnummer»,
+   business. Optionally fill in «E-post (faktura) (valgfritt)» (used as the
+   default recipient when sending invoices, quotes, recurring invoices, or
+   automatic reminders by email), «Gateadresse (valgfritt)», «Postnummer»,
    «Poststed», «Land» (defaults to «Norge (NO)») and «Standard fakturaspråk
    (valgfritt)» («Norsk (bokmål)» or «Engelsk»).
    If the customer always wants the same reference on its invoices, or rejects
@@ -73,10 +75,13 @@ Enhetsregisteret:
   a name alone does not satisfy the rules for invoices. A Norwegian business
   customer needs the organisation number, because electronic invoices are
   addressed by it.
-- Name, organisation number, street address, postcode, town, country,
-  default invoice language and the invoice reference settings can all be
-  edited later with «Rediger»; see
+- Name, organisation number, invoice email, street address, postcode, town,
+  country, default invoice language and the invoice reference settings can all
+  be edited later with «Rediger»; see
   [Correct a customer's or supplier's orgnr or address](https://myntos.no/llms/help/customers-and-suppliers/correct-an-orgnr-or-address.md).
+- If you leave «E-post (faktura)» empty when creating a customer, Myntos fills
+  it in automatically the first time you email an invoice, quote, or payment
+  reminder to that customer.
 
 ## Related
 

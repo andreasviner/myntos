@@ -7,10 +7,11 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.core.brand import brand_name
 from myntos.domain.ledger import cashflow, dimensions, kontoplan, posting, vatstatus
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
@@ -21,7 +22,10 @@ from myntos.domain.ledger.chart import (
     CASH_JOURNAL_TYPE,
     CREDIT_CARD_ACCOUNT,
     DIVIDEND_PAYABLE_ACCOUNT,
+    EMPLOYEE_GIFT_ACCOUNT,
     EXEMPT_SALES_ACCOUNT,
+    GIFT_DEDUCTIBLE_ACCOUNT,
+    GIFT_NONDEDUCTIBLE_ACCOUNT,
     INPUT_VAT_ACCOUNT,
     LANDBRUK_ACCOUNTS_BY_NUMBER,
     NO_VAT_CODE,
@@ -31,6 +35,8 @@ from myntos.domain.ledger.chart import (
     PURCHASE_JOURNAL_ID,
     PURCHASE_JOURNAL_TYPE,
     RECEIVABLES_ACCOUNT,
+    REPRESENTATION_DEDUCTIBLE_ACCOUNT,
+    REPRESENTATION_NONDEDUCTIBLE_ACCOUNT,
     SALARY_PAYABLE_ACCOUNT,
     TAX_CODES_BY_CODE,
     TAX_PAYABLE_ACCOUNT,
@@ -172,7 +178,7 @@ def _basis_account(
             raise AccountNotFoundError(f"kontoplanen har ingen konto {chosen}")
         if picked.account_number in kontoplan.LOCKED_ACCOUNTS:
             raise InvalidAccountNumberError(
-                f"konto {chosen} brukes av Myntos selv og kan ikke velges for en betaling"
+                f"konto {chosen} brukes av {brand_name()} selv og kan ikke velges for en betaling"
             )
         if picked.account_type is not default.account_type:
             raise InvalidAccountNumberError(
@@ -331,6 +337,11 @@ async def _accounts_for(
         AGA_PAYABLE_ACCOUNT,
         DIVIDEND_PAYABLE_ACCOUNT,
         SALARY_PAYABLE_ACCOUNT,
+        EMPLOYEE_GIFT_ACCOUNT,
+        REPRESENTATION_DEDUCTIBLE_ACCOUNT,
+        REPRESENTATION_NONDEDUCTIBLE_ACCOUNT,
+        GIFT_DEDUCTIBLE_ACCOUNT,
+        GIFT_NONDEDUCTIBLE_ACCOUNT,
     ):
         needs_account = any(
             entry_type.account_number == on_demand_account or chosen == on_demand_account
@@ -366,6 +377,37 @@ class _Trade:
     lines: list[TransactionLine]
     cash: Decimal
     split_vat: bool = False
+
+
+async def _unallocated_subledger_balance(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    account_id: int,
+    account_number: str,
+) -> Decimal:
+    """Open unallocated (``party_id IS NULL``) balance on 1500 (Dr-Cr) or 2400 (Cr-Dr)."""
+    row = (
+        await db.execute(
+            select(
+                func.coalesce(func.sum(TransactionLine.debit), ZERO),
+                func.coalesce(func.sum(TransactionLine.credit), ZERO),
+            )
+            .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company_id,
+                Transaction.posted_at.is_not(None),
+                TransactionLine.account_id == account_id,
+                TransactionLine.party_id.is_(None),
+            )
+        )
+    ).one()
+    debit = Decimal(str(row[0]))
+    credit = Decimal(str(row[1]))
+    if account_number == RECEIVABLES_ACCOUNT:
+        return posting.quantize_money(debit - credit)
+    return posting.quantize_money(credit - debit)
 
 
 async def _trade(
@@ -422,20 +464,34 @@ async def _trade(
                 "uten mva (kode 0), fordi mva allerede er ført på fakturaen"
             )
     basis_account = _basis_account(accounts, entry_type.account_number, account_number)
-    if (
-        cashflow.is_subledger_settlement(entry_type)
-        and party is not None
-        and party.balance_account_id != basis_account.id
-    ):
-        if basis_account.account_number == RECEIVABLES_ACCOUNT:
-            raise InvalidAccountNumberError(
-                f"{party.name} er ikke en kunde på konto {RECEIVABLES_ACCOUNT}. "
-                "Velg en kunde for å gjøre opp en kundefordring"
+    if cashflow.is_subledger_settlement(entry_type):
+        if party is None:
+            unallocated = await _unallocated_subledger_balance(
+                db,
+                company_id=company.id,
+                account_id=basis_account.id,
+                account_number=basis_account.account_number,
             )
-        raise InvalidAccountNumberError(
-            f"{party.name} er ikke en leverandør på konto {PAYABLES_ACCOUNT}. "
-            "Velg en leverandør for å gjøre opp leverandørgjeld"
-        )
+            if unallocated < gross:
+                if basis_account.account_number == RECEIVABLES_ACCOUNT:
+                    raise InvalidAccountNumberError(
+                        "konto 1500 (Kundefordringer) krever at du velger kunde, eller "
+                        "avstemmer banklinjen mot en åpen kundefaktura"
+                    )
+                raise InvalidAccountNumberError(
+                    "konto 2400 (Leverandørgjeld) krever at du velger leverandør, eller "
+                    "avstemmer banklinjen mot en åpen leverandørfaktura"
+                )
+        elif party.balance_account_id != basis_account.id:
+            if basis_account.account_number == RECEIVABLES_ACCOUNT:
+                raise InvalidAccountNumberError(
+                    f"{party.name} er ikke en kunde på konto {RECEIVABLES_ACCOUNT}. "
+                    "Velg en kunde for å gjøre opp en kundefordring"
+                )
+            raise InvalidAccountNumberError(
+                f"{party.name} er ikke en leverandør på konto {PAYABLES_ACCOUNT}. "
+                "Velg en leverandør for å gjøre opp leverandørgjeld"
+            )
     tax = await _resolve_tax_code(db, company, code)
     rate = posting.rate_on(tax, occurred_on)
     seed = TAX_CODES_BY_CODE.get(code)

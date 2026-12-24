@@ -25,6 +25,7 @@ from datetime import date, datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.brand import brand_name
 from myntos.core.clock import as_utc, utc_now
 from myntos.domain.arsoppgjor.errors import FinancialYearNotFoundError
 from myntos.domain.ledger.errors import (
@@ -167,7 +168,7 @@ async def check_date_postable_readonly(db: AsyncSession, company: Company, on: d
         )
         if earliest is not None and on.year < int(earliest):
             return (
-                f"selskapets første regnskapsår i Myntos er {int(earliest)}; "
+                f"selskapets første regnskapsår i {brand_name()} er {int(earliest)}; "
                 f"det går ikke an å føre på {on.year}"
             )
     if await is_period_locked(db, company=company, year=on.year, month=on.month):
@@ -192,7 +193,9 @@ async def _require_open_financial_year(
         .execution_options(populate_existing=True)
     )
     if financial_year is None:
-        raise FinancialYearNotFoundError(f"selskapet har ikke noe regnskapsår {year} i Myntos")
+        raise FinancialYearNotFoundError(
+            f"selskapet har ikke noe regnskapsår {year} i {brand_name()}"
+        )
     if financial_year.closed_at is not None:
         raise ClosedFinancialYearError(
             f"regnskapsåret {year} er avsluttet. Gjenåpne året under Årsavslutning først"

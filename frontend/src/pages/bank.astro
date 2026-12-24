@@ -469,6 +469,10 @@ import '../styles/account-combo.css';
               <label class="field">
                 <span>Mva-kode (valgfritt)</span>
                 <select id="rule-tax-code"></select>
+                <span class="field-hint">
+                  Uten valgt mva-kode bokføres regelen med kode 0 (ingen mva-fradrag), fordi en
+                  banklinje ikke er et mva-bilag.
+                </span>
               </label>
               <label class="field">
                 <span>Motpart (valgfritt)</span>
@@ -604,6 +608,23 @@ import '../styles/account-combo.css';
       <div><span class="muted">Banklinje:</span> <strong id="multi-target"></strong></div>
       <div><span class="muted">Fordelt:</span> <strong id="multi-allocated"></strong></div>
       <div><span class="muted">Gjenstår:</span> <strong id="multi-remaining"></strong></div>
+    </div>
+
+    <div class="overpay-box" id="multi-match-overpay-wrap" hidden>
+      <label class="check-field">
+        <input type="checkbox" id="multi-match-overpay-check" />
+        <span id="multi-match-overpay-label">Bokfør overbetaling på egen restkonto</span>
+      </label>
+      <div class="overpay-account-wrap" id="multi-match-overpay-account-wrap" hidden>
+        <label class="field">
+          <span>Restkonto for overbetaling</span>
+          <select id="multi-match-overpay-account"></select>
+          <span class="field-hint">
+            Standard er 2900 Forskudd fra kunder, slik at beløpet vises som gjeld til kunden til det
+            tilbakebetales eller motregnes.
+          </span>
+        </label>
+      </div>
     </div>
 
     <label class="field" id="multi-match-desc-wrap" hidden>

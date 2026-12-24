@@ -251,7 +251,7 @@ class StockMovement(Base):
         nullable=False,
     )
     product_id: Mapped[int] = mapped_column(
-        ForeignKey("product.id", ondelete="CASCADE", name="fk_lager_mov_product"),
+        ForeignKey("product.id", ondelete="RESTRICT", name="fk_lager_mov_product"),
         nullable=False,
     )
     movement_kind: Mapped[str] = mapped_column(String(24), nullable=False)

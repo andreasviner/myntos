@@ -26,11 +26,18 @@ import {
   validateEmploymentDraft,
 } from '../lonn';
 import {
+  LEGACY_DEFAULT_OCCUPATION_CODE,
+  formatOccupationLabel,
+  loadOccupations,
+  type Occupation,
+} from '../yrkeskoder';
+import {
   formatSkattekortFetchStatus,
   parseYearInput,
   validateEmployeeCoreFields,
   validateManualSkattekortDraft,
 } from './form_validation';
+import { createOccupationPicker } from './occupation_picker';
 import { defaultTaxCardYear, resolveTaxCardForYear } from './taxcard_state';
 import {
   cell,
@@ -47,6 +54,27 @@ export interface EmployeesController {
 }
 
 export function createEmployeesController(ctx: LonnPageContext): EmployeesController {
+  const occupationPicker = createOccupationPicker();
+  let cachedOccupations: readonly Occupation[] | null = null;
+  let occupationsRequested = false;
+
+  function ensureOccupationTitles(list: ExtendedEmployee[]): void {
+    if (cachedOccupations !== null || occupationsRequested) return;
+    const hasAnyCode = list.some((emp) => emp.employments.some((af) => Boolean(af.occupation_code)));
+    if (!hasAnyCode) return;
+    occupationsRequested = true;
+    void loadOccupations()
+      .then((loaded) => {
+        cachedOccupations = loaded;
+        if (ctx.employees.length > 0) {
+          renderEmployees(ctx.employees);
+        }
+      })
+      .catch(() => {
+        occupationsRequested = false;
+      });
+  }
+
   function memberDisplay(userId: number | null | undefined): string {
     if (!userId) return 'Ikke koblet';
     const found = ctx.members.find((m) => m.user_id === userId);
@@ -185,7 +213,7 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
     el<HTMLInputElement>('#af-salary').value = existingAf ? existingAf.monthly_salary : '';
     el<HTMLInputElement>('#af-fte').value = existingAf ? existingAf.fte_percent : '100.00';
     el<HTMLInputElement>('#af-hours').value = existingAf ? existingAf.hours_per_week : '37.50';
-    el<HTMLInputElement>('#af-occ').value = existingAf ? existingAf.occupation_code : '1120105';
+    occupationPicker.setCode(existingAf ? existingAf.occupation_code : null);
     el<HTMLInputElement>('#af-id').value = existingAf ? existingAf.arbeidsforhold_id : '';
     const endInput = el<HTMLInputElement>('#af-end');
     endInput.value = existingAf?.end_date ?? (options?.focusEndDate ? todayIso() : '');
@@ -227,6 +255,7 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
 
   function renderEmployees(list: ExtendedEmployee[]): void {
     ctx.employees = list;
+    ensureOccupationTitles(list);
     const writable = mayWrite(ctx);
     const canLinkUsers = mayManageMembers(ctx);
     const tbody = el('#employees-body');
@@ -238,9 +267,35 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
         const afEndText = activeAf?.end_date
           ? t(`, slutt ${isoDate(activeAf.end_date)}`, `, ends ${isoDate(activeAf.end_date)}`)
           : '';
+        const afOccText = activeAf
+          ? activeAf.occupation_code
+            ? t(
+                `, yrke ${formatOccupationLabel(activeAf.occupation_code, cachedOccupations)}`,
+                `, occupation ${formatOccupationLabel(activeAf.occupation_code, cachedOccupations)}`,
+              )
+            : t(', mangler yrkeskode', ', missing occupation code')
+          : '';
         const afSummary = activeAf
-          ? `${afTypeText} · ${kroner(activeAf.monthly_salary)}/mnd (${formatDecimalInput(activeAf.fte_percent)} %, fra ${isoDate(activeAf.start_date)}${afEndText}, kode ${activeAf.occupation_code})`
-          : 'Mangler arbeidsforhold';
+          ? t(
+              `${afTypeText} · ${kroner(activeAf.monthly_salary)}/mnd (${formatDecimalInput(activeAf.fte_percent)} %, fra ${isoDate(activeAf.start_date)}${afEndText}${afOccText})`,
+              `${afTypeText} · ${kroner(activeAf.monthly_salary)}/month (${formatDecimalInput(activeAf.fte_percent)}%, from ${isoDate(activeAf.start_date)}${afEndText}${afOccText})`,
+            )
+          : t('Mangler arbeidsforhold', 'No employment record');
+        const afTd = document.createElement('td');
+        afTd.append(document.createTextNode(afSummary));
+        if (activeAf?.occupation_code === LEGACY_DEFAULT_OCCUPATION_CODE) {
+          const warnWrap = document.createElement('div');
+          warnWrap.className = 'occ-warn-pill-wrap';
+          const warnPill = document.createElement('span');
+          warnPill.className = 'badge';
+          warnPill.dataset.tone = 'warning';
+          warnPill.textContent = t(
+            'Kontroller yrkeskode 1120105 (Fylkesmann/statsforvalter)',
+            'Check occupation code 1120105 (County Governor)',
+          );
+          warnWrap.append(warnPill);
+          afTd.append(warnWrap);
+        }
         const skattTd = document.createElement('td');
         skattTd.append(document.createTextNode(formatSkattekort(emp)));
         const extraSummary = formatExtraTaxSummary(emp);
@@ -257,7 +312,7 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
           cell(emp.employee_number ? `${emp.full_name} (#${emp.employee_number})` : emp.full_name),
           cell(emp.fnr_masked),
           skattTd,
-          cell(afSummary),
+          afTd,
           cell(formatAccountNumber(emp.bank_account)),
           cell(memberDisplay(emp.user_id)),
         );
@@ -505,12 +560,22 @@ export function createEmployeesController(ctx: LonnPageContext): EmployeesContro
   ctx.employmentForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
     setStatus(ctx.afStatus, '');
+    if (occupationPicker.hasUnselectedSearchText()) {
+      setStatus(
+        ctx.afStatus,
+        t(
+          'Velg en yrkeskode fra søkelisten, eller tøm søkefeltet for å lagre uten yrkeskode.',
+          'Select an occupation code from the search list, or clear the search box to save without one.',
+        ),
+      );
+      return;
+    }
     const draft = validateEmploymentDraft({
       startDate: el<HTMLInputElement>('#af-start').value,
       monthlySalary: el<HTMLInputElement>('#af-salary').value,
       ftePercent: el<HTMLInputElement>('#af-fte').value,
       hoursPerWeek: el<HTMLInputElement>('#af-hours').value,
-      occupationCode: el<HTMLInputElement>('#af-occ').value,
+      occupationCode: occupationPicker.getCode(),
       arbeidsforholdId: el<HTMLInputElement>('#af-id').value,
       salaryType: el<HTMLSelectElement>('#af-salary-type').value,
       endDate: el<HTMLInputElement>('#af-end').value,

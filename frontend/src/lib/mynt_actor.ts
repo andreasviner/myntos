@@ -78,6 +78,8 @@ export interface Frame extends Drawing {
   /** Whether the right hand is on top of the thing in front of him, or under it. */
   finger: boolean;
   happy: boolean;
+  /** Whether his eyelids are shut (blinking, yawning, or asleep), hiding the white eye glints. */
+  closed: boolean;
   /** How strong the two lines beside a waving hand are. */
   waving: number;
   /** How much of the check on the receipt is drawn. */
@@ -183,6 +185,7 @@ export class Actor {
       inFront: this.inFront,
       finger: this.finger,
       happy: this.happy,
+      closed: !this.happy && pose.lid >= 0.75,
       waving: this.waving,
       check: this.approved === null ? 0 : Math.min(1, this.approved / CHECK_MS),
       keys: [0, 1, 2, 3].map((key) => {
@@ -282,11 +285,17 @@ export class Actor {
     set('r2', breath * -3 - shift * 3);
     set('l1', breath * 2.2);
     set('l2', breath * 3 - shift * 3);
+    // While asleep his eyes stay still and shut instead of darting side to side.
+    if (this.base.lid !== undefined) {
+      set('ex', 0);
+      set('ey', 0);
+      return set('lid', 0);
+    }
     // He looks at the pointer when there is one, and else to where he leans.
     const at = this.gaze ?? { x: Math.abs(shift) > 0.75 ? Math.sign(shift) * 0.6 : 0, y: 0 };
     set('ex', awake ? at.x * 3 : 0);
     set('ey', awake ? at.y * 3 : 0);
-    if (!awake || this.base.lid !== undefined) return set('lid', 0);
+    if (!awake) return set('lid', 0);
     set('lid', this.idle > this.blinkAt && this.idle < this.blinkAt + 85 ? 1 : 0);
     if (this.idle > this.blinkAt + 85) this.blinkAt = this.idle + 1900 + Math.random() * 2900;
   }

@@ -70,7 +70,7 @@ async def _company_active_catalogue(
                 account_types[seed.number] = seed.account_type
 
     active_types: list[CashFlowType] = []
-    for entry in types_for(segments=segments):
+    for entry in types_for(segments=segments, organisation_form=company.organisation_form):
         if entry.account_number not in active_by_number:
             continue
         if not registered and entry.code in vatstatus.REGISTERED_ONLY_TYPES:

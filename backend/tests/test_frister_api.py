@@ -250,7 +250,8 @@ def test_empty_zero_kr_overdue_mva_terms_are_omitted_while_upcoming_and_active_s
     # 4. termin: VAT-exempt export sale (code 52: 0 kr payable, reportable basis line) -> overdue.
     book_entry(client, cid, "2026-07-15", type_code="salg_eksport", tax_code="52")
 
-    rows = by_label(frister(client, cid))
+    body = frister(client, cid)
+    rows = by_label(body)
     assert "Mva-melding for 1. termin 2026 (januar-februar)" not in rows
     assert "Mva-melding for 2. termin 2026 (mars-april)" not in rows
     assert rows["Mva-melding for 3. termin 2026 (mai-juni)"]["is_overdue"] is True
@@ -259,6 +260,34 @@ def test_empty_zero_kr_overdue_mva_terms_are_omitted_while_upcoming_and_active_s
     assert rows["Mva-melding for 5. termin 2026 (september-oktober)"]["is_overdue"] is False
     assert rows["Mva-melding for 5. termin 2026 (september-oktober)"]["done"] is False
     assert rows["Mva-melding for 6. termin 2026 (november-desember)"]["is_overdue"] is False
+
+    # Unmarked empty 0 kr past-deadline terms inside the books are still surfaced
+    # calmly in ``unmarked_zero_mva_terms`` so required 0 kr returns are not forgotten.
+    zero_terms = body["unmarked_zero_mva_terms"]
+    assert [(item["year"], item["termin"]) for item in zero_terms] == [(2026, 1), (2026, 2)]
+    assert zero_terms[0]["label"] == "1. termin 2026 (januar-februar)"
+    assert zero_terms[0]["deadline"] == "2026-04-10"
+    assert zero_terms[0]["naering"] is None
+
+    # Marking T1 as filed elsewhere removes it from ``unmarked_zero_mva_terms``,
+    # while T2 remains until marked or superseded by a later delivered term.
+    mark = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/mva/termin/annet-program",
+        json={"aar": 2026, "termin": 1, "filed_on": "2026-04-10", "amount": "0.00"},
+    )
+    assert mark.status_code == 200, mark.text
+    after_mark = frister(client, cid)
+    assert [(item["year"], item["termin"]) for item in after_mark["unmarked_zero_mva_terms"]] == [
+        (2026, 2)
+    ]
+
+    # Once a later term (T3) is delivered, older unmarked empty terms before it are
+    # superseded so historical pre-migration years never spam the summary banner.
+    insert_mva_filing(client, cid, year=2026, index=3, status="mottatt")
+    after_t3 = frister(client, cid)
+    assert after_t3["unmarked_zero_mva_terms"] == []
 
 
 def test_a_term_from_before_the_books_is_not_called_missed(client: TestClient) -> None:

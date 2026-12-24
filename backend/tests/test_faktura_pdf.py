@@ -102,13 +102,13 @@ def test_parentheses_in_a_name_cannot_break_out_of_the_string() -> None:
 
 def test_the_seller_orgnr_carries_the_mva_suffix_when_registered() -> None:
     registered = content_streams(pdf.render(issued(vat_registered=True)))
-    assert b"Org.nr. 910000004 MVA" in registered
+    assert b"Org.nr. 910 000 004 MVA" in registered
 
     unregistered = content_streams(
         pdf.render(issued(vat_registered=False, lines=[make_line(tax_code="0")]))
     )
-    assert b"Org.nr. 910000004" in unregistered
-    assert b"MVA" not in unregistered.split(b"Org.nr. 910000004")[1][:20]
+    assert b"Org.nr. 910 000 004" in unregistered
+    assert b"MVA" not in unregistered.split(b"Org.nr. 910 000 004")[1][:20]
 
 
 def test_the_foretaksregisteret_marking_is_printed() -> None:
@@ -371,7 +371,7 @@ def test_english_invoice_and_credit_note_keep_norwegian_legal_markings() -> None
     assert b"(Total due)" in streams
     assert b"Account number " in streams
     # Mandatory Norwegian legal markings stay intact.
-    assert b"Org.nr. 910000004 MVA" in streams
+    assert b"Org.nr. 910 000 004 MVA" in streams
     assert b"Foretaksregisteret" in streams
     assert REVERSE_CHARGE_MARKING.encode("cp1252") in streams
 
@@ -810,7 +810,7 @@ def test_all_five_pdf_styles_render_valid_distinct_pdfs_with_logo_and_notes() ->
 
         streams = content_streams(raw)
         assert b"Nordmann Consulting AS" in streams
-        assert b"Org.nr. 910000004 MVA" in streams
+        assert b"Org.nr. 910 000 004 MVA" in streams
         assert b"Foretaksregisteret" in streams
         assert b"2026121349" in streams
         assert b"15062033158" in streams
@@ -859,3 +859,136 @@ def test_draft_pdf_renders_diagonal_utkast_or_draft_watermark_and_issued_omits_i
     test_draft_streams = content_streams(pdf.render(make_document(), is_test=True))
     assert b"(TESTFAKTURA) Tj" in test_draft_streams
     assert b"(UTKAST) Tj" not in test_draft_streams
+
+
+def test_document_dates_and_spaced_orgnr_across_pdfs() -> None:
+    """Items 2 & 3: language-aware dates and spaced org.nr. across all sales PDFs."""
+    from myntos.core.formatting import format_document_date
+    from myntos.domain.faktura import pakkseddel, reminders_pdf
+    from myntos.domain.faktura.models import ReminderKind
+    from myntos.domain.tilbud import pdf as tilbud_pdf
+    from myntos.domain.tilbud.models import Quote, QuoteKind, QuoteLine, QuoteStatus
+
+    assert format_document_date(date(2026, 12, 23), "nb") == "23.12.2026"
+    assert format_document_date(date(2026, 12, 23), "en") == "23 December 2026"
+    assert format_document_date(date(2026, 5, 5), "en") == "5 May 2026"
+
+    # 1. Invoice PDF (Norwegian + English + continuation page).
+    nb_inv = issued(
+        buyer_orgnr="910000039",
+        delivery_date=date(2026, 8, 10),
+        due_date=date(2026, 8, 30),
+        note="\n".join(f"Linje {i}" for i in range(1, 90)),
+    )
+    nb_streams = content_streams(pdf.render(nb_inv))
+    assert b"16.08.2026" in nb_streams
+    assert b"10.08.2026" in nb_streams
+    assert b"30.08.2026" in nb_streams
+    assert b"2026-08-16" not in nb_streams
+    assert b"2026-08-30" not in nb_streams
+    assert b"Org.nr. 910 000 004 MVA" in nb_streams
+    assert b"Org.nr. 910 000 039" in nb_streams
+    assert b"910000004" not in nb_streams
+    assert b"910000039" not in nb_streams
+
+    en_inv = issued(
+        language="en",
+        buyer_orgnr="910000039",
+        delivery_date=date(2026, 8, 10),
+        due_date=date(2026, 8, 30),
+    )
+    en_streams = content_streams(pdf.render(en_inv))
+    assert b"16 August 2026" in en_streams
+    assert b"10 August 2026" in en_streams
+    assert b"30 August 2026" in en_streams
+    assert b"2026-08-16" not in en_streams
+    assert b"Org.nr. 910 000 004 MVA" in en_streams
+    assert b"Org.nr. 910 000 039" in en_streams
+
+    # 2. Reminder PDF (Norwegian + English).
+    for lang, expected_dates, org_lbl in (
+        ("nb", (b"05.05.2026", b"19.05.2026", b"30.08.2026"), b"Org.nr."),
+        ("en", (b"5 May 2026", b"19 May 2026", b"30 August 2026"), b"Org. No."),
+    ):
+        rem_doc = issued(language=lang, buyer_orgnr="910000039", due_date=date(2026, 8, 30))
+        rem_streams = content_streams(
+            reminders_pdf.render_reminder(
+                document=rem_doc,
+                kind=ReminderKind.PURRING,
+                sequence_no=1,
+                sent_date=date(2026, 5, 5),
+                new_due_date=date(2026, 5, 19),
+                invoice_total=Decimal("1250.00"),
+                previously_paid=Decimal("0.00"),
+                prior_charges=Decimal("0.00"),
+                principal_amount=Decimal("1250.00"),
+                fee_amount=Decimal("38.00"),
+                interest_amount=Decimal("0.00"),
+                interest_rate=Decimal("0.120000"),
+                interest_days=0,
+                total_amount=Decimal("1288.00"),
+            )
+        )
+        for d in expected_dates:
+            assert d in rem_streams
+        assert b"2026-05-05" not in rem_streams
+        assert b"2026-05-19" not in rem_streams
+        assert org_lbl + b" 910 000 004 MVA" in rem_streams
+        assert org_lbl + b" 910 000 039" in rem_streams
+
+    # 3. Quote PDF (Norwegian + English).
+    from myntos.domain.ledger.models import Company
+
+    seller_company = Company(
+        name="Nordmann Consulting AS",
+        orgnr="910000004",
+        vat_registered=True,
+    )
+    for lang, expected_dates in (
+        ("nb", (b"16.08.2026", b"30.08.2026", b"20.08.2026")),
+        ("en", (b"16 August 2026", b"30 August 2026", b"20 August 2026")),
+    ):
+        quote = Quote(
+            company_id=1,
+            quote_number="T-1",
+            kind=QuoteKind.TILBUD,
+            status=QuoteStatus.SENDT,
+            buyer_name="Kunde AS",
+            buyer_orgnr="910000039",
+            issue_date=date(2026, 8, 16),
+            valid_until=date(2026, 8, 30),
+            delivery_date=date(2026, 8, 20),
+            language=lang,
+            document_discount_rate=Decimal("0.000000"),
+            document_discount_amount=Decimal("0.00"),
+            lines=[
+                QuoteLine(
+                    line_no=1,
+                    description="Rådgivning",
+                    quantity=Decimal("1"),
+                    unit="stk",
+                    unit_price=Decimal("1000.00"),
+                    discount_percent=Decimal("0"),
+                    tax_code="3",
+                    tax_rate=Decimal("0.250000"),
+                    income_account_number="3000",
+                    net_amount=Decimal("1000.00"),
+                    vat_amount=Decimal("250.00"),
+                )
+            ],
+        )
+        q_streams = content_streams(tilbud_pdf.render(quote, seller_company))
+        for d in expected_dates:
+            assert d in q_streams
+        assert b"2026-08-16" not in q_streams
+        assert b"Org.nr. 910 000 004 MVA" in q_streams
+        assert b"Org.nr. 910 000 039" in q_streams
+
+    # 4. Pakkseddel PDF (Norwegian + English).
+    for lang, expected_date in (("nb", b"10.08.2026"), ("en", b"10 August 2026")):
+        p_doc = issued(language=lang, buyer_orgnr="910000039", delivery_date=date(2026, 8, 10))
+        p_streams = content_streams(pakkseddel.render_for_invoice(p_doc))
+        assert expected_date in p_streams
+        assert b"2026-08-10" not in p_streams
+        assert b"Org.nr. 910 000 004 MVA" in p_streams
+        assert b"Org.nr. 910 000 039" in p_streams

@@ -76,6 +76,22 @@ export function confetti(): string {
   }).join('');
 }
 
+/** Where each «z» starts, and how big it is. They get bigger on their way up. */
+const SLEEP_LETTERS = [
+  { x: 154, y: 74, size: 8 },
+  { x: 167, y: 58, size: 11 },
+  { x: 184, y: 38, size: 14 },
+] as const;
+
+/** Rising «z» marks shown by CSS (`[data-asleep] .mynt-z`) when he dozes off. */
+export function sleepLetters(): string {
+  const paths = SLEEP_LETTERS.map(
+    ({ x, y, size }) =>
+      `<path class="mynt-z" d="M ${x} ${y} H ${x + size} L ${x} ${y + size} H ${x + size}" stroke="${t.coin}" stroke-width="${size / 4 + 0.6}" stroke-linecap="round" stroke-linejoin="round" />`,
+  ).join('');
+  return `<g class="mynt-zs">${paths}</g>`;
+}
+
 export interface MyntOptions {
   /** The part of the mascot's own drawing that is shown, as an SVG `viewBox`. */
   viewBox: string;
@@ -97,6 +113,10 @@ export function renderMynt({ viewBox, hook, clipId, pose: given, behind = '', fr
   const face = MASCOT_EXPRESSIONS.happy(cx, cy);
   const eyes = face.slice(0, face.lastIndexOf('<path'));
   const joy = MASCOT_EXPRESSIONS.celebrate(cx, cy);
+  /** Peaceful curved closed eyelids shown when blinking, yawning, or asleep (no eye glints). */
+  const closed =
+    `<path d="M ${cx - 17} ${cy - 4.5} Q ${cx - 12} ${cy + 1.5} ${cx - 7} ${cy - 4.5}" fill="none" stroke="${t.eye}" stroke-width="3.2" stroke-linecap="round" />` +
+    `<path d="M ${cx + 7} ${cy - 4.5} Q ${cx + 12} ${cy + 1.5} ${cx + 17} ${cy - 4.5}" fill="none" stroke="${t.eye}" stroke-width="3.2" stroke-linecap="round" />`;
   const held = (name: string, svg: string): string =>
     `<g data-mynt-prop="${name}" display="none">${svg}</g>`;
   return (
@@ -121,6 +141,7 @@ export function renderMynt({ viewBox, hook, clipId, pose: given, behind = '', fr
       clipId,
     }) +
     `<g data-mynt="eyes" transform="${at.eyes}">${eyes}</g>` +
+    `<g data-mynt="closed" display="none">${closed}</g>` +
     `<g data-mynt="joy" display="none">${joy.slice(0, joy.lastIndexOf('<path'))}</g>` +
     `<path data-mynt="mouth" d="${at.mouth}" fill="${t.eye}" fill-opacity="0" stroke="${t.eye}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />` +
     `</g>` +

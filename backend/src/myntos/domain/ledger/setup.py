@@ -36,6 +36,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos import ext
+from myntos.core.brand import brand_name
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.i18n import is_english
 from myntos.domain.altinn.models import CompanySystemUser
@@ -512,12 +513,12 @@ async def get_company_setup_status(
                 description=(
                     (
                         "Register the company on Peppol to send and optionally receive "
-                        "e-invoices (EHF) directly in Myntos."
+                        f"e-invoices (EHF) directly in {brand_name()}."
                     )
                     if en
                     else (
                         "Registrer selskapet på Peppol for å sende og eventuelt motta "
-                        "e-faktura (EHF) direkte i Myntos."
+                        f"e-faktura (EHF) direkte i {brand_name()}."
                     )
                 ),
                 completed=peppol_done,
@@ -555,12 +556,13 @@ async def get_company_setup_status(
                 ),
                 description=(
                     (
-                        "Grant Myntos access in Altinn for electronic tax cards, deadlines, "
-                        "messages from Skatteetaten, A-melding, RF-1086, and annual accounts."
+                        f"Grant {brand_name()} access in Altinn for electronic tax cards, "
+                        "deadlines, messages from Skatteetaten, A-melding, RF-1086, and annual "
+                        "accounts."
                     )
                     if en
                     else (
-                        "Gi Myntos tilgang i Altinn for elektronisk skattekort, frister, "
+                        f"Gi {brand_name()} tilgang i Altinn for elektronisk skattekort, frister, "
                         "meldinger fra Skatteetaten, a-melding, RF-1086 og årsregnskap."
                     )
                 ),

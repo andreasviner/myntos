@@ -6,6 +6,7 @@ import re
 
 from myntos.api.v1 import open_banking_ztl as ztl_api
 from myntos.api.v1.bank_payments_schemas import (
+    BankAccountBalanceResponse,
     BankConsentResponse,
     OcrImportResponse,
     OcrItemResponse,
@@ -15,6 +16,7 @@ from myntos.api.v1.bank_payments_schemas import (
 from myntos.core.error_messages_en import translate_error_detail
 from myntos.core.i18n import current_language
 from myntos.domain.bank import ocr as ocr_service
+from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.payment_models import (
     BankConsent,
     PaymentBatch,
@@ -31,6 +33,40 @@ _PROVIDER_READY_RE = re.compile(r"^(.+?) er konfigurert og klar for PSD2-samtykk
 _PROVIDER_UNCONFIGURED_RE = re.compile(
     r"^(.+?) er ikke aktivert ennå\. Legg inn (.+?) i serverens \.env-fil "
 )
+
+
+def _balance_comparison_response(
+    r: bank_service.BankAccountBalanceComparison,
+) -> BankAccountBalanceResponse:
+    return BankAccountBalanceResponse(
+        company_id=r.company_id,
+        bank_account_id=r.bank_account_id,
+        account=r.account,
+        label=r.label,
+        currency=r.currency,
+        ledger_account_number=r.ledger_account_number,
+        ledger_account_description=r.ledger_account_description,
+        as_of=r.as_of,
+        gl_balance=r.gl_balance,
+        statement_closing_balance=r.statement_closing_balance,
+        statement_date=r.statement_date,
+        statement_id=r.statement_id,
+        difference=r.difference,
+        unmatched_line_count=r.unmatched_line_count,
+        status=r.status,
+        connected_account_id=r.connected_account_id,
+        psd2_booked_balance=r.psd2_booked_balance,
+        psd2_available_balance=r.psd2_available_balance,
+        psd2_balance_currency=r.psd2_balance_currency,
+        psd2_balance_fetched_at=r.psd2_balance_fetched_at,
+        psd2_last_synced_at=r.psd2_last_synced_at,
+        psd2_consent_status=r.psd2_consent_status,
+        live_gl_difference=r.live_gl_difference,
+        shared_ledger_account=r.shared_ledger_account,
+        shared_bank_account_count=r.shared_bank_account_count,
+        combined_bank_balance=r.combined_bank_balance,
+        combined_difference=r.combined_difference,
+    )
 
 
 def _ocr_response(view: ocr_service.OcrImportView) -> OcrImportResponse:

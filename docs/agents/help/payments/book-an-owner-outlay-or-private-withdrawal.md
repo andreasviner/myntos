@@ -27,9 +27,10 @@ loan rules under aksjeloven § 8-7).
   account are never income or expenses; they go directly against equity
   (`2060 Privatkonto` / `2050 Annen egenkapital`, or `2055` if migrated from
   another chart of accounts and active on `/kontoplan/`).
-- **AS:** You cannot withdraw money freely as «privatuttak». Payouts to an AS
-  owner must be **salary** (`/lonn/`), **dividend** (`/laan/#utbytte`), or
-  **reimbursement of documented outlays** (`2910` Gjeld til ansatte / `2915`
+- **AS:** You cannot withdraw money freely as «privatuttak» (Myntos hides and
+  refuses «Uttak til eier» for AS and other separate legal entities). Payouts
+  to an AS owner must be **salary** (`/lonn/`), **dividend** (`/laan/#utbytte`),
+  or **reimbursement of documented outlays** (`2910` Gjeld til ansatte / `2915`
   Kortsiktig gjeld til eiere og styremedlemmer; note `2930` is `Skyldig lønn`
   for payroll, not outlays). Informal withdrawals from an AS are treated as
   taxable shareholder loans (skatteloven § 10-11).
@@ -38,6 +39,13 @@ loan rules under aksjeloven § 8-7).
 
 ### 1. Owner paid a business expense privately (AS or ENK)
 
+- **From Innboks (`/innkommende/`):** Open the forwarded e-mail receipt or
+  uploaded PDF, choose **Betalt privat (eier eller ansatt)** under **Hvordan
+  skal den bokføres?**, pick **Eier** or **Ansatt** under **Betalt privat av**
+  (plus optional **Navn (valgfritt)**), and press **Bokfør som privat utlegg**.
+  Myntos automatically credits `2060 Privatkonto` on ENK (or `2910` for an
+  employee) and `2915 Kortsiktig gjeld til aksjonær` / `2910 Gjeld til ansatte`
+  on an AS, and archives the receipt on the posted voucher in `MANUELT`.
 - **In an AS (with reimbursement):**
   1. Either submit the receipt on «Reise og utlegg» (`/reise/`) if you are on
      payroll, OR book it via «Bokfør» (`/kontantstrom/`) / «Manuelt bilag»
@@ -58,7 +66,7 @@ loan rules under aksjeloven § 8-7).
 
 1. Open «Bokfør» (`https://myntos.no/kontantstrom/`).
 2. For money transferred **from** the ENK bank account to your personal account:
-   choose «Privatuttak», which books Debit **`2060` Privatkonto** / Credit
+   choose «Uttak til eier», which books Debit **`2060` Privatkonto** / Credit
    `1920 Bankinnskudd` (0 % VAT).
 3. For personal money deposited **into** the ENK bank account: choose «Innskudd
    fra eier», which books Debit `1920 Bankinnskudd` / Credit **`2050` Annen

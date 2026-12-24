@@ -97,6 +97,9 @@ high-volume invoicing workflows in one workspace:
 - Automatic purring follows the exact same statutory rules as single-invoice reminders: at
   most two fee-bearing notices per invoice and at least 14 days between them. See
   [Send a payment reminder or inkassovarsel](https://myntos.no/llms/help/invoices/send-a-payment-reminder.md).
+  When automatic email sending is enabled, Myntos sends to the last invoice email recipient
+  or falls back to the customer's saved «E-post (faktura)» so invoices delivered by EHF or
+  share link can also receive email reminders.
 - If a fee or interest voucher from a reminder run was posted by mistake, reverse its voucher
   under «Bilag» or «Bokfør». If a claim becomes permanently uncollectible, write it off
   under «Faktura»:

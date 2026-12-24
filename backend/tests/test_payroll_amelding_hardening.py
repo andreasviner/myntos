@@ -246,7 +246,8 @@ def test_migrated_company_non_june_holiday_pay_requires_earning_year_and_honors_
     )
     assert refused_post.status_code == 422, refused_post.text
     assert refused_post.json()["code"] == "invalid_payroll_data"
-    assert "holiday_pay_earning_year" in refused_post.json()["detail"]
+    assert "opptjent" in refused_post.json()["detail"].lower()
+    assert "holiday_pay_earning_year" not in refused_post.json()["detail"]
 
     # 2. PATCH the draft with explicit split: 66 000 kr from 2025 ("prior") -> tax-free!
     patched = write(

@@ -351,13 +351,11 @@ def resolve_holiday_pay_split(
 
     if explicit_prior_part is not None and explicit_prior_part < ZERO:
         raise InvalidPayrollDataError(
-            f"feriepenger fra i fjor (holiday_pay_prior_year_part) for {employee.full_name} "
-            "kan ikke være negativ"
+            f"feriepenger fra i fjor for {employee.full_name} kan ikke være negativ"
         )
     if explicit_same_year_part is not None and explicit_same_year_part < ZERO:
         raise InvalidPayrollDataError(
-            f"feriepenger opptjent i år (holiday_pay_same_year_part) for {employee.full_name} "
-            "kan ikke være negativ"
+            f"feriepenger opptjent i år for {employee.full_name} kan ikke være negativ"
         )
 
     if clean_payout <= ZERO:
@@ -373,8 +371,8 @@ def resolve_holiday_pay_split(
     has_explicit_parts = explicit_prior_part is not None or explicit_same_year_part is not None
     if parsed_year is not None and has_explicit_parts:
         raise InvalidPayrollDataError(
-            f"kan ikke kombinere holiday_pay_earning_year og eksplisitt deling "
-            f"(holiday_pay_prior_year_part / holiday_pay_same_year_part) for {employee.full_name}"
+            f"kan ikke kombinere valg av opptjeningsår og manuell fordeling av feriepenger "
+            f"for {employee.full_name}"
         )
 
     if parsed_year == "prior":
@@ -429,10 +427,8 @@ def resolve_holiday_pay_split(
         warning = (
             f"{employee.full_name} slutter i {year} og får utbetalt {clean_payout:.2f} kr i "
             f"feriepenger i juni, men Myntos har ingen registrert feriepengeopptjening fra "
-            f"{year - 1}. Velg om feriepengene er opptjent i {year - 1} (trekkfritt: "
-            f'holiday_pay_earning_year="prior") eller i {year} (skattepliktig: '
-            f'holiday_pay_earning_year="current"), eller oppgi '
-            "holiday_pay_prior_year_part og holiday_pay_same_year_part før bokføring."
+            f"{year - 1}. Velg om feriepengene er opptjent i {year - 1} (trekkfritt) eller "
+            f"i {year} (skattepliktig), eller fordel beløpet mellom årene før bokføring."
         )
         return HolidayPaySplitResolution(clean_payout, ZERO, True, warning)
 
@@ -446,10 +442,8 @@ def resolve_holiday_pay_split(
     warning = (
         f"{employee.full_name} får utbetalt {clean_payout:.2f} kr i feriepenger utenfor "
         f"junioppgjøret, men Myntos har ingen registrert feriepengeopptjening fra {year - 1}. "
-        f"Velg om feriepengene er opptjent i {year - 1} (trekkfritt: "
-        f'holiday_pay_earning_year="prior") eller i {year} (skattepliktig: '
-        f'holiday_pay_earning_year="current"), eller oppgi '
-        "holiday_pay_prior_year_part og holiday_pay_same_year_part før bokføring."
+        f"Velg om feriepengene er opptjent i {year - 1} (trekkfritt) eller i {year} "
+        "(skattepliktig), eller fordel beløpet mellom årene før bokføring."
     )
     return HolidayPaySplitResolution(clean_payout, ZERO, True, warning)
 

@@ -400,6 +400,9 @@ export interface BookIncomingMailPayload {
   dimension_value_ids?: number[];
   extra_mail_ids?: number[];
   as_supplier_invoice?: boolean;
+  paid_privately?: boolean;
+  paid_by_role?: 'eier' | 'ansatt' | null;
+  paid_by_name?: string | null;
   invoice_number?: string | null;
   due_date?: string | null;
   payment_reference?: string | null;

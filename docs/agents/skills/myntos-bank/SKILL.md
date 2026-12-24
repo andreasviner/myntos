@@ -250,8 +250,11 @@ bookings that already moved money on `1920` or another bank-marked account):
    matched to and say that only the link goes.
 2. `DELETE /api/v1/companies/{company_id}/bank/linjer/{line_id}/avstemming`.
    Needs `write`. May answer 202 `approval_pending` (see
-   myntos-godkjenning). The answer is the line, unmatched, with fresh
-   `suggestions`.
+   myntos-godkjenning). Refuses with `409 period_locked` or `409
+   closed_financial_year` if the bank line (or any paired split-voucher or
+   internal-transfer line that would be unlinked together with it) falls in a
+   locked accounting month or closed financial year. The answer is the line,
+   unmatched, with fresh `suggestions`.
 
 The voucher is not touched. If it was posted from this line
 (`match_kind: "opprettet"`) and the posting itself was wrong, removing the
@@ -285,7 +288,7 @@ match, then match or post the right one.
 3. Choose either a category (`type_code`) or a direct NS 4102 account (`account_number`):
    - `GET /api/v1/companies/{company_id}/cashflow/types` lists the `types` this company may use (`code`, `label`, `direction`, `note`, `default_tax_code`) plus `accounts` (active company chart accounts) and `standard_accounts` (standard NS 4102 accounts not yet seeded on the company, such as `8079` Andre finansinntekter).
    - For standard bookings, pick a `type_code` whose `direction` matches the line's. Ask the person what the payment was when the bank's text does not say clearly; never guess a category from a name alone.
-   - For direct account booking, omit `type_code` and pass `account_number` directly (for example `"8079"`, `"1500"` on `inn`, or `"2400"` on `ut`). Standard NS 4102 accounts from `standard_accounts` are activated in the company's chart of accounts automatically on first use; `1500` (`inn`) and `2400` (`ut`) bridge cleanly to `kundefordring_oppgjor` / `leverandorgjeld_oppgjor` with VAT `0` and require `party_id`; financial/payroll/balance accounts (`5xxx`, `8xxx`, `GJELD`, `EGENKAPITAL`) default to VAT `0`; system-locked (`1920`, `2700`, `2710`, `2740`) and deactivated accounts are refused.
+   - For direct account booking, omit `type_code` and pass `account_number` directly (for example `"8079"`, `"1500"` on `inn`, or `"2400"` on `ut`). Standard NS 4102 accounts from `standard_accounts` are activated in the company's chart of accounts automatically on first use; `1500` (`inn`) and `2400` (`ut`) bridge cleanly to `kundefordring_oppgjor` / `leverandorgjeld_oppgjor` with VAT `0` and require `party_id` (unless clearing an existing unallocated opening balance on `1500`/`2400`, otherwise `422 invalid_account_number` is returned); financial/payroll/balance accounts (`5xxx`, `8xxx`, `GJELD`, `EGENKAPITAL`) default to VAT `0`; system-locked (`1920`, `2700`, `2710`, `2740`) and deactivated accounts are refused.
 4. Optional: `tax_code` (one of the same catalogue's `tax_codes`; leave it out
    and the category's or account's default for this company applies), `party_id`
    (the customer or supplier, from `GET /api/v1/companies/{company_id}/parties`),
@@ -388,10 +391,11 @@ from then on, and the line is reconciled in the same step.
    it names and let the person confirm it.
 2. Check the amount. The line pays exactly its `amount`, on its
    `booking_date`. It must not be more than the invoice's `outstanding`; less
-   is a part payment and the rest stays owed. If one transfer covers several
-   open invoices, settle them together in one voucher with
+   is a part payment and the rest stays owed. If the customer overpaid an
+   invoice (or one transfer covers several open invoices), settle via
    `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/flere-fakturaer`
-   (below).
+   (below) with `allow_overpayment: true` and optional
+   `overpayment_account_number` (defaults to `2900` Forskudd fra kunder).
 3. Show the person: the line (date, amount, payer), the invoice (number,
    customer, what is outstanding) and what is left afterwards. Wait for a yes.
    **This is final**; it is undone only by a reversal (below).
@@ -452,6 +456,18 @@ never auto-post on import:** every posting requires explicit confirmation.
    `tax_code`, `party_id`, `dimension_value_ids`, `description_template`
    (supporting `{motpart}`, `{melding}`, `{tekst}`, `{dato}`, `{belop}`) and
    `active`. Needs `write`; may answer 202 `approval_pending`.
+   - **Safe VAT default:** if `tax_code` is omitted (`null`), the rule suggests
+     and posts with VAT code `"0"` (no input VAT deduction), never the
+     category's VAT-deducting default, because a bank line is not a VAT
+     receipt. Pass an explicit `tax_code` only when you are sure VAT applies
+     and have valid underlying documentation.
+   - **Subledger rules require a party:** rules targeting
+     `kundefordring_oppgjor` (`1500`) or `leverandorgjeld_oppgjor` (`2400`)
+     must specify `party_id` (`422 invalid_bank_rule` otherwise).
+   - **No duplicate rules:** saving a rule with identical matching criteria
+     (`direction`, `match_text`, `match_counterparty`, `min_amount`,
+     `max_amount`) as an existing rule for the same company returns `409
+     duplicate_bank_rule`.
 4. Update or pause/resume a rule:
    `PATCH /api/v1/companies/{company_id}/bank/regler/{rule_id}` (only supplied
    fields change). Delete a rule:
@@ -459,6 +475,9 @@ never auto-post on import:** every posting requires explicit confirmation.
    touch already posted vouchers). Both need `write`; may answer 202.
 5. See all unmatched lines with an active rule proposal:
    `GET /api/v1/companies/{company_id}/bank/regler/forslag`. Needs `read`.
+   Automatically excludes lines already matched by voucher suggestions, open
+   customer/supplier invoices, open subledger balances, unhandled EHF/Innboks
+   receipts, or internal transfers between the company's own bank accounts.
 6. Show the person the proposed lines (date, amount, category, description) and
    wait for a yes. **Posting is final.**
    - Post one line from its matching (or explicitly named) rule:
@@ -483,16 +502,25 @@ same way via `supplier_allocations`.
    or `GET /api/v1/companies/{company_id}/leverandorfakturaer?status=alle`) and
    check that every share is positive, does not exceed that invoice's
    `outstanding`, and that the shares sum to the bank line's `amount` to the
-   exact øre.
-2. Show the person the bank line and each invoice with its share and remaining
-   balance after payment. Wait for a yes. **This is final.**
+   exact øre. For an incoming customer payment where the customer paid **more**
+   than the selected invoice(s) (`sum < line.amount`), pass
+   `allow_overpayment: true` and optional `overpayment_account_number`
+   (defaults to `"2900"` Forskudd fra kunder, auto-seeded if absent; you may
+   also pick e.g. `"7740"` Øreavrunding, `"3900"` Annen driftsinntekt, or
+   `"8079"` Annen finansinntekt). When the remainder goes to `"2900"` and all
+   selected invoices belong to one customer, Myntos attaches that customer's
+   `party_id` to the `2900` credit line so the advance is tracked per customer.
+2. Show the person the bank line, each invoice with its share and remaining
+   balance after payment, and (when overpaid) the exact remainder amount and
+   remainder account. Wait for a yes. **This is final.**
 3. `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/flere-fakturaer`
-   with either `{"allocations": [{"document_id": 1, "amount": "1000.10"}, ...]}`
-   (for customer invoices on `1500`) or
+   with either `{"allocations": [{"document_id": 1, "amount": "1000.10"}, ...], "allow_overpayment": false, "overpayment_account_number": null}`
+   (for customer invoices on `1500`; set `allow_overpayment: true` when the
+   customer overpaid) or
    `{"supplier_allocations": [{"supplier_invoice_id": 4, "amount": "1250.00"}, ...]}`
-   (for supplier invoices or credit notes on `2400`), plus optional
-   `description`. Do not send both lists in the same call. Needs `post`; may
-   answer 202 `approval_pending`.
+   (for supplier invoices or credit notes on `2400`; overpayment flags are not
+   supported on supplier allocations), plus optional `description`. Do not send
+   both lists in the same call. Needs `post`; may answer 202 `approval_pending`.
 4. To undo it, reverse that single payment voucher with
    `POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal` and
    remove the match on the line; every invoice it settled reopens to its
@@ -592,16 +620,18 @@ and is fit to show the person, and `code`, which is what to branch on.
 | 409 `incoming_invoice_already_booked`, `mail_document_already_booked` | That EHF or Innboks document has already been booked | Do not book again; check its `voucher_id` and match the bank line to that voucher instead |
 | 409 `incoming_invoice_dismissed`, `mail_document_dismissed` | That EHF or Innboks document is dismissed (`avvist`) | Reopen it first with `…/gjenapne` if it should be booked |
 | 415 `unsupported_document` | One of the uploaded receipt files is empty, corrupt, over the 10-file cap, or not PDF/PNG/JPEG/WebP/GIF/HEIC | Nothing was posted; ask for a valid PDF or image |
-| 422 `invalid_bank_rule` | Missing text/counterparty filter, `min_amount > max_amount`, direction disagrees with `type_code`, or invalid priority | Fix the rule fields and retry |
+| 422 `invalid_bank_rule` | Missing text/counterparty filter, `min_amount > max_amount`, direction disagrees with `type_code`, missing `party_id` on `1500`/`2400` subledger rule, or invalid priority | Fix the rule fields and retry |
+| 409 `duplicate_bank_rule` | Another bank rule for this company already has the exact same matching criteria (`direction`, text, counterparty, min/max amount) | Update or reuse the existing rule instead of creating a duplicate |
 | 422 `bank_rule_not_matched` | No active rule matches this bank line, or the named `rule_id` does not match it | Check the line's text, direction and amount against the rule, or post directly |
 | 409 `bank_line_already_matched` | The line already has a voucher | Read the line again; remove the match first if it is the wrong one |
-| 409 `period_locked` | The bank line's `booking_date` falls in a locked monthly accounting period | Tell the person which month is locked (`myntos-perioder`); nothing posts until unlocked |
+| 409 `period_locked` | The bank line's `booking_date` (or a paired split/transfer line) falls in a locked monthly accounting period | Tell the person which month is locked (`myntos-perioder`); nothing posts or unlinks until unlocked |
+| 422 `invalid_account_number` | Posting to `1500`/`2400` without `party_id` (when no unallocated opening balance covers it), or an ineligible `overpayment_account_number` (`1500`, `2400`, locked VAT/bank accounts) | Select a customer/supplier (`party_id`) or match an open invoice for `1500`/`2400`, or pick an eligible overpayment remainder account such as `2900`, `7740`, or `3900` |
 | 409 `segment_not_enabled` | A `landbruk_*` category was used on books without the farming add-on | Choose a standard category or enable «Landbruk» on `/kontoplan/` (`myntos-landbruk`) |
 | 404 `invoice_not_found` | No such invoice in these books | List the invoices and use an `id` from there |
 | 404 `supplier_invoice_not_found` | No such supplier invoice in these books | List `…/leverandorfakturaer?status=ubetalt` and use an `id` from this company |
 | 409 `not_payable` | The invoice is a draft, a kreditnota, or credited | Nothing is owed on it; ask the person which invoice the money is for |
 | 409 `supplier_invoice_not_payable` | The supplier invoice is already paid in full or reversed | Show its status; do not settle it again |
-| 422 `payment_exceeds_outstanding` | The line is for more than is left on the invoice; `detail` says how much | Do not force it. The line covers more than this invoice: register each invoice's share on the invoice (myntos-faktura) and leave the line, or ask the person |
+| 422 `payment_exceeds_outstanding` | The line is for more than is left on the invoice; `detail` says how much | Do not force it. For a customer overpayment, ask the person which remainder account to use (default `2900` Forskudd fra kunder) and settle via `POST .../flere-fakturaer` with `allow_overpayment: true`, or register each invoice's share |
 | 409 `voucher_already_matched` | The voucher already explains another line | List `avstemt` lines to find which, and ask the person which line it belongs to |
 | 422 `bank_match_mismatch` | The voucher cannot be this line's booking (another amount or direction, not through the bank, reversed), the category goes the other way than the money, or an outgoing line was offered as an invoice's payment | Choose another voucher, or a category with the line's `direction` |
 | 404 `voucher_not_found` | No such voucher in these books | Use a `voucher_id` from the suggestions or the register |

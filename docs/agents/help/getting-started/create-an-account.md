@@ -34,17 +34,20 @@ the books show beside every entry the person registers.
 
 1. Press «Opprett konto» at the top right of myntos.no
    (`https://myntos.no/registrer/`). The page is headed «Opprett konto».
-2. **With Google or Microsoft:** press «Registrer med Google» or «Registrer
-   med Microsoft» and sign in there. These buttons appear only when this
-   Myntos offers them. The account is created with the name and address the
-   provider gives, and they come back signed in. Skip the rest of the steps.
-3. **With e-mail:** fill in the form under «eller med e-post»:
+2. **With Google, Microsoft, or Apple:** press «Registrer med Google»,
+   «Registrer med Microsoft», or «Registrer med Apple» (shown as compact
+   «Google», «Microsoft», and «Apple» buttons on narrow screens) and sign in
+   there. These buttons appear only when this Myntos offers them. The account
+   is created with the name and address the provider gives, and they come back
+   signed in. Skip the rest of the steps.
+3. **With e-mail:** fill in the form under «Eller med e-post» (labeled «eller
+   med e-post» on mobile):
    - «Navn»: their own name, as colleagues and the books should show it.
    - «E-postadresse»: an address they read. Confirmation links, password
      resets and invitations go there.
-   - «Passord»: the hint under the field gives the minimum length (it reads
-     «Minst 10 tegn» on myntos.no). «Lengde teller mer enn krøllete tegn»: a
-     long passphrase beats a short, complicated password.
+   - «Passord»: the hint beside the label gives the minimum length (it reads
+     «Minst 10 tegn» on myntos.no). A long passphrase beats a short,
+     complicated password.
 4. Press «Opprett konto».
 
 They are signed in at once and go straight to «Sett opp regnskapet»

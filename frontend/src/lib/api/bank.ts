@@ -291,6 +291,8 @@ export interface MultiMatchInvoicesPayload {
   allocations?: { document_id: number; amount: string }[];
   supplier_allocations?: { supplier_invoice_id: number; amount: string }[];
   description?: string | null;
+  allow_overpayment?: boolean;
+  overpayment_account_number?: string | null;
 }
 
 export interface CompositeFromBankLineItemPayload {

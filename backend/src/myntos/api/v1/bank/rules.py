@@ -10,6 +10,7 @@ from myntos.api.deps import (
     CurrentUser,
     DbSession,
     can_see_mottak_mail,
+    can_see_psd2,
     key_post,
     key_write,
 )
@@ -30,6 +31,8 @@ from myntos.api.v1.bank.schemas import (
 )
 from myntos.domain.bank import rules as bank_rules
 from myntos.domain.bank import service as bank_service
+from myntos.domain.bank import subledger_suggestions as bank_subledger
+from myntos.domain.bank import transfers as bank_transfers
 from myntos.domain.identity.access import Permission, require_permission
 
 router = APIRouter(tags=["bank"])
@@ -86,10 +89,13 @@ async def create_rule(
     further tailor the proposal.
 
     Refuses missing text filters or inconsistent bounds/directions (422
-    ``invalid_bank_rule``), unknown category or VAT code (422
-    ``unknown_cash_flow_type``, ``unknown_tax_code``), disabled farming add-on
-    (409 ``segment_not_enabled``), and party or dimension ids outside this
-    company (404 ``party_not_found``, ``dimension_not_found``). Needs
+    ``invalid_bank_rule``), duplicate rules with identical matching criteria on
+    the same company (409 ``duplicate_bank_rule``), unknown category or VAT
+    code (422 ``unknown_cash_flow_type``, ``unknown_tax_code``), disabled
+    farming add-on (409 ``segment_not_enabled``), and party or dimension ids
+    outside this company (404 ``party_not_found``, ``dimension_not_found``).
+    When ``tax_code`` is omitted, booking from the rule defaults safely to VAT
+    code ``0`` (no input VAT deduction without a receipt). Needs
     ``ledger:write`` (Medlem or above).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
@@ -158,8 +164,10 @@ async def list_rule_proposals(
 
     Evaluates active rules in priority order over unmatched bank lines that do
     not already have a voucher suggestion, an open customer invoice KID match,
-    or an open supplier invoice suggestion. Nothing is posted here: show the
-    proposals to the user and confirm via
+    an open supplier invoice suggestion, a strong 1500/2400 subledger balance
+    match, an unhandled EHF or strong Mottatt receipt match, or a detected
+    internal transfer between two of the company's own bank accounts. Nothing
+    is posted here: show the proposals to the user and confirm via
     ``POST .../bank/linjer/{line_id}/bokfor-regel`` or
     ``POST .../bank/regler/bokfor-forslag``. Needs ``ledger:read``.
     """
@@ -167,13 +175,31 @@ async def list_rule_proposals(
     lines = await bank_service.list_lines(
         db, company=context.company, matched=False, limit=limit, offset=offset
     )
-    suggestions = await bank_service.suggest(db, company=context.company, lines=lines)
+    show_psd2 = can_see_psd2(request, context)
+    psd2_instructions = (
+        await bank_service.psd2_instructions_for_lines(db, company=context.company, lines=lines)
+        if show_psd2
+        else None
+    )
+    suggestions = await bank_service.suggest(
+        db, company=context.company, lines=lines, psd2_instructions=psd2_instructions
+    )
     invoices = await bank_service.invoices_by_kid(
         db, company=context.company, kids=[line.kid for line in lines if line.kid]
     )
     supplier_suggestions = await bank_service.suggest_supplier_invoices(
-        db, company=context.company, lines=lines
+        db, company=context.company, lines=lines, psd2_instructions=psd2_instructions
     )
+    subledger_suggestions = await bank_subledger.suggest_subledger_open_items(
+        db,
+        company=context.company,
+        lines=lines,
+        invoices=invoices,
+        supplier_suggestions=supplier_suggestions,
+    )
+    strong_subledger_ids = {
+        lid for lid, items in subledger_suggestions.items() if any(s.strong for s in items)
+    }
     ehf_suggestions = await bank_service.suggest_incoming_ehf(
         db, company=context.company, lines=lines
     )
@@ -182,6 +208,13 @@ async def list_rule_proposals(
         company=context.company,
         lines=lines,
         include_email=can_see_mottak_mail(request, context),
+    )
+    transfer_suggestions = await bank_transfers.suggest_internal_transfers(
+        db,
+        company=context.company,
+        lines=lines,
+        psd2_instructions=psd2_instructions,
+        invoices=invoices,
     )
     rule_suggestions = await bank_rules.suggest_rules(
         db,
@@ -192,6 +225,8 @@ async def list_rule_proposals(
         supplier_suggestions=supplier_suggestions,
         ehf_suggestions=ehf_suggestions,
         mail_suggestions=mail_suggestions,
+        transfer_line_ids=set(transfer_suggestions.keys()),
+        subledger_line_ids=strong_subledger_ids,
     )
     return [
         BankRuleLineProposalResponse(
@@ -264,9 +299,11 @@ async def update_rule(
     ``party_id``, ``description_template``) to clear them. Existing vouchers
     already posted from the rule are never modified.
 
-    Refuses another company's rule id (404 ``bank_rule_not_found``), invalid
-    rule fields (422 ``invalid_bank_rule``), and foreign party or dimension ids
-    (404 ``party_not_found``, ``dimension_not_found``). Needs ``ledger:write``.
+    Refuses another company's rule id (404 ``bank_rule_not_found``), duplicate
+    rules with identical matching criteria (409 ``duplicate_bank_rule``),
+    invalid rule fields (422 ``invalid_bank_rule``), and foreign party or
+    dimension ids (404 ``party_not_found``, ``dimension_not_found``). Needs
+    ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     fields = payload.model_fields_set
@@ -351,12 +388,13 @@ async def apply_rule_to_line(
 
     Posts one cash-flow voucher through ``record_cash_flow`` dated on the bank
     line's ``booking_date`` for the exact bank amount, using the rule's
-    ``type_code``, ``tax_code``, ``party_id``, ``dimension_value_ids``, and
-    rendered description, and links the bank line as ``opprettet`` in the same
-    transaction. Pass ``rule_id`` to apply a specific active matching rule, or
-    omit the body to use the highest-priority active rule matching the line.
-    Optional ``description`` and ``tax_code`` override the rule's defaults for
-    this posting.
+    ``type_code``, ``tax_code`` (defaulting safely to ``0`` when the rule has
+    no explicit VAT code, so input VAT is never deducted without a receipt),
+    ``party_id``, ``dimension_value_ids``, and rendered description, and links
+    the bank line as ``opprettet`` in the same transaction. Pass ``rule_id`` to
+    apply a specific active matching rule, or omit the body to use the
+    highest-priority active rule matching the line. Optional ``description``
+    and ``tax_code`` override the rule's defaults for this posting.
 
     Obeys period locks (409 ``period_locked``) and closed financial years (409
     ``closed_financial_year``). Refuses already reconciled lines (409

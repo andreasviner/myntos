@@ -108,10 +108,13 @@ def _exact_type_for_account(
     direction: CashFlowDirection,
     segments: frozenset[str],
     registered: bool,
+    organisation_form: str | None = None,
 ) -> str | None:
     candidates = [
         entry
-        for entry in cashflow.types_for(direction, segments=segments)
+        for entry in cashflow.types_for(
+            direction, segments=segments, organisation_form=organisation_form
+        )
         if entry.account_number == account_number
         and (registered or entry.code not in vatstatus.REGISTERED_ONLY_TYPES)
     ]
@@ -210,6 +213,7 @@ async def resolve_bank_booking_target(
         direction=direction,
         segments=segments,
         registered=registered,
+        organisation_form=company.organisation_form,
     )
     if direction is CashFlowDirection.INN:
         fallback = {

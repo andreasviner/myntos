@@ -105,10 +105,12 @@ export function mountAmeldingA07Import(deps: A07ImportDeps): A07ImportController
         const tr = document.createElement('tr');
         const afText = rec.employments.length
           ? rec.employments
-              .map(
-                (a) =>
-                  `${a.arbeidsforhold_id} (${formatDecimalInput(a.fte_percent)} %, kode ${a.occupation_code})`,
-              )
+              .map((a) => {
+                const occPart = a.occupation_code
+                  ? t(`, kode ${a.occupation_code}`, `, code ${a.occupation_code}`)
+                  : t(', mangler yrkeskode', ', missing occupation code');
+                return `${a.arbeidsforhold_id} (${formatDecimalInput(a.fte_percent)} %${occPart})`;
+              })
               .join(', ')
           : 'Ingen arbeidsforhold';
 

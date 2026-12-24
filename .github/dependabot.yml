@@ -33,43 +33,41 @@ updates:
           - "patch"
 
   - package-ecosystem: "npm"
-    directory: "/frontend"
+    # Keep all three Astro portals in one `directories` entry so Astro and
+    # `@astrojs/*` bumps land in a single cross-portal PR (otherwise a
+    # single-portal bump breaks `test_all_three_portals_pin_the_same_astro_version`).
+    directories:
+      - "/frontend"
+      - "/ansatt"
+      - "/timelister"
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 3
     groups:
-      frontend-minor-and-patch:
+      astro-across-portals:
         applies-to: "version-updates"
+        group-by: "dependency-name"
         patterns:
-          - "*"
+          - "astro"
+          - "@astrojs/*"
         update-types:
           - "minor"
           - "patch"
-
-  - package-ecosystem: "npm"
-    directory: "/ansatt"
-    schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 3
-    groups:
-      ansatt-minor-and-patch:
+      astro-major-across-portals:
         applies-to: "version-updates"
+        group-by: "dependency-name"
         patterns:
-          - "*"
+          - "astro"
+          - "@astrojs/*"
         update-types:
-          - "minor"
-          - "patch"
-
-  - package-ecosystem: "npm"
-    directory: "/timelister"
-    schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 3
-    groups:
-      timelister-minor-and-patch:
+          - "major"
+      portals-minor-and-patch:
         applies-to: "version-updates"
         patterns:
           - "*"
+        exclude-patterns:
+          - "astro"
+          - "@astrojs/*"
         update-types:
           - "minor"
           - "patch"

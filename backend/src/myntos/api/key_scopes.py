@@ -57,6 +57,14 @@ KEY_PSD2_EXTENSION = "x-myntos-key-psd2"
 # until their person approves (or enables ongoing access with «tillat fremover»).
 KEY_MOTTAK_MAIL_EXTENSION = "x-myntos-key-mottak-mail"
 
+# Conditional scope escalation on a ``key_write`` route: when the named JSON
+# body or query boolean flag is true (for example ``book_settlement`` or
+# ``reverse_settlement``), the call posts an immutable ledger voucher and
+# therefore requires ``post`` scope (and approval if ``post`` is ask-first)
+# instead of ``write``.
+KEY_POST_WHEN_EXTENSION = "x-myntos-key-post-when"
+KEY_POST_LABEL_EXTENSION = "x-myntos-post-approval-label"
+
 # The purpose a route serves for a server's integration key (rule 15).
 INTEGRATION_EXTENSION = "x-myntos-integration"
 FAKTURA_INTEGRATION: dict[str, Any] = {INTEGRATION_EXTENSION: "faktura"}
@@ -119,6 +127,9 @@ def key_write(
     psd2: bool = False,
     mottak_mail: bool = False,
     always_approve: bool = False,
+    post_when_body: str | None = None,
+    post_when_query: str | None = None,
+    post_label: str | None = None,
 ) -> dict[str, Any]:
     """A route that changes something reversible, and what to call it.
 
@@ -126,8 +137,11 @@ def key_write(
     approves it: «lage et utkast til faktura». Pass ``always_approve=True`` for
     security-sensitive changes (such as approving an email sender) that must
     always wait on /godkjenning/ regardless of whether the key holds ``write``.
+    Pass ``post_when_body`` or ``post_when_query`` when an optional boolean flag
+    causes the route to post an immutable ledger voucher and therefore requires
+    the ``post`` scope (with optional ``post_label`` for /godkjenning/).
     """
-    return _writing(
+    extra = _writing(
         AgentKeyScope.WRITE,
         label,
         attachments,
@@ -135,6 +149,16 @@ def key_write(
         mottak_mail=mottak_mail,
         always_approve=always_approve,
     )
+    post_when: dict[str, str] = {}
+    if post_when_body is not None:
+        post_when["body"] = post_when_body
+    if post_when_query is not None:
+        post_when["query"] = post_when_query
+    if post_when:
+        extra[KEY_POST_WHEN_EXTENSION] = post_when
+    if post_label is not None:
+        extra[KEY_POST_LABEL_EXTENSION] = post_label
+    return extra
 
 
 def key_post(
@@ -214,3 +238,24 @@ def is_psd2_route(route: object) -> bool:
 def is_mottak_mail_route(route: object) -> bool:
     extra = getattr(route, "openapi_extra", None) or {}
     return extra.get(KEY_MOTTAK_MAIL_EXTENSION) is True
+
+
+def post_when_of(route: object) -> dict[str, str] | None:
+    """Conditional ``post`` escalation spec (``body`` / ``query`` flag names), or ``None``."""
+    extra = getattr(route, "openapi_extra", None) or {}
+    raw = extra.get(KEY_POST_WHEN_EXTENSION)
+    if not isinstance(raw, dict):
+        return None
+    result: dict[str, str] = {}
+    for source in ("body", "query"):
+        field = raw.get(source)
+        if isinstance(field, str) and field:
+            result[source] = field
+    return result or None
+
+
+def post_approval_label_of(route: object) -> str | None:
+    """Bokmål approval label used when a conditional ``key_write`` escalates to ``post``."""
+    extra = getattr(route, "openapi_extra", None) or {}
+    label = extra.get(KEY_POST_LABEL_EXTENSION)
+    return label if isinstance(label, str) and label.strip() else None

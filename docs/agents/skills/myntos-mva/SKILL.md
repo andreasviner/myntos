@@ -160,11 +160,12 @@ Before you call it ready, check:
   `"advarsel"` or `"info"`, `tittel`, `forklaring`, optional `belop` and
   `referanse`). It flags uncoded direct postings on `2700`/`2710`/`2711`,
   unsettled earlier terms in the year, unexpected open balances on `2740`,
-  large swings (> 50 % and > 10 000 kr) or payable-to-refund flips compared
-  with the previous 1 to 3 terms, previously active SAF-T codes dropping to 0,
-  exempt/zero sales (`5`/`6`) on a VAT-registered company, and unbooked
-  supplier bills (`status: "ny"`) in «Innboks» dated inside the termin. Share
-  any `advarsel` or `info` items with the person before asking to file.
+  large swings (> 50 % and > 10 000 kr, once at least 2 prior terms provide a
+  non-trivial baseline) or payable-to-refund flips compared with the previous
+  1 to 3 terms, previously active SAF-T codes dropping to 0, exempt/zero sales
+  (`5`/`6`) on a VAT-registered company, and unbooked supplier bills
+  (`status: "ny"`) in «Innboks» dated inside the termin. Share any `advarsel`
+  or `info` items with the person before asking to file.
 
 Then **show the person** the termin's `label`, its `deadline`, every line
 (code, description, basis, rate, VAT) and the result, in their words: «Å
@@ -386,7 +387,10 @@ let one of these be filed again from Myntos by accident.
   combining both is refused with 422 `invalid_period`): Myntos then posts the
   settlement voucher closing 2700/2710 onto 2740 in the same transaction so the
   balance on 2740 matches the payment to Skatteetaten. It sends nothing to
-  Skatteetaten. Needs `write` and may answer 202 `approval_pending`. Only on
+  Skatteetaten. Needs `write` when `book_settlement` is `false` (default); when
+  `book_settlement` is `true`, posting the immutable settlement voucher
+  requires the `post` scope (refused with 403 `missing_scope` for a write-only
+  key, or held with 202 `approval_pending` when `post` is ask-first). Only on
   the person's word: the statement takes the termin off the overdue list, so a
   wrong one hides a deadline.
 - The termin then has `status` `annet_program`, `is_overdue` false, and
@@ -394,14 +398,25 @@ let one of these be filed again from Myntos by accident.
   krone counts as agreeing (some programs round to whole kroner); anything
   more means the two programs' books disagree on that termin. Tell the person.
   When an amount was recorded or a settlement voucher was posted, `unpaid`,
-  `paid_by`, and `filed_id` track whether the payment on 2740 has been booked,
-  just like a Myntos-submitted melding.
+  `paid_by`, `filed_id`, and `settlement_voucher_no` track the booked
+  settlement and whether the payment on 2740 has been booked, just like a
+  Myntos-submitted melding.
 - Taking it back:
   `POST /api/v1/companies/{company_id}/mva/innsendinger/{filing_id}/angre`,
-  with the id from the termin's `filed_elsewhere.id`. The record stays as `opphevet`.
-  Do this only when the person says the statement was wrong, or when they
-  want to file a correction for that termin from Myntos (take it back, then
-  ask them to file, step 3).
+  with the id from the termin's `filed_elsewhere.id` and optional JSON body
+  `{"reverse_settlement": false}` (default `false`). The record stays as
+  `opphevet`. The response always reports `had_settlement_voucher`,
+  `settlement_voucher_no`, `settlement_reversed`, `reversal_voucher_id`, and
+  `reversal_voucher_no` so you can tell the person whether a settlement voucher
+  is still booked on `2740` or was reversed in the same step. Leaving
+  `reverse_settlement: false` keeps any existing settlement voucher booked in
+  the ledger (needs `write`); passing `"reverse_settlement": true` posts a
+  mirror reversal voucher cancelling it and requires the `post` scope (403
+  `missing_scope` for write-only keys, 202 `approval_pending` when `post` is
+  ask-first, and 409 `closed_financial_year` on a closed year). Do this only
+  when the person says the statement was wrong, or when they want to file a
+  correction for that termin from Myntos (take it back, then ask them to file,
+  step 3).
 - **Closing off an entire prior year at once:**
   `POST /api/v1/companies/{company_id}/mva/aar/annet-program` with
   `{"aar": 2025, "book_settlement": false}` (optional `"naering"` for companies
@@ -411,7 +426,9 @@ let one of these be filed again from Myntos by accident.
   empty on periods without a proposal so no bogus unpaid prompt is created).
   Already-closed periods are skipped idempotently (`skipped_count`). Nothing is
   sent to Skatteetaten, and every created row is undoable via `…/angre`. Needs
-  `write` and may answer 202 `approval_pending`. Refused with 409
+  `write` when `book_settlement` is `false`, and requires the `post` scope when
+  `book_settlement` is `true` (403 `missing_scope` for a write-only key, or
+  202 `approval_pending` when `post` is ask-first). Refused with 409
   `period_not_over` if no period in `aar` has ended yet, 409
   `closed_financial_year` if `book_settlement: true` is passed for a closed
   year, or 409 `not_vat_registered` if the company was not VAT-applicable that
@@ -458,8 +475,10 @@ and record ended past periods as `annet_program` without manual re-entry:
   call with `dry_run=false` (and `book_settlement=true` if the termin's vouchers
   are in Myntos without an imported SAF-T settlement) to mark the termin as
   `annet_program` with the exact `fastsattMerverdiavgift` from the XML. Needs
-  `ledger:write` and `write` key scope; may answer 202 `approval_pending`.
-  Nothing is sent to Skatteetaten.
+  `ledger:write` and `write` key scope when `book_settlement=false`; passing
+  `book_settlement=true` (when `dry_run=false`) posts a settlement voucher and
+  requires the `post` scope (403 `missing_scope` for a write-only key, or 202
+  `approval_pending` when `post` is ask-first). Nothing is sent to Skatteetaten.
 
 ### The melding as a file
 
@@ -510,8 +529,8 @@ it will do.
 | --- | --- | --- |
 | 202 `approval_pending` | The settings change waits for the person's approval | Do not retry. myntos-godkjenning |
 | 202 `approval_pending` | The check, the filing or the receipt fetch waits for the person, always | Tell the person it waits on «Godkjenning»; follow the `Location` |
-| 403 `missing_scope` on the check or the filing | Your key may not post, on its own or by asking | Ask the person to file (step 3, a key without `post`) |
-| 403 `missing_scope` | Changing the settings needs `write` | Tell the person; they can change it on the MVA page |
+| 403 `missing_scope` on the check, filing, or `book_settlement: true` / `reverse_settlement: true` | Your key lacks `post` (on its own or by asking) | For filing, ask the person (step 3, a key without `post`); for marking/undoing elsewhere without posting a ledger voucher, pass `book_settlement: false` / `reverse_settlement: false` |
+| 403 `missing_scope` | Changing the settings or marking elsewhere needs `write` | Tell the person; they can change it on the MVA page |
 | 403 `permission_denied` | The settings need «Administrator» or «Eier» | Tell the person someone with that role must do it |
 | 404 `filing_not_found` | No such filing in this company | Take the id from `filings` |
 | 404, detail «finner ikke dokumentet» | Skatteetaten's documents are not fetched yet | Ask to fetch them (`…/tilbakemelding`, step 4), or ask the person to press «Hent kvittering» on the MVA page |
@@ -525,7 +544,7 @@ it will do.
 | 409 `nothing_new_to_file` | Checking or filing a termin already filed, whose books still say what was filed | Nothing to do. A correction needs a change in the books first |
 | 409 `not_filed_elsewhere` | Taking back something that is not a standing statement | Only `annet_program` filings can be taken back |
 | 409 `not_vat_registered`, `period_not_over` | Marking a termin of a company that files no melding, or one not over (or a year with no ended terms yet) | As the blockers in step 2 |
-| 409 `closed_financial_year` | Requesting `book_settlement: true` on a closed financial year | Set `book_settlement: false` (closed years cannot accept new settlement vouchers) |
+| 409 `closed_financial_year` | Requesting `book_settlement: true` or `reverse_settlement: true` on a closed financial year | Pass `book_settlement: false` or `reverse_settlement: false` (closed years cannot accept new settlement or reversal vouchers) |
 | 422 `invalid_filing_date` | `filed_on` before the termin ended or in the future | Ask the person for the day it was filed |
 | 404 `voucher_not_found` | `voucher_id` is not an imported VAT settlement of this company | Use `elsewhere_proposal.voucher_id`, or leave it out |
 | 422 `melding_not_buildable` | From the XML download: a VAT code the melding cannot report; from XML import: wrong `orgnr`, XXE/DTD, empty, oversized (> 10 MB), or invalid `mvaMeldingDto` XML | Verify the file belongs to this company and is an unmodified Skatteetaten MVA XML, or fix the unreportable VAT code |

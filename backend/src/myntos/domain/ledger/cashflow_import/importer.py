@@ -155,7 +155,9 @@ async def _evaluate_and_book_candidates(
 
     on_today = today or oslo_today()
     segments = landbruk.segments_for(company)
-    all_segment_types = list(types_for(segments=segments))
+    all_segment_types = list(
+        types_for(segments=segments, organisation_form=company.organisation_form)
+    )
     (
         _reg_today,
         active_by_num,

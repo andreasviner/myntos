@@ -176,7 +176,9 @@ async def record_entry(
     ``POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/dokument``:
     every entry has to be documented (bokføringsloven § 10).
 
-    Refuses an unknown category (422 ``unknown_cash_flow_type``), a VAT code
+    Refuses an unknown category (422 ``unknown_cash_flow_type``), a category
+    disallowed for the company's legal form such as ``privatuttak`` on an AS
+    (422 ``cash_flow_type_not_allowed``), a VAT code
     the company does not have (422 ``unknown_tax_code``) or could not use on
     that date because it was not VAT-registered then (422
     ``tax_code_not_allowed``), fractions of an øre (422 ``invalid_amount``), a

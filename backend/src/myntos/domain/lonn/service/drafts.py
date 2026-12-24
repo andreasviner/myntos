@@ -76,14 +76,13 @@ async def create_payroll_run_draft(
         if has_posted:
             raise PayrollRunConflictError(
                 f"det finnes allerede en bokført lønnskjøring for {period_str}. "
-                "Bekreft med allow_duplicate=true hvis du vil opprette en ekstra kjøring "
-                "eller korreksjon for samme måned."
+                "Bekreft at du vil opprette en ekstra kjøring eller korreksjon for samme måned."
             )
         if has_draft:
             raise PayrollRunConflictError(
                 f"det finnes allerede et utkast til lønnskjøring for {period_str}. "
-                "Endre eller slett det eksisterende utkastet, eller bekreft med "
-                "allow_duplicate=true for en ekstra kjøring."
+                "Endre eller slett det eksisterende utkastet, eller bekreft at du vil opprette "
+                "en ekstra kjøring."
             )
     if travel_claim_ids:
         # Lock targeted travel claims up front so two concurrent draft runs

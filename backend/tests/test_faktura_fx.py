@@ -425,7 +425,7 @@ def test_fx_pdf_prints_currency_exchange_rate_nok_vat_block_and_iban_bic() -> No
     assert "Beløp EUR" in text_nb
     assert "EUR 1 250,00" in text_nb
     assert "Mva i NOK (bokføringsforskriften § 5-1-1 nr. 6)" in text_nb
-    assert "1 EUR = 11,5000 NOK (kursdato 2026-03-10)" in text_nb
+    assert "1 EUR = 11,5000 NOK (kursdato 10.03.2026)" in text_nb
     assert "2 875,00 kr" in text_nb
     assert "14 375,00 kr" in text_nb
     assert "IBAN NO93 8601 1117 947" in text_nb

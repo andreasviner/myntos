@@ -132,7 +132,7 @@ class CreateQuoteRequest(BaseModel):
     buyer_postal_code: str | None = Field(default=None, max_length=16)
     buyer_city: str | None = Field(default=None, max_length=128)
     buyer_country: str | None = Field(default=None, max_length=8)
-    buyer_is_business: bool = True
+    buyer_is_business: bool | None = None
     buyer_reference: str | None = Field(default=None, max_length=128)
     issue_date: date | None = None
     valid_until: date | None = None
@@ -304,7 +304,10 @@ async def create_tilbud(
     Changes nothing in the general ledger. Myntos assigns the next sequential
     per-company number (``T-1``, ``T-2``, ...). Supply either a registered
     customer via ``party_id`` (must have ``party_type: "kunde"``) or manual
-    ``buyer_name`` and optional address/orgnr. Lines accept decimal strings for
+    ``buyer_name`` and optional address/orgnr. When ``party_id`` is set and
+    ``buyer_is_business`` is omitted, ``buyer_is_business`` inherits from the
+    customer (``true`` when the customer has an ``orgnr``, otherwise
+    ``Party.is_business`` when set, defaulting to ``true``). Lines accept decimal strings for
     ``quantity``, ``unit_price`` (ex VAT in NOK), and ``discount_percent``
     (0 to 100), plus a Norwegian sales VAT code (``3``, ``31``, ``33``, ``5``,
     ``6``, ``52``, or ``0``) and optional ``product_id`` from ``produkter``.
@@ -374,11 +377,15 @@ async def update_tilbud(
 
     Only fields present in the request body are modified. Sending ``lines``
     replaces the line list and recomputes VAT subtotals and totals. Allowed on
-    any quote that has not yet been converted to an invoice (``status != fakturert``).
+    any quote that has not yet been accepted or converted to an invoice
+    (``status`` not in ``akseptert``, ``fakturert``). Extending or clearing
+    ``valid_until`` to today or a future date on an expired (``utlopt``) quote
+    automatically restores its status to ``sendt`` (if previously sent) or
+    ``utkast``.
 
     Refusals: 404 ``quote_not_found`` (or ``party_not_found`` / ``product_not_found``);
-    409 ``quote_not_editable`` once status is ``fakturert``; 422 ``invalid_quote``
-    on invalid dates, discounts, language, VAT codes, or line values.
+    409 ``quote_not_editable`` once status is ``akseptert`` or ``fakturert``;
+    422 ``invalid_quote`` on invalid dates, discounts, language, VAT codes, or line values.
     Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
@@ -474,6 +481,8 @@ async def update_tilbud_status(
     """Advance the lifecycle status of a quote or promote it to an order confirmation.
 
     Posts nothing to the ledger. Accepted ``status`` actions:
+    - ``utkast``: reopens a declined (``avslatt``) or expired (``utlopt``) quote
+      back to draft so it can be revised and resent.
     - ``sendt``: marks a draft quote/order as sent and records ``sent_at``.
     - ``akseptert``: marks an open quote as accepted and records ``accepted_at``.
     - ``avslatt``: marks an open quote as declined and records ``declined_at``.

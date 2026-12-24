@@ -735,3 +735,10 @@ export function formatSingleAccountSyncSummary(
   }
   return parts.join(' ');
 }
+
+export {
+  bankAccountDisplayName,
+  formatSharedLedgerSummary,
+  groupSharedLedgerAccounts,
+  type SharedLedgerAccountGroup,
+} from './betalinger_page/gl_comparison';

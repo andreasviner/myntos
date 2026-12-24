@@ -72,6 +72,8 @@ export interface KontantstromActions {
   syncPaymentMethodGuard(): void;
   syncReverseChargeHint(): void;
   syncPartialVatVisibility(): void;
+  syncRentVatPrompt(): void;
+  syncAsWithdrawalHint(): void;
   fillTypes(): void;
   dimensionSelects(holder: HTMLElement, chosen: readonly number[], suffix?: string): void;
   chosenDimensions(holder: ParentNode): number[];

@@ -7,7 +7,7 @@ import {
   type SuggestionQuestion,
 } from '../api';
 import { normaliseAmount } from '../amount';
-import { isDuplicateWarningLine } from '../bilag-duplicates';
+import { isDuplicateVoucherWarningLine as isDuplicateWarningLine } from '../voucher-ref';
 import { activeFormDirection } from '../cashflow-form';
 import { el, setStatus, show } from '../dom';
 import { isKiAvailable } from '../features';

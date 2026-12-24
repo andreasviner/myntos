@@ -411,7 +411,8 @@ export function createAttachToVoucherController(options: {
         v.documents.length > 0
           ? t(` (${v.documents.length} vedl.)`, ` (${v.documents.length} att.)`)
           : '';
-      opt.textContent = `${v.voucher_no} · ${isoDate(v.transaction_date)} · ${v.description} (${kroner(v.total)})${docCount}`;
+      const ref = v.journal ? `${v.journal} ${v.voucher_no}` : v.voucher_no;
+      opt.textContent = `${ref} · ${isoDate(v.transaction_date)} · ${v.description} (${kroner(v.total)})${docCount}`;
       voucherSelect.append(opt);
     }
     if (prev && vouchers.some((v) => String(v.id) === prev)) {

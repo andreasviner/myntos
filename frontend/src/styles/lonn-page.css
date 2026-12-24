@@ -541,3 +541,96 @@
   font-size: 0.84rem;
   min-height: 2.15rem;
 }
+.lonn-page .occ-picker-field .field-label {
+  font-weight: 600;
+}
+.lonn-page .occ-picker {
+  position: relative;
+}
+.lonn-page .occ-picker input {
+  width: 100%;
+}
+.lonn-page .occ-results {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 0.25rem);
+  z-index: 30;
+  max-height: 15rem;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0.25rem;
+  list-style: none;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  box-shadow:
+    0 4px 12px rgb(10 26 22 / 8%),
+    0 18px 36px -16px rgb(10 26 22 / 22%);
+}
+.lonn-page .occ-option {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.48rem 0.6rem;
+  border: none;
+  border-radius: calc(var(--radius-small) - 3px);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.86rem;
+  text-align: left;
+  cursor: pointer;
+}
+.lonn-page .occ-option:hover,
+.lonn-page .occ-option.is-active {
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+.lonn-page .occ-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.lonn-page .occ-option-code {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.lonn-page .occ-option-name {
+  min-width: 0;
+}
+.lonn-page .occ-empty {
+  padding: 0.55rem 0.65rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.lonn-page .occ-selected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  margin-top: 0.3rem;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+  background: var(--accent-soft);
+  font-size: 0.85rem;
+}
+.lonn-page .occ-selected-label {
+  font-weight: 600;
+  color: var(--fg-strong);
+  font-variant-numeric: tabular-nums;
+}
+.lonn-page .occ-legacy-warn {
+  margin: 0.4rem 0 0;
+  padding: 0.55rem 0.7rem;
+  font-size: 0.82rem;
+  border-color: var(--gold);
+}
+.lonn-page .occ-warn-pill-wrap {
+  margin-top: 0.3rem;
+}

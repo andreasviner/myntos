@@ -142,3 +142,43 @@
 #ask-turn[hidden] + .ask-status {
   margin-top: 0;
 }
+
+/* 1-trykks mva-avklaring ved valg av «Leie av lokaler» på mva-registrert selskap. */
+.type-vat-prompt {
+  margin: -0.25rem 0 0.9rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+  background: var(--accent-soft);
+}
+
+.type-vat-prompt .ask-text {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+  font-weight: 560;
+}
+
+.type-vat-prompt .ask-options .ask-option[aria-pressed='true'] {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--accent-fill-fg);
+  font-weight: 600;
+}
+
+/* Rolig veiledning når et AS søker etter privatuttak i beskrivelsesfeltet. */
+.as-withdrawal-hint {
+  margin: 0.4rem 0 0;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.as-withdrawal-hint a {
+  color: var(--accent);
+  font-weight: 600;
+  text-underline-offset: 2px;
+}

@@ -166,6 +166,15 @@ class UnknownCashFlowTypeError(LedgerError):
     """The requested cash-flow category is not in the catalogue."""
 
 
+class CashFlowTypeNotAllowedError(LedgerError):
+    """The cash-flow category is not allowed for this company's legal form.
+
+    For instance, ``privatuttak`` (2060 Privatkonto) belongs to sole
+    proprietorships (ENK) and partnerships (ANS/DA), never to a limited
+    company (AS) or other separate legal entity.
+    """
+
+
 class UnknownTaxCodeError(LedgerError):
     """The requested VAT code is not set up for this company."""
 

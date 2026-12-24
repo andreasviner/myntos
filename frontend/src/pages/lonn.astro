@@ -717,6 +717,39 @@ import '../styles/lonn-payout-dialog.css';
       <button type="button" class="btn btn-ghost btn-small" id="payout-dialog-done">Ferdig</button>
     </div>
   </dialog>
+
+  <dialog
+    id="payroll-run-confirm-dialog"
+    class="payout-dialog run-confirm-dialog"
+    aria-labelledby="run-confirm-title"
+  >
+    <div class="payout-dialog-head">
+      <h3 id="run-confirm-title">Bokfør lønnskjøring</h3>
+      <button type="button" class="btn btn-ghost btn-small" id="run-confirm-close">Lukk</button>
+    </div>
+    <p class="payout-dialog-lead" id="run-confirm-lead"></p>
+    <dl class="run-confirm-summary">
+      <div>
+        <dt>Periode</dt>
+        <dd id="run-confirm-period"></dd>
+      </div>
+      <div>
+        <dt>Nettolønn til utbetaling</dt>
+        <dd id="run-confirm-net"></dd>
+      </div>
+      <div>
+        <dt>Forskuddstrekk</dt>
+        <dd id="run-confirm-tax"></dd>
+      </div>
+    </dl>
+    <p class="status" id="run-confirm-status" role="status" aria-live="polite" hidden></p>
+    <div class="run-confirm-actions">
+      <button type="button" class="btn btn-ghost btn-small" id="run-confirm-cancel">Avbryt</button>
+      <button type="button" class="btn btn-primary btn-small" id="run-confirm-submit">
+        Bokfør lønnskjøring
+      </button>
+    </div>
+  </dialog>
 </BaseLayout>
 
 <script>

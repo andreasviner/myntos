@@ -83,6 +83,9 @@ from myntos.domain.mva.settlement import (
     SETTLEMENT_ACCOUNT as SETTLEMENT_ACCOUNT,
 )
 from myntos.domain.mva.settlement import (
+    SettlementVoucherInfo as SettlementVoucherInfo,
+)
+from myntos.domain.mva.settlement import (
     VatBalances as VatBalances,
 )
 from myntos.domain.mva.settlement import (
@@ -102,6 +105,9 @@ from myntos.domain.mva.settlement import (
 )
 from myntos.domain.mva.settlement import (
     post_settlement as post_settlement,
+)
+from myntos.domain.mva.settlement import (
+    settlement_voucher_info as settlement_voucher_info,
 )
 from myntos.domain.mva.settlement import (
     to_settle as to_settle,

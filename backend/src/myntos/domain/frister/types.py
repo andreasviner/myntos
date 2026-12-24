@@ -59,6 +59,17 @@ class Frist:
 
 
 @dataclass(frozen=True)
+class UnmarkedZeroMvaTerm:
+    """A past-deadline 0 kr VAT term inside the books not filed or marked as sent elsewhere."""
+
+    year: int
+    termin: int
+    label: str
+    deadline: date
+    naering: str | None = None
+
+
+@dataclass(frozen=True)
 class Frister:
     today: date
     until: date
@@ -68,6 +79,11 @@ class Frister:
     register_checked_at: datetime | None
     wound_up_on: date | None
     frister: list[Frist]
+    #: Past-deadline empty (0 kr) VAT terms inside the books that are neither filed
+    #: nor marked as filed from another program. Kept separate from ``frister`` so
+    #: historical 0 kr terms do not spam individual overdue rows while still making
+    #: sure required zero-krone returns never disappear without trace.
+    unmarked_zero_mva_terms: tuple[UnmarkedZeroMvaTerm, ...] = ()
     #: Outcome of optional Skatteetaten Frister API lookup.
     skatteetaten_status: str = "ikke_hentet"
     skatteetaten_melding: str | None = None

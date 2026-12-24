@@ -41,6 +41,7 @@ from myntos.amelding.xmlwriter import (
 from myntos.core.clock import utc_now
 from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.ledger.posting import ZERO
+from myntos.domain.lonn.models import EmploymentType
 
 
 def _int_amount(value: Decimal) -> int:
@@ -117,7 +118,16 @@ def build_a02_json(
                     af_obj["sluttdato"] = af.end_date.isoformat()
                 af_obj["antallTimerPerUkeSomEnFullStillingTilsvarer"] = f"{af.hours_per_week:.2f}"
                 af_obj["avloenningstype"] = _clean_str(af.remuneration_type)
-                af_obj["yrke"] = _clean_str(af.occupation_code)
+                if af.occupation_code:
+                    af_obj["yrke"] = _clean_str(af.occupation_code)
+                elif af.employment_type in (
+                    EmploymentType.ORDINAERT.value,
+                    EmploymentType.MARITIMT.value,
+                ):
+                    raise InvalidAmeldingDataError(
+                        "kan ikke generere A02 JSON uten yrkeskode (STYRK-98) for arbeidsforhold "
+                        f"{af.arbeidsforhold_id}"
+                    )
                 af_obj["arbeidstidsordning"] = _clean_str(af.working_time_scheme)
                 af_obj["stillingsprosent"] = f"{af.fte_percent:.2f}"
                 if af.end_date is not None and af.end_reason:

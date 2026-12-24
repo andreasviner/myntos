@@ -155,7 +155,7 @@ export interface PortalProfile {
     employment_type: string;
     start_date: string;
     end_date: string | null;
-    occupation_code: string;
+    occupation_code: string | null;
     fte_percent: string;
     hours_per_week: string;
     salary_type: string;

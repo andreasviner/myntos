@@ -161,6 +161,8 @@ def _filing_response(
     current_hash: str | None = None,
     current_fastsatt: Decimal | None = None,
     settlement: service.Settlement | None = None,
+    settlement_info: service.SettlementVoucherInfo | None = None,
+    withdraw_result: elsewhere.WithdrawResult | None = None,
 ) -> FilingResponse:
     termin = service.termin_of_filing(filing)
     # A term recorded as filed elsewhere sent nothing from here, so there is
@@ -174,6 +176,29 @@ def _filing_response(
         None
         if sent_nothing
         else melding_module.parse_validation(filing.validation_xml.encode("utf-8"))
+    )
+    settlement_voucher_no = (
+        withdraw_result.settlement_voucher_no
+        if withdraw_result is not None
+        else (settlement_info.voucher_no if settlement_info is not None else None)
+    )
+    had_settlement_voucher = (
+        withdraw_result.had_settlement_voucher if withdraw_result is not None else None
+    )
+    settlement_reversed = (
+        withdraw_result.settlement_reversed
+        if withdraw_result is not None
+        else (settlement_info.is_reversed if settlement_info is not None else None)
+    )
+    reversal_voucher_id = (
+        withdraw_result.reversal_voucher_id
+        if withdraw_result is not None
+        else (settlement_info.reversal_voucher_id if settlement_info is not None else None)
+    )
+    reversal_voucher_no = (
+        withdraw_result.reversal_voucher_no
+        if withdraw_result is not None
+        else (settlement_info.reversal_voucher_no if settlement_info is not None else None)
     )
     return FilingResponse(
         id=filing.id,
@@ -202,6 +227,11 @@ def _filing_response(
         payment_due=filing.payment_due,
         payment_account=filing.payment_account,
         settlement_voucher_id=filing.settlement_transaction_pk,
+        settlement_voucher_no=settlement_voucher_no,
+        had_settlement_voucher=had_settlement_voucher,
+        settlement_reversed=settlement_reversed,
+        reversal_voucher_id=reversal_voucher_id,
+        reversal_voucher_no=reversal_voucher_no,
         unpaid=settlement.unpaid if settlement is not None else None,
         paid_by=_payment_response(settlement.paid_by if settlement is not None else None),
         documents=[
@@ -217,6 +247,29 @@ def _filing_response(
             None if current_hash is None or sent_nothing else filing.content_hash == current_hash
         ),
         elsewhere=_elsewhere_response(filing, current_fastsatt),
+    )
+
+
+async def _filing_response_with_settlement(
+    db: DbSession,
+    company: Company,
+    filing: MvaFiling,
+    *,
+    settlement: service.Settlement | None = None,
+) -> FilingResponse:
+    info_map = (
+        await service.settlement_voucher_info(db, company, [filing.settlement_transaction_pk])
+        if filing.settlement_transaction_pk is not None
+        else {}
+    )
+    return _filing_response(
+        filing,
+        settlement=settlement,
+        settlement_info=(
+            info_map.get(filing.settlement_transaction_pk)
+            if filing.settlement_transaction_pk is not None
+            else None
+        ),
     )
 
 

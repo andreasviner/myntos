@@ -159,7 +159,7 @@ export const ARMS_UP: Partial<Pose> = { r1: -30, r2: -82, l1: 210, l2: 262 };
 const IN_THE_AIR: Partial<Pose> = { rfx: 9, rfy: -17, lfx: -9, lfy: -17, toe: 42 };
 export const ON_THE_GROUND: Partial<Pose> = { rfx: 0, rfy: 0, lfx: 0, lfy: 0, toe: 0 };
 
-/** Down in the knees, and up with everything he has. Then a smaller one, and a wave. */
+/** Down in the knees, and up with everything he has. Then a smaller one, and back to rest. */
 const arsoppgjor: Act = inOrder(
   { at: 0, to: stand({ r1: 62, r2: 128, l1: 128, l2: 58, by: 9, tall: 0.965, tilt: 0, ey: -1.5, md: 4, mw: 7 }) },
   { at: 300, to: { ...ARMS_UP, ...IN_THE_AIR, by: -21, tall: 1.03, ey: 0, md: 11, mw: 10, grin: 0.85 } },
@@ -169,15 +169,84 @@ const arsoppgjor: Act = inOrder(
   { at: 780, to: { ...IN_THE_AIR, rfy: -8, lfy: -8, toe: 25, by: -10, tall: 1.015, tilt: 5 } },
   { at: 970, to: { ...ON_THE_GROUND, by: 3, tall: 0.985, tilt: -2 } },
   { at: 1120, to: { by: 0, tall: 1 } },
-  { at: 1500, to: stand({ ...HAND_UP, md: 9 }), cue: { happy: false } },
-  { at: 1560, cue: { waving: true } },
-  swings(1640, [30, 30, 26]),
-  { at: 2100, cue: { waving: false } },
-  { at: 2200, to: stand() },
+  { at: 1380, to: stand(), cue: { happy: false } },
+  blink(1540),
+);
+
+/** Looks curiously to one side, then the other, as if reading along on the page. */
+const curious: Act = inOrder(
+  { at: 0, to: stand({ bx: -3, tilt: -8, ex: -3.2, ey: -0.6, md: 6, mw: 7 }) },
+  blink(460),
+  { at: 640, to: { bx: 3, tilt: 5, ex: 3.2, ey: -1.4, md: 8, mw: 9, r1: 44, r2: 96 } },
+  { at: 1180, to: stand() },
+  blink(1260),
+);
+
+/** A small stretch upward and a happy settle back down. */
+const stretch: Act = inOrder(
+  { at: 0, to: stand({ r1: 60, r2: 120, l1: 132, l2: 64, by: 3, tall: 0.985, tilt: 0, md: 6, mw: 7 }) },
+  { at: 260, to: { ...ARMS_UP, by: -4, tall: 1.03, tilt: -4, ey: -1.6, md: 10, mw: 10 } },
+  { at: 720, to: { r1: 42, r2: 96, l1: 148, l2: 86, by: 1.5, tall: 0.99, tilt: 2, ey: 0 } },
+  { at: 960, to: stand() },
+  blink(1080),
+);
+
+/** Back to where he stands. */
+export const AT_EASE: Act = [{ at: 0, to: stand() }];
+
+/** Sitting on the ground with his feet out, leaning a little, with his eyes shut. */
+export const ASLEEP: Partial<Pose> = {
+  by: 18,
+  tilt: 9,
+  r1: 66,
+  r2: 38,
+  l1: 116,
+  l2: 146,
+  rfx: 22,
+  lfx: -22,
+  toe: -74,
+  lid: 1,
+  mw: 5,
+  md: 4,
+};
+
+/** Nobody has touched anything for a while: heavy eyes, a yawn, and down he goes. */
+export const DOZE_OFF: Act = inOrder(
+  { at: 0, to: stand({ lid: 0.45, ey: 1.4, md: 5, mw: 7 }) },
+  { at: 420, to: { lid: 0.15 } },
+  { at: 620, to: { lid: 0.6, tilt: 2 } },
+  { at: 900, to: { ...ARMS_UP, lid: 1, tall: 1.03, by: -3, tilt: -5, grin: 0.95, mw: 6, md: 12, ey: 0 } },
+  { at: 1650, to: { r1: 60, r2: 112, l1: 130, l2: 68, lid: 0.5, tall: 0.985, by: 2, tilt: 0, grin: 0, mw: 7, md: 5 } },
+  { at: 2050, to: { ...stand(ASLEEP), lid: 0.6, tilt: 0 } },
+  { at: 2600, to: { tilt: 6, lid: 1 } },
+  { at: 2900, to: { tilt: 0, lid: 0.55 } },
+  { at: 3250, to: stand(ASLEEP) },
+  { at: 3800 },
+);
+
+/** Something moved: up with a start, a look to each side, and as if nothing had happened. */
+export const WAKE_UP: Act = inOrder(
+  { at: 0, to: stand({ r1: -8, r2: -58, l1: 188, l2: 238, by: -9, tall: 1.035, tilt: 0, rfx: 5, rfy: -9, lfx: -5, lfy: -9, toe: 24, mw: 4, md: 6, grin: 0.7 }) },
+  { at: 210, to: { ...ON_THE_GROUND, by: 4, tall: 0.975, r1: 40, r2: 90, l1: 150, l2: 92, grin: 0, mw: 6, md: 4 } },
+  { at: 380, to: { by: 0, tall: 1, ex: -3.2 } },
+  { at: 620, to: { ex: 3.2 } },
+  { at: 860, to: stand({ md: 10, mw: 10 }) },
+  blink(900),
+  { at: 1250, to: stand() },
 );
 
 export const ACTS = { wave, bilag, faktura, lonn, arsoppgjor } as const;
 export type ActName = keyof typeof ACTS;
+
+/** Things he does on his own while the visitor reads, so he is not just breathing. */
+export const IDLE_ACTS: readonly Act[] = [lonn, bilag, faktura, curious, stretch];
+
+/** Picks the next idle act at random without doing the same one twice in a row. */
+export function pickIdleAct(previous: Act | null, roll = Math.random()): Act {
+  const choices = previous === null ? IDLE_ACTS : IDLE_ACTS.filter((act) => act !== previous);
+  const index = Math.min(choices.length - 1, Math.floor(Math.max(0, roll) * choices.length));
+  return choices[index]!;
+}
 
 /** Puts away whatever he holds when he is asked to do something else half way. */
 export const PUT_AWAY = {
@@ -193,30 +262,14 @@ export const PUT_AWAY = {
 /** How long an act takes on screen, in milliseconds. */
 export const lengthOf = (act: Act): number => (act.at(-1)?.at ?? 0) / PACE;
 
-/** Quiet breather between two acts on the front page, in milliseconds, once he is back at rest. */
-export const PAUSE = 1000;
-
-/**
- * Time his springs still need to bring his arms back to `REST` (or let the plane
- * finish its flight) after an act's last moment, at `PACE = 1`. Kept out of the
- * acts themselves so `mynt_overview_acts.ts` can reuse them unchanged.
- */
-const SETTLE: Record<ActName, number> = {
-  wave: 325,
-  bilag: 185,
-  faktura: 55,
-  lonn: 185,
-  arsoppgjor: 325,
-};
-
 export const JOBS = ['bilag', 'faktura', 'lonn', 'arsoppgjor'] as const;
 
-/** When each phrase in the lead lights up: after the wave, with a breather after each act settles. */
+/** When each phrase in the lead lights up: after the wave, and when he is done with the one before. */
 export const STARTS = (() => {
-  let free = lengthOf(wave) + SETTLE.wave / PACE + PAUSE;
+  let free = lengthOf(wave);
   const starts = JOBS.map((job) => {
     const at = Math.ceil(free / 50) * 50;
-    free = at + lengthOf(ACTS[job]) + SETTLE[job] / PACE + PAUSE;
+    free = at + lengthOf(ACTS[job]) + 50;
     return [job, at] as const;
   });
   return Object.fromEntries(starts) as Record<(typeof JOBS)[number], number>;

@@ -439,7 +439,21 @@ async def create_recurring(
             require_non_test_company(company, feature="Automatisk utsending av faste fakturaer")
         if resolved_channel != RecurringDeliveryChannel.INGEN.value:
             resolved_channel = RecurringDeliveryChannel.INGEN.value
-    checked_email = _check_recipient_email(recipient_email)
+    raw_email = (
+        recipient_email
+        if recipient_email is not None
+        else (
+            party.email
+            if resolved_channel
+            in {
+                RecurringDeliveryChannel.AUTO.value,
+                RecurringDeliveryChannel.EPOST.value,
+                RecurringDeliveryChannel.EHF_OG_EPOST.value,
+            }
+            else None
+        )
+    )
+    checked_email = _check_recipient_email(raw_email)
     checked_bcc = _check_bcc_email(bcc_email)
     _check_delivery_requirements(
         automation_mode=resolved_mode,
@@ -575,8 +589,11 @@ async def update_recurring(
     if not isinstance(interval, _UnsetType):
         template.interval = interval
     if not isinstance(next_issue_date, _UnsetType):
-        template.next_issue_date = next_issue_date
-        template.anchor_day = next_issue_date.day
+        if next_issue_date != template.next_issue_date:
+            template.next_issue_date = next_issue_date
+            template.anchor_day = next_issue_date.day
+        elif template.anchor_day is None:
+            template.anchor_day = next_issue_date.day
     if not isinstance(end_date, _UnsetType):
         template.end_date = end_date
     if not isinstance(payment_terms_days, _UnsetType):

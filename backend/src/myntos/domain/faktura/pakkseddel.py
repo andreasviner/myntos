@@ -15,6 +15,7 @@ from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from myntos.core.formatting import format_document_date, format_orgnr
 from myntos.domain.faktura.catalogue import unit_label
 from myntos.domain.faktura.models import DEFAULT_LANGUAGE, SalesDocument
 from myntos.domain.faktura.pdf import (
@@ -243,9 +244,13 @@ def _header(
         (labels[data.ref_label_key], data.reference_number, True),
     ]
     if data.delivery_date is not None:
-        meta.append((labels["delivery_date"], data.delivery_date.isoformat(), True))
+        meta.append(
+            (labels["delivery_date"], format_document_date(data.delivery_date, data.language), True)
+        )
     if data.issue_date is not None:
-        meta.append((labels["issue_date"], data.issue_date.isoformat(), False))
+        meta.append(
+            (labels["issue_date"], format_document_date(data.issue_date, data.language), False)
+        )
     if data.order_reference and data.order_reference != data.reference_number:
         meta.append((labels["order_ref"], data.order_reference, False))
     if page_count > 1:
@@ -284,7 +289,7 @@ def _header(
 
     if data.seller_orgnr:
         suffix = " MVA" if data.seller_vat_registered else ""
-        page.text(MARGIN, y, f"Org.nr. {data.seller_orgnr}{suffix}", size=8.5)
+        page.text(MARGIN, y, f"Org.nr. {format_orgnr(data.seller_orgnr)}{suffix}", size=8.5)
         y -= 11
 
     meta_y: float = top - 34
@@ -302,7 +307,7 @@ def _header(
     for value in (
         data.buyer_address_line,
         " ".join(filter(None, (data.buyer_postal_code, data.buyer_city))),
-        f"Org.nr. {data.buyer_orgnr}" if data.buyer_orgnr else None,
+        f"Org.nr. {format_orgnr(data.buyer_orgnr)}" if data.buyer_orgnr else None,
     ):
         if value:
             page.text(MARGIN, y, value, size=8.5)

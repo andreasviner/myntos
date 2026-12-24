@@ -21,6 +21,7 @@ from myntos.core.doc_mail import (
     InlineImage,
     is_eea_doc_mail_configured,
 )
+from myntos.core.formatting import format_document_date
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import pdf as faktura_pdf
@@ -49,7 +50,7 @@ from myntos.domain.faktura.portal_models import (
 )
 from myntos.domain.faktura.totals import totals as invoice_totals
 from myntos.domain.ledger.bankkonto import format_iban
-from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.models import Company, Party
 from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.tilbud import pdf as tilbud_pdf
 from myntos.domain.tilbud import service as tilbud_service
@@ -97,6 +98,7 @@ async def send_company_document_email(
     email_language = "nb"
     document_style: str | None = None
     pending_quote_send: Quote | None = None
+    target_party_id: int | None = None
 
     if document_kind is DocumentEmailKind.FAKTURA:
         document = await faktura_service.get_document(
@@ -106,6 +108,7 @@ async def send_company_document_email(
             raise InvalidPortalRequestError(
                 "fakturaen er et utkast og må utstedes før den kan sendes på e-post"
             )
+        target_party_id = document.party_id
         computed = invoice_totals(document)
         email_language = "en" if (document.language or DEFAULT_LANGUAGE) == "en" else "nb"
         document_style = document.pdf_style
@@ -195,6 +198,7 @@ async def send_company_document_email(
 
     elif document_kind is DocumentEmailKind.TILBUD:
         quote = await tilbud_service.get_quote(db, company=company, quote_id=document_ref_id)
+        target_party_id = quote.party_id
         computed = tilbud_service.quote_totals(quote)
         email_language = "en" if (quote.language or DEFAULT_LANGUAGE) == "en" else "nb"
         if email_language == "en":
@@ -205,9 +209,13 @@ async def send_company_document_email(
             heading = f"{kind_label} {quote.quote_number} from {company.name}"
             summary_lines.append(f"Total incl. VAT: {_format_nok(computed.payable, language='en')}")
             if quote.valid_until is not None and quote.kind is QuoteKind.TILBUD:
-                summary_lines.append(f"Valid until: {quote.valid_until.isoformat()}")
+                summary_lines.append(
+                    f"Valid until: {format_document_date(quote.valid_until, 'en')}"
+                )
             if quote.delivery_date is not None:
-                summary_lines.append(f"Delivery date: {quote.delivery_date.isoformat()}")
+                summary_lines.append(
+                    f"Delivery date: {format_document_date(quote.delivery_date, 'en')}"
+                )
         else:
             kind_label = (
                 "Ordrebekreftelse" if quote.kind is QuoteKind.ORDREBEKREFTELSE else "Tilbud"
@@ -216,13 +224,23 @@ async def send_company_document_email(
             heading = f"{kind_label} {quote.quote_number} fra {company.name}"
             summary_lines.append(f"Totalt inkl. mva: {_format_nok(computed.payable)}")
             if quote.valid_until is not None and quote.kind is QuoteKind.TILBUD:
-                summary_lines.append(f"Svarfrist: {quote.valid_until.isoformat()}")
+                summary_lines.append(f"Svarfrist: {format_document_date(quote.valid_until, 'nb')}")
             if quote.delivery_date is not None:
-                summary_lines.append(f"Leveringsdato: {quote.delivery_date.isoformat()}")
+                summary_lines.append(
+                    f"Leveringsdato: {format_document_date(quote.delivery_date, 'nb')}"
+                )
 
         if include_pdf:
             logo = await logo_service.load_logo(storage, company=company)
-            pdf_bytes = tilbud_pdf.render(quote, company, logo=logo)
+            # Render draft quotes with SENDT status for the outgoing email attachment
+            # so the customer does not see «Status: Utkast», while deferring the DB
+            # status update until transport delivery actually succeeds below.
+            pdf_bytes = tilbud_pdf.render(
+                quote,
+                company,
+                logo=logo,
+                status_override=(QuoteStatus.SENDT if quote.status is QuoteStatus.UTKAST else None),
+            )
             attachments.append(
                 DocumentAttachment(
                     filename=tilbud_pdf.filename_for(quote),
@@ -254,6 +272,7 @@ async def send_company_document_email(
         document = await faktura_service.get_document(
             db, company=company, document_pk=reminder.sales_document_id
         )
+        target_party_id = document.party_id
         email_language = "en" if (document.language or DEFAULT_LANGUAGE) == "en" else "nb"
         doc_no = document.document_number or str(document.id)
         if email_language == "en":
@@ -266,7 +285,9 @@ async def send_company_document_email(
             default_subject = f"{kind_title} for invoice {doc_no} from {company.name}"
             heading = f"{kind_title} #{reminder.sequence_no} for invoice {doc_no}"
             summary_lines.append(f"Total due: {_format_nok(reminder.total_amount, language='en')}")
-            summary_lines.append(f"New due date: {reminder.new_due_date.isoformat()}")
+            summary_lines.append(
+                f"New due date: {format_document_date(reminder.new_due_date, 'en')}"
+            )
             if document.seller_bank_account:
                 summary_lines.append(
                     f"Account number: {format_norwegian_account(document.seller_bank_account)}"
@@ -283,7 +304,9 @@ async def send_company_document_email(
             default_subject = f"{kind_title} på faktura {doc_no} fra {company.name}"
             heading = f"{kind_title} nr. {reminder.sequence_no} for faktura {doc_no}"
             summary_lines.append(f"Totalt å betale: {_format_nok(reminder.total_amount)}")
-            summary_lines.append(f"Ny forfallsdato: {reminder.new_due_date.isoformat()}")
+            summary_lines.append(
+                f"Ny forfallsdato: {format_document_date(reminder.new_due_date, 'nb')}"
+            )
             if document.seller_bank_account:
                 summary_lines.append(
                     f"Kontonummer: {format_norwegian_account(document.seller_bank_account)}"
@@ -363,11 +386,22 @@ async def send_company_document_email(
         sender_name=company.name,
         sent_by_user_id=sent_by_user_id,
     )
+    needs_flush = False
     if pending_quote_send is not None and result.sent:
         now = utc_now()
         pending_quote_send.status = QuoteStatus.SENDT
         pending_quote_send.sent_at = now
         pending_quote_send.updated_at = now
+        needs_flush = True
+    if result.sent and target_party_id is not None:
+        # Remember the first successful recipient email on the customer when none is saved yet.
+        party = await db.scalar(
+            select(Party).where(Party.id == target_party_id, Party.company_id == company.id)
+        )
+        if party is not None and not (party.email or "").strip():
+            party.email = result.log.recipient_email.strip().lower()
+            needs_flush = True
+    if needs_flush:
         await db.flush()
     return result.log, portal_url
 

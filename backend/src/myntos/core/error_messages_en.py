@@ -1202,12 +1202,8 @@ _EXACT_EN: dict[str, str] = {
     "månedlig skattepliktig verdi kan ikke være negativ": (
         "Monthly taxable value cannot be negative."
     ),
-    (
-        "firmabil krever enten listepris (car_list_price) eller månedlig skattepliktig "
-        "verdi (monthly_taxable_value)"
-    ): (
-        "Company car requires either a list price (car_list_price) or a monthly taxable "
-        "value (monthly_taxable_value)."
+    "firmabil krever enten listepris eller månedlig skattepliktig verdi": (
+        "Company car requires either a list price or a monthly taxable value."
     ),
     ("firmabil fra 2027 krever valg av drivlinje (elbil, ladbar_hybrid, diesel eller bensin)"): (
         "Company car from 2027 requires selecting a drivetrain "
@@ -1237,12 +1233,8 @@ _EXACT_EN: dict[str, str] = {
     "oppgi et gyldig trukket beløp hittil i kroner": (
         "Enter a valid deducted-so-far amount in NOK."
     ),
-    (
-        "trekket må ha enten et fast månedsbeløp (monthly_amount) eller en prosentsats "
-        "(percent_of_gross)"
-    ): (
-        "The deduction must have either a fixed monthly amount (monthly_amount) or a "
-        "percentage of gross pay (percent_of_gross)."
+    "trekket må ha enten et fast månedsbeløp eller en prosentsats av bruttolønn": (
+        "The deduction must have either a fixed monthly amount or a percentage of gross salary."
     ),
     "oppgi enten fast månedsbeløp eller prosentsats av bruttolønn, ikke begge samtidig": (
         "Enter either a fixed monthly amount or a percentage of gross pay, not both."
@@ -1251,21 +1243,17 @@ _EXACT_EN: dict[str, str] = {
         "Monthly deduction amount must be greater than 0 NOK."
     ),
     "trekkprosent må være mellom 0 og 100": "Deduction percentage must be between 0 and 100.",
-    "samlet gjeldsbeløp (total_debt_amount) må være over 0": (
-        "Total debt amount (total_debt_amount) must be greater than 0."
-    ),
-    "trukket hittil (deducted_so_far) kan ikke være negativt": (
-        "Deducted so far (deducted_so_far) cannot be negative."
-    ),
+    "samlet gjeldsbeløp må være over 0": ("Total debt amount must be greater than 0."),
+    "trukket hittil kan ikke være negativt": ("Deducted so far cannot be negative."),
     "finner ikke lønnsarten": "Pay code not found.",
     "kode for lønnsart må være 1-32 tegn (bokstaver, tall, bindestrek eller understrek)": (
         "Pay code must be 1-32 characters (letters, digits, hyphen, or underscore)."
     ),
     "lønnsarten må ha et navn": "The pay code must have a name.",
-    "regnskapskonto (gl_account) må være en 4-sifret NS 4102-konto (1000-8999)": (
-        "Ledger account (gl_account) must be a 4-digit NS 4102 account (1000-8999)."
+    "regnskapskonto må være en 4-sifret NS 4102-konto (1000-8999)": (
+        "Ledger account must be a 4-digit NS 4102 account (1000-8999)."
     ),
-    "amelding_beskrivelse kan ikke være tom": "amelding_beskrivelse cannot be empty.",
+    "a-meldingsbeskrivelse kan ikke være tom": "A-melding description cannot be empty.",
     (
         "en API-nøkkel kan ikke sette bankkontonummer eller KID for trekkreditor. "
         "Personen må legge inn betalingsdetaljer selv i Myntos."
@@ -3326,8 +3314,12 @@ _EXACT_EN: dict[str, str] = {
     "landkode må være to store bokstaver (for eksempel NO)": (
         "Country code must be two uppercase letters (for example NO)."
     ),
-    "yrkeskode (STYRK-08) må være 7 siffer (for eksempel 1120105 for daglig leder)": (
-        "Occupation code (STYRK-08) must be 7 digits (for example 1120105 for managing director)."
+    (
+        "yrkeskode (STYRK-98) må være 7 siffer (for eksempel 1310101 for daglig leder "
+        "med færre enn 10 ansatte)"
+    ): (
+        "Occupation code (STYRK-98) must be 7 digits (for example 1310101 for managing "
+        "director with fewer than 10 employees)."
     ),
     "lønnskjøringen er allerede bokført eller reversert": (
         "This payroll run has already been posted or reversed."
@@ -3356,8 +3348,8 @@ _EXACT_EN: dict[str, str] = {
     "samme reiseregning kan ikke legges til flere ganger i samme lønnskjøring": (
         "The same travel claim cannot be added more than once to the same payroll run."
     ),
-    "trekk i nettolønn (is_net_deduction) kan bare brukes når type er «trekk»": (
-        'Net pay deduction (is_net_deduction) can only be used when the type is "trekk".'
+    "trekk i nettolønn kan bare brukes når type er «trekk»": (
+        'Net pay deduction can only be used when the type is "trekk".'
     ),
     "trekk i nettolønn kan ikke inngå i feriepengegrunnlaget": (
         "Net pay deductions cannot be included in the holiday pay basis."
@@ -3374,11 +3366,11 @@ _EXACT_EN: dict[str, str] = {
     "beløp på variabel lønnslinje må være over 0 kr": (
         "Amount on the variable payroll line must be greater than 0 NOK."
     ),
-    "timelønn og overtid krever både antall timer (hours) og timesats (rate) større enn 0": (
+    "timelønn og overtid krever både antall timer og timesats større enn 0": (
         "Hourly wages and overtime require both hours and hourly rate greater than 0."
     ),
-    "når timer eller sats oppgis, må både hours og rate være større enn 0": (
-        "When hours or rate is provided, both hours and rate must be greater than 0."
+    "når timer eller sats oppgis, må både antall timer og timesats være større enn 0": (
+        "When hours or rate is provided, both hours and hourly rate must be greater than 0."
     ),
     "finner ikke lønnsarten i dette selskapet": "Pay code not found in this company.",
     "finner ikke reiseregningen i dette selskapet": "Travel claim not found in this company.",
@@ -3477,8 +3469,8 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"Each row in '\1' must be a JSON object.",
     ),
     (
-        re.compile(r"^konto (.+?) brukes av Myntos selv og kan ikke velges for et bilag$"),
-        r"Account \1 is reserved by Myntos and cannot be selected for a voucher.",
+        re.compile(r"^konto (.+?) brukes av (.+?) selv og kan ikke velges for et bilag$"),
+        r"Account \1 is reserved by \2 and cannot be selected for a voucher.",
     ),
     (
         re.compile(
@@ -3614,7 +3606,7 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"The VAT amount on voucher \1 must be lower than the original purchase amount.",
     ),
     (
-        re.compile(r"^Debet (\S+) og kredit (\S+) går ikke i null \(differanse (\S+)\)\.?$"),
+        re.compile(r"^Debet (.+?) og kredit (.+?) går ikke i null \(differanse (.+?)\)\.?$"),
         r"Debit \1 and credit \2 do not balance (difference \3).",
     ),
     (
@@ -4172,18 +4164,16 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"Account \1 is reserved for another purpose in Myntos and cannot be a bank account.",
     ),
     (
-        re.compile(r"^konto (\d{4}) brukes av Myntos selv og kan ikke deaktiveres$"),
-        r"Account \1 is used internally by Myntos and cannot be deactivated.",
+        re.compile(r"^konto (\d{4}) brukes av (.+?) selv og kan ikke deaktiveres$"),
+        r"Account \1 is used internally by \2 and cannot be deactivated.",
     ),
     (
-        re.compile(
-            r"^konto (\d{4}) er der Myntos fører betalinger, og regnes alltid med i banken$"
-        ),
-        r"Account \1 is where Myntos posts payments and is always counted as a bank account.",
+        re.compile(r"^konto (\d{4}) er der (.+?) fører betalinger, og regnes alltid med i banken$"),
+        r"Account \1 is where \2 posts payments and is always counted as a bank account.",
     ),
     (
-        re.compile(r"^konto (\d{4}) brukes av Myntos selv og kan ikke velges for en betaling$"),
-        r"Account \1 is reserved by Myntos and cannot be selected for a payment.",
+        re.compile(r"^konto (\d{4}) brukes av (.+?) selv og kan ikke velges for en betaling$"),
+        r"Account \1 is reserved by \2 and cannot be selected for a payment.",
     ),
     (
         re.compile(r"^«([^»]+)» føres alltid på konto (\d{4})$"),
@@ -5716,7 +5706,7 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^reiseregning nr\. (\d+) \((.+?)\) må kobles til en aktiv ansatt \(employee_id\) "
+            r"^reiseregning nr\. (\d+) \((.+?)\) må kobles til en aktiv ansatt "
             r"før den kan tas med i lønnskjøring$"
         ),
         r"Travel claim no. \1 (\2) must be linked to an active employee before it can be "
@@ -5890,30 +5880,27 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     # --- Wave 1 patterns: Payroll duplicate runs, holiday pay, tax cards, proration, leavers ---
     (
         re.compile(
-            r"^det finnes allerede en bokført lønnskjøring for (.+?)\. Bekreft med "
-            r"allow_duplicate=true hvis du vil opprette en ekstra kjøring eller korreksjon "
-            r"for samme måned\.$"
+            r"^det finnes allerede en bokført lønnskjøring for (.+?)\. Bekreft at du vil "
+            r"opprette en ekstra kjøring eller korreksjon for samme måned\.$"
         ),
-        r"A posted payroll run already exists for \1. Confirm with allow_duplicate=true "
-        r"if you want to create an extra or correction run for the same month.",
+        r"A posted payroll run already exists for \1. Confirm that you want to create an "
+        r"extra run or correction for the same month.",
     ),
     (
         re.compile(
             r"^det finnes allerede et utkast til lønnskjøring for (.+?)\. Endre eller slett "
-            r"det eksisterende utkastet, eller bekreft med allow_duplicate=true for en ekstra "
-            r"kjøring\.$"
+            r"det eksisterende utkastet, eller bekreft at du vil opprette en ekstra kjøring\.$"
         ),
         r"A draft payroll run already exists for \1. Edit or delete the existing draft, "
-        r"or confirm with allow_duplicate=true to create an extra run.",
+        r"or confirm that you want to create an extra run.",
     ),
     (
         re.compile(
             r"^det finnes allerede en bokført ordinær lønnskjøring for (.+?) for (.+?)\. "
-            r"Bekreft med allow_duplicate=true hvis du vil bokføre fastlønn på nytt i samme "
-            r"måned\.$"
+            r"Bekreft at du vil bokføre fastlønn på nytt i samme måned\.$"
         ),
-        r"A posted ordinary payroll run already exists for \1 for \2. Confirm with "
-        r"allow_duplicate=true if you want to post base salary again in the same month.",
+        r"A posted ordinary payroll run already exists for \1 for \2. Confirm that you want "
+        r"to post base salary again in the same month.",
     ),
     (
         re.compile(
@@ -5935,12 +5922,11 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(
             r"^Det finnes allerede en bokført lønnskjøring for (.+?)\. Kontroller at "
-            r"ordinær lønn ikke kjøres dobbelt, og bekreft med allow_duplicate=true hvis "
-            r"dette er en ekstra kjøring eller korreksjon\.$"
+            r"ordinær lønn ikke kjøres dobbelt før du oppretter en ekstra kjøring eller "
+            r"korreksjon\.$"
         ),
         r"A posted payroll run already exists for \1. Verify that ordinary salary is not "
-        r"run twice, and confirm with allow_duplicate=true if this is an extra or "
-        r"correction run.",
+        r"run twice before creating an extra run or correction.",
     ),
     (
         re.compile(
@@ -7336,6 +7322,11 @@ _BY_CODE_EN: dict[str, str] = {
     ),
     "document_email_rate_limited": (
         "Too many document emails have been sent recently. Wait a moment and try again."
+    ),
+    "duplicate_bank_rule": "A bank rule with the same matching criteria already exists.",
+    "cash_flow_type_not_allowed": "This payment type is not allowed for this company form.",
+    "product_has_stock_movements": (
+        "This product has stock movements and cannot be deleted. Deactivate it instead."
     ),
     "internal_error": "Something went wrong on our end.",
 }

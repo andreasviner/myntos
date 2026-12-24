@@ -29,6 +29,7 @@ from datetime import datetime
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 
+from myntos.core.brand import brand_name
 from myntos.domain.faktura.pdf import (
     MARGIN,
     PAGE_HEIGHT,
@@ -686,7 +687,7 @@ def render_email_body_pdf(
             page.text(
                 MARGIN,
                 y,
-                "Konvertert fra e-posttekst til PDF ved mottak i Myntos",
+                f"Konvertert fra e-posttekst til PDF ved mottak i {brand_name()}",
                 size=8.5,
                 grey=0.32,
             )
@@ -903,7 +904,8 @@ def render_email_body_pdf(
         rendered_page.text(
             MARGIN,
             MARGIN + 10,
-            "Konvertert fra e-posttekst i Myntos (original .eml arkivert for etterkontroll)",
+            f"Konvertert fra e-posttekst i {brand_name()} (original .eml arkivert for "
+            "etterkontroll)",
             size=7.0,
             grey=0.35,
         )

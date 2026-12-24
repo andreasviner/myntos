@@ -13,12 +13,19 @@ from myntos.core.clock import oslo_today
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn import aga, benefits, feriepenger, skattetrekk
-from myntos.domain.lonn.errors import EmployeeNotFoundError, InvalidPayrollDataError
+from myntos.domain.lonn.errors import (
+    EmployeeNotFoundError,
+    InvalidPayrollDataError,
+    PayrollRunNotFoundError,
+    PayrollRunStateError,
+)
 from myntos.domain.lonn.models import (
     CustomPayCode,
     Employee,
     EmployeeBenefit,
     EmployeeDeduction,
+    PayrollRun,
+    PayrollRunStatus,
 )
 from myntos.domain.lonn.skattetrekk import TaxCardInput
 from myntos.domain.reise.models import TravelClaim
@@ -86,6 +93,7 @@ async def _compute_payroll_preview(
     variable_lines: Sequence[VariableLineInput] = (),
     travel_claim_ids: Sequence[int] = (),
     allow_run_id: int | None = None,
+    allow_draft_period: tuple[int, int] | None = None,
 ) -> tuple[PayrollPreview, list[tuple[TravelClaim, Employee]]]:
     """Compute a complete payroll run and resolve linked travel claims without writing."""
     if not 2020 <= year <= 2100:
@@ -95,9 +103,7 @@ async def _compute_payroll_preview(
     if halv_skatt and month not in (11, 12):
         raise InvalidPayrollDataError("halvt skattetrekk kan bare brukes i november eller desember")
     if is_june_settlement and month != 6:
-        raise InvalidPayrollDataError(
-            "feriepengeoppgjør (is_june_settlement) gjelder juni (måned 6)"
-        )
+        raise InvalidPayrollDataError("feriepengeoppgjør gjelder bare for juni (måned 6)")
 
     settings_row = await get_settings_for_company(db, company)
     chosen_payday = payday or _default_payday(year, month, settings_row.default_payday_day)
@@ -179,6 +185,7 @@ async def _compute_payroll_preview(
         travel_claim_ids=travel_claim_ids,
         employees=employees,
         allow_run_id=allow_run_id,
+        allow_draft_period=allow_draft_period,
     )
     claims_by_emp: dict[int, list[TravelClaim]] = {}
     for claim, emp in resolved_claims:
@@ -250,8 +257,8 @@ async def _compute_payroll_preview(
     if has_posted_run:
         warnings.append(
             f"Det finnes allerede en bokført lønnskjøring for {period_str}. "
-            "Kontroller at ordinær lønn ikke kjøres dobbelt, og bekreft med "
-            "allow_duplicate=true hvis dette er en ekstra kjøring eller korreksjon."
+            "Kontroller at ordinær lønn ikke kjøres dobbelt før du oppretter en ekstra kjøring "
+            "eller korreksjon."
         )
     elif has_draft_run:
         warnings.append(
@@ -834,8 +841,24 @@ async def preview_payroll_run(
     overrides: Sequence[LineOverrideInput] = (),
     variable_lines: Sequence[VariableLineInput] = (),
     travel_claim_ids: Sequence[int] = (),
+    draft_run_id: int | None = None,
 ) -> PayrollPreview:
     """Compute a complete payroll run and its double-entry voucher without writing anything."""
+    allow_run_id: int | None = None
+    if draft_run_id is not None:
+        draft_run = await db.scalar(
+            select(PayrollRun).where(
+                PayrollRun.id == draft_run_id,
+                PayrollRun.company_id == company.id,
+            )
+        )
+        if draft_run is None:
+            raise PayrollRunNotFoundError("finner ikke lønnskjøringen")
+        if draft_run.status != PayrollRunStatus.UTKAST.value:
+            raise PayrollRunStateError(
+                "bare et utkast til lønnskjøring kan forhåndsvises som utkast"
+            )
+        allow_run_id = draft_run.id
     preview, _ = await _compute_payroll_preview(
         db,
         company=company,
@@ -847,5 +870,7 @@ async def preview_payroll_run(
         overrides=overrides,
         variable_lines=variable_lines,
         travel_claim_ids=travel_claim_ids,
+        allow_run_id=allow_run_id,
+        allow_draft_period=(year, month) if allow_run_id is None else None,
     )
     return preview

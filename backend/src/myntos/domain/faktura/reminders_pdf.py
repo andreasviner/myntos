@@ -11,6 +11,7 @@ from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from myntos.core.formatting import format_document_date, format_orgnr
 from myntos.core.i18n import Language, normalize_language
 from myntos.domain.faktura.compliance import describe_markings
 from myntos.domain.faktura.models import ReminderKind, SalesDocument
@@ -63,7 +64,11 @@ def filename_for_reminder(document: SalesDocument, kind: ReminderKind, sequence_
 def _intro_text(document: SalesDocument, kind: ReminderKind, *, language: Language = "nb") -> str:
     number = document.document_number or str(document.id)
     if language == "en":
-        due = document.due_date.isoformat() if document.due_date is not None else "the due date"
+        due = (
+            format_document_date(document.due_date, "en")
+            if document.due_date is not None
+            else "the due date"
+        )
         if kind is ReminderKind.BETALINGSPAMINNELSE:
             return (
                 f"We have not yet received payment for invoice {number}, which was due on {due}. "
@@ -79,7 +84,11 @@ def _intro_text(document: SalesDocument, kind: ReminderKind, *, language: Langua
             "This is a statutory debt collection notice pursuant to the Norwegian Debt Collection "
             "Act (inkassoloven § 9)."
         )
-    due = document.due_date.isoformat() if document.due_date is not None else "forfallsdato"
+    due = (
+        format_document_date(document.due_date, "nb")
+        if document.due_date is not None
+        else "forfallsdato"
+    )
     if kind is ReminderKind.BETALINGSPAMINNELSE:
         return (
             f"Vi kan ikke se å ha mottatt betaling for faktura {number}, som forfalt {due}. "
@@ -155,14 +164,28 @@ def render_reminder(
     ]
     if document.issue_date is not None:
         meta.append(
-            ("Invoice date" if en else "Fakturadato", document.issue_date.isoformat(), False)
+            (
+                "Invoice date" if en else "Fakturadato",
+                format_document_date(document.issue_date, lang),
+                False,
+            )
         )
     if document.due_date is not None:
         meta.append(
-            ("Orig. due date" if en else "Oppr. forfall", document.due_date.isoformat(), False)
+            (
+                "Orig. due date" if en else "Oppr. forfall",
+                format_document_date(document.due_date, lang),
+                False,
+            )
         )
-    meta.append(("Issued" if en else "Utstedt", sent_date.isoformat(), False))
-    meta.append(("New due date" if en else "Ny forfallsdato", new_due_date.isoformat(), True))
+    meta.append(("Issued" if en else "Utstedt", format_document_date(sent_date, lang), False))
+    meta.append(
+        (
+            "New due date" if en else "Ny forfallsdato",
+            format_document_date(new_due_date, lang),
+            True,
+        )
+    )
 
     y: float = masthead(
         page,
@@ -181,10 +204,10 @@ def render_reminder(
             page.text(MARGIN, y, value, size=8.5)
             y -= 11
 
+    org_lbl = "Org. No." if en else "Org.nr."
     if document.seller_orgnr:
         suffix = " MVA" if document.seller_vat_registered else ""
-        org_lbl = "Org. No." if en else "Org.nr."
-        page.text(MARGIN, y, f"{org_lbl} {document.seller_orgnr}{suffix}", size=8.5)
+        page.text(MARGIN, y, f"{org_lbl} {format_orgnr(document.seller_orgnr)}{suffix}", size=8.5)
         y -= 11
     for marking in describe_markings(document):
         if marking != "Kreditnota":
@@ -207,7 +230,7 @@ def render_reminder(
     for value in (
         document.buyer_address_line,
         " ".join(filter(None, (document.buyer_postal_code, document.buyer_city))),
-        f"{org_lbl} {document.buyer_orgnr}" if document.buyer_orgnr else None,
+        f"{org_lbl} {format_orgnr(document.buyer_orgnr)}" if document.buyer_orgnr else None,
     ):
         if value:
             page.text(MARGIN, y, value, size=8.5)
@@ -360,7 +383,7 @@ def render_reminder(
     if document.payment_reference:
         payment_parts.append(f"KID {document.payment_reference}")
     due_lbl = "New due date" if en else "Ny forfallsdato"
-    payment_parts.append(f"{due_lbl} {new_due_date.isoformat()}")
+    payment_parts.append(f"{due_lbl} {format_document_date(new_due_date, lang)}")
     page.text(MARGIN, y, "   ".join(payment_parts), size=9.5, bold=True)
 
     return _build_pdf([page], logo=logo)

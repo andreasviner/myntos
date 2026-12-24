@@ -54,7 +54,11 @@ from .types import (
 
 def _purchase_type_code_for_account(company: Company, account: Account) -> str:
     """Resolve a compatible purchase ``CashFlowType.code`` for ``account``."""
-    for entry in cashflow.types_for(CashFlowDirection.UT, segments=landbruk.segments_for(company)):
+    for entry in cashflow.types_for(
+        CashFlowDirection.UT,
+        segments=landbruk.segments_for(company),
+        organisation_form=company.organisation_form,
+    ):
         if (
             entry.books_as is CashFlowDirection.UT
             and entry.account_number == account.account_number

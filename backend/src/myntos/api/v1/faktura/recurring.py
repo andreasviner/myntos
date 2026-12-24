@@ -692,12 +692,16 @@ async def execute_fast_faktura(
 ) -> ExecuteRecurringResponse:
     """Run one recurring invoice template now according to its ``automation_mode``.
 
-    When ``automation_mode`` is ``auto_send``, validates delivery readiness,
-    issues and posts the § 5-1 invoice, archives its PDF, advances
-    ``next_issue_date``, and dispatches via EHF over Peppol and/or EEA document
-    email. When ``automation_mode`` is ``manuell`` or ``auto_utkast``, creates
-    an editable draft instead. Declared ``key_send`` so AI agent keys always
-    wait for explicit human approval on ``/godkjenning/``.
+    When ``automation_mode`` is ``auto_send`` and ``next_issue_date`` is today
+    or in the past, validates delivery readiness, issues and posts the § 5-1
+    invoice, archives its PDF, advances ``next_issue_date``, and dispatches via
+    EHF over Peppol and/or EEA document email. If ``next_issue_date`` is still
+    in the future, Myntos never posts a future-dated invoice: it creates an
+    editable draft dated today instead and keeps ``next_issue_date`` unchanged
+    so you can review and choose the issue date before issuing. When
+    ``automation_mode`` is ``manuell`` or ``auto_utkast``, creates an editable
+    draft and advances the schedule. Declared ``key_send`` so AI agent keys
+    always wait for explicit human approval on ``/godkjenning/``.
 
     Refusals: 404 ``recurring_invoice_not_found``; 409 ``period_locked`` or
     ``closed_financial_year``; 422 ``invalid_recurring_invoice`` or

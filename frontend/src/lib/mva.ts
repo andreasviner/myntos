@@ -9,6 +9,7 @@ import type {
   MvaReconciliationCheck,
   MvaReconciliationFinding,
   MvaReconciliationSeverity,
+  UnmarkedZeroMvaTerm,
 } from './api';
 import { t } from './i18n';
 
@@ -142,6 +143,106 @@ export function isZeroOverduePeriod(row: MvaPeriodVisibilityRow): boolean {
 /** Filters out unfiled overdue 0 kr periods from the `/mva/` period overview. */
 export function visibleMvaPeriods<T extends MvaPeriodVisibilityRow>(periods: readonly T[]): T[] {
   return periods.filter((row) => !isZeroOverduePeriod(row));
+}
+
+/** Returns unfiled overdue 0 kr periods that are kept out of the main `/mva/` table. */
+export function zeroOverduePeriods<T extends MvaPeriodVisibilityRow>(periods: readonly T[]): T[] {
+  return periods.filter((row) => isZeroOverduePeriod(row));
+}
+
+/** Calm summary heading for unmarked overdue 0 kr VAT periods on `/mva/` and `/frister/`. */
+export function zeroOverdueSummary(count: number): string {
+  return count === 1
+    ? t(
+        '1 MVA-termin uten bilag er ikke merket som sendt',
+        '1 VAT period with no vouchers is not marked as filed',
+      )
+    : t(
+        `${count} MVA-terminer uten bilag er ikke merket som sendt`,
+        `${count} VAT periods with no vouchers are not marked as filed`,
+      );
+}
+
+/** Builds the `/mva/` link from `/frister/` for unmarked overdue 0 kr VAT periods. */
+export function zeroOverdueFristerHref(
+  terms: readonly Pick<UnmarkedZeroMvaTerm, 'year' | 'termin' | 'naering'>[],
+): string {
+  if (terms.length === 0) return '/mva/';
+  const first = terms[0];
+  if (terms.length === 1) {
+    const prefix = first.naering ? `${encodeURIComponent(first.naering)}-` : '';
+    return `/mva/#${prefix}${first.year}-${first.termin}`;
+  }
+  const params = new URLSearchParams({ aar: String(first.year) });
+  if (first.naering) params.set('naering', first.naering);
+  return `/mva/?${params.toString()}`;
+}
+
+/**
+ * Picks a valid `filed_on` date when marking an ended VAT period as filed from
+ * another program: uses the statutory deadline when past due, otherwise today
+ * (never earlier than the period's end date).
+ */
+export function elsewhereDefaultFiledOn(
+  period: { end: string; deadline: string },
+  today: string,
+): string {
+  const candidate = today < period.deadline ? today : period.deadline;
+  if (candidate < period.end) return today;
+  return candidate;
+}
+
+export interface WithdrawSettlementSummary {
+  hasActiveSettlement: boolean;
+  voucherNo: string | null;
+}
+
+/** Whether a standing «filed elsewhere» mark has an unreversed Myntos settlement voucher. */
+export function withdrawSettlementSummary(
+  filing: Pick<MvaFiling, 'settlement_voucher_id' | 'settlement_voucher_no' | 'settlement_reversed'>,
+): WithdrawSettlementSummary {
+  return {
+    hasActiveSettlement:
+      filing.settlement_voucher_id !== null && filing.settlement_reversed !== true,
+    voucherNo: filing.settlement_voucher_no ?? null,
+  };
+}
+
+/** Calm feedback copy shown after undoing a «filed elsewhere» mark. */
+export function withdrawOutcomeMessage(
+  result: Pick<
+    MvaFiling,
+    'had_settlement_voucher' | 'settlement_voucher_no' | 'settlement_reversed' | 'reversal_voucher_no'
+  >,
+): string {
+  if (result.settlement_reversed === true) {
+    if (result.settlement_voucher_no && result.reversal_voucher_no) {
+      return t(
+        `Merkingen er angret, og oppgjørsbilag ${result.settlement_voucher_no} er reversert (bilag ${result.reversal_voucher_no}). Terminen kan sendes fra Myntos.`,
+        `Marking undone, and settlement voucher ${result.settlement_voucher_no} was reversed (voucher ${result.reversal_voucher_no}). The period can be filed from Myntos.`,
+      );
+    }
+    return t(
+      'Merkingen er angret, og oppgjørsbilaget er reversert. Terminen kan sendes fra Myntos.',
+      'Marking undone, and the settlement voucher was reversed. The period can be filed from Myntos.',
+    );
+  }
+  if (result.had_settlement_voucher === true) {
+    if (result.settlement_voucher_no) {
+      return t(
+        `Merkingen er angret. Oppgjørsbilag ${result.settlement_voucher_no} står fortsatt bokført i regnskapet.`,
+        `Marking undone. Settlement voucher ${result.settlement_voucher_no} remains posted in the ledger.`,
+      );
+    }
+    return t(
+      'Merkingen er angret. Oppgjørsbilaget står fortsatt bokført i regnskapet.',
+      'Marking undone. The settlement voucher remains posted in the ledger.',
+    );
+  }
+  return t(
+    'Merkingen er angret. Terminen kan sendes fra Myntos.',
+    'Marking undone. The period can be filed from Myntos.',
+  );
 }
 
 export interface ReconciliationActionLink {

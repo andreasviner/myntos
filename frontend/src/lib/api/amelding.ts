@@ -69,7 +69,7 @@ export interface AmeldingPreview {
       start_date: string;
       end_date: string | null;
       end_reason?: string | null;
-      occupation_code: string;
+      occupation_code: string | null;
       fte_percent: string;
       hours_per_week: string;
       remuneration_type?: string;
@@ -212,14 +212,26 @@ export const recordAmeldingFiledElsewhere = (
     payload,
   );
 
+export interface WithdrawAmeldingElsewherePayload {
+  replacement_meldings_id?: string | null;
+  confirm_not_filed_at_skatteetaten?: boolean;
+}
+
 export const withdrawAmeldingFiledElsewhere = (
   companyId: number,
   ameldingId: number,
+  payload?: WithdrawAmeldingElsewherePayload,
 ): Promise<AmeldingSubmission> =>
-  request<AmeldingSubmission>(
-    `/api/v1/companies/${companyId}/amelding/innsendinger/${ameldingId}/angre`,
-    { method: 'POST' },
-  );
+  payload
+    ? json<AmeldingSubmission>(
+        `/api/v1/companies/${companyId}/amelding/innsendinger/${ameldingId}/angre`,
+        'POST',
+        payload,
+      )
+    : request<AmeldingSubmission>(
+        `/api/v1/companies/${companyId}/amelding/innsendinger/${ameldingId}/angre`,
+        { method: 'POST' },
+      );
 
 export const getAmeldingReconciliation = (
   companyId: number,

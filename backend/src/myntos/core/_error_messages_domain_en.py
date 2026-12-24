@@ -683,18 +683,12 @@ DOMAIN_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"'current' (\4, taxable).",
     ),
     (
-        re.compile(
-            r"^feriepenger fra i fjor \(holiday_pay_prior_year_part\) for (.+?) "
-            r"kan ikke være negativ$"
-        ),
-        r"Prior-year holiday pay (holiday_pay_prior_year_part) for \1 cannot be negative.",
+        re.compile(r"^feriepenger fra i fjor for (.+?) kan ikke være negativ$"),
+        r"Prior-year holiday pay for \1 cannot be negative.",
     ),
     (
-        re.compile(
-            r"^feriepenger opptjent i år \(holiday_pay_same_year_part\) for (.+?) "
-            r"kan ikke være negativ$"
-        ),
-        r"Current-year holiday pay (holiday_pay_same_year_part) for \1 cannot be negative.",
+        re.compile(r"^feriepenger opptjent i år for (.+?) kan ikke være negativ$"),
+        r"Current-year holiday pay for \1 cannot be negative.",
     ),
     (
         re.compile(
@@ -705,11 +699,10 @@ DOMAIN_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^kan ikke kombinere holiday_pay_earning_year og eksplisitt deling "
-            r"\(holiday_pay_prior_year_part / holiday_pay_same_year_part\) for (.+?)$"
+            r"^kan ikke kombinere valg av opptjeningsår og manuell fordeling av feriepenger "
+            r"for (.+?)$"
         ),
-        r"Cannot combine holiday_pay_earning_year with an explicit split "
-        r"(holiday_pay_prior_year_part / holiday_pay_same_year_part) for \1.",
+        r"Cannot combine earning-year selection and manual holiday-pay split for \1.",
     ),
     (
         re.compile(
@@ -736,15 +729,12 @@ DOMAIN_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(
             r"^kan ikke bokføre feriepengeutbetaling \(([0-9.,]+) kr\) for (.+?) uten å vite "
             r"hvilket år feriepengene ble opptjent\. Oppdater utkastet og oppgi om feriepengene "
-            r"er opptjent i (\d{4}) \(trekkfritt: holiday_pay_earning_year=\"prior\"\) eller i "
-            r"(\d{4}) \(skattepliktig: holiday_pay_earning_year=\"current\"\), eller fordel "
-            r"beløpet på holiday_pay_prior_year_part og holiday_pay_same_year_part\.$"
+            r"er opptjent i (\d{4}) \(trekkfritt\) eller i (\d{4}) \(skattepliktig\), eller "
+            r"fordel beløpet mellom årene\.$"
         ),
         r"Cannot post holiday-pay payout (\1 NOK) for \2 without knowing which year the holiday "
-        r"pay was earned. Update the draft and specify whether it was earned in \3 (tax-free: "
-        r"holiday_pay_earning_year=\"prior\") or \4 (taxable: "
-        r"holiday_pay_earning_year=\"current\"), or split the amount across "
-        r"holiday_pay_prior_year_part and holiday_pay_same_year_part.",
+        r"pay was earned. Update the draft and specify whether it was earned in \3 (tax-free) "
+        r"or in \4 (taxable), or split the amount between the years.",
     ),
     (
         re.compile(r"^ugyldig (.+?) for a-melding: kan være høyst 128 tegn$"),

@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.core.brand import brand_name
 from myntos.domain.ledger import posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
@@ -24,7 +25,7 @@ def _code_problem(code: str, tax: TaxCode | None, company: Company, day: date) -
     seed = TAX_CODES_BY_CODE.get(code)
     if seed is None:
         return (
-            f"Myntos vet ikke hvordan mva-kode {code} skal føres, og fører den ikke i et "
+            f"{brand_name()} vet ikke hvordan mva-kode {code} skal føres, og fører den ikke i et "
             "manuelt bilag"
         )
     if seed.vat_only:

@@ -404,8 +404,24 @@ read them the `note` when it applies. What is easy to get wrong:
   «Penger tilbake på et kjøp» and «Kreditnota til en kunde».
 - **The owner's own money is neither.** Money the owner puts in is
   `egenkapitalinnskudd` («Innskudd fra eier»); money the owner takes out is
-  `privatuttak` («Uttak til eier»). A loan paid out to the company is
-  `laneopptak` («Nytt lån»), a repayment `avdrag_lan` («Avdrag på lån»).
+  `privatuttak` («Uttak til eier», account `2060`) **only for sole
+  proprietorships (ENK), partnerships (ANS/DA), and private profiles**. Separate
+  legal entities (`AS`, `ASA`, `SA`, `NUF`, `STI`, `FLI`, etc.) have no private
+  account: `privatuttak` is omitted from their catalogue and refused with 422
+  `cash_flow_type_not_allowed` (direct the owner to payroll `/lonn/`, approved
+  dividends `/laan/`, or a reported shareholder loan). A loan paid out to the
+  company is `laneopptak` («Nytt lån»), a repayment `avdrag_lan` («Avdrag på
+  lån»).
+- **Property rent (`husleie`, account `6300`) defaults to code `0` (no VAT).**
+  Real-estate rental is VAT-exempt unless the landlord is voluntarily registered
+  (mval. § 3-11 / § 2-3). Only pass `tax_code: "1"` (25 % deduction) when the
+  invoice explicitly charges 25 % VAT from a voluntarily registered landlord.
+- **Customer meals, representation, and gifts:** When booking directly onto
+  `5900` (employee gifts), `7350` (deductible representation), `7360`
+  (non-deductible representation), `7420` (deductible promotional gifts), or
+  `7430` (non-deductible client gifts) via `account_number`, Myntos opens the
+  standard NS 4102 account automatically on first use even in a brand-new
+  company, so you never have to fall back to `7790`.
 - **Settling a VAT return** is `mva_oppgjor` (paid to Skatteetaten) or
   `mva_tilgode` (paid out by Skatteetaten), not a cost or an income.
 - **Paying net salary, employer's NIC (AGA), and withholding tax after a
@@ -598,6 +614,7 @@ the law does not allow it, and offer the reversal or the correction.
 | 413 `document_too_large` | A file over 25 MB | Ask for a smaller copy, or a PDF |
 | 415 `unsupported_document` | Not a PDF, PNG, JPEG, WebP, GIF or HEIC, an empty file, or no file at all | Ask for one of those |
 | 422 `unknown_cash_flow_type` | `type_code` is not in the catalogue | Use a `code` from step 1 |
+| 422 `cash_flow_type_not_allowed` | Category is not allowed for this company's legal form (for instance `privatuttak` on an AS) | An AS has no `2060 Privatkonto`; use payroll (`/lonn/`), dividends (`/laan/`), or a reported shareholder loan instead |
 | 422 `unknown_tax_code` | No such VAT code for this company | Use one from `tax_codes`, or leave `tax_code` out |
 | 422 `tax_code_not_allowed` | The company was not VAT-registered on that date, so it may not deduct or charge VAT | Leave `tax_code` out (code 0 follows); `detail` says which category to use when the category itself is the problem |
 | 422 `invalid_amount` | Zero or less, or fractions of an øre | Above zero, two decimals at most |

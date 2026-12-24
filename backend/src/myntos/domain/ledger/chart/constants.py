@@ -279,6 +279,15 @@ DIETT_NON_REPORTABLE_ACCOUNT = "7160"
 ENK_PRIVATE_CAR_ACCOUNT = "7080"
 PRIVATE_ACCOUNT = "2060"
 
+# Representation, customer meals, and gifts (auto-created on demand from
+# EXTENDED_NS4102_ACCOUNTS so new companies keep deductible vs non-deductible
+# accounts separated instead of falling back to 7790).
+EMPLOYEE_GIFT_ACCOUNT = "5900"
+REPRESENTATION_DEDUCTIBLE_ACCOUNT = "7350"
+REPRESENTATION_NONDEDUCTIBLE_ACCOUNT = "7360"
+GIFT_DEDUCTIBLE_ACCOUNT = "7420"
+GIFT_NONDEDUCTIBLE_ACCOUNT = "7430"
+
 # Payroll runs (lønnskjøringer, myntos.domain.lonn): one immutable voucher per
 # posted run dated on payday, all lines VAT-free. Kept in its own journal so
 # runs and reversals are managed together on /lonn/ and reconciled directly

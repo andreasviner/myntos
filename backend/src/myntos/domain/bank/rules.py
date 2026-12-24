@@ -38,6 +38,7 @@ from myntos.domain.bank.errors import (
     BankLineAlreadyMatchedError,
     BankRuleNotFoundError,
     BankRuleNotMatchedError,
+    DuplicateBankRuleError,
     InvalidBankRuleError,
 )
 from myntos.domain.bank.models import BankRule, BankStatementLine
@@ -233,7 +234,12 @@ def rule_matches(
 
 
 def build_suggestion(rule: BankRule, line: matching.LineFacts) -> RuleSuggestion:
-    """Convert a matched rule and line into a concrete posting proposal."""
+    """Convert a matched rule and line into a concrete posting proposal.
+
+    A rule without an explicit ``tax_code`` defaults safely to ``0`` (no VAT
+    deduction) because a bank statement line alone is not a VAT receipt
+    (merverdiavgiftsloven § 15-10).
+    """
     entry_type = CASH_FLOW_TYPES[rule.type_code]
     party = rule.__dict__.get("party")
     return RuleSuggestion(
@@ -241,7 +247,7 @@ def build_suggestion(rule: BankRule, line: matching.LineFacts) -> RuleSuggestion
         rule_name=rule.name,
         type_code=rule.type_code,
         type_label=entry_type.label,
-        tax_code=rule.tax_code,
+        tax_code=rule.tax_code if rule.tax_code is not None else NO_VAT_CODE,
         party_id=rule.party_id,
         party_name=party.name if party is not None else None,
         dimension_value_ids=tuple(int(v) for v in (rule.dimension_value_ids or ())),
@@ -333,6 +339,15 @@ async def _validate_rule_fields(
                 "uten mva (kode 0)"
             )
 
+    if cashflow.is_subledger_settlement(entry_type) and party_pk is None:
+        if entry_type.account_number == RECEIVABLES_ACCOUNT:
+            raise InvalidBankRuleError(
+                "en bankregel for kundefordringer (1500) må ha en valgt kunde"
+            )
+        raise InvalidBankRuleError(
+            "en bankregel for leverandørgjeld (2400) må ha en valgt leverandør"
+        )
+
     if party_pk is not None:
         party = await parties.get_party(db, company=company, party_pk=party_pk)
         if (
@@ -404,6 +419,63 @@ async def get_rule(db: AsyncSession, *, company: Company, rule_pk: int) -> BankR
     return rule
 
 
+def _rule_filter_key(
+    *,
+    direction: str,
+    match_text: str | None,
+    match_counterparty: str | None,
+    min_amount: Decimal | None,
+    max_amount: Decimal | None,
+) -> tuple[str, str, str, Decimal | None, Decimal | None]:
+    return (
+        direction,
+        (match_text or "").casefold(),
+        (match_counterparty or "").casefold(),
+        min_amount,
+        max_amount,
+    )
+
+
+async def _assert_no_duplicate_rule(
+    db: AsyncSession,
+    *,
+    company: Company,
+    direction: str,
+    match_text: str | None,
+    match_counterparty: str | None,
+    min_amount: Decimal | None,
+    max_amount: Decimal | None,
+    type_code: str,
+    active: bool,
+    exclude_rule_pk: int | None = None,
+) -> None:
+    """Refuse saving a duplicate bank rule with identical match criteria on ``company``."""
+    target_key = _rule_filter_key(
+        direction=direction,
+        match_text=match_text,
+        match_counterparty=match_counterparty,
+        min_amount=min_amount,
+        max_amount=max_amount,
+    )
+    existing_rules = await list_rules(db, company=company)
+    for existing in existing_rules:
+        if exclude_rule_pk is not None and existing.id == exclude_rule_pk:
+            continue
+        existing_key = _rule_filter_key(
+            direction=existing.direction,
+            match_text=existing.match_text,
+            match_counterparty=existing.match_counterparty,
+            min_amount=existing.min_amount,
+            max_amount=existing.max_amount,
+        )
+        if existing_key != target_key:
+            continue
+        if existing.type_code == type_code or (active and existing.active):
+            raise DuplicateBankRuleError(
+                f"det finnes allerede en bankregel («{existing.name}») med de samme treffkriteriene"
+            )
+
+
 async def create_rule(
     db: AsyncSession,
     *,
@@ -452,6 +524,17 @@ async def create_rule(
         party_pk=party_pk,
         dimension_value_ids=dimension_value_ids,
         description_template=description_template,
+    )
+    await _assert_no_duplicate_rule(
+        db,
+        company=company,
+        direction=checked_direction,
+        match_text=cleaned_text,
+        match_counterparty=cleaned_counterparty,
+        min_amount=checked_min,
+        max_amount=checked_max,
+        type_code=checked_type,
+        active=active,
     )
     rule = BankRule(
         company_id=company.id,
@@ -539,6 +622,19 @@ async def update_rule(
             else description_template
         ),
     )
+    next_active = rule.active if isinstance(active, _UnsetType) else active
+    await _assert_no_duplicate_rule(
+        db,
+        company=company,
+        direction=checked_direction,
+        match_text=cleaned_text,
+        match_counterparty=cleaned_counterparty,
+        min_amount=checked_min,
+        max_amount=checked_max,
+        type_code=checked_type,
+        active=next_active,
+        exclude_rule_pk=rule.id,
+    )
     rule.name = cleaned_name
     rule.priority = checked_priority
     rule.direction = checked_direction
@@ -551,8 +647,7 @@ async def update_rule(
     rule.party_id = checked_party
     rule.dimension_value_ids = deduped_dims
     rule.description_template = cleaned_desc
-    if not isinstance(active, _UnsetType):
-        rule.active = active
+    rule.active = next_active
     await db.flush()
     return await get_rule(db, company=company, rule_pk=rule.id)
 
@@ -586,18 +681,22 @@ async def install_starter_rules(
         if key in seen:
             skipped += 1
             continue
-        rule = await create_rule(
-            db,
-            company=company,
-            name=template.name,
-            priority=template.priority,
-            direction=template.direction,
-            match_text=template.match_text,
-            type_code=template.type_code,
-            description_template=template.description_template,
-            active=True,
-            created_by_user_id=created_by_user_id,
-        )
+        try:
+            rule = await create_rule(
+                db,
+                company=company,
+                name=template.name,
+                priority=template.priority,
+                direction=template.direction,
+                match_text=template.match_text,
+                type_code=template.type_code,
+                description_template=template.description_template,
+                active=True,
+                created_by_user_id=created_by_user_id,
+            )
+        except DuplicateBankRuleError:
+            skipped += 1
+            continue
         created.append(rule)
         seen.add(key)
     return created, skipped
@@ -730,7 +829,14 @@ async def apply_rule_to_line(
     final_description = (description or "").strip() or render_description(
         chosen_rule.description_template, line_facts, fallback_name=chosen_rule.name
     )
-    final_tax_code = tax_code if tax_code is not None else chosen_rule.tax_code
+    # Safe statutory default (mval. § 15-10): a bank rule without an explicit
+    # VAT code books with code "0" (no input VAT deduction) rather than letting
+    # a cost category's 25 % default deduct VAT without a receipt.
+    final_tax_code = (
+        tax_code
+        if tax_code is not None
+        else (chosen_rule.tax_code if chosen_rule.tax_code is not None else NO_VAT_CODE)
+    )
 
     payment_account_number = await bank_service._payment_account_for_line(db, line)
     transaction = await ledger_service.record_cash_flow(

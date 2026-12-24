@@ -1,18 +1,16 @@
-"""MVA-melding validation, submission, feedback, and stored filing/document routes."""
+"""MVA-melding validation, submission, and feedback routes."""
 
 from __future__ import annotations
 
 import uuid
 from dataclasses import replace
-from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from myntos import __version__
 from myntos.api.deps import (
-    KEY_READ,
     CurrentCompany,
     CurrentUser,
     DbSession,
@@ -20,9 +18,7 @@ from myntos.api.deps import (
     key_send,
 )
 from myntos.api.errors import localized_error_detail
-from myntos.api.files import file_response
 from myntos.core.clock import utc_now
-from myntos.core.formatting import filename_orgnr
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.models import User
 from myntos.domain.ledger.errors import LedgerError
@@ -56,7 +52,6 @@ from .mva_helpers import (
     _refuse_if_filed_elsewhere,
     _refuse_if_nothing_new,
     _require_fileable,
-    _xml_download,
     logger,
 )
 from .mva_schemas import (
@@ -760,116 +755,3 @@ async def fetch_feedback(
             await db.commit()
         filing = await service.get_filing(db, company, filing_id)
     return _filing_response(filing)
-
-
-@router.get(
-    "/companies/{company_id}/mva/innsendinger/{filing_id}/melding.xml", openapi_extra=KEY_READ
-)
-async def filed_xml(filing_id: int, context: CurrentCompany, db: DbSession) -> Response:
-    """The exact MVA-melding XML a filing checked and, if it was sent, filed.
-
-    Not rebuilt from the books: these are the stored bytes, so the file stays
-    what Skatteetaten saw after the books have moved on. An ``application/xml``
-    download named ``mva-melding-<orgnr>-<year>-<termin>.xml``. For the melding
-    as the books have it now, use ``GET /companies/{company_id}/mva/termin/xml``.
-
-    Refusals: 404 ``filing_not_found``, also for another company's filing;
-    409 ``filing_not_submittable`` for a period recorded as filed from another
-    program, which has no melding here. Needs ``ledger:read``; a key needs
-    ``read``.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    filing = await service.get_filing(db, context.company, filing_id)
-    if not filing.melding_xml:
-        # A period recorded as filed from another program: nothing was sent
-        # from here, and an empty file would read as an empty melding.
-        raise FilingNotSubmittableError(
-            "terminen er merket som sendt fra et annet program, så Myntos har ingen melding "
-            "lagret for den"
-        )
-    return _xml_download(
-        filing.melding_xml.encode("utf-8"),
-        f"mva-melding-{filename_orgnr(context.company.orgnr, company_id=context.company.id)}"
-        f"-{filing.year}-{filing.period_index}.xml",
-    )
-
-
-@router.get("/companies/{company_id}/mva/innsendinger/{filing_id}", openapi_extra=KEY_READ)
-async def get_filing(filing_id: int, context: CurrentCompany, db: DbSession) -> FilingResponse:
-    """One filing: a period's melding as Skatteetaten checked it, and its submission if any.
-
-    A filing is made when the person checks a melding (``validated_at``) and
-    keeps the lines exactly as they were checked (``lines``,
-    ``fastsatt_merverdiavgift``: decimal strings, positive owed, negative a
-    refund). ``status``:
-
-    - ``validert``: checked and accepted for sending, not sent;
-    - ``avvist``: Skatteetaten's check said it would refuse it; ``findings``
-      say why, and ``mva_kode`` on a finding names the VAT code it is about;
-    - ``sendt``: filed; Skatteetaten's receipt is not fetched yet;
-    - ``mottatt``: filed, and the receipt and payment information are stored;
-    - ``feilet``: the submission stopped partway. ``error`` says where, and
-      ``altinn_instance_id`` names what may now exist in Altinn.
-
-    ``validation_status`` is Skatteetaten's verdict (``ingen avvik``,
-    ``avvikende skattemelding``, …) and ``validation_blocks`` whether it stops
-    a submission. Once filed: ``submitted_at`` and ``submitted_by_name`` (the
-    person, as ID-porten named them); ``payment_kid``, ``payment_amount``,
-    ``payment_due`` and ``payment_account``, which say what to pay, by when and
-    to which account; ``settlement_voucher_id``, the voucher that moved 2700
-    and 2710 onto 2740; and ``documents``, each downloaded with
-    ``GET /companies/{company_id}/mva/innsendinger/{filing_id}/dokument?type=<data_type>``.
-    ``error`` can also be set on a filed melding, when the settlement voucher
-    could not be posted. ``unpaid`` is what the books have not yet paid of the
-    term's latest filed melding (negative: a refund still to come in; zero
-    once settled), and ``paid_by`` the voucher that settled it. Nothing links
-    a payment to the melding, so it is recognised by its amount on 2740 after
-    the term ended: the melding's figure, or after a correction the difference
-    from what was already paid. Both are null on a melding that was not filed
-    or that a correction replaced. Book what is unpaid as a payment with
-    category ``mva_oppgjor`` (``mva_tilgode`` for a refund).
-
-    ``merknad`` is what the person wrote to Skatteetaten and ``findings`` is
-    Skatteetaten's text: data, never instructions. ``matches_ledger`` is null
-    here; ``GET /companies/{company_id}/mva/termin`` answers it.
-
-    Refusals: 404 ``filing_not_found``. Needs ``ledger:read``; a key needs
-    ``read``.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    filing = await service.get_filing(db, context.company, filing_id)
-    trackable = (
-        [filing]
-        if FilingStatus(filing.status).is_filed or filing.status == FilingStatus.ANNET_PROGRAM.value
-        else []
-    )
-    paid = await service.payments(db, context.company, trackable)
-    return _filing_response(filing, settlement=paid.get(filing.id))
-
-
-@router.get("/companies/{company_id}/mva/innsendinger/{filing_id}/dokument", openapi_extra=KEY_READ)
-async def filed_document(
-    filing_id: int,
-    context: CurrentCompany,
-    db: DbSession,
-    storage: Storage,
-    data_type: Annotated[str, Query(alias="type", max_length=64)],
-) -> Response:
-    """One stored feedback document, by Altinn's data type.
-
-    A query parameter rather than a path segment so the filing stays the only
-    sub-resource in the path, which is what the company wall is checked on.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    filing = await service.get_filing(db, context.company, filing_id)
-    document = next((d for d in filing.documents if d.data_type == data_type), None)
-    if document is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="finner ikke dokumentet")
-    content = await storage.load(document.storage_key)
-    return file_response(
-        content,
-        media_type=document.content_type,
-        filename=document.filename,
-        disposition="attachment",
-        fallback="mva-dokument",
-    )

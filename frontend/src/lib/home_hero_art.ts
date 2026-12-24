@@ -4,7 +4,7 @@
  */
 
 import { HAND_UP } from './mynt_acts';
-import { confetti, renderMynt } from './mynt_art';
+import { confetti, renderMynt, sleepLetters } from './mynt_art';
 
 /** The disc's own drawing: the ticks run from the outer edge and 11 units in. */
 export const DISC = { size: 400, edge: 199, tickDepth: 11, ticks: 120 } as const;
@@ -41,5 +41,5 @@ export const renderHeroMynt = (): string =>
     hook: 'data-hero-mynt',
     clipId: 'hero-mynt',
     pose: HAND_UP,
-    behind: confetti(),
+    behind: confetti() + sleepLetters(),
   });

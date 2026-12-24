@@ -19,6 +19,7 @@ from collections.abc import Callable, Sequence
 from datetime import date
 from decimal import Decimal
 
+from myntos.core.brand import brand_name
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import (
     BOLD,
@@ -204,7 +205,7 @@ class _ReportWriter:
     def finalize(self) -> bytes:
         total = len(self.pages)
         orgnr_part = f" (org.nr. {_fmt_orgnr(self._company.orgnr)})" if self._company.orgnr else ""
-        footer_left = f"Myntos  |  {self._company.name}{orgnr_part}"
+        footer_left = f"{brand_name()}  |  {self._company.name}{orgnr_part}"
         for index, p in enumerate(self.pages, start=1):
             p.line(self.left_x, self.margin + 10, self.right_x, width=0.4, grey=0.75)
             p.text(self.left_x, self.margin, footer_left, size=7.5)

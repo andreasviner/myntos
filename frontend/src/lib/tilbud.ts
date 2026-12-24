@@ -414,10 +414,14 @@ export function canConvertQuote(quote: Pick<QuoteResponse, 'status' | 'lines'>):
 
 /** Lifecycle action buttons available for a given quote. */
 export function allowedStatusActions(quote: Pick<QuoteResponse, 'kind' | 'status'>): QuoteStatusAction[] {
-  if (quote.status === 'fakturert' || quote.status === 'avslatt') return [];
+  if (quote.status === 'fakturert') return [];
+  if (quote.status === 'avslatt') return ['utkast'];
   const actions: QuoteStatusAction[] = [];
   if (quote.status === 'utkast') {
     actions.push('sendt');
+  }
+  if (quote.status === 'utlopt') {
+    actions.push('utkast');
   }
   if (quote.status === 'utkast' || quote.status === 'sendt' || quote.status === 'utlopt') {
     actions.push('akseptert', 'avslatt');

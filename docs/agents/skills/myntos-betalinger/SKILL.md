@@ -107,12 +107,23 @@ key back to the person.
      before `as_of`, converted to NOK for FX statements), `difference`,
      `unmatched_line_count`, and `status` (`avstemt`, `avvik`, or
      `mangler_utskrift`).
+   - Shared GL account grouping: when two or more bank accounts share the same
+     `ledger_account_number` (for example a current account and a savings
+     account both mapped to `1920`), `shared_ledger_account` is `true`,
+     `shared_bank_account_count` gives how many bank accounts share that GL
+     account, `combined_bank_balance` is the sum of their latest closing
+     balances, and `combined_difference` (also reflected in `difference` and
+     `status`) compares `gl_balance` against `combined_bank_balance` so
+     shared-GL accounts show `avstemt` with `0.00` difference when their
+     combined balances agree with the ledger (while each row still preserves
+     its individual `statement_closing_balance`).
    - When the account is linked to a PSD2 connected account, additive live
      fields are also populated: `connected_account_id`, `psd2_booked_balance`,
      `psd2_available_balance`, `psd2_balance_currency`,
      `psd2_balance_fetched_at`, `psd2_last_synced_at`, `psd2_consent_status`,
      and `live_gl_difference` (`gl_balance - psd2_booked_balance` in NOK when
-     the live balance currency is NOK).
+     the live balance currency is NOK; summed across NOK PSD2 accounts when
+     multiple bank accounts share one GL account).
 2. To map a registered bank account to a dedicated balance-sheet GL account
    (for example `1921` sparekonto, `1925` EUR-valutakonto, or `2390`
    driftskreditt) or update its ISO 4217 currency code:

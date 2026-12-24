@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.core.brand import brand_name
 from myntos.domain.ledger import kontoplan, period_locks
 from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 from myntos.domain.ledger.errors import ClosedFinancialYearError, PeriodOutsideBooksError
@@ -145,7 +146,7 @@ async def ensure_financial_year(
     )
     if earliest is not None and year < int(earliest):
         raise PeriodOutsideBooksError(
-            f"selskapets første regnskapsår i Myntos er {int(earliest)}; "
+            f"selskapets første regnskapsår i {brand_name()} er {int(earliest)}; "
             f"det går ikke an å føre på {year}"
         )
     if on is not None:

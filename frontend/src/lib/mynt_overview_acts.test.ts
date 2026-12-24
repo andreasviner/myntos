@@ -147,14 +147,21 @@ describe('Mynt on the overview', () => {
     mynt.play(DOZE_OFF);
     run(mynt, lengthOf(DOZE_OFF) + 8000);
     expect(mynt.pose.lid).toBeCloseTo(ASLEEP.lid!, 1);
+    expect(mynt.frame().closed).toBe(true);
+    expect(Math.abs(mynt.pose.ex)).toBeLessThan(0.1);
     let seconds = 0;
-    while (mynt.tick(50) && seconds < 60) seconds += 0.05;
+    while (mynt.tick(50) && seconds < 60) {
+      seconds += 0.05;
+      expect(Math.abs(mynt.pose.ex)).toBeLessThan(0.1);
+    }
     expect(seconds).toBeLessThan(30);
     expect(mynt.pose.lid).toBeCloseTo(ASLEEP.lid!, 1);
+    expect(mynt.frame().closed).toBe(true);
     expect(mynt.pose.by).toBeCloseTo(ASLEEP.by!, 0);
     mynt.base = {};
     mynt.play(WAKE_UP);
     run(mynt, lengthOf(WAKE_UP) + AFTER);
+    expect(mynt.frame().closed).toBe(false);
     standsStill(mynt);
   });
 

@@ -56,7 +56,7 @@ class EmploymentResponse(BaseModel):
     start_date: date
     end_date: date | None
     end_reason: str | None
-    occupation_code: str
+    occupation_code: str | None
     fte_percent: Decimal
     hours_per_week: Decimal
     salary_type: str
@@ -174,7 +174,7 @@ class CreateEmploymentRequest(BaseModel):
     employment_type: str = Field(default="ordinaertArbeidsforhold", max_length=64)
     end_date: date | _BOUNDED_INPUT_STR | None = None
     end_reason: str | None = Field(default=None, max_length=64)
-    occupation_code: str = Field(default="1120105", max_length=16)
+    occupation_code: str | None = Field(default=None, max_length=16)
     fte_percent: Decimal | _BOUNDED_INPUT_STR = Field(default=Decimal("100.00"))
     hours_per_week: Decimal | _BOUNDED_INPUT_STR = Field(default=Decimal("37.50"))
     salary_type: str = Field(default="fastloenn", max_length=32)
@@ -334,6 +334,7 @@ class PayrollRunInputRequest(BaseModel):
     is_june_settlement: bool = False
     halv_skatt: bool = False
     allow_duplicate: bool = False
+    draft_run_id: int | None = None
     overrides: list[PayrollLineOverrideRequest] = Field(default_factory=list)
     variable_lines: list[PayrollVariableLineRequest] = Field(default_factory=list)
     travel_claim_ids: list[int] = Field(default_factory=list)

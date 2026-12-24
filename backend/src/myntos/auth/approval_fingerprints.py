@@ -511,6 +511,7 @@ async def _snap_party(db: AsyncSession, company: Company, _path: str, pk: int) -
         "postal_code": party.postal_code,
         "city": party.city,
         "country": party.country,
+        "email": party.email,
         "invoice_language": party.invoice_language,
         "default_buyer_reference": party.default_buyer_reference,
         "default_order_reference": party.default_order_reference,

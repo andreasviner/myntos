@@ -20,6 +20,7 @@ import { t } from '../i18n';
 import {
   VARIABLE_LINE_KIND_OPTIONS,
   activeEmploymentForPeriod,
+  defaultBaseSalaryForPeriod,
   defaultPaydayForPeriod,
   earliestEmploymentStartDate,
   formatAccountNumber,
@@ -85,14 +86,31 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
     show(tableWrap, true);
     show(extraDetails, true);
     tbody.replaceChildren(
-      ...activeEntries.map(({ emp, af }) => {
+      ...activeEntries.map(({ emp }) => {
+        const salaryInfo = defaultBaseSalaryForPeriod(emp.employments, year, month);
         const tr = document.createElement('tr');
         tr.className = 'run-ov-row';
         tr.dataset.empId = String(emp.id);
         tr.dataset.empName = emp.full_name;
-        tr.dataset.defaultSalary = af.monthly_salary;
+        tr.dataset.defaultSalary = salaryInfo.amount;
 
-        const nameTd = cell(`${emp.full_name} (${emp.fnr_masked})`);
+        const nameTd = document.createElement('td');
+        nameTd.append(document.createTextNode(`${emp.full_name} (${emp.fnr_masked})`));
+        if (salaryInfo.prorated) {
+          const note = document.createElement('span');
+          note.className = 'draft-line-note';
+          note.textContent =
+            salaryInfo.salariedCount > 1
+              ? t(
+                  'Forholdsmessig beregnet på tvers av arbeidsforhold i måneden',
+                  'Prorated across employments in this month',
+                )
+              : t(
+                  `Forholdsmessig (${salaryInfo.activeDays} av ${salaryInfo.daysInMonth} kalenderdager)`,
+                  `Prorated (${salaryInfo.activeDays} of ${salaryInfo.daysInMonth} calendar days)`,
+                );
+          nameTd.append(note);
+        }
 
         const baseTd = document.createElement('td');
         baseTd.className = 'num';
@@ -100,7 +118,7 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
         baseIn.type = 'text';
         baseIn.inputMode = 'decimal';
         baseIn.className = 'num-input run-ov-base';
-        baseIn.value = af.monthly_salary;
+        baseIn.value = salaryInfo.amount;
         baseIn.placeholder = '0,00';
         baseIn.setAttribute('aria-label', `Grunnlønn denne måneden for ${emp.full_name}`);
         baseTd.append(baseIn);
@@ -596,8 +614,9 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
           error: `Kan ikke kombinere «Skattetrekk denne måneden» og ekstra skattetrekk under Avansert for ${empName}.`,
         };
       }
+      const baseChanged = baseRes.value !== defaultSalary && Number(baseRes.value) !== Number(defaultSalary);
       if (
-        Number(baseRes.value) !== Number(defaultSalary) ||
+        baseChanged ||
         Number(bonusRes.value) > 0 ||
         targetTaxRes.provided ||
         extraAmtRes.provided ||
@@ -605,9 +624,9 @@ export function createRunFormController(ctx: LonnPageContext): RunFormController
       ) {
         const item: PayrollLineOverridePayload = {
           employee_id: empId,
-          base_salary: baseRes.value,
           bonus: bonusRes.value,
         };
+        if (baseChanged) item.base_salary = baseRes.value;
         if (targetTaxRes.provided) item.target_forskuddstrekk = targetTaxRes.value;
         if (extraAmtRes.provided) item.extra_tax_amount = extraAmtRes.value;
         if (extraPctRes.provided) item.extra_tax_min_percent = extraPctRes.value;

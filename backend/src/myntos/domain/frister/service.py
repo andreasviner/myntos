@@ -52,11 +52,13 @@ from myntos.domain.frister.mva_deadlines import (
     _ZERO,
     _collect_mva_line_window,
     _filings_from_loaded,
+    _mva_and_zero_terms_from_loaded,
     _mva_from_loaded,
     _naeringer_from_loaded,
     _ReportableLine,
     _term_has_vat_activity,
     effective_period_types_from_loaded,
+    filter_delivered_zero_mva_terms,
 )
 from myntos.domain.frister.rules import Kind, Recipient
 from myntos.domain.frister.types import (
@@ -65,6 +67,7 @@ from myntos.domain.frister.types import (
     Frist,
     Frister,
     FristKilde,
+    UnmarkedZeroMvaTerm,
     _shown,
 )
 from myntos.domain.frister.yearly_deadlines import (
@@ -110,6 +113,7 @@ __all__ = [
     "Frist",
     "FristKilde",
     "Frister",
+    "UnmarkedZeroMvaTerm",
     "_ReportableLine",
     "_filings_from_loaded",
     "_mva_from_loaded",
@@ -448,6 +452,21 @@ async def for_company(
                     settings=cfg,
                 )
                 found = merge_skatteetaten_frister(found, remote, today)
+                delivered_mva = [
+                    (int(item.aar), int(item.termin), item.naering)
+                    for item in remote
+                    if _map_skatteetaten_kind(item.fristtype) is Kind.MVA_MELDING
+                    and _is_remote_delivered(item.status)
+                    and item.aar is not None
+                    and item.termin is not None
+                ]
+                if base.unmarked_zero_mva_terms and delivered_mva:
+                    base = replace(
+                        base,
+                        unmarked_zero_mva_terms=filter_delivered_zero_mva_terms(
+                            base.unmarked_zero_mva_terms, delivered_mva
+                        ),
+                    )
                 skatteetaten_status = "hentet"
                 if not remote:
                     skatteetaten_melding = (
@@ -799,19 +818,19 @@ async def for_companies(
     for company in companies:
         snapshot = snapshots.get(company.id)
         found: list[Frist] = []
+        unmarked_zero: list[UnmarkedZeroMvaTerm] = []
         if company.id in setup_by_company:
-            found.extend(
-                _mva_from_loaded(
-                    company,
-                    today,
-                    books_starts.get(company.id),
-                    snapshot,
-                    setup_by_company[company.id],
-                    mva_filings_by_company.get(company.id, ()),
-                    reportable_lines_by_company.get(company.id, ()),
-                    years,
-                )
+            mva_rows, unmarked_zero = _mva_and_zero_terms_from_loaded(
+                company,
+                today,
+                books_starts.get(company.id),
+                snapshot,
+                setup_by_company[company.id],
+                mva_filings_by_company.get(company.id, ()),
+                reportable_lines_by_company.get(company.id, ()),
+                years,
             )
+            found.extend(mva_rows)
         if company.id in payroll_company_ids:
             found.extend(
                 _payroll_from_loaded(
@@ -846,6 +865,7 @@ async def for_companies(
             register_checked_at=snapshot.fetched_at if snapshot is not None else None,
             wound_up_on=company.wound_up_on,
             frister=found,
+            unmarked_zero_mva_terms=tuple(unmarked_zero),
         )
     return result
 

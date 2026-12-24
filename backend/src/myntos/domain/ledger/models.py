@@ -772,6 +772,9 @@ class Party(Base):
     postal_code: Mapped[str | None] = mapped_column(String(16))
     city: Mapped[str | None] = mapped_column(String(128))
     country: Mapped[str] = mapped_column(String(2), default="NO")
+    # Optional billing / contact e-mail for this party (primarily used as the
+    # default recipient for customer invoices, quotes, and payment reminders).
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Default language for invoices addressed to this customer ("nb" or "en").
     # NULL means follow the document default ("nb").
     invoice_language: Mapped[str | None] = mapped_column(String(8))

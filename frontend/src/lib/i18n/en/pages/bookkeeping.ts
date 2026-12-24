@@ -3457,6 +3457,8 @@ const EXACT: Record<string, string> = {
     "Payment of employer's NIC (AGA) to Skatteetaten when it was already accrued in a payroll run or brought in from previous books. Settles the liability on account 2770 without expensing it again.",
   'Standardvalget forutsetter at utleier er frivillig registrert for mva. Står det ingen mva på fakturaen, velg «ingen mva».':
     'The default assumes the landlord is voluntarily registered for VAT. If no VAT appears on the invoice, choose "no VAT".',
+  'Utleie av fast eiendom er som hovedregel unntatt fra mva (mval. § 3-11), så standardvalget er uten mva. Står det 25 % mva på fakturaen fra en frivillig registrert utleier, velg kode 1 (25 % fradrag).':
+    'Property rental is generally VAT-exempt (VAT Act § 3-11), so the default is no VAT. If the invoice shows 25% VAT from a voluntarily registered landlord, choose code 1 (25% deduction).',
   'Strøm til næringslokaler.': 'Electricity for business premises.',
   'Kjøp under beløpsgrensen, eller med kortere levetid enn tre år. Større og varige anskaffelser skal aktiveres og avskrives i stedet.':
     'Purchases below the capitalisation threshold, or with a useful life under three years. Larger, longer-lived assets must be capitalised and depreciated instead.',

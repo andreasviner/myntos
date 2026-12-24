@@ -123,6 +123,19 @@ def next_norwegian_business_day(day: date) -> date:
     return current
 
 
+def previous_norwegian_business_day(day: date) -> date:
+    """Return ``day`` if it is a Norwegian business day, else the preceding one.
+
+    Steps backward past Saturdays, Sundays, and all fixed and movable
+    Norwegian public holidays. Used for suggested payroll paydays so salary
+    is paid on the last Norwegian bank day on or before the preferred day.
+    """
+    current = day
+    while not is_norwegian_business_day(current):
+        current -= timedelta(days=1)
+    return current
+
+
 def shift_to_norwegian_business_day(day: date) -> tuple[date, date | None, str | None]:
     """Shift ``day`` off weekends/holidays and return ``(deadline, original, reason)``.
 

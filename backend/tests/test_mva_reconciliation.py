@@ -381,24 +381,26 @@ def test_prior_period_deviations_flag_large_swings_refund_flip_and_dropped_code_
     prior_year = THIS_YEAR - 1
     company_id, _ = _setup_vat_company(client, first_year=prior_year)
 
-    # Prior term 6 of previous year (Nov-Dec): 100 000 kr sales (code 3, 25 000 mva)
-    # and 10 000 kr purchase (code 1, 2 500 mva) -> net payable 22 500 kr.
-    _book(
-        client,
-        company_id,
-        type_code="salg_hoy_sats",
-        gross_amount="125000.00",
-        occurred_on=f"{prior_year}-11-15",
-        description="Salg termin 6",
-    )
-    _book(
-        client,
-        company_id,
-        type_code="varekjop",
-        gross_amount="12500.00",
-        occurred_on=f"{prior_year}-11-20",
-        description="Innkjøp termin 6",
-    )
+    # Two prior terms in the previous year (T5 Sep-Oct and T6 Nov-Dec):
+    # each with 100 000 kr sales (code 3, 25 000 mva) and 10 000 kr purchase
+    # (code 1, 2 500 mva) -> net payable 22 500 kr per term.
+    for month, label in ((9, "termin 5"), (11, "termin 6")):
+        _book(
+            client,
+            company_id,
+            type_code="salg_hoy_sats",
+            gross_amount="125000.00",
+            occurred_on=f"{prior_year}-{month:02d}-15",
+            description=f"Salg {label}",
+        )
+        _book(
+            client,
+            company_id,
+            type_code="varekjop",
+            gross_amount="12500.00",
+            occurred_on=f"{prior_year}-{month:02d}-20",
+            description=f"Innkjøp {label}",
+        )
 
     # Current term 1 of THIS_YEAR (Jan-Feb): zero sales (code 3 drops to 0!) and
     # large purchase (100 000 kr gross -> 20 000 kr input VAT refund).
@@ -417,18 +419,87 @@ def test_prior_period_deviations_flag_large_swings_refund_flip_and_dropped_code_
     )
     assert res.status_code == 200, res.text
     body = res.json()
-    assert body["sammenlignet_med_terminer"] == 1
+    assert body["sammenlignet_med_terminer"] == 2
     by_code = {item["kode"]: item for item in body["funn"]}
     assert "avvik_omsetning" in by_code
     assert by_code["avvik_omsetning"]["alvor"] == "advarsel"
+    assert "de siste 2 terminene" in by_code["avvik_omsetning"]["forklaring"]
     assert "avvik_netto_mva" in by_code
     assert by_code["avvik_netto_mva"]["alvor"] == "advarsel"
     assert "mva_til_gode_uvanlig" in by_code
     assert by_code["mva_til_gode_uvanlig"]["alvor"] == "advarsel"
+    assert "de siste 2 terminene" in by_code["mva_til_gode_uvanlig"]["forklaring"]
     assert Decimal(by_code["mva_til_gode_uvanlig"]["belop"]) == Decimal("-20000.00")
     assert "mva_kode_borte" in by_code
     assert by_code["mva_kode_borte"]["alvor"] == "info"
     assert by_code["mva_kode_borte"]["referanse"] == "Kode 3"
+
+
+def test_single_prior_term_skips_noisy_swing_and_uses_singular_grammar(
+    client: TestClient,
+) -> None:
+    """With only 1 prior term (e.g. a tiny start-up period), percentage swing
+    warnings are suppressed and singular Norwegian/English grammar is used on
+    refund-flip findings (never «de siste 1 terminene»).
+    """
+    prior_year = THIS_YEAR - 1
+    company_id, _ = _setup_vat_company(client, first_year=prior_year)
+
+    # Single small prior term in T6 of prior_year: 5 000 kr gross (4 000 kr basis, 1 000 kr VAT).
+    _book(
+        client,
+        company_id,
+        type_code="salg_hoy_sats",
+        gross_amount="5000.00",
+        occurred_on=f"{prior_year}-11-15",
+        description="Første lille salg",
+    )
+
+    # Current term 1: big purchase flipping to VAT refund + large sales jump.
+    _book(
+        client,
+        company_id,
+        type_code="salg_hoy_sats",
+        gross_amount="62500.00",
+        occurred_on=f"{THIS_YEAR}-01-10",
+        description="Salg termin 1",
+    )
+    _book(
+        client,
+        company_id,
+        type_code="varekjop",
+        gross_amount="125000.00",
+        occurred_on=f"{THIS_YEAR}-01-20",
+        description="Stort innkjøp termin 1",
+    )
+
+    res_nb = client.get(
+        f"/api/v1/companies/{company_id}/mva/avstemming",
+        params={"aar": THIS_YEAR, "termin": 1},
+    )
+    assert res_nb.status_code == 200, res_nb.text
+    body_nb = res_nb.json()
+    assert body_nb["sammenlignet_med_terminer"] == 1
+    by_code_nb = {item["kode"]: item for item in body_nb["funn"]}
+    # Noisy percentage swings are skipped with < 2 prior terms.
+    assert "avvik_omsetning" not in by_code_nb
+    assert "avvik_netto_mva" not in by_code_nb
+    # Refund flip still fires, with proper singular grammar (never "de siste 1 terminene").
+    assert "mva_til_gode_uvanlig" in by_code_nb
+    assert "den forrige terminen" in by_code_nb["mva_til_gode_uvanlig"]["forklaring"]
+    assert "1 terminene" not in by_code_nb["mva_til_gode_uvanlig"]["forklaring"]
+
+    res_en = client.get(
+        f"/api/v1/companies/{company_id}/mva/avstemming",
+        params={"aar": THIS_YEAR, "termin": 1},
+        headers={"Accept-Language": "en"},
+    )
+    assert res_en.status_code == 200, res_en.text
+    by_code_en = {item["kode"]: item for item in res_en.json()["funn"]}
+    assert "avvik_omsetning" not in by_code_en
+    assert "mva_til_gode_uvanlig" in by_code_en
+    assert "the previous period" in by_code_en["mva_til_gode_uvanlig"]["forklaring"]
+    assert "1 periods" not in by_code_en["mva_til_gode_uvanlig"]["forklaring"]
 
 
 @pytest.mark.anyio

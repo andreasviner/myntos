@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { ACTS, JOBS, KEYS, PACE, PAUSE, STARTS, lengthOf } from './mynt_acts';
-import type { ActName } from './mynt_acts';
+import { ACTS, IDLE_ACTS, JOBS, KEYS, PACE, STARTS, lengthOf, pickIdleAct } from './mynt_acts';
+import type { Act, ActName } from './mynt_acts';
 import { Actor } from './mynt_actor';
 import type { Frame } from './mynt_actor';
 import { GRIPS, JOINTS, REST, figure, onProp } from './mynt_rig';
@@ -76,15 +76,48 @@ describe('Mynt', () => {
     });
   });
 
-  it('really leaves the ground, and never sinks into it', () => {
+  it('really leaves the ground, never sinks into it, and does not wave after the jump', () => {
     let highest = 0;
-    perform('arsoppgjor', ({ legRight }, _, mynt) => {
+    let peakWave = 0;
+    perform('arsoppgjor', ({ legRight, waving }, _, mynt) => {
       const ankle = Number(/ (\S+)L/.exec(legRight)?.[1]);
       expect(ankle).toBeLessThanOrEqual(163);
       highest = Math.max(highest, 163 - ankle);
+      peakWave = Math.max(peakWave, waving);
       expect(Math.abs(mynt.pose.tall - 1)).toBeLessThan(0.07);
     });
     expect(highest).toBeGreaterThan(12);
+    expect(peakWave).toBeLessThan(0.01);
+  });
+
+  it('plays every spontaneous idle act cleanly back to rest without repeating back-to-back', () => {
+    expect(IDLE_ACTS).toContain(ACTS.lonn);
+    for (const idleAct of IDLE_ACTS) {
+      const mynt = new Actor({});
+      mynt.play(idleAct);
+      for (let ms = 0; ms <= lengthOf(idleAct) + 900 / PACE; ms += FRAME_MS) {
+        mynt.tick(FRAME_MS);
+        const frame = mynt.frame();
+        expect(JSON.stringify(frame)).not.toMatch(/NaN|null,null/);
+        const ankle = Number(/ (\S+)L/.exec(frame.legRight)?.[1]);
+        expect(ankle).toBeLessThanOrEqual(163);
+        expect(Math.abs(mynt.pose.tall - 1)).toBeLessThan(0.07);
+      }
+      expect(mynt.busy).toBe(false);
+      expect(mynt.prop).toBeNull();
+      expect(mynt.inFront).toBe(false);
+      for (const joint of ['r1', 'r2', 'l1', 'l2'] as const) {
+        expect(Math.abs(mynt.pose[joint] - REST[joint])).toBeLessThan(12);
+      }
+    }
+
+    for (const prev of IDLE_ACTS) {
+      for (const roll of [0, 0.25, 0.5, 0.75, 0.999]) {
+        const picked: Act = pickIdleAct(prev, roll);
+        expect(picked).not.toBe(prev);
+        expect(IDLE_ACTS).toContain(picked);
+      }
+    }
   });
 
   it('puts away what he holds before he does something else', () => {
@@ -112,37 +145,43 @@ describe('Mynt', () => {
     for (const joint of JOINTS) expect(mynt.pose[joint]).toBeCloseTo(REST[joint], 0);
   });
 
-  it('is done with each job and takes a calm breather before the next phrase lights up', () => {
-    expect(STARTS.bilag - lengthOf(ACTS.wave)).toBeGreaterThanOrEqual(PAUSE);
-    for (const [i, job] of JOBS.slice(0, -1).entries()) {
-      expect(STARTS[JOBS[i + 1]!] - STARTS[job] - lengthOf(ACTS[job])).toBeGreaterThanOrEqual(PAUSE);
+  it('breathes smoothly without stepping the coin or shadow scale', () => {
+    const mynt = new Actor({});
+    const wides = new Set<number>();
+    const talls = new Set<number>();
+    const shadows = new Set<number>();
+    let prevWide: number | null = null;
+    let prevTall: number | null = null;
+    let prevShadow: number | null = null;
+    for (let ms = 0; ms < 6000; ms += FRAME_MS) {
+      mynt.tick(FRAME_MS);
+      const { body, shadow } = mynt.frame();
+      const bodyScale = /scale\(([\d.]+) ([\d.]+)\)/.exec(body);
+      const shadowScale = /scale\(([\d.]+) 1\)/.exec(shadow);
+      expect(bodyScale).not.toBeNull();
+      expect(shadowScale).not.toBeNull();
+      const wide = Number(bodyScale![1]);
+      const tall = Number(bodyScale![2]);
+      const sh = Number(shadowScale![1]);
+      wides.add(wide);
+      talls.add(tall);
+      shadows.add(sh);
+      if (prevWide !== null) expect(Math.abs(wide - prevWide)).toBeLessThan(0.001);
+      if (prevTall !== null) expect(Math.abs(tall - prevTall)).toBeLessThan(0.001);
+      if (prevShadow !== null) expect(Math.abs(sh - prevShadow)).toBeLessThan(0.001);
+      prevWide = wide;
+      prevTall = tall;
+      prevShadow = sh;
     }
+    expect(wides.size).toBeGreaterThan(40);
+    expect(talls.size).toBeGreaterThan(40);
+    expect(shadows.size).toBeGreaterThan(20);
+  });
 
-    // Play the whole hero sequence in real time and check that he has settled to
-    // rest (no prop, no plane still in flight, arms back at his side) for ~1 s
-    // before each job starts.
-    const mynt = new Actor();
-    mynt.play(ACTS.wave);
-    let clock = 0;
-    for (const job of JOBS) {
-      let calmMs = 0;
-      const start = STARTS[job];
-      while (clock + FRAME_MS <= start) {
-        mynt.tick(FRAME_MS);
-        clock += FRAME_MS;
-        const frame = mynt.frame();
-        const atRest =
-          !mynt.busy &&
-          mynt.prop === null &&
-          frame.plane === null &&
-          (['r1', 'r2', 'l1', 'l2', 'bx', 'by', 'tilt'] as const).every(
-            (joint) => Math.abs(mynt.pose[joint] - REST[joint]) < 5,
-          );
-        calmMs = atRest ? calmMs + FRAME_MS : 0;
-      }
-      expect(calmMs).toBeGreaterThanOrEqual(PAUSE - 50);
-      expect(calmMs).toBeLessThanOrEqual(PAUSE + 250);
-      mynt.play(ACTS[job]);
+  it('is done with each job when the next phrase lights up', () => {
+    expect(STARTS.bilag).toBeGreaterThanOrEqual(lengthOf(ACTS.wave));
+    for (const [i, job] of JOBS.slice(0, -1).entries()) {
+      expect(STARTS[JOBS[i + 1]!] - STARTS[job]).toBeGreaterThanOrEqual(lengthOf(ACTS[job]));
     }
   });
 });

@@ -148,13 +148,34 @@ Works even without Maskinporten or an Altinn system user:
 4. Press «Merk termin som sendt fra annet program» to record the period with
    the exact amount from the XML file.
 
+## Zero-kroner periods with no vouchers
+
+VAT-registered companies must still submit a 0 kr VAT return even for quiet
+periods with no vouchers. To avoid cluttering the main table with overdue
+warnings after migrating to Myntos, past unfiled 0 kr periods with no vouchers
+are grouped into a calm summary banner above the table on `https://myntos.no/mva/`
+(for example «4 MVA-terminer uten bilag er ikke merket som sendt», and a matching
+summary banner on `https://myntos.no/frister/`):
+
+- Press **«Merk alle som sendt fra annet program»** if those 0 kr periods were
+  already filed outside Myntos. Myntos confirms in a dialog and marks all of
+  them as filed from another program with 0,00 kr without sending anything to
+  Skatteetaten or posting vouchers.
+- Open **«Vis terminer uten bilag»** and click **«Se meldingen»** on any period
+  that still needs a 0 kr return submitted from Myntos.
+
 ## Undo
 
-Press «Angre» on the term's card. The term can then be checked and sent from
-Myntos again. Do this if the mark was a mistake, or to send a corrected
-melding for that term from Myntos once the move is finished; the corrected
-melding replaces the old program's at Skatteetaten. The history under
-«Meldinger for terminen» keeps both the mark and the undo.
+Press «Angre» on the term's card and confirm in the dialog. If Myntos booked a
+VAT settlement voucher when the term was marked (shown with its voucher number),
+the dialog tells you it is booked on account `2740` and lets you tick
+**«Reverser også oppgjørsbilaget nå»** to post a linked mirror reversal voucher
+in the same step (on an open financial year), or leave it unticked to keep the
+settlement voucher booked. The term can then be checked and sent from Myntos
+again. Do this if the mark was a mistake, or to send a corrected melding for
+that term from Myntos once the move is finished; the corrected melding replaces
+the old program's at Skatteetaten. The history under «Meldinger for terminen»
+keeps both the mark and the undo.
 
 ## If something stops them
 

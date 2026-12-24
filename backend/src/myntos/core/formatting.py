@@ -2,10 +2,37 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 _CENT = Decimal("0.01")
 _ZERO = Decimal("0.00")
+
+_ENGLISH_MONTHS = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
+
+
+def format_document_date(value: date, language: str = "nb") -> str:
+    """Format a date for human-readable PDFs and delivery emails.
+
+    Returns ``23.12.2026`` in Norwegian Bokmål (``nb``) and ``23 December 2026``
+    in English (``en``) so day/month order is never ambiguous.
+    """
+    if (language or "nb").strip().lower() == "en":
+        return f"{value.day} {_ENGLISH_MONTHS[value.month - 1]} {value.year:04d}"
+    return f"{value.day:02d}.{value.month:02d}.{value.year:04d}"
 
 
 def format_orgnr(orgnr: str | None) -> str:

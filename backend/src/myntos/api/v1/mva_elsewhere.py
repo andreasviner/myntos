@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
 from myntos.api.deps import (
     CurrentCaller,
@@ -12,6 +12,7 @@ from myntos.api.deps import (
     CurrentUser,
     DbSession,
     key_write,
+    require_key_post_scope,
 )
 from myntos.core.clock import oslo_today as _today
 from myntos.domain.identity.access import Permission, require_permission
@@ -37,6 +38,7 @@ from .mva_helpers import (
 from .mva_schemas import (
     ElsewherePayload,
     FilingResponse,
+    WithdrawElsewherePayload,
     YearElsewherePayload,
     YearElsewhereResponse,
 )
@@ -46,10 +48,15 @@ router = APIRouter()
 
 @router.post(
     "/companies/{company_id}/mva/termin/annet-program",
-    openapi_extra=key_write("merke en mva-termin som sendt fra et annet program"),
+    openapi_extra=key_write(
+        "merke en mva-termin som sendt fra et annet program",
+        post_when_body="book_settlement",
+        post_label="merke en mva-termin som sendt fra et annet program og bokføre mva-oppgjøret",
+    ),
 )
 async def mark_filed_elsewhere(
     payload: ElsewherePayload,
+    request: Request,
     context: CurrentCompany,
     caller: CurrentCaller,
     user: CurrentUser,
@@ -82,22 +89,28 @@ async def mark_filed_elsewhere(
 
     The answer is a filing with status ``annet_program`` and ``elsewhere`` set.
     It is a statement, not a filing: ``POST
-    /companies/{company_id}/mva/innsendinger/{filing_id}/angre`` takes it back.
+    /companies/{company_id}/mva/innsendinger/{filing_id}/angre`` takes it back
+    (and can optionally reverse any settlement voucher booked here).
 
-    A key may ask for this, and it waits for the person's approval: it says
-    something about what was sent to the state, which only the person knows.
+    **Agent key scopes:** needs ``write`` when ``book_settlement`` is ``false``
+    (default). Because ``book_settlement: true`` posts an immutable ledger
+    voucher, an agent key MUST hold the ``post`` scope (403 ``missing_scope``
+    for a write-only key, or 202 ``approval_pending`` on ``/godkjenning/`` when
+    ``post`` is set to ask-first).
 
-    Refusals: 409 ``not_vat_registered``; 409 ``period_not_over``; 409
+    Refusals: 403 ``missing_scope`` (write-only key with ``book_settlement:
+    true``); 409 ``not_vat_registered``; 409 ``period_not_over``; 409
     ``already_filed`` when Myntos filed the period itself; 409
     ``filed_elsewhere`` when it is recorded already; 422
     ``invalid_filing_date`` for a day in the future or before the period
     ended; 422 ``invalid_period`` (including ``book_settlement: true`` together
     with ``voucher_id``) or ``unknown_naering``; 404
     ``voucher_not_found`` when ``voucher_id`` is not an imported VAT
-    settlement of this company. Needs ``ledger:write``, as filing does; a key
-    needs ``write``.
+    settlement of this company. Needs ``ledger:write``, as filing does.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    if payload.book_settlement:
+        require_key_post_scope(caller, request)
     company = context.company
     setup = await naering_module.load(db, company)
     chosen = await service.effective_naering_for_year(
@@ -126,17 +139,36 @@ async def mark_filed_elsewhere(
         book_settlement=payload.book_settlement,
     )
     paid = await service.payments(db, company, [filing])
-    return _filing_response(filing, settlement=paid.get(filing.id))
+    info_map = (
+        await service.settlement_voucher_info(db, company, [filing.settlement_transaction_pk])
+        if filing.settlement_transaction_pk is not None
+        else {}
+    )
+    return _filing_response(
+        filing,
+        settlement=paid.get(filing.id),
+        settlement_info=(
+            info_map.get(filing.settlement_transaction_pk)
+            if filing.settlement_transaction_pk is not None
+            else None
+        ),
+    )
 
 
 @router.post(
     "/companies/{company_id}/mva/aar/annet-program",
     openapi_extra=key_write(
-        "merke alle avsluttede mva-terminer i et år som sendt fra et annet program"
+        "merke alle avsluttede mva-terminer i et år som sendt fra et annet program",
+        post_when_body="book_settlement",
+        post_label=(
+            "merke avsluttede mva-terminer i et år som sendt fra et annet program "
+            "og bokføre mva-oppgjørene"
+        ),
     ),
 )
 async def mark_year_filed_elsewhere(
     payload: YearElsewherePayload,
+    request: Request,
     context: CurrentCompany,
     caller: CurrentCaller,
     user: CurrentUser,
@@ -162,14 +194,22 @@ async def mark_year_filed_elsewhere(
     Each created record is undoable via
     ``POST /companies/{company_id}/mva/innsendinger/{filing_id}/angre``.
 
-    Refusals: 403 ``permission_denied`` (needs ``ledger:write``); 409
+    **Agent key scopes:** needs ``write`` when ``book_settlement`` is ``false``
+    (default). When ``book_settlement: true``, an agent key MUST hold ``post``
+    (403 ``missing_scope`` for a write-only key; 202 ``approval_pending`` when
+    ``post`` is ask-first).
+
+    Refusals: 403 ``permission_denied`` (needs ``ledger:write``); 403
+    ``missing_scope`` (write-only key with ``book_settlement: true``); 409
     ``company_orgnr_required``; 409 ``not_vat_registered`` when the company was
     not VAT-applicable during ``aar``; 409 ``period_not_over`` when no
     applicable period in ``aar`` has ended yet; 409 ``closed_financial_year``
     when ``book_settlement: true`` is requested for a closed year; 422
-    ``unknown_naering``. Needs ``ledger:write``; a key needs ``write``.
+    ``unknown_naering``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    if payload.book_settlement:
+        require_key_post_scope(caller, request)
     company = context.company
     require_company_orgnr(company, feature="MVA-melding")
     setup = await naering_module.load(db, company)
@@ -245,26 +285,52 @@ async def mark_year_filed_elsewhere(
         created.append(filing)
 
     paid = await service.payments(db, company, created) if created else {}
+    settlement_pks = [
+        f.settlement_transaction_pk for f in created if f.settlement_transaction_pk is not None
+    ]
+    info_map = (
+        await service.settlement_voucher_info(db, company, settlement_pks) if settlement_pks else {}
+    )
     return YearElsewhereResponse(
         company_id=company.id,
         year=year,
         naering=chosen.category.value,
         marked_count=len(created),
         skipped_count=skipped_count,
-        filings=[_filing_response(filing, settlement=paid.get(filing.id)) for filing in created],
+        filings=[
+            _filing_response(
+                filing,
+                settlement=paid.get(filing.id),
+                settlement_info=(
+                    info_map.get(filing.settlement_transaction_pk)
+                    if filing.settlement_transaction_pk is not None
+                    else None
+                ),
+            )
+            for filing in created
+        ],
     )
 
 
 @router.post(
     "/companies/{company_id}/mva/innsendinger/{filing_id}/angre",
-    openapi_extra=key_write("angre at en mva-termin er merket som sendt fra et annet program"),
+    openapi_extra=key_write(
+        "angre at en mva-termin er merket som sendt fra et annet program",
+        post_when_body="reverse_settlement",
+        post_label=(
+            "angre merking av mva-termin som sendt fra et annet program "
+            "og reversere mva-oppgjørsbilaget"
+        ),
+    ),
 )
 async def withdraw_filed_elsewhere(
     filing_id: int,
+    request: Request,
     context: CurrentCompany,
     caller: CurrentCaller,
     user: CurrentUser,
     db: DbSession,
+    payload: WithdrawElsewherePayload | None = None,
 ) -> FilingResponse:
     """Take back a «Sendt fra et annet program» statement («Angre»).
 
@@ -275,19 +341,42 @@ async def withdraw_filed_elsewhere(
     never withdrawn this way; a filed melding is only ever replaced by a newer
     one.
 
-    Refusals: 404 ``filing_not_found``, also for another company's filing; 409
-    ``not_filed_elsewhere`` for anything but a standing statement. Needs
-    ``ledger:write``; a key needs ``write``, and the request waits for the
-    person's approval.
+    **Settlement vouchers:** when the statement also booked a Myntos MVA
+    settlement voucher (``settlement_voucher_id``), the response reports
+    ``had_settlement_voucher: true`` and ``settlement_voucher_no``. By default
+    (empty body or ``reverse_settlement: false``) that posted settlement
+    voucher stays in the ledger (``settlement_reversed: false``). Pass
+    ``{"reverse_settlement": true}`` to also post a linked mirror reversal
+    voucher in the same transaction (returning ``settlement_reversed: true``,
+    ``reversal_voucher_id``, and ``reversal_voucher_no``). Imported SAF-T
+    settlement vouchers (``elsewhere.voucher_id``) are never reversed here.
+
+    **Agent key scopes:** needs ``write`` when ``reverse_settlement`` is
+    ``false`` or omitted. Passing ``reverse_settlement: true`` posts an
+    immutable reversal voucher and therefore requires the ``post`` scope (403
+    ``missing_scope`` for a write-only key; 202 ``approval_pending`` when
+    ``post`` is ask-first).
+
+    Refusals: 403 ``missing_scope`` (write-only key with
+    ``reverse_settlement: true``); 404 ``filing_not_found``, also for another
+    company's filing; 409 ``not_filed_elsewhere`` for anything but a standing
+    statement; 409 ``closed_financial_year`` or 409 ``period_locked`` when
+    ``reverse_settlement: true`` targets a closed year or locked month. Needs
+    ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    reverse_settlement = payload.reverse_settlement if payload is not None else False
+    if reverse_settlement:
+        require_key_post_scope(caller, request)
     filing = await service.get_filing(db, context.company, filing_id, lock=True)
-    await elsewhere.withdraw(
+    outcome = await elsewhere.withdraw(
         db,
         filing,
+        company=context.company,
         # The key's person approved the request, so it is theirs either way;
         # the key id says it went through an agent.
         user_id=user.id,
         key_id=caller.key.key.id if caller.key is not None else None,
+        reverse_settlement=reverse_settlement,
     )
-    return _filing_response(filing)
+    return _filing_response(filing, withdraw_result=outcome)

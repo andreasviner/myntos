@@ -1037,11 +1037,13 @@ def test_doc_mail_and_faktura_brand_helpers_respect_custom_brand_config(
     assert EMAIL_LOGO_CONTENT_ID == "company-logo@myntos.no"
     assert email_logo_content_id() == "company-logo@myntos.no"
     default_err = DocumentMailNotConfiguredError()
-    assert "Myntos sender aldri" in str(default_err)
+    assert "midlertidig utilgjengelig" in str(default_err)
+    assert "EEA_DOC_MAIL_" not in str(default_err)
+    assert ".env" not in str(default_err)
     default_err_en = translate_error_detail(
         "document_mail_not_configured", str(default_err), language="en"
     )
-    assert "Myntos never sends invoices" in default_err_en
+    assert "Email delivery of documents is temporarily unavailable" in default_err_en
 
     custom_brand = ext.BrandConfig(
         name="TestBrand",
@@ -1052,12 +1054,12 @@ def test_doc_mail_and_faktura_brand_helpers_respect_custom_brand_config(
 
     # 1. doc_mail not-configured message (nb + en), settings fallback, and MIME From fallback.
     custom_err = DocumentMailNotConfiguredError()
-    assert "TestBrand sender aldri" in str(custom_err)
+    assert "midlertidig utilgjengelig" in str(custom_err)
     assert "Myntos" not in str(custom_err)
     custom_err_en = translate_error_detail(
         "document_mail_not_configured", str(custom_err), language="en"
     )
-    assert "TestBrand never sends invoices" in custom_err_en
+    assert "Email delivery of documents is temporarily unavailable" in custom_err_en
     assert "Myntos" not in custom_err_en
 
     default_settings = EeaDocMailSettings()

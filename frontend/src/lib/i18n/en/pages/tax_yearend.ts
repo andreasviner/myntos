@@ -2207,6 +2207,9 @@ const EXACT: Record<string, string> = {
   'Henter fristene …': 'Loading deadlines …',
   'Selskapet er ikke registrert i Merverdiavgiftsregisteret, så det har ingen mva-frister.':
     'This company is not registered in the VAT Register, so it has no VAT deadlines.',
+  'Mva-registrerte selskaper må også levere 0 kr-melding for terminer uten bilag. Merk dem som sendt fra annet program eller lever 0 kr-melding under Mva-melding.':
+    'VAT-registered companies must also file a 0 kr return for periods with no vouchers. Mark them as filed from another program or submit a 0 kr return under VAT return.',
+  'Se terminene →': 'View periods →',
   Hvor: 'Where',
   'Abonner i kalender (.ics)': 'Subscribe in calendar (.ics)',
   'Få selskapets lovpålagte frister rett inn i Apple Kalender, Google Kalender eller Outlook, med påminnelser 7 dager og 1 dag før fristen. Kalenderen inneholder bare frister og selskapsnavn, aldri beløp eller regnskapstall.':
@@ -2374,7 +2377,18 @@ const EXACT: Record<string, string> = {
   'Åpne terminen med «Se meldingen» for å merke den som sendt og lukke mva-kontoene, merk alle avsluttede terminer i året på en gang, eller hent tidligere meldinger fra Altinn.':
     'Open a period with "View return" to mark it as filed and close the VAT accounts, mark all ended periods for the year at once, or import previous returns from Altinn.',
   'Merk alle avsluttede terminer': 'Mark all ended periods',
+  'Merk alle som sendt fra annet program': 'Mark all as filed from another program',
   'Merk hele året som sendt fra annet program': 'Mark the entire year as filed from another program',
+  'Mva-registrerte selskaper må også levere 0 kr-melding for terminer uten bilag. Har du allerede levert dem i et annet program, kan du merke alle på en gang, eller åpne en termin under for å levere 0 kr-melding her.':
+    'VAT-registered companies must also submit a 0 kr return for periods with no vouchers. If you have already filed them in another program, you can mark all of them at once, or open a period below to file a 0 kr return here.',
+  'Vis terminer uten bilag': 'Show periods with no vouchers',
+  'Angre merking som sendt fra annet program': 'Undo "filed from another program" mark',
+  'Termin:': 'Period:',
+  'Reverser også oppgjørsbilaget nå': 'Also reverse the settlement voucher now',
+  'Oppretter et motbilag som nullstiller oppgjørsbilaget på konto 2740. Begge bilag blir stående i regnskapet med lenke mellom seg.':
+    'Posts a mirror reversal voucher that cancels the settlement voucher on account 2740. Both vouchers remain linked in the ledger.',
+  'Angre merking': 'Undo mark',
+  'Merk som sendt fra annet program': 'Mark as filed from another program',
   'Om merker for tidligere år og annet program': 'About badges for previous years and other programs',
   'Påvirker ikke regnskapet:': 'Does not affect your accounts:',
   'Merker på denne siden for terminer som er sendt fra et annet program er kun til oversikt. De endrer ikke bokførte bilag, avsluttede regnskapsår eller saldoen i inneværende år.':

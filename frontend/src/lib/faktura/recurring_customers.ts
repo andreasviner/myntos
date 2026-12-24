@@ -292,11 +292,12 @@ export function renderSelectedCustomers(ctx: FakturaContext): void {
 
 function addPartyToSelection(ctx: FakturaContext, party: Party, initialEmail = ''): void {
   if (selectedCustomers.some((item) => item.partyId === party.id)) return;
+  const resolvedInitialEmail = initialEmail.trim() || (party.email ?? '').trim();
   const entry: SelectedRecurringCustomer = {
     partyId: party.id,
     name: party.name,
     orgnr: party.orgnr,
-    recipientEmail: initialEmail,
+    recipientEmail: resolvedInitialEmail,
   };
   selectedCustomers.push(entry);
   populateRecurringParties(ctx);
@@ -304,8 +305,8 @@ function addPartyToSelection(ctx: FakturaContext, party: Party, initialEmail = '
   syncSingleCustomerRefChips(ctx);
   onCustomersChanged?.();
 
-  // If the customer has a primary CRM contact email and none was typed manually, pre-fill gently.
-  if (!initialEmail) {
+  // If the customer has no saved Party.email and none was typed manually, fall back to CRM contacts.
+  if (!resolvedInitialEmail) {
     fetchPartyContacts(ctx, party.id, (contacts) => {
       const primary = sortPartyContacts(contacts).find((c) => (c.email ?? '').trim() !== '');
       if (primary && entry.recipientEmail === '') {
@@ -427,6 +428,7 @@ export function bindRecurringCustomersEvents(
       party_type: 'kunde',
       name,
       orgnr: orgnrDigits || null,
+      email: email || null,
       address_line: addressLine,
       postal_code: postalCode,
       city,

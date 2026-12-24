@@ -63,7 +63,7 @@ export interface BankPageActions {
   refreshRules(): Promise<void>;
   updateRulesSummary(): void;
   refreshPsd2Accounts(allowAutoFetch?: boolean): Promise<void>;
-  openMultiMatchDialog(line: BankLine): Promise<void>;
+  openMultiMatchDialog(line: BankLine, options?: { preselectInvoiceId?: number }): Promise<void>;
   openCompositeDialog(line: BankLine): void;
   openMultiVoucherDialog(line: BankLine): Promise<void>;
   openEntryDetailsDialog(line: BankLine): Promise<void>;

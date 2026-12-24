@@ -152,8 +152,8 @@ async def post_payroll_run(
                 ]
                 raise PayrollRunConflictError(
                     f"det finnes allerede en bokført ordinær lønnskjøring for {run.period} for "
-                    f"{', '.join(dup_names)}. Bekreft med allow_duplicate=true hvis du vil "
-                    "bokføre fastlønn på nytt i samme måned."
+                    f"{', '.join(dup_names)}. Bekreft at du vil bokføre fastlønn på nytt i "
+                    "samme måned."
                 )
 
     # Resolve and persist explicit prior-year vs. same-year holiday pay splits,
@@ -198,9 +198,8 @@ async def post_payroll_run(
                         f"kan ikke bokføre feriepengeutbetaling ({ln.holiday_pay_payout:.2f} kr) "
                         f"for {ln.employee_name} uten å vite hvilket år feriepengene ble opptjent. "
                         f"Oppdater utkastet og oppgi om feriepengene er opptjent i {run.year - 1} "
-                        f'(trekkfritt: holiday_pay_earning_year="prior") eller i {run.year} '
-                        f'(skattepliktig: holiday_pay_earning_year="current"), eller fordel '
-                        "beløpet på holiday_pay_prior_year_part og holiday_pay_same_year_part."
+                        f"(trekkfritt) eller i {run.year} (skattepliktig), eller fordel beløpet "
+                        "mellom årene."
                     )
                 prior_part = split_res.prior_year_part
                 same_year_part = split_res.same_year_part

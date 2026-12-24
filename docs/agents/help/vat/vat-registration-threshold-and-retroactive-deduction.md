@@ -18,6 +18,7 @@ etterfakturering av mva, and tilbakegående avgiftsoppgjør (mval § 8-6) on
 
 - «Hvordan ser jeg hvor langt unna 50 000 kr-grensen for mva jeg er?»
 - «Hva gjør jeg når jeg passerer 50 000 kr i omsetning i Myntos?»
+- «Teller fakturaer importert fra et annet regnskapsprogram med i 50 000 kr-grensen for mva-registrering?»
 - «Hvordan etterfakturerer jeg mva i Myntos?»
 - «Hvordan fører jeg tilbakegående avgiftsoppgjør i Myntos?»
 - "How do I become VAT-registered and claim pre-registration VAT in Myntos?"
@@ -85,6 +86,22 @@ etterfakturering av mva, and tilbakegående avgiftsoppgjør (mval § 8-6) on
 - If pre-registration turnover in the first VAT termin must be reported on VAT
   code 6, or if etterfakturert VAT must be shifted between termins, use
   «MVA-justeringer» (`https://myntos.no/mva-justeringer/`).
+- **Imported turnover from another program:** Skatteetaten counts all taxable
+  turnover over 12 months across both your previous program and Myntos. The
+  MVA registration application itself must always be submitted at Skatteetaten
+  (neither Myntos nor AI chat can submit it for you). Imported vouchers
+  (journal `IMPORT`) booked on accounts `3000-3199` without VAT code `6` count
+  automatically toward the 50 000 kr bar on «Mva-registrering». If your
+  previous program (for example Fiken, Conta, Visma, or Tripletex) booked
+  pre-registration sales to `3200`/`3220` or with SAF-T code `6`, they land in
+  excluded income; if those sales are actually taxable under mval § 2-1, you
+  can reclassify them to `3100` without code `6` via a manual voucher so the
+  progress bar reflects them. Never mark earlier periods as «Sendt fra et annet
+  program» on «Mva-melding» before the company was VAT-registered (no VAT
+  returns existed before registration). Automated «Etterfakturering av mva»
+  covers 0 % invoices issued inside Myntos; imported 0 % invoices from an
+  earlier program are handled by issuing a VAT invoice or credit/reissue after
+  activating VAT registration.
 
 ## Related
 

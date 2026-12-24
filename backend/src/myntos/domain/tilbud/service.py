@@ -21,6 +21,7 @@ from typing import Final
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Select, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -64,6 +65,7 @@ _DISCOUNT_PERCENT_EXPONENT: Final = -4
 _RATE_EXPONENT: Final = -6
 _MONEY_EXPONENT: Final = -2
 _QUOTE_PREFIX: Final = "T-"
+_MAX_NUMBER_RETRIES: Final = 5
 
 
 class _UnsetType:
@@ -76,6 +78,7 @@ UNSET: Final[_UnsetType] = _UnsetType()
 class QuoteStatusAction(enum.StrEnum):
     """Lifecycle actions accepted by ``POST .../tilbud/{quote_id}/status``."""
 
+    UTKAST = "utkast"
     SENDT = "sendt"
     AKSEPTERT = "akseptert"
     AVSLATT = "avslatt"
@@ -397,7 +400,56 @@ def _validate_buyer_country(value: str | None) -> str:
         raise InvalidQuoteError(str(error)) from error
 
 
-def _snapshot_buyer(quote: Quote, party: Party) -> None:
+def _is_quote_number_collision(error: IntegrityError) -> bool:
+    raw = str(getattr(error, "orig", error)).lower()
+    return (
+        "uq_quote_company_id" in raw
+        or "uq_quote_company_number" in raw
+        or ("quote_number" in raw and ("unique" in raw or "duplicate" in raw))
+    )
+
+
+def _clone_lines(lines: Sequence[QuoteLine]) -> list[QuoteLine]:
+    return [
+        QuoteLine(
+            company_id=line.company_id,
+            line_no=line.line_no,
+            product_id=line.product_id,
+            description=line.description,
+            quantity=line.quantity,
+            unit=line.unit,
+            unit_price=line.unit_price,
+            discount_percent=line.discount_percent,
+            tax_code=line.tax_code,
+            tax_rate=line.tax_rate,
+            income_account_number=line.income_account_number,
+            net_amount=line.net_amount,
+            vat_amount=line.vat_amount,
+        )
+        for line in lines
+    ]
+
+
+def _resolved_party_is_business(party: Party) -> bool:
+    """Resolve ``buyer_is_business`` for a saved customer party.
+
+    Customers with a 9-digit Norwegian orgnr are always businesses; otherwise
+    honor explicit ``Party.is_business`` (``False`` for private consumers) and
+    default to ``True`` when unset so B2B checks are never bypassed silently.
+    """
+    if party.orgnr:
+        return True
+    if party.is_business is not None:
+        return bool(party.is_business)
+    return True
+
+
+def _snapshot_buyer(
+    quote: Quote,
+    party: Party,
+    *,
+    buyer_is_business: bool | None = None,
+) -> None:
     quote.party_id = party.id
     quote.buyer_name = party.name
     quote.buyer_orgnr = party.orgnr
@@ -405,6 +457,9 @@ def _snapshot_buyer(quote: Quote, party: Party) -> None:
     quote.buyer_postal_code = party.postal_code
     quote.buyer_city = party.city
     quote.buyer_country = party.country
+    quote.buyer_is_business = (
+        _resolved_party_is_business(party) if buyer_is_business is None else bool(buyer_is_business)
+    )
 
 
 async def list_quotes(
@@ -473,7 +528,7 @@ async def create_quote(
     buyer_postal_code: str | None = None,
     buyer_city: str | None = None,
     buyer_country: str | None = None,
-    buyer_is_business: bool = True,
+    buyer_is_business: bool | None = None,
     buyer_reference: str | None = None,
     issue_date: date | None = None,
     valid_until: date | None = None,
@@ -518,41 +573,62 @@ async def create_quote(
         document_discount_rate, document_discount_amount, lines=built_lines
     )
 
-    quote_number = await _next_quote_number(db, company)
-    now = utc_now()
-    quote = Quote(
-        company_id=company.id,
-        quote_number=quote_number,
-        kind=kind,
-        status=QuoteStatus.UTKAST,
-        buyer_name=cleaned_buyer_name,
-        buyer_is_business=buyer_is_business,
-        buyer_reference=_clean_text(buyer_reference),
-        issue_date=resolved_issue_date,
-        valid_until=valid_until,
-        delivery_date=delivery_date,
-        language=resolved_language,
-        document_discount_rate=checked_rate,
-        document_discount_amount=checked_amount,
-        intro_text=_clean_text(intro_text),
-        terms_text=_clean_text(terms_text),
-        created_by_user_id=created_by_user_id,
-        created_at=now,
-        updated_at=now,
-    )
-    if chosen_party is not None:
-        _snapshot_buyer(quote, chosen_party)
-    else:
-        quote.buyer_orgnr = _clean_orgnr(buyer_orgnr)
-        quote.buyer_address_line = _clean_text(buyer_address_line)
-        quote.buyer_postal_code = _clean_text(buyer_postal_code)
-        quote.buyer_city = _clean_text(buyer_city)
-        quote.buyer_country = _validate_buyer_country(buyer_country)
+    cleaned_buyer_orgnr = _clean_orgnr(buyer_orgnr) if chosen_party is None else None
+    cleaned_buyer_address = _clean_text(buyer_address_line) if chosen_party is None else None
+    cleaned_buyer_postal = _clean_text(buyer_postal_code) if chosen_party is None else None
+    cleaned_buyer_city = _clean_text(buyer_city) if chosen_party is None else None
+    cleaned_buyer_country = _validate_buyer_country(buyer_country) if chosen_party is None else "NO"
+    resolved_manual_business = True if buyer_is_business is None else bool(buyer_is_business)
+    cleaned_buyer_ref = _clean_text(buyer_reference)
+    cleaned_intro = _clean_text(intro_text)
+    cleaned_terms = _clean_text(terms_text)
 
-    quote.lines = built_lines
-    db.add(quote)
-    await db.flush()
-    return quote
+    # Serialize per-company quote number assignment on PostgreSQL via FOR UPDATE
+    # on the Company row, with a savepoint retry loop as a SQLite/race backstop.
+    await db.scalar(select(Company.id).where(Company.id == company.id).with_for_update())
+
+    now = utc_now()
+    for attempt in range(_MAX_NUMBER_RETRIES):
+        quote_number = await _next_quote_number(db, company)
+        quote = Quote(
+            company_id=company.id,
+            quote_number=quote_number,
+            kind=kind,
+            status=QuoteStatus.UTKAST,
+            buyer_name=cleaned_buyer_name,
+            buyer_is_business=resolved_manual_business,
+            buyer_reference=cleaned_buyer_ref,
+            issue_date=resolved_issue_date,
+            valid_until=valid_until,
+            delivery_date=delivery_date,
+            language=resolved_language,
+            document_discount_rate=checked_rate,
+            document_discount_amount=checked_amount,
+            intro_text=cleaned_intro,
+            terms_text=cleaned_terms,
+            created_by_user_id=created_by_user_id,
+            created_at=now,
+            updated_at=now,
+        )
+        if chosen_party is not None:
+            _snapshot_buyer(quote, chosen_party, buyer_is_business=buyer_is_business)
+        else:
+            quote.buyer_orgnr = cleaned_buyer_orgnr
+            quote.buyer_address_line = cleaned_buyer_address
+            quote.buyer_postal_code = cleaned_buyer_postal
+            quote.buyer_city = cleaned_buyer_city
+            quote.buyer_country = cleaned_buyer_country
+
+        quote.lines = built_lines if attempt == 0 else _clone_lines(built_lines)
+        try:
+            async with db.begin_nested():
+                db.add(quote)
+                await db.flush()
+            return quote
+        except IntegrityError as error:
+            if not _is_quote_number_collision(error) or attempt == _MAX_NUMBER_RETRIES - 1:
+                raise
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 async def update_quote(
@@ -579,6 +655,7 @@ async def update_quote(
     intro_text: str | _UnsetType | None = UNSET,
     terms_text: str | _UnsetType | None = UNSET,
     lines: Sequence[QuoteLineInput] | _UnsetType = UNSET,
+    today: date | None = None,
 ) -> Quote:
     """Update an existing quote or order confirmation. Refused once accepted or invoiced."""
     quote = await get_quote(db, company=company, quote_id=quote_id)
@@ -632,6 +709,15 @@ async def update_quote(
     if not isinstance(delivery_date, _UnsetType):
         quote.delivery_date = delivery_date
     _validate_dates(quote.issue_date, quote.valid_until)
+
+    # Extending or clearing the reply deadline on an expired quote revives it
+    # automatically so it is no longer stuck in ``utlopt`` with a future deadline.
+    if (
+        not isinstance(valid_until, _UnsetType)
+        and quote.status is QuoteStatus.UTLOPT
+        and (quote.valid_until is None or quote.valid_until >= (today or today_in_norway()))
+    ):
+        quote.status = QuoteStatus.SENDT if quote.sent_at is not None else QuoteStatus.UTKAST
 
     if not isinstance(language, _UnsetType):
         quote.language = _validate_language(language)
@@ -700,7 +786,16 @@ async def transition_status(
 
     now = utc_now()
 
-    if action is QuoteStatusAction.SENDT:
+    if action is QuoteStatusAction.UTKAST:
+        if quote.status not in (QuoteStatus.AVSLATT, QuoteStatus.UTLOPT):
+            raise InvalidQuoteTransitionError(
+                f"kan ikke gjenåpne som utkast fra status '{quote.status.value}'"
+            )
+        quote.status = QuoteStatus.UTKAST
+        quote.declined_at = None
+        quote.accepted_at = None
+        quote.accepted_fingerprint = None
+    elif action is QuoteStatusAction.SENDT:
         if quote.status not in (QuoteStatus.UTKAST, QuoteStatus.SENDT):
             raise InvalidQuoteTransitionError(
                 f"kan ikke markere som sendt fra status '{quote.status.value}'"

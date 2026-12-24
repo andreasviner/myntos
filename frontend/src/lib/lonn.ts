@@ -8,6 +8,23 @@
 import { normaliseAmount } from './amount';
 import type { PayrollRunPaymentItemStatus, PayrollRunPaymentStatus } from './api';
 import { formatDecimalDisplay, formatDecimalInput } from './format';
+import {
+  activeEmploymentsForPeriod,
+  defaultBaseSalaryForPeriod,
+  type DefaultBaseSalaryResult,
+  type ProrationEmploymentLike,
+} from './lonn_proration';
+import {
+  nextNorwegianBusinessDay,
+  previousNorwegianBusinessDay,
+} from './norwegian_holidays';
+
+export {
+  activeEmploymentsForPeriod,
+  defaultBaseSalaryForPeriod,
+  type DefaultBaseSalaryResult,
+  type ProrationEmploymentLike,
+};
 
 export const BANK_KID_WARNING =
   'Viktig ved betaling til Skatteetaten (7694 05 24802): Merk aldri bankoverføringen med ' +
@@ -217,7 +234,7 @@ export type EmploymentDraftValidation =
         monthly_salary: string;
         fte_percent: string;
         hours_per_week: string;
-        occupation_code: string;
+        occupation_code: string | null;
         arbeidsforhold_id: string | null;
         salary_type: EmploymentSalaryType;
         remuneration_type: EmploymentSalaryType;
@@ -301,6 +318,19 @@ export function validateEmploymentDraft(input: EmploymentDraftInput): Employment
     };
   }
 
+  const rawOcc = input.occupationCode.trim();
+  let occupationCode: string | null = null;
+  if (rawOcc !== '') {
+    if (!/^\d{7}$/.test(rawOcc)) {
+      return {
+        ok: false,
+        error:
+          'Yrkeskode (STYRK-98) må være 7 siffer. Søk etter stillingstittel og velg fra listen, eller la feltet stå tomt til senere.',
+      };
+    }
+    occupationCode = rawOcc;
+  }
+
   return {
     ok: true,
     payload: {
@@ -308,7 +338,7 @@ export function validateEmploymentDraft(input: EmploymentDraftInput): Employment
       monthly_salary: monthlySalary,
       fte_percent: ftePercent,
       hours_per_week: hoursPerWeek,
-      occupation_code: input.occupationCode.trim(),
+      occupation_code: occupationCode,
       arbeidsforhold_id: input.arbeidsforholdId.trim() || null,
       salary_type: salaryType,
       remuneration_type: salaryType,
@@ -320,7 +350,10 @@ export function validateEmploymentDraft(input: EmploymentDraftInput): Employment
 
 /**
  * Compute the ISO payday (`YYYY-MM-DD`) for `(year, month)` clamped to the month's
- * last calendar day (mirrors backend `_default_payday`).
+ * last calendar day and shifted backward onto the last preceding Norwegian bank day
+ * when it falls on a weekend or Norwegian public holiday (mirrors backend
+ * `_default_payday`). Falls forward within the same month only if stepping backward
+ * would leave `(year, month)` (for example preferred day 1 on 1 January or 1 May).
  */
 export function defaultPaydayForPeriod(year: number, month: number, preferredDay: number): string {
   if (!Number.isInteger(year) || year < 2020 || year > 2100) return '';
@@ -330,7 +363,13 @@ export function defaultPaydayForPeriod(year: number, month: number, preferredDay
     : 25;
   const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const day = Math.min(clampedPref, lastDay);
-  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const ymPrefix = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+  const raw = `${ymPrefix}-${String(day).padStart(2, '0')}`;
+  const candidate = previousNorwegianBusinessDay(raw);
+  if (!candidate.startsWith(ymPrefix)) {
+    return nextNorwegianBusinessDay(raw);
+  }
+  return candidate;
 }
 
 /**

@@ -64,10 +64,14 @@ posted to the ledger until you convert one to an invoice and issue that invoice.
    - «Marker sendt»: marks the draft as sent.
    - «Akseptert»: marks the quote accepted by the customer.
    - «Avslått»: marks the quote declined.
+   - «Gjenåpne som utkast»: reopens a declined («Avslått») or expired («Utløpt»)
+     quote as an editable draft so you can revise and resend it.
    - «Lag ordrebekreftelse»: promotes a «Tilbud» into an «Ordrebekreftelse»
      and marks it accepted.
-   - «Rediger»: loads the quote back into the form (available until it is
-     converted to an invoice).
+   - «Rediger»: loads the quote back into the form (available while not
+     accepted or converted to an invoice). If an expired quote's «Svarfrist
+     (gyldig til)» is extended to today or a future date, its status returns
+     to «Sendt» (or «Utkast») automatically.
    - «Slett»: removes a draft (`Utkast` only).
 
 ## If something stops them

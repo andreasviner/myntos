@@ -56,6 +56,8 @@ class MultiMatchInvoicesRequest(BaseModel):
         default_factory=list, max_length=MAX_ALLOCATIONS
     )
     description: str | None = Field(default=None, max_length=255)
+    allow_overpayment: bool = False
+    overpayment_account_number: str | None = Field(default=None, max_length=32)
 
 
 class CompositeFromLineItemRequest(BaseModel):

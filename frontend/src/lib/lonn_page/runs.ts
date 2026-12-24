@@ -18,6 +18,7 @@ import {
 } from '../lonn';
 import { openPsd2PayDialog } from '../psd2_pay_flow';
 import { buildDraftEditorForm } from './draft_editor';
+import { createRunConfirmDialog } from './run_confirm_dialog';
 import {
   cell,
   mayManage,
@@ -34,6 +35,8 @@ export interface RunsController {
 }
 
 export function createRunsController(ctx: LonnPageContext): RunsController {
+  const runConfirmDialog = createRunConfirmDialog();
+
   function renderRuns(list: ExtendedPayrollRun[]): void {
     ctx.currentRuns = list;
     const writable = mayWrite(ctx);
@@ -184,28 +187,16 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
             postBtn.className = 'btn btn-primary btn-small';
             postBtn.textContent = 'Bokfør lønnskjøring';
             postBtn.addEventListener('click', () => {
-              postBtn.disabled = true;
               setStatus(ctx.runsStatus, '');
-              void postPayrollRun(ctx.company.id, run.id)
-                .then(() => {
-                  setStatus(
-                    ctx.runsStatus,
-                    `Lønnskjøringen for ${formatPeriodLabel(run.year, run.month)} er bokført i journal LONN.`,
-                    'ok',
-                  );
-                  return refreshSafely(ctx);
-                })
-                .catch((err: unknown) => {
-                  setStatus(
-                    ctx.runsStatus,
-                    err instanceof ApiError
-                      ? err.message
-                      : 'Klarte ikke å bokføre lønnskjøringen.',
-                  );
-                })
-                .finally(() => {
-                  postBtn.disabled = false;
-                });
+              runConfirmDialog.open('post', run, async () => {
+                await postPayrollRun(ctx.company.id, run.id);
+                setStatus(
+                  ctx.runsStatus,
+                  `Lønnskjøringen for ${formatPeriodLabel(run.year, run.month)} er bokført i journal LONN.`,
+                  'ok',
+                );
+                await refreshSafely(ctx);
+              });
             });
 
             const editDraftBtn = document.createElement('button');
@@ -225,19 +216,19 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
             delBtn.className = 'btn btn-ghost btn-small';
             delBtn.textContent = 'Slett utkast';
             delBtn.addEventListener('click', () => {
-              delBtn.disabled = true;
               setStatus(ctx.runsStatus, '');
-              void deletePayrollRun(ctx.company.id, run.id)
-                .then(() => ctx.actions.refreshAll())
-                .catch((err: unknown) => {
-                  setStatus(
-                    ctx.runsStatus,
-                    err instanceof ApiError ? err.message : 'Klarte ikke å slette utkastet.',
-                  );
-                })
-                .finally(() => {
-                  delBtn.disabled = false;
-                });
+              runConfirmDialog.open('delete', run, async () => {
+                await deletePayrollRun(ctx.company.id, run.id);
+                setStatus(
+                  ctx.runsStatus,
+                  t(
+                    `Utkastet for ${formatPeriodLabel(run.year, run.month)} er slettet.`,
+                    `Draft for ${formatPeriodLabel(run.year, run.month)} deleted.`,
+                  ),
+                  'ok',
+                );
+                await refreshSafely(ctx);
+              });
             });
             actions.append(postBtn, editDraftBtn, delBtn);
             card.append(actions, draftEditor.editorForm);

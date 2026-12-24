@@ -21,6 +21,7 @@ from myntos.domain.leverandor.service import SupplierInvoiceLineInput
 from myntos.domain.mottak import account_booking as mottak_account_booking
 from myntos.domain.mottak import address as address_rules
 from myntos.domain.mottak import auto_ki as mottak_auto_ki
+from myntos.domain.mottak import private_outlay as mottak_private_outlay
 from myntos.domain.mottak import spam as mottak_spam
 from myntos.domain.mottak import voucher_state
 from myntos.domain.mottak.allocation import ensure_inbox_address as ensure_inbox_address
@@ -359,6 +360,9 @@ async def book_mail_document(
     account_number: str | None = None,
     dimension_value_ids: Sequence[int] = (),
     as_supplier_invoice: bool = False,
+    paid_privately: bool = False,
+    paid_by_role: mottak_private_outlay.PaidByRole | None = None,
+    paid_by_name: str | None = None,
     invoice_number: str | None = None,
     due_date: date | None = None,
     payment_reference: str | None = None,
@@ -369,6 +373,10 @@ async def book_mail_document(
     created_via_agent_key_id: int | None = None,
 ) -> tuple[IncomingMailDocument, Transaction]:
     """Book a received email attachment (plus optional extra inbox docs) into the ledger."""
+    if paid_privately and as_supplier_invoice:
+        raise MailDocumentInvalidError(
+            "et bilag kan ikke føres både som ubetalt leverandørfaktura og som privat utlegg"
+        )
     doc = await db.scalar(
         select(IncomingMailDocument)
         .where(
@@ -409,7 +417,25 @@ async def book_mail_document(
     fallback_text = doc.subject or doc.filename or doc.sender_email
     text = (description or fallback_text).strip()[:255]
 
-    if lines is not None and len(lines) > 0:
+    if paid_privately:
+        voucher = await mottak_private_outlay.record_private_outlay(
+            db,
+            company=company,
+            occurred_on=occurred_on,
+            description=text,
+            gross_amount=gross_amount,
+            type_code=type_code,
+            account_number=account_number,
+            tax_code=tax_code,
+            lines=lines,
+            party_id=party_id,
+            dimension_value_ids=dimension_value_ids,
+            is_credit_note=is_credit_note,
+            paid_by_role=paid_by_role,
+            paid_by_name=paid_by_name,
+            created_by_user_id=created_by_user_id,
+        )
+    elif lines is not None and len(lines) > 0:
         if as_supplier_invoice:
             if party_id is None:
                 raise MailDocumentInvalidError(

@@ -941,6 +941,8 @@ def test_eea_doc_mail_never_falls_back_to_cloudflare_and_returns_503(
     assert status_resp.json()["configured"] is False
     assert status_resp.json()["provider"] == "none"
     assert status_resp.json()["uses_cloudflare"] is False
+    assert "EEA_DOC_MAIL" not in status_resp.json()["guidance"]
+    assert ".env" not in status_resp.json()["guidance"]
 
     send_resp = write(
         portal_client,
@@ -954,7 +956,11 @@ def test_eea_doc_mail_never_falls_back_to_cloudflare_and_returns_503(
     )
     assert send_resp.status_code == 503, send_resp.text
     assert send_resp.json()["code"] == "document_mail_not_configured"
-    assert "EEA_DOC_MAIL_SMTP_HOST" in send_resp.json()["detail"]
+    detail = send_resp.json()["detail"]
+    assert "midlertidig utilgjengelig" in detail
+    assert "EEA_DOC_MAIL" not in detail
+    assert ".env" not in detail
+    assert "installasjonen" not in detail
 
 
 def test_eea_doc_mail_smtp_success_and_failure_audit_log(
