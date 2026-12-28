@@ -20,7 +20,7 @@
     "og-image": "node scripts/generate-og-image.mjs"
   },
   "dependencies": {
-    "astro": "7.5.1"
+    "astro": "7.5.3"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
@@ -29,7 +29,7 @@
     "sharp": "^0.35.6",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12",
-    "wrangler": "^4.173.1"
+    "wrangler": "^4.177.0"
   },
   "pnpm": {
     "executionEnv": {
