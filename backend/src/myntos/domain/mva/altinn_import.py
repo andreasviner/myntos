@@ -40,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
 from myntos.core.clock import oslo_today
 from myntos.core.config import Settings, get_settings
-from myntos.core.xml_safe import DeclarationRefusedError, local_name, make_safe_parser
+from myntos.core.xml_safe import DeclarationRefusedError, local_name, parse_xml_bytes
 from myntos.domain.altinn import dialoger
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.ledger import vatstatus
@@ -282,23 +282,17 @@ class XmlMvaImportResult:
 
 
 def _parse_xml_safe(raw_bytes: bytes) -> ET.Element:
-    """Parse ``raw_bytes`` with :func:`make_safe_parser` (refuses DTD/entities)."""
+    """Parse ``raw_bytes`` with :func:`parse_xml_bytes` (refuses DTD/entities/deep nesting)."""
     if not raw_bytes or not raw_bytes.strip():
         raise MeldingNotBuildableError("XML-filen er tom.")
     if len(raw_bytes) > MAX_MVA_XML_BYTES:
         raise MeldingNotBuildableError("XML-filen er for stor (maks 10 MB).")
-    builder = ET.TreeBuilder()
-    parser = make_safe_parser()
-    parser.StartElementHandler = builder.start
-    parser.EndElementHandler = builder.end
-    parser.CharacterDataHandler = builder.data
     try:
-        parser.Parse(raw_bytes, True)
-        return builder.close()
+        return parse_xml_bytes(raw_bytes)
     except DeclarationRefusedError as err:
         raise MeldingNotBuildableError(
-            "XML-filen inneholder DOCTYPE eller entitetserklæringer og ble avvist av "
-            "sikkerhetsgrunner."
+            "XML-filen inneholder DOCTYPE, entitetserklæringer eller for dyp struktur og ble "
+            "avvist av sikkerhetsgrunner."
         ) from err
     except (expat.ExpatError, ET.ParseError) as err:
         raise MeldingNotBuildableError(

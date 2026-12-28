@@ -184,8 +184,8 @@ class CreateRebillExpenseRequest(BaseModel):
 
 class InvoiceProjectRequest(BaseModel):
     group_by: Literal["aktivitet", "linje"] = "aktivitet"
-    entry_ids: list[int] | None = None
-    expense_ids: list[int] | None = None
+    entry_ids: list[int] | None = Field(default=None, max_length=2000)
+    expense_ids: list[int] | None = Field(default=None, max_length=500)
     date_from: date | None = None
     date_to: date | None = None
     include_expenses: bool = True

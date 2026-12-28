@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { normaliseAmount } from './amount';
+import {
+  formatOreBigInt,
+  formatOreNumber,
+  isZeroDecimal,
+  normaliseAmount,
+  parseDecimalToOreBigInt,
+  parseDecimalToOreNumber,
+  parseOreBigInt,
+} from './amount';
 
 describe('normaliseAmount', () => {
   it('reads Norwegian amounts as decimal strings without making numbers of them', () => {
@@ -27,5 +35,27 @@ describe('normaliseAmount', () => {
     expect(normaliseAmount('2 500,125', 3)).toBe('2500.125');
     expect(normaliseAmount('0,45', 4)).toBe('0.45');
     expect(normaliseAmount('1,00005', 4)).toBeNull();
+  });
+
+  it('converts between decimal strings and exact øre without float drift', () => {
+    expect(parseDecimalToOreBigInt('1 234,56')).toBe(123456n);
+    expect(parseDecimalToOreBigInt('-0,00')).toBe(0n);
+    expect(parseDecimalToOreBigInt('')).toBeNull();
+    expect(parseDecimalToOreBigInt('', { emptyAsZero: true })).toBe(0n);
+    expect(parseOreBigInt('bad')).toBe(0n);
+    expect(formatOreBigInt(123456n)).toBe('1234.56');
+    expect(formatOreBigInt(-50n)).toBe('-0.50');
+
+    expect(parseDecimalToOreNumber('1 234,56')).toBe(123456);
+    expect(parseDecimalToOreNumber('')).toBeNull();
+    expect(formatOreNumber(123456)).toBe('1234.56');
+    expect(formatOreNumber(-50)).toBe('-0.50');
+
+    expect(isZeroDecimal('0.00')).toBe(true);
+    expect(isZeroDecimal('-0')).toBe(true);
+    expect(isZeroDecimal('0.01')).toBe(false);
+    expect(isZeroDecimal('', { emptyIsZero: false })).toBe(false);
+    expect(isZeroDecimal('', { emptyIsZero: true })).toBe(true);
+    expect(isZeroDecimal(null, { emptyIsZero: true })).toBe(true);
   });
 });

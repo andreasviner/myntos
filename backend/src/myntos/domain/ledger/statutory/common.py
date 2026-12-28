@@ -5,22 +5,18 @@ from __future__ import annotations
 import sys
 from datetime import date
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import OSLO, oslo_today
 from myntos.domain.ledger.errors import InvalidReportPeriodError
 from myntos.domain.ledger.models import Company, FinancialYear
 
 ZERO = Decimal("0.00")
-_OSLO = ZoneInfo("Europe/Oslo")
+_OSLO = OSLO
 
-
-def today_in_norway() -> date:
-    """Current calendar date in Europe/Oslo."""
-    return utc_now().astimezone(_OSLO).date()
+today_in_norway = oslo_today
 
 
 def _today_in_norway() -> date:

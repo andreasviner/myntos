@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, status
+from dataclasses import asdict
+from datetime import date
+from typing import Annotated
+
+from fastapi import APIRouter, Query, status
 
 from myntos.api.deps import (
+    KEY_READ,
     CurrentCompany,
     CurrentUser,
     DbSession,
@@ -13,10 +18,12 @@ from myntos.api.deps import (
 from myntos.api.v1.lager_schemas import (
     ReverseStocktakeRequest,
     ReverseStocktakeResponse,
+    StockCountResponse,
     StocktakeLineResponse,
     StocktakeRequest,
     StocktakeResponse,
 )
+from myntos.core.clock import as_utc
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.lager import service as lager_service
 
@@ -41,6 +48,9 @@ async def run_lager_stocktake(
     records ``telling`` adjustment movements for every non-zero variance, and
     returns ``current_1460_balance``, ``target_1460_balance``, ``ledger_delta``,
     and ``ledger_reconciliation_diff`` (``ledger_delta - total_variance_value_nok``).
+
+    The complete count list is always saved, also when nothing differed
+    (``count_id``, read back with ``GET …/lager/varetelling``).
 
     When ``post_to_ledger=true``, reconciles NS 4102 ``1460 Varelager`` against
     the company's total inventory value as of ``counted_on`` by posting the
@@ -109,7 +119,43 @@ async def run_lager_stocktake(
         voucher_id=result.voucher_id,
         voucher_no=result.voucher_no,
         journal_id=result.journal_id,
+        count_id=result.count_id,
     )
+
+
+@router.get(
+    "/companies/{company_id}/lager/varetelling",
+    summary="List saved stock count lists (varetellingslister)",
+    openapi_extra=KEY_READ,
+)
+async def list_lager_stocktakes(
+    context: CurrentCompany,
+    db: DbSession,
+    aar: Annotated[int | None, Query(ge=2000, le=2100)] = None,
+) -> list[StockCountResponse]:
+    """List the company's saved count lists, newest count first (at most 200).
+
+    Every stocktake keeps its complete list, also when nothing differed: each item
+    with quantity, unit, value and how the value was calculated (``valuation``:
+    ``vektet_snitt``, ``fifo``, or ``oppgitt`` when a unit cost was entered), and the
+    total. This is the documentation of stock that bokføringsforskriften § 6-1
+    asks for. Names and values are those of the day of the count.
+
+    ``aar`` limits the list to counts dated in that calendar year. ``reversed`` is
+    true when the count's voucher was reversed afterwards. Counts made before
+    Myntos kept the lists are not here. Read-only; needs ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    counts = await lager_service.list_counts(
+        db,
+        company=context.company,
+        first_day=date(aar, 1, 1) if aar is not None else None,
+        last_day=date(aar, 12, 31) if aar is not None else None,
+    )
+    return [
+        StockCountResponse.model_validate(asdict(count) | {"created_at": as_utc(count.created_at)})
+        for count in counts
+    ]
 
 
 @router.post(

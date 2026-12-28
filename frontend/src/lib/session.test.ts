@@ -6,7 +6,12 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { clearClientSessionState, safeNext, safeRedirectPath } from './session';
+import {
+  clearClientSessionState,
+  safeLoginContinuePath,
+  safeNext,
+  safeRedirectPath,
+} from './session';
 
 describe('safeNext / safeRedirectPath', () => {
   it('keeps a page of our own, with its query and anchor', () => {
@@ -52,6 +57,19 @@ describe('safeNext / safeRedirectPath', () => {
       expect(safeRedirectPath(attack)).toBe('/');
       expect(safeNext(attack)).toBe('/');
     }
+  });
+
+  it('prevents self-redirect loops on /logg-inn and /registrer (case-insensitively)', () => {
+    expect(safeLoginContinuePath('/faktura/')).toBe('/faktura/');
+    expect(safeLoginContinuePath('/invitasjon/')).toBe('/invitasjon/');
+    expect(safeLoginContinuePath('/logg-inn')).toBe('/');
+    expect(safeLoginContinuePath('/logg-inn/')).toBe('/');
+    expect(safeLoginContinuePath('/Logg-Inn/?neste=/bilag/')).toBe('/');
+    expect(safeLoginContinuePath('/LOGG-INN#top')).toBe('/');
+    expect(safeLoginContinuePath('/registrer')).toBe('/');
+    expect(safeLoginContinuePath('/Registrer/?neste=/faktura/')).toBe('/');
+    expect(safeLoginContinuePath('/logg-inn-hjelp/')).toBe('/logg-inn-hjelp/');
+    expect(safeLoginContinuePath('//evil.example/')).toBe('/');
   });
 });
 
@@ -485,5 +503,66 @@ describe('session resilience during transient network / 5xx outages', () => {
     expect(window.localStorage.getItem('myntos.first-run-dismissed')).toBeNull();
     expect(window.localStorage.getItem('myntos.import-invite-dismissed')).toBeNull();
     expect(window.localStorage.getItem('myntos.ehf-nudge-skjult')).toBeNull();
+  });
+
+  it('clears cached lastSession and pending idempotency keys on clearClientSessionState()', async () => {
+    setupSessionDom({ signedIn: true, pathname: '/logg-inn/' });
+    let fetchCalls = 0;
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      fetchCalls += 1;
+      if (String(url).includes('/auth/me')) {
+        return new Response(
+          JSON.stringify({
+            user: {
+              id: 7,
+              email: 'ada@example.no',
+              full_name: 'Ada',
+              email_verified: true,
+              has_password: true,
+              providers: [],
+            },
+            memberships: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      throw new TypeError('Failed to fetch');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+
+    const mod = await import('./session');
+    const api = await import('./api');
+    const firstSession = await mod.loadSession();
+    expect(firstSession?.user.email).toBe('ada@example.no');
+
+    // Trigger a transient write failure so an idempotency key is cached.
+    await expect(
+      api.json('/api/v1/companies/7/parties', 'POST', { name: 'Kunde AS' }),
+    ).rejects.toThrow();
+
+    // Clear session without reloading (e.g. "Logg ut" on /logg-inn/).
+    mod.clearClientSessionState();
+
+    // Patching cached user preferences must NOT revive the signed-out session.
+    mod.patchCachedSessionUser({ hide_agent_invite_warning: true });
+    const countBefore = fetchCalls;
+    await mod.loadSession();
+    expect(fetchCalls).toBe(countBefore + 1);
+  });
+
+  it('can preserve myntos.pending-invite when switching accounts during invitation acceptance', async () => {
+    setupSessionDom({ signedIn: true, pathname: '/invitasjon/' });
+    window.sessionStorage.setItem('myntos.pending-invite', '{"token":"inv-123"}');
+    window.sessionStorage.setItem('myntos.ki.handoff', '{"prompt":"secret"}');
+    vi.resetModules();
+
+    const mod = await import('./session');
+    mod.clearClientSessionState({ keepPendingInvite: true });
+    expect(window.sessionStorage.getItem('myntos.pending-invite')).toBe('{"token":"inv-123"}');
+    expect(window.sessionStorage.getItem('myntos.ki.handoff')).toBeNull();
+
+    mod.clearClientSessionState();
+    expect(window.sessionStorage.getItem('myntos.pending-invite')).toBeNull();
   });
 });

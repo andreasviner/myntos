@@ -93,7 +93,6 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   import {
     SHIFT_STATUS_LABELS,
     SWAP_STATUS_LABELS,
-    escapeHtml,
     fmtDateNo,
     fmtHours,
   } from '../lib/format';
@@ -126,82 +125,167 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     }
     $('vakt-root').hidden = false;
 
+    const makeEmptyRow = (colspan: number, message: string): HTMLTableRowElement => {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = colspan;
+      td.className = 'muted';
+      td.textContent = message;
+      tr.appendChild(td);
+      return tr;
+    };
+
     const myBody = $('my-shifts-body');
     if (data.my_shifts.length === 0) {
-      myBody.innerHTML = '<tr><td colspan="6" class="muted">Ingen publiserte vakter i denne perioden.</td></tr>';
+      myBody.replaceChildren(
+        makeEmptyRow(6, t('Ingen publiserte vakter i denne perioden.', 'No published shifts in this period.')),
+      );
     } else {
-      myBody.innerHTML = data.my_shifts
-        .map(
-          (s) => `
-          <tr>
-            <td class="mono-cell"><strong>${fmtDateNo(s.shift_date)}</strong></td>
-            <td class="mono-cell">${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)}</td>
-            <td>${escapeHtml(s.role_label)}${s.department_label ? ` · ${escapeHtml(s.department_label)}` : ''}</td>
-            <td class="num">${fmtHours(s.planned_hours)} t</td>
-            <td><span class="badge ${s.status === 'bytte_onsket' ? 'badge-warn' : 'badge-ok'}">${escapeHtml(Object.hasOwn(SHIFT_STATUS_LABELS, s.status) ? SHIFT_STATUS_LABELS[s.status] : s.status)}</span></td>
-            <td class="actions-col">
-              ${s.status === 'publisert' ? `<button class="btn btn-ghost btn-sm" type="button" data-swap="${s.id}" data-label="${fmtDateNo(s.shift_date)} ${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)}">Be om bytte</button>` : ''}
-            </td>
-          </tr>`,
-        )
-        .join('');
-      myBody.querySelectorAll<HTMLButtonElement>('[data-swap]').forEach((btn) => {
-        btn.onclick = () => {
-          pendingSwapShiftId = Number(btn.dataset.swap);
-          $('swap-dialog-meta').textContent = btn.dataset.label ?? '';
-          $<HTMLTextAreaElement>('swap-reason').value = '';
-          ($<HTMLDialogElement>('swap-dialog')).showModal();
-          $<HTMLTextAreaElement>('swap-reason').focus();
-        };
-      });
+      myBody.replaceChildren(
+        ...data.my_shifts.map((s) => {
+          const tr = document.createElement('tr');
+
+          const tdDate = document.createElement('td');
+          tdDate.className = 'mono-cell';
+          const dateStrong = document.createElement('strong');
+          dateStrong.textContent = fmtDateNo(s.shift_date);
+          tdDate.appendChild(dateStrong);
+
+          const tdTime = document.createElement('td');
+          tdTime.className = 'mono-cell';
+          tdTime.textContent = `${s.start_time}–${s.end_time}`;
+
+          const tdRole = document.createElement('td');
+          tdRole.textContent = s.department_label ? `${s.role_label} · ${s.department_label}` : s.role_label;
+
+          const tdHours = document.createElement('td');
+          tdHours.className = 'num';
+          tdHours.textContent = `${fmtHours(s.planned_hours)} ${t('t', 'h')}`;
+
+          const tdStatus = document.createElement('td');
+          const badge = document.createElement('span');
+          badge.className = `badge ${s.status === 'bytte_onsket' ? 'badge-warn' : 'badge-ok'}`;
+          badge.textContent = Object.hasOwn(SHIFT_STATUS_LABELS, s.status) ? SHIFT_STATUS_LABELS[s.status] : s.status;
+          tdStatus.appendChild(badge);
+
+          const tdAct = document.createElement('td');
+          tdAct.className = 'actions-col';
+          if (s.status === 'publisert') {
+            const btn = document.createElement('button');
+            btn.className = 'btn btn-ghost btn-sm';
+            btn.type = 'button';
+            btn.textContent = t('Be om bytte', 'Request swap');
+            const label = `${fmtDateNo(s.shift_date)} ${s.start_time}–${s.end_time}`;
+            btn.onclick = () => {
+              pendingSwapShiftId = s.id;
+              $('swap-dialog-meta').textContent = label;
+              $<HTMLTextAreaElement>('swap-reason').value = '';
+              ($<HTMLDialogElement>('swap-dialog')).showModal();
+              $<HTMLTextAreaElement>('swap-reason').focus();
+            };
+            tdAct.appendChild(btn);
+          }
+
+          tr.append(tdDate, tdTime, tdRole, tdHours, tdStatus, tdAct);
+          return tr;
+        }),
+      );
     }
 
     const openBody = $('open-shifts-body');
     if (data.open_shifts.length === 0) {
-      openBody.innerHTML = '<tr><td colspan="5" class="muted">Ingen ledige vakter akkurat nå.</td></tr>';
+      openBody.replaceChildren(
+        makeEmptyRow(5, t('Ingen ledige vakter akkurat nå.', 'No open shifts right now.')),
+      );
     } else {
-      openBody.innerHTML = data.open_shifts
-        .map(
-          (s) => `
-          <tr>
-            <td class="mono-cell"><strong>${fmtDateNo(s.shift_date)}</strong></td>
-            <td class="mono-cell">${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)}</td>
-            <td>${escapeHtml(s.role_label)}${s.department_label ? ` · ${escapeHtml(s.department_label)}` : ''}</td>
-            <td class="num">${fmtHours(s.planned_hours)} t</td>
-            <td class="actions-col"><button class="btn btn-primary btn-sm" type="button" data-claim="${s.id}">Ta vakt</button></td>
-          </tr>`,
-        )
-        .join('');
-      openBody.querySelectorAll<HTMLButtonElement>('[data-claim]').forEach((btn) => {
-        btn.onclick = async () => {
-          const idle = btn.textContent ?? '';
-          btn.disabled = true;
-          btn.textContent = t('Lagrer …', 'Saving …');
-          try {
-            await api.claimShift(cid, Number(btn.dataset.claim));
-          } catch (err) {
-            showBanner(err instanceof Error ? err.message : 'Kunne ikke ta vakten.', 'err');
-            btn.disabled = false;
-            btn.textContent = idle;
-            return;
-          }
-          const okMsg = 'Vakten er nå tildelt deg!';
-          showBanner(okMsg);
-          await refreshAfterWrite(refresh, showBanner, okMsg);
-        };
-      });
+      openBody.replaceChildren(
+        ...data.open_shifts.map((s) => {
+          const tr = document.createElement('tr');
+
+          const tdDate = document.createElement('td');
+          tdDate.className = 'mono-cell';
+          const dateStrong = document.createElement('strong');
+          dateStrong.textContent = fmtDateNo(s.shift_date);
+          tdDate.appendChild(dateStrong);
+
+          const tdTime = document.createElement('td');
+          tdTime.className = 'mono-cell';
+          tdTime.textContent = `${s.start_time}–${s.end_time}`;
+
+          const tdRole = document.createElement('td');
+          tdRole.textContent = s.department_label ? `${s.role_label} · ${s.department_label}` : s.role_label;
+
+          const tdHours = document.createElement('td');
+          tdHours.className = 'num';
+          tdHours.textContent = `${fmtHours(s.planned_hours)} ${t('t', 'h')}`;
+
+          const tdAct = document.createElement('td');
+          tdAct.className = 'actions-col';
+          const btn = document.createElement('button');
+          btn.className = 'btn btn-primary btn-sm';
+          btn.type = 'button';
+          btn.textContent = t('Ta vakt', 'Claim shift');
+          btn.onclick = async () => {
+            const idle = btn.textContent ?? '';
+            btn.disabled = true;
+            btn.textContent = t('Lagrer …', 'Saving …');
+            try {
+              await api.claimShift(cid, s.id);
+            } catch (err) {
+              showBanner(err instanceof Error ? err.message : 'Kunne ikke ta vakten.', 'err');
+              btn.disabled = false;
+              btn.textContent = idle;
+              return;
+            }
+            const okMsg = 'Vakten er nå tildelt deg!';
+            showBanner(okMsg);
+            await refreshAfterWrite(refresh, showBanner, okMsg);
+          };
+          tdAct.appendChild(btn);
+
+          tr.append(tdDate, tdTime, tdRole, tdHours, tdAct);
+          return tr;
+        }),
+      );
     }
 
     const swBox = $('swaps-box');
     if (swaps.length === 0) {
       swBox.textContent = 'Ingen vaktbytte-forespørsler.';
     } else {
-      swBox.innerHTML = `<table class="data-table"><thead><tr><th>Vakt</th><th>Rolle</th><th>Årsak</th><th>Status</th></tr></thead><tbody>${swaps
-        .map(
-          (sw) =>
-            `<tr><td class="mono-cell">${fmtDateNo(sw.shift_date)} ${escapeHtml(sw.start_time)}–${escapeHtml(sw.end_time)}</td><td>${escapeHtml(sw.role_label)}</td><td>${escapeHtml(sw.reason ?? '–')}</td><td><span class="badge">${escapeHtml(Object.hasOwn(SWAP_STATUS_LABELS, sw.status) ? SWAP_STATUS_LABELS[sw.status] : sw.status)}</span></td></tr>`,
-        )
-        .join('')}</tbody></table>`;
+      const wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      const table = document.createElement('table');
+      table.className = 'data-table';
+      const thead = document.createElement('thead');
+      const hRow = document.createElement('tr');
+      for (const heading of [t('Vakt', 'Shift'), t('Rolle', 'Role'), t('Årsak', 'Reason'), 'Status']) {
+        const th = document.createElement('th');
+        th.textContent = heading;
+        hRow.appendChild(th);
+      }
+      thead.appendChild(hRow);
+      const tbody = document.createElement('tbody');
+      for (const sw of swaps) {
+        const tr = document.createElement('tr');
+        const tdShift = document.createElement('td');
+        tdShift.className = 'mono-cell';
+        tdShift.textContent = `${fmtDateNo(sw.shift_date)} ${sw.start_time}–${sw.end_time}`;
+        const tdRole = document.createElement('td');
+        tdRole.textContent = sw.role_label;
+        const tdReason = document.createElement('td');
+        tdReason.textContent = sw.reason ?? '–';
+        const tdSt = document.createElement('td');
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = Object.hasOwn(SWAP_STATUS_LABELS, sw.status) ? SWAP_STATUS_LABELS[sw.status] : sw.status;
+        tdSt.appendChild(badge);
+        tr.append(tdShift, tdRole, tdReason, tdSt);
+        tbody.appendChild(tr);
+      }
+      table.append(thead, tbody);
+      wrap.appendChild(table);
+      swBox.replaceChildren(wrap);
     }
   }
 
@@ -251,20 +335,3 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
   init();
 </script>
-
-<style>
-  .mono-cell { font-family: var(--font-numeric); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .portal-dialog {
-    margin: auto;
-    padding: 0;
-    width: min(28rem, calc(100vw - 1.5rem));
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: var(--fg);
-    box-shadow: var(--shadow-lifted);
-  }
-  .portal-dialog::backdrop { background: rgb(6 19 16 / 42%); backdrop-filter: blur(3px); }
-  .dialog-body { display: grid; gap: 0.85rem; padding: 1.35rem 1.45rem; }
-  .dialog-body h2, .dialog-body p { margin: 0; }
-</style>

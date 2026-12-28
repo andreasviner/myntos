@@ -77,3 +77,27 @@ class PrepaymentHasApplicationsError(LeverandorError):
 
 class PrepaymentApplicationAlreadyReversedError(LeverandorError):
     """The prepayment application has already been reversed."""
+
+
+class SupplierCreditNoteApplicationNotFoundError(SupplierInvoiceNotFoundError):
+    """No such supplier credit-note offset application in this company."""
+
+
+class InvalidCreditNoteOffsetError(InvalidSupplierInvoiceError):
+    """The credit-note offset target, currency, amount, or reversal reason is invalid."""
+
+
+class CreditNoteOffsetSupplierMismatchError(PrepaymentSupplierMismatchError):
+    """A supplier credit note can only be offset against an invoice from the same supplier."""
+
+
+class CreditNoteOffsetExceedsRemainingError(PrepaymentExceedsRemainingError):
+    """The requested offset exceeds the credit note's remaining open balance."""
+
+
+class CreditNoteOffsetAlreadyReversedError(PrepaymentApplicationAlreadyReversedError):
+    """The supplier credit-note offset application has already been reversed."""
+
+
+class CreditNoteHasOffsetApplicationsError(SupplierInvoiceHasPaymentsError):
+    """Cannot reverse a credit note or invoice while non-reversed offsets still stand."""

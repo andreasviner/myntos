@@ -405,7 +405,7 @@ def test_all_error_message_en_pattern_templates_are_valid() -> None:
     [
         "Kontoen har allerede 5 bevegelser i perioden 01.03.2026\u201331.03.2026. "
         "2 linje(r) med samme dato, retning og beløp hoppes over for å unngå duplikater.",
-        "Kontoen har allerede 5 bevegelser fra tidligere import eller PSD2 i perioden "
+        "Kontoen har allerede 5 bevegelser fra tidligere import eller en tilkoblet bank i perioden "
         "01.03.2026\u201331.03.2026. Kontroller at du ikke importerer duplikater.",
         "openai-apps-challenge er ikke konfigurert",
         "Leverandøren rapporterte 25 % mva, men selskapet er ikke mva-registrert på "

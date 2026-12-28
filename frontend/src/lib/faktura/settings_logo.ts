@@ -45,7 +45,7 @@ export function syncAdvancedDefaultStyleAction(ctx: FakturaContext): void {
   const selected = selectedFormPdfStyle(ctx);
   const companyDefault = normalizePdfStyle(ctx.state.company?.invoice_pdf_style);
   const isDefault = selected === companyDefault;
-  show(ctx.dom.advancedStyleSetDefaultBtn, ctx.state.mayWrite && !isDefault);
+  show(ctx.dom.advancedStyleSetDefaultBtn, ctx.state.mayWriteBooks && !isDefault);
   show(ctx.dom.advancedStyleDefaultBadge, isDefault && selected !== 'standard');
 }
 
@@ -67,7 +67,7 @@ export function logoLayoutSyncState(ctx: FakturaContext, dataUrl: string | null)
     orgnrText,
     dataUrl,
     layout: ctx.state.company.logo_layout,
-    writable: ctx.state.mayWrite,
+    writable: ctx.state.mayWriteBooks,
   };
 }
 
@@ -121,7 +121,7 @@ export function handleLogoLayoutSaved(ctx: FakturaContext, nextLayout: LogoLayou
       companyId: ctx.state.company.id,
       style: ctx.state.company.invoice_email_style ?? ctx.state.company.invoice_pdf_style,
       logoLayout: nextLayout,
-      writable: ctx.state.mayWrite,
+      writable: ctx.state.mayWriteBooks,
     });
   }
   ctx.widgets.previewDetail.clear();
@@ -171,9 +171,9 @@ export function setLogoPreviewData(ctx: FakturaContext, dataUrl: string | null):
     ctx.state.currentLogoUrl = null;
   }
   ctx.state.currentLogoDataUrl = dataUrl;
-  show(ctx.dom.logoActions, ctx.state.mayWrite);
-  show(ctx.dom.advancedLogoDisclosure, ctx.state.mayWrite || dataUrl !== null);
-  show(ctx.dom.advancedLogoActions, ctx.state.mayWrite);
+  show(ctx.dom.logoActions, ctx.state.mayWriteBooks);
+  show(ctx.dom.advancedLogoDisclosure, ctx.state.mayWriteBooks || dataUrl !== null);
+  show(ctx.dom.advancedLogoActions, ctx.state.mayWriteBooks);
   ctx.dom.logoSelectorName.textContent = ctx.state.company.name;
   ctx.dom.logoSelectorOrgnr.textContent = ctx.state.company.orgnr
     ? orgnummer(ctx.state.company.orgnr)
@@ -192,11 +192,11 @@ export function setLogoPreviewData(ctx: FakturaContext, dataUrl: string | null):
     ctx.dom.advancedLogoThumb.replaceChildren();
     show(ctx.dom.logoPreviewWrap, false);
     show(ctx.dom.logoDropHint, false);
-    show(ctx.dom.logoEmptyDrop, ctx.state.mayWrite);
-    show(ctx.dom.logoEmptyHint, !ctx.state.mayWrite);
+    show(ctx.dom.logoEmptyDrop, ctx.state.mayWriteBooks);
+    show(ctx.dom.logoEmptyHint, !ctx.state.mayWriteBooks);
     show(ctx.dom.logoDeleteBtn, false);
     show(ctx.dom.advancedLogoBar, false);
-    show(ctx.dom.advancedLogoEmptyDrop, ctx.state.mayWrite);
+    show(ctx.dom.advancedLogoEmptyDrop, ctx.state.mayWriteBooks);
     show(ctx.dom.advancedLogoDeleteBtn, false);
     ctx.dom.logoUploadBtn.textContent = t('Last opp firmalogo', 'Upload company logo');
     ctx.dom.advancedLogoUploadBtn.textContent = t('Last opp firmalogo', 'Upload company logo');
@@ -216,19 +216,19 @@ export function setLogoPreviewData(ctx: FakturaContext, dataUrl: string | null):
     showInitialsFallback: true,
   });
   show(ctx.dom.logoPreviewWrap, true);
-  show(ctx.dom.logoDropHint, ctx.state.mayWrite);
+  show(ctx.dom.logoDropHint, ctx.state.mayWriteBooks);
   show(ctx.dom.logoEmptyDrop, false);
   show(ctx.dom.logoEmptyHint, false);
-  show(ctx.dom.logoDeleteBtn, ctx.state.mayWrite);
+  show(ctx.dom.logoDeleteBtn, ctx.state.mayWriteBooks);
   show(ctx.dom.advancedLogoBar, true);
   show(ctx.dom.advancedLogoEmptyDrop, false);
-  show(ctx.dom.advancedLogoDeleteBtn, ctx.state.mayWrite);
+  show(ctx.dom.advancedLogoDeleteBtn, ctx.state.mayWriteBooks);
   ctx.dom.logoUploadBtn.textContent = t('Bytt logo', 'Replace logo');
   ctx.dom.advancedLogoUploadBtn.textContent = t('Bytt logo', 'Replace logo');
 }
 
 export async function refreshLogo(ctx: FakturaContext): Promise<string | null> {
-  show(ctx.dom.logoActions, ctx.state.mayWrite);
+  show(ctx.dom.logoActions, ctx.state.mayWriteBooks);
   if (!ctx.state.company.has_logo) {
     setLogoPreviewData(ctx, null);
     return null;
@@ -284,13 +284,13 @@ export async function doUploadFakturaLogo(ctx: FakturaContext, file: File): Prom
 }
 
 export function openFakturaLogoPicker(ctx: FakturaContext): void {
-  if (!ctx.state.mayWrite || ctx.dom.logoUploadBtn.disabled) return;
+  if (!ctx.state.mayWriteBooks || ctx.dom.logoUploadBtn.disabled) return;
   ctx.dom.logoFileInput.click();
 }
 
 export function wireLogoDropzone(ctx: FakturaContext, zone: HTMLElement): void {
   zone.addEventListener('dragover', (event) => {
-    if (!ctx.state.mayWrite) return;
+    if (!ctx.state.mayWriteBooks) return;
     event.preventDefault();
     zone.dataset.dragover = 'true';
   });
@@ -300,7 +300,7 @@ export function wireLogoDropzone(ctx: FakturaContext, zone: HTMLElement): void {
     }
   });
   zone.addEventListener('drop', (event) => {
-    if (!ctx.state.mayWrite) return;
+    if (!ctx.state.mayWriteBooks) return;
     event.preventDefault();
     delete zone.dataset.dragover;
     const dropped = event.dataTransfer?.files?.[0];
@@ -366,7 +366,7 @@ export function createSettingsWidgets(ctx: FakturaContext) {
           companyId: ctx.state.company.id,
           style: nextStyle,
           logoLayout: ctx.state.company.email_logo_layout ?? ctx.state.company.logo_layout,
-          writable: ctx.state.mayWrite,
+          writable: ctx.state.mayWriteBooks,
         });
       }
       paintSettingsSummaryLogoAndStyle(ctx);
@@ -401,7 +401,7 @@ export function createSettingsWidgets(ctx: FakturaContext) {
         companyId: ctx.state.company.id,
         style: ctx.state.company.invoice_email_style ?? ctx.state.company.invoice_pdf_style,
         logoLayout: nextLayout,
-        writable: ctx.state.mayWrite,
+        writable: ctx.state.mayWriteBooks,
       });
       paintSettingsSummaryLogoAndStyle(ctx);
     },
@@ -427,7 +427,7 @@ export function createSettingsWidgets(ctx: FakturaContext) {
 
 export function bindSettingsLogoEvents(ctx: FakturaContext): void {
   ctx.dom.advancedStyleSetDefaultBtn.addEventListener('click', () => {
-    if (!ctx.state.mayWrite || ctx.dom.advancedStyleSetDefaultBtn.disabled) return;
+    if (!ctx.state.mayWriteBooks || ctx.dom.advancedStyleSetDefaultBtn.disabled) return;
     const nextStyle = selectedFormPdfStyle(ctx);
     ctx.dom.advancedStyleSetDefaultBtn.disabled = true;
     if (ctx.dom.advancedStyleStatus !== null) setStatus(ctx.dom.advancedStyleStatus, '');
@@ -439,7 +439,7 @@ export function bindSettingsLogoEvents(ctx: FakturaContext): void {
         ctx.widgets.settingsPdfStylePicker.sync({
           companyId: ctx.state.company.id,
           style: ctx.state.company.invoice_pdf_style,
-          writable: ctx.state.mayWrite,
+          writable: ctx.state.mayWriteBooks,
         });
         syncAdvancedDefaultStyleAction(ctx);
         if (ctx.dom.advancedStyleStatus !== null) {

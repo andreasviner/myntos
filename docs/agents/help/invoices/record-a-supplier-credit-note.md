@@ -1,6 +1,6 @@
 ---
 title: Record a supplier credit note
-description: How to book a supplier credit note (leverandørkreditnota) in Myntos depending on whether the original supplier bill is unpaid on 2400 (Leverandørfakturaer) or was already booked directly against bank on Bokfør (KONTANT). Use when someone asks how to register or post a credit note received from a supplier.
+description: How to book a supplier credit note (leverandørkreditnota) in Myntos, offset it directly against an unpaid supplier invoice on 2400 («Avregn mot faktura») or reverse an offset («Reverser avregning»), or handle a credit note when the original purchase was booked directly on Bokfør (KONTANT). Use when someone asks how to register, post, or offset a credit note received from a supplier.
 pages: /leverandorfaktura/ /kontantstrom/
 skill: myntos-leverandorfaktura
 ---
@@ -16,7 +16,8 @@ account `2400` (Leverandørgjeld) never ends up with a stray negative balance.
 - «Hvordan fører jeg en kreditnota fra en leverandør?»
 - «Hvordan registrerer jeg en leverandørkreditnota i Myntos?»
 - «Fakturaen er redusert med en kreditnota så vi bare skal betale restbeløpet»
-- "How do I book a supplier credit note in Myntos?"
+- «Hvordan avregner jeg en leverandørkreditnota mot en ubetalt leverandørfaktura?»
+- "How do I book and offset a supplier credit note against a supplier invoice in Myntos?"
 
 ## Before they start
 
@@ -36,8 +37,18 @@ account `2400` (Leverandørgjeld) never ends up with a stray negative balance.
    positive gross amount.
 4. Press «Registrer kreditnota». Myntos debits `2400` and credits the cost
    account (and `2710` if VAT applies).
-5. When paying the remaining balance, register only the actual bank transfer
-   against the original invoice.
+5. **Offset the credit note against the unpaid supplier invoice:** click
+   **«Avregn mot faktura»** on the open supplier credit note row, pick the
+   unpaid supplier invoice from the same supplier and currency, confirm the
+   offset amount (defaults to the maximum eligible amount) and date, and submit.
+   Myntos posts a zero-cash, VAT-free offset voucher on `2400` in journal
+   `KJOP`, immediately reducing the open balance on both the credit note and
+   the supplier invoice so only the remaining net amount stays payable.
+6. If an offset was applied to the wrong invoice or amount, press
+   **«Reverser avregning»** and enter a written reason (at least 5 characters)
+   to post a mirrored reversal voucher and reopen both documents automatically.
+7. When paying any remaining balance on the invoice, register only the actual
+   bank transfer against the invoice.
 
 ### Case 2: Original purchase was booked directly on «Bokfør» (1920)
 
@@ -56,9 +67,13 @@ account `2400` (Leverandørgjeld) never ends up with a stray negative balance.
   and as a manual voucher on «Manuelt bilag»: that counts the reduction twice.
 - Do not book a supplier credit note onto `2400` if there is no matching
   supplier invoice on `2400`: that leaves a negative balance on `2400`.
-- A supplier credit note on `2400` reduces the open balance total, while
-  offsetting («avregne») a supplier credit note directly against an open
-  supplier invoice is not yet a separate button in Myntos.
+- **Offsetting on `2400` («Avregn mot faktura»):** Both documents must belong
+  to the same supplier and currency. Offsetting posts an immutable zero-cash
+  voucher in journal `KJOP` (and automatically books any realized FX carrying
+  difference to `8060`/`8160` for foreign-currency bills). To undo a mistake,
+  use **«Reverser avregning»** rather than reversing the invoice first (a
+  document with active offsets cannot be reversed until its offsets are
+  reversed).
 
 ## Related
 

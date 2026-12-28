@@ -35,6 +35,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from myntos.api.v1.open_banking_ztl import reset_entry_details_cooldown
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.config import get_settings
 from myntos.domain.bank.models import LEGACY_BANK_REFERENCE_LENGTH, BankStatementLine
@@ -184,9 +185,12 @@ def test_long_encrypted_ztl_transaction_id_preserved_and_details_succeed(
     assert items[0]["connected_account_id"] == acct_id
 
     # Live entry details round-trip succeeds with the untruncated token.
-    r_det = client.get(
+    reset_entry_details_cooldown()
+    r_det = write(
+        client,
+        "POST",
         f"/api/v1/companies/{comp['id']}/betalinger/bankkobling/kontoer/{acct_id}"
-        f"/transaksjoner/{quote(LONG_ENC_TX_ID, safe='')}/detaljer"
+        f"/transaksjoner/{quote(LONG_ENC_TX_ID, safe='')}/detaljer/oppdater",
     )
     assert r_det.status_code == 200, r_det.text
     assert r_det.json()["transaction_id"] == LONG_ENC_TX_ID
@@ -279,16 +283,21 @@ def test_legacy_truncated_bank_reference_recovers_on_demand_from_archived_snapsh
     asyncio.run(_truncate_row())
 
     # Cross-company caller must still receive 404 without touching comp_a's snapshot.
-    r_other = client.get(
+    reset_entry_details_cooldown()
+    r_other = write(
+        client,
+        "POST",
         f"/api/v1/companies/{comp_b['id']}/betalinger/bankkobling/kontoer/{acct_id}"
-        f"/transaksjoner/{quote(truncated, safe='')}/detaljer"
+        f"/transaksjoner/{quote(truncated, safe='')}/detaljer/oppdater",
     )
     assert r_other.status_code == 404
 
-    # Calling /detaljer with the legacy 128-char ID recovers the full token from R2/local snapshot.
-    r_det = client.get(
+    # POST /detaljer/oppdater with legacy 128-char ID recovers full token from snapshot.
+    r_det = write(
+        client,
+        "POST",
         f"/api/v1/companies/{comp_a['id']}/betalinger/bankkobling/kontoer/{acct_id}"
-        f"/transaksjoner/{quote(truncated, safe='')}/detaljer"
+        f"/transaksjoner/{quote(truncated, safe='')}/detaljer/oppdater",
     )
     assert r_det.status_code == 200, r_det.text
     assert r_det.json()["transaction_id"] == LONG_ENC_TX_ID

@@ -26,6 +26,7 @@ and deadline date) because push messages traverse non-EEA transport relays.
 from __future__ import annotations
 
 import enum
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -49,6 +50,14 @@ DELIVERABLE_KINDS: frozenset[Kind] = frozenset(
         Kind.ARSREGNSKAP,
     }
 )
+
+#: All statutory deadlines eligible for proactive push and email reminders.
+#: ``FORSKUDDSSKATT`` is a payment deadline (no ``deliverable`` stage; only
+#: ``reminder_7d``, ``reminder_24h``, and ``reminder_6h``) and is suppressed
+#: whenever a posted non-reversed advance-tax payment marks ``frist.done=True``.
+REMINDER_KINDS: frozenset[Kind] = DELIVERABLE_KINDS | frozenset({Kind.FORSKUDDSSKATT})
+
+_FORSKUDD_TERMIN_RE = re.compile(r"(\d+)\.\s*termin", re.IGNORECASE)
 
 _MORNING_HOUR = 9
 _EVENING_HOUR = 18
@@ -177,9 +186,20 @@ def route_for_kind(kind: Kind) -> str:
     return "/frister"
 
 
+def _resolved_termin_key(frist: Frist) -> str:
+    if frist.termin is not None:
+        return str(frist.termin)
+    if frist.kind is Kind.FORSKUDDSSKATT:
+        match = _FORSKUDD_TERMIN_RE.search(frist.label)
+        if match is not None:
+            return match.group(1)
+        return frist.deadline.isoformat()
+    return "0"
+
+
 def deadline_event_key(company_id: int, frist: Frist, stage: DeadlineStage) -> str:
     """Return a stable per-company, per-filing, per-stage key for deduplication."""
-    termin_part = str(frist.termin) if frist.termin is not None else "0"
+    termin_part = _resolved_termin_key(frist)
     naering_part = frist.naering or "default"
     return (
         f"frist:{company_id}:{frist.kind.value}:{frist.year}:"
@@ -195,10 +215,10 @@ def evaluate_due_for_frist(
 ) -> list[DueDeadlineNotification]:
     """Return the stage(s) currently due to fire for one ``Frist`` at ``now``.
 
-    Never emits anything when ``frist.done is True`` (already delivered) or
+    Never emits anything when ``frist.done is True`` (already delivered/paid) or
     when the deadline day has already passed in ``Europe/Oslo``.
     """
-    if frist.kind not in DELIVERABLE_KINDS:
+    if frist.kind not in REMINDER_KINDS:
         return []
     if frist.done is True:
         return []
@@ -288,16 +308,26 @@ _EN_KIND_LABELS: dict[Kind, str] = {
     Kind.AKSJONAERREGISTEROPPGAVE: "Shareholder register return (RF-1086)",
     Kind.SKATTEMELDING: "Tax return (Skattemelding)",
     Kind.ARSREGNSKAP: "Annual accounts (Årsregnskap)",
+    Kind.FORSKUDDSSKATT: "Advance tax (Forskuddsskatt)",
 }
 
 
-def _display_label(frist: Frist, lang: str) -> str:
+def display_label(frist: Frist, lang: str) -> str:
+    """Localized statutory deadline label shared across push and email reminders."""
     if lang == "en":
         base = _EN_KIND_LABELS.get(frist.kind, frist.label)
         if frist.kind is Kind.A_MELDING and frist.termin is not None:
             return f"{base} {frist.year}-{frist.termin:02d}"
         if frist.kind is Kind.MVA_MELDING and frist.termin is not None:
             return f"{base} term {frist.termin} ({frist.year})"
+        if frist.kind is Kind.FORSKUDDSSKATT:
+            termin_no = frist.termin
+            if termin_no is None:
+                match = _FORSKUDD_TERMIN_RE.search(frist.label)
+                if match is not None:
+                    termin_no = int(match.group(1))
+            if termin_no is not None:
+                return f"{base} term {termin_no} ({frist.year})"
         return f"{base} ({frist.year})"
     return frist.label
 
@@ -313,14 +343,32 @@ def build_deadline_payload(
     lang = normalize_language(language)
     now_oslo = _as_oslo(now)
     brand = brand_display_name()
-    label = _display_label(item.frist, lang)
+    label = display_label(item.frist, lang)
     deadline_nb = item.frist.deadline.strftime("%d.%m.%Y")
     deadline_en = item.frist.deadline.isoformat()
     is_urgent = item.time_sensitive and allow_time_sensitive
     channel_id = "urgent_deadlines" if item.time_sensitive else "deadlines"
+    is_payment = item.frist.kind is Kind.FORSKUDDSSKATT
 
     if lang == "en":
-        if item.stage is DeadlineStage.DELIVERABLE:
+        if is_payment:
+            if item.stage is DeadlineStage.REMINDER_7D:
+                title = f"7 days left: {label}"
+                body = (
+                    f"Payment deadline for {label} is {deadline_en}. "
+                    "Check whether advance tax is due."
+                )
+            elif item.stage is DeadlineStage.REMINDER_24H:
+                if now_oslo.date() >= item.frist.deadline:
+                    title = f"Due today: {label}"
+                    body = f"Payment deadline for {label} is today ({deadline_en})."
+                else:
+                    title = f"Due tomorrow: {label}"
+                    body = f"Payment deadline for {label} is tomorrow ({deadline_en})."
+            else:
+                title = f"6 hours left: {label}"
+                body = f"Urgent: Payment deadline for {label} is tonight ({deadline_en})."
+        elif item.stage is DeadlineStage.DELIVERABLE:
             title = f"Ready to submit: {label}"
             body = f"You can now submit {label} in {brand}. Statutory deadline: {deadline_en}."
         elif item.stage is DeadlineStage.REMINDER_7D:
@@ -336,6 +384,23 @@ def build_deadline_payload(
         else:
             title = f"6 hours left: {label}"
             body = f"Urgent: {label} has not been submitted yet. Deadline is tonight at 23:59."
+    elif is_payment:
+        if item.stage is DeadlineStage.REMINDER_7D:
+            title = f"7 dager til frist: {label}"
+            body = (
+                f"Betalingsfrist for {label} er {deadline_nb}. "
+                "Sjekk om selskapet har forskuddsskatt å betale."
+            )
+        elif item.stage is DeadlineStage.REMINDER_24H:
+            if now_oslo.date() >= item.frist.deadline:
+                title = f"Frist i dag: {label}"
+                body = f"Betalingsfristen for {label} er i dag ({deadline_nb})."
+            else:
+                title = f"Frist i morgen: {label}"
+                body = f"Betalingsfristen for {label} er i morgen ({deadline_nb})."
+        else:
+            title = f"6 timer til frist: {label}"
+            body = f"Haster: Betalingsfristen for {label} utløper i kveld ({deadline_nb})."
     elif item.stage is DeadlineStage.DELIVERABLE:
         title = f"Klar til levering: {label}"
         body = f"Du kan nå levere {label} i {brand}. Fristen er {deadline_nb}."

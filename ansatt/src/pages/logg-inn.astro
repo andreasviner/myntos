@@ -46,11 +46,11 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     </div>
 
     <form id="totp-form" class="form-stack" novalidate hidden>
-      <p class="muted-sm totp-intro">
+      <p id="totp-intro" class="muted-sm totp-intro">
         Skriv inn engangskoden fra autentiseringsappen din, eller en av gjenopprettingskodene.
       </p>
       <div class="field">
-        <label for="totp-code">Engangskode eller gjenopprettingskode</label>
+        <label id="totp-label" for="totp-code">Engangskode eller gjenopprettingskode</label>
         <input
           id="totp-code"
           class="input num"
@@ -72,10 +72,10 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 </AnsattLayout>
 
 <script>
-  import { MYNTOS_BASE_URL, api, type LoginTotpChallenge } from '../lib/api';
+  import { ApiError, MYNTOS_BASE_URL, api, type LoginTotpChallenge } from '../lib/api';
   import { LANG_EVENT, syncLanguageFromSession, t, withLangParam } from '../lib/i18n';
   import { performPortalLogout } from '../lib/logout';
-  import { clearPortalSessionState, safeNext as sanitizeNext } from '../lib/session';
+  import { clearPortalSessionState, safeLoginContinuePath } from '../lib/session';
 
   const CALLBACK_ERRORS: Record<string, [string, string]> = {
     innlogging_avbrutt: ['Innloggingen ble avbrutt.', 'Sign-in was cancelled.'],
@@ -116,8 +116,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const params = new URLSearchParams(window.location.search);
-  const safeNext = sanitizeNext(params.get('neste'));
-  const continueHref = safeNext.startsWith('/logg-inn') ? '/' : safeNext;
+  const continueHref = safeLoginContinuePath(params.get('neste'));
   // OIDC sign-in onto a TOTP-protected account hands off a short-lived step-2
   // challenge in the URL fragment so it never touches server logs (SEC-19).
   const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
@@ -164,7 +163,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       const res = await api.providers();
       if (res.providers.length === 0) return;
       const box = $('oauth-providers');
-      const returnUrl = `${window.location.origin}${safeNext}`;
+      const returnUrl = `${window.location.origin}${continueHref}`;
       for (const p of res.providers) {
         const a = document.createElement('a');
         a.className = 'btn btn-ghost btn-block';
@@ -246,12 +245,26 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       const res = await api.login(email, password);
       if (isTotpChallenge(res)) {
         pendingChallenge = res.challenge_token;
+        const isEmailOtp = res.method === 'email';
+        $('totp-intro').textContent = isEmailOtp
+          ? t(
+              'Vi har sendt en 6-sifret engangskode til e-postadressen din. Koden er gyldig i 10 minutter (sjekk søppelpost hvis den ikke dukker opp).',
+              'We have sent a 6-digit one-time code to your email address. The code is valid for 10 minutes (check your spam folder if it does not arrive).',
+            )
+          : t(
+              'Skriv inn engangskoden fra autentiseringsappen din, eller en av gjenopprettingskodene.',
+              'Enter the one-time code from your authenticator app, or one of your recovery codes.',
+            );
+        $('totp-label').textContent = isEmailOtp
+          ? t('Engangskode fra e-post', 'One-time code from email')
+          : t('Engangskode eller gjenopprettingskode', 'One-time code or recovery code');
+        $<HTMLInputElement>('totp-code').inputMode = isEmailOtp ? 'numeric' : 'text';
         $<HTMLInputElement>('password').value = '';
         $('login-step').hidden = true;
         $('totp-form').hidden = false;
         $<HTMLInputElement>('totp-code').focus();
       } else {
-        window.location.replace(safeNext);
+        window.location.replace(continueHref);
       }
     } catch (err) {
       showErr(err instanceof Error ? err.message : t('Innlogging feilet.', 'Sign-in failed.'));
@@ -277,11 +290,18 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     submitBtn.textContent = t('Bekrefter …', 'Verifying …');
     try {
       await api.loginTotp(pendingChallenge, code);
-      window.location.replace(safeNext);
+      window.location.replace(continueHref);
     } catch (err) {
       showErr(err instanceof Error ? err.message : t('Ugyldig kode.', 'Invalid code.'));
       codeInput.value = '';
-      codeInput.focus();
+      if (err instanceof ApiError && err.code === 'invalid_totp_challenge') {
+        pendingChallenge = '';
+        $('totp-form').hidden = true;
+        $('login-step').hidden = false;
+        $<HTMLInputElement>('email').focus();
+      } else {
+        codeInput.focus();
+      }
     } finally {
       submitBtn.disabled = false;
       submitBtn.textContent = idleLabel;

@@ -20,9 +20,9 @@ from zoneinfo import ZoneInfo
 
 from myntos.domain.audit.service import AuditCategory, AuditEntry
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.report_csv import _safe_text as _safe_text
 
 _OSLO = ZoneInfo("Europe/Oslo")
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 _CATEGORY_LABELS: dict[AuditCategory, str] = {
     AuditCategory.BILAG: "Bilag",
@@ -31,16 +31,6 @@ _CATEGORY_LABELS: dict[AuditCategory, str] = {
     AuditCategory.INNSENDING: "Innsending",
     AuditCategory.TILGANG: "Tilgang",
 }
-
-
-def _safe_text(value: str | None) -> str:
-    if not value:
-        return ""
-    cleaned = value.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
-    stripped = cleaned.lstrip(" \t\r\n")
-    if stripped and stripped[0] in _FORMULA_PREFIXES:
-        return "'" + cleaned
-    return cleaned
 
 
 def _fmt_timestamp(value: datetime) -> str:

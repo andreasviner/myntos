@@ -521,14 +521,15 @@ for, because Samarbeidsportalen already showed it granted on 2026-11-03, and
   pilotperioden kun kan gjøre oppslag for egen virksomhet i Prod" (read
   2026-11-03). Read that as the vendor's own company until Skatteetaten says
   otherwise, so `/meldinger/` states the pilot restriction plainly and maps
-  403/404 responses to `ingen_tilgang_pilot` instead of leaking raw errors.
+  401 and 403 to `ingen_tilgang_pilot` instead of leaking raw errors. A 404 is
+  something else, and never the pilot (codes below).
   Frister's documentation has no such note.
 - **Frister API, Krav og betalinger, and Altinn Dialogporten are built
   (2026-11-29).** Details below.
 - Which rettighetspakker the organization holds can be checked at
   rettighetspakke-innsyn.skatteetaten.no.
 
-### Frister API, Krav og betalinger, and Dialogporten (built 2026-11-29)
+### Frister API, Krav og betalinger, and Dialogporten (built 2026-11-29, both Skatteetaten clients rewritten 2026-12-24)
 
 All three integrations run statelessly on behalf of the active company using
 its approved Altinn 3 systembruker (`CompanySystemUser`, requested via
@@ -540,32 +541,56 @@ list includes `ske-aksjonaerregisteroppgave`, `ske-frister`,
   `domain/frister/service.py`, `GET /api/v1/companies/{company_id}/frister?fra_skatteetaten=true`):
   - Maskinporten scope: `skatteetaten:frister` (systembruker token for
     `company.orgnr`).
-  - Default endpoint: `{SKATTEETATEN_API_BASE_URL}/api/frister/v1/regnskapssystem/{orgnr}`
-    with optional `SKATTEETATEN_FRISTER_API_BASE_URL` host/base override and
-    `fraDato` / `tilDato` query parameters.
+  - Endpoints (spec 1.0.0): `{host}/v1/regnskapssystem/{orgnr}/kommende` with
+    `fraOgMed` and `tilOgMed`, and `.../forfalte`, which takes no dates. Hosts,
+    codes and incomplete answers: next section.
   - Default `GET .../frister` remains fast and offline-computed from Norwegian
     law and public holidays (`kilde: "beregnet"`). Passing
     `fra_skatteetaten=true` (triggered by «Hent frister fra Skatteetaten» on
-    `/frister/`) overlays Skatteetaten's official dates onto matching computed
-    deadlines (`kilde: "skatteetaten"`, keeping `opprinnelig_frist` if moved)
-    and adds unmatched company-specific deadlines as `annen_skattefrist`.
-    Missing configuration, missing systembruker, or upstream 403/404 fall back
-    gracefully to computed dates with a structured `skatteetaten_status`.
+    `/frister/`) lays Skatteetaten's dates over the computed ones
+    (`domain/frister/skatteetaten_overlay.py`). The same date confirms a row
+    (`kilde: "skatteetaten"`), a later one is an extension and wins (the usual
+    date stays in `opprinnelig_frist`), and what fits no row is added with
+    Skatteetaten's own title.
+  - The API gives a title, a description, a type and a date. It gives no year,
+    no term, no earlier date and no «delivered». So nothing from it ever marks a
+    duty as met, and a row from `forfalte` is shown with `done: null` and never
+    «Over fristen» on that list alone.
+  - Missing configuration, a missing systembruker, a refusal or a failed lookup
+    of `kommende` falls back to the computed dates with a structured
+    `skatteetaten_status`. An answer without all its parts is `delvis_hentet`,
+    and `skatteetaten_mangler` says which.
 - **Skatteetaten Krav og betalinger** (`integrations/skatteetaten/krav.py`,
   `domain/skatt/krav.py`, `api/v1/meldinger.py`,
   `GET /api/v1/companies/{company_id}/skatt/krav-og-betalinger`):
   - Maskinporten scope: `skatteetaten:kravogbetalinger` (systembruker token for
     `company.orgnr`).
-  - Default endpoint:
-    `{SKATTEETATEN_API_BASE_URL}/api/kravogbetalinger/v1/regnskapssystem/{orgnr}`
-    with optional `SKATTEETATEN_KRAV_API_BASE_URL` override and `fraDato` /
-    `tilDato` parameters (capped at 365 days per Skatteetaten's rule; wider
-    ranges return 422 `invalid_krav_period`).
+  - Endpoints (spec 1.5.0) under `{host}/v1/regnskapssystem/{orgnr}/`:
+    `aapnekrav` (what is open right now, takes no dates), and `krav`,
+    `innbetalinger` and `utbetalinger` with `fraOgMed` / `tilOgMed`, at most one
+    year (**365 inclusive days**, i.e. `end - 364 days` through `end`; wider
+    ranges return 422 `invalid_krav_period`). `fraOgMed` and `tilOgMed` are
+    both inclusive, so sending `end - 365 days` through `end` (366 days,
+    1 year + 1 day in a non-leap year) causes Skatteetaten to reject
+    `innbetalinger` and `utbetalinger` with HTTP 400 `KB-006` (observed in
+    production 2026-12-25). The page uses `aapnekrav` and the two payment
+    lists; `krav`, which also holds what is settled, is in the client without a
+    caller. Hosts, codes and incomplete answers: next section.
+  - The open claims are as they stand today, whatever period is asked for. The
+    reconciliation (`/avstemming/`) says so when its own date has passed, and
+    then gives no difference.
   - JSON numbers are parsed with `parse_float=Decimal` so every claim, payment,
     refund, and interest amount stays `Decimal` end to end.
-  - Returns HTTP 200 with structured `status` (`ok`, `ikke_konfigurert`,
-    `mangler_systembruker`, `ingen_tilgang_pilot`, `utilgjengelig`) and
-    `pilot_merknad`, never leaking raw upstream responses or PII.
+  - Returns HTTP 200 with structured `status` (`ok`, `ufullstendig`,
+    `ikke_konfigurert`, `mangler_systembruker`, `ingen_tilgang_pilot`,
+    `utilgjengelig`), `mangler` and `pilot_merknad`, never leaking raw upstream
+    responses or PII. Identifiers of persons and names of account owners are
+    neither returned nor logged. A claim registered on somebody else than the
+    company (the owner of an ENK) only carries `annen_part: true`.
+  - `domain/skatt/krav.py` `open_claims(snapshot)` gives the open claims per type
+    and period with amounts and due dates, and `komplett`. It is pure and has no
+    caller yet: it is there for a check that compares the claims with the books,
+    and such a check has to read `komplett` first.
 - **Altinn Dialogporten** (`integrations/altinn/dialogporten.py`,
   `domain/altinn/dialoger.py`, `api/v1/meldinger.py`,
   `GET /api/v1/companies/{company_id}/altinn/dialoger` and
@@ -584,6 +609,85 @@ list includes `ske-aksjonaerregisteroppgave`, `ske-frister`,
     `https://af.tt02.altinn.no/inbox/{id}` on TT02).
   - Surfaced on `/meldinger/` alongside «Krav og betalinger», with all external
     text rendered via `textContent` only and zero raw upstream content logged.
+
+#### When an answer from Skatteetaten is empty, and when it is not
+
+Until 2026-12-24 both clients called addresses, parameters and JSON fields that
+are not in Skatteetaten's specs, and read every HTTP 404 as an empty list. A
+wrong address would have told a company that it owed nothing. The tests confirmed
+the same invented shape, so they passed. Follow the published specs
+(`skatteetaten.github.io/api-dokumentasjon`, `api/kravogbetalinger` and
+`api/frister`) and test against their examples, not against what the client
+happens to send.
+
+Each API has its own host, not the general `SKATTEETATEN_API_BASE_URL`:
+
+| | Production | Test |
+| --- | --- | --- |
+| Krav og betalinger | `https://kravogbetalinger.api.skatteetaten.no/v1` | `https://kravogbetalinger.api.skatteetaten-test.no/v1` |
+| Frister | `https://frister.api.skatteetaten.no/v1` | `https://frister.api.skatteetaten-test.no/v1` |
+
+`SKATTEETATEN_API_BASE_URL` still decides which environment it is
+(`resolve_dedicated_base_url` in `_common.py`, the same rule as the A-melding).
+`SKATTEETATEN_KRAV_API_BASE_URL` and `SKATTEETATEN_FRISTER_API_BASE_URL`
+override the host, and an override that names the general host resolves to the
+right one.
+
+| Code | HTTP | Means | Myntos |
+| --- | --- | --- | --- |
+| `KB-007`, `FRI-007` | 404 | Nothing found for the company | The only 404 that is an empty list (never logged at `ERROR`) |
+| `KB-009` | 404 | No hit on the identifier | Could not fetch (`utilgjengelig`), and says that it does not mean «no claims» |
+| `KB-003`, `FRI-003`, `DAS-002`, or no code | 404 | The address does not exist | Could not fetch |
+| `KB-004`, `KB-005`, `FRI-004`, `FRI-005`, `FRI-009`, `DAS-008` | 401, 403 | No access | `ingen_tilgang_pilot` for claims, `utilgjengelig` for deadlines |
+| `KB-001`, `KB-002`, `KB-006`, `KB-008`, `FRI-001`, `FRI-002`, `FRI-006`, `FRI-008` | 500, 400, 406 | Failed, or refused the request | Could not fetch |
+
+An HTTP 200 can be incomplete too. Each of these becomes an entry in `mangler`
+(claims) or `skatteetaten_mangler` (deadlines), and the page says so instead of
+«ingen åpne krav»:
+
+- `skjermet`: Skatteetaten hides one or more claims (`skjermet`).
+- `feilmelding` with `avvikstype` `tekniskfeil` or `planlagtNedetid`: one of
+  Skatteetaten's sources was down (`teknisk_feil`, `planlagt_nedetid`).
+- A `kilde` in Frister whose `status` is not `OK`: that source's deadlines are
+  the computed ones.
+- A row without a readable amount: left out and reported (`uleselig`), never
+  counted as zero.
+- `innbetalinger`, `utbetalinger` or `forfalte` failed while the mandatory call
+  (`aapnekrav`, `kommende`) worked (`ikke_hentet`, or `forfalte` for the
+  deadlines).
+
+**To a language model only to answer the company itself.** The agreement lets a
+regnskapssystem use this data for nothing but showing it to the company it is
+about. That is a condition on purpose, not on training or storage. The owner
+decided on 2026-12-25 that the chat answering the company's own question is
+showing it to them. Skatteetaten has not been asked, so
+`KI_READS_SKATTEETATEN=false` closes both APIs to the built-in KI again without a
+release: it then reads the computed deadlines, runs the reconciliation without
+`fra_skatteetaten`, and is refused `/skatt/krav-og-betalinger` with a pointer to
+the page.
+
+What keeps it to that purpose, and must stay:
+
+- They are read when somebody in the company asks in the chat, never in
+  background work (Analyse, KI-revisor).
+- Never for a company with its own KI backend, since only they know what theirs
+  keeps.
+- An answer made from them never enters the anonymous question log. It is saved
+  in the company's own conversation like any other answer.
+
+`/personvern/` (3d4) and `/ki/about/` say all of this. Change them together.
+
+A company's own agent can read both routes with a key the company issued
+(agents-and-api.md rule 8). Ask Skatteetaten about both in the same question.
+
+What the specs and the documentation leave open (read 2026-12-24, neither API
+called with the rewritten clients):
+
+- Whether `forfalte` leaves out what has been delivered.
+- What `KB-009` means for a company that has never had a claim.
+- Whether a deadline on a weekend is given as the legal date or the next working
+  day. Myntos accepts both as the same deadline and shows the working day.
+- Whether the pilot still limits production to the vendor's own company.
 
 Left out on purpose:
 - **Sharing APIs that need hjemmel i lov** (aksjonær and aksjebeholdning,

@@ -3,8 +3,8 @@ import Logo from './Logo.astro';
 
 /**
  * Delt bunntekst for offentlige og innloggede sider, skilt ut fra
- * `BaseLayout.astro` så layouten holdes ryddig. Stilene ligger i det globale
- * stilarket til `BaseLayout.astro`.
+ * `BaseLayout.astro` sammen med egne globale stilregler slik at layouten holdes
+ * ryddig.
  */
 interface Props {
   minimalChrome: boolean;
@@ -138,3 +138,156 @@ const copyrightYear = Math.max(2027, new Date().getFullYear());
     </div>
   </div>
 </footer>
+
+<style is:global>
+  .site-footer {
+    border-top: 1px solid var(--border);
+    background: var(--bg-tint);
+    font-size: 0.89rem;
+    color: var(--muted);
+  }
+
+  .site-footer-inner {
+    padding-block: 2.75rem 2.15rem;
+  }
+
+  /* Innloggede arbeidssider trenger ikke full markedsføringsbunn under tabellene;
+     bunnteksten slankes til en rolig linje, mens besøkende, søkemotorer og
+     innloggede som leser offentlige sider eller /?forside=1 ser alle fire
+     kolonnene. */
+  html[data-auth='inn']:not([data-home-view='public']):not([data-public-page='true'])
+    .site-footer-inner,
+  .site-footer-minimal .site-footer-inner {
+    padding-block: 1.2rem;
+  }
+
+  html[data-auth='inn']:not([data-home-view='public']):not([data-public-page='true'])
+    .footer-grid {
+    display: none;
+  }
+
+  html[data-auth='inn']:not([data-home-view='public']):not([data-public-page='true'])
+    .footer-base,
+  .site-footer-minimal .footer-base {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+  }
+
+  .footer-base-links {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .footer-auth-link,
+  .footer-slim-only {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  html[data-home-view='public'] .footer-slim-only,
+  html[data-public-page='true'] .footer-slim-only {
+    display: none;
+  }
+
+  .footer-sep {
+    color: var(--border-strong);
+  }
+
+  .footer-grid {
+    display: grid;
+    gap: 2rem 2.25rem;
+    grid-template-columns: minmax(13rem, 1.45fr) repeat(4, minmax(8.5rem, 1fr));
+  }
+
+  @media (max-width: 56rem) {
+    .footer-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1.75rem 1.5rem;
+    }
+
+    .footer-brand {
+      grid-column: 1 / -1;
+    }
+  }
+
+  @media (max-width: 30rem) {
+    .footer-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1.6rem 1rem;
+    }
+
+    .footer-col a {
+      overflow-wrap: break-word;
+    }
+  }
+
+  .footer-logo {
+    height: 1.7rem;
+    width: auto;
+  }
+
+  .footer-tagline {
+    margin: 0.6rem 0 0;
+    max-width: 18rem;
+    font-size: 0.88rem;
+  }
+
+  .footer-col {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .footer-col h2 {
+    margin: 0 0 0.3rem;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--faint);
+    font-weight: 700;
+  }
+
+  .footer-col a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 0.9rem;
+  }
+
+  .footer-col a:hover {
+    color: var(--fg-strong);
+  }
+
+  .footer-col a.footer-kronel-link {
+    color: var(--kronel-ink);
+    font-weight: 600;
+  }
+
+  .footer-col a.footer-kronel-link:hover {
+    color: var(--kronel-indigo);
+  }
+
+  .footer-base {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem 2rem;
+    margin-top: 2.5rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .site-footer .meta {
+    margin: 0;
+    font-size: 0.83rem;
+    color: var(--faint);
+  }
+
+  .site-footer .meta a {
+    color: var(--muted);
+  }
+</style>

@@ -1,6 +1,6 @@
 ---
 title: How invoice numbers work
-description: How Myntos numbers invoices and credit notes (yearly reset with leading year and configurable digit count/separator by default for new companies, or continuous sequential numbers with optional zero-padding), when the number is given, why a draft has none, why the series cannot have gaps, and how to change format or continue an existing invoice number series from another program. Use when someone asks why their invoice has no number, how to choose how many digits an invoice number has, how to set up YYYY-XXXX or YYYYXXXX numbering that resets each year, or how to continue a series from another program.
+description: How Myntos numbers invoices and credit notes (yearly reset with leading year and configurable digit count/separator by default for new companies, or continuous sequential numbers with optional zero-padding, plus optional custom prefix like INV- or FAK- locked after the first issued invoice), when the number is given, why a draft has none, why the series cannot have gaps, and how to change format or continue an existing invoice number series from another program. Use when someone asks why their invoice has no number, how to add a prefix like INV- or FAK- to invoice numbers, how to choose how many digits an invoice number has, how to set up YYYY-XXXX or YYYYXXXX numbering that resets each year, or how to continue a series from another program.
 pages: /faktura/ /organisasjon/ /avvikling/
 skill: myntos-faktura
 ---
@@ -24,8 +24,9 @@ leaves no gap.
 - «Kan jeg bruke ÅÅÅÅ-XXXX (for eksempel 2026-0001) som nullstilles hvert år?»
 - «Kan jeg velge antall sifre i fakturanummeret?»
 - «Kan jeg fortsette nummerserien fra det gamle programmet?»
+- «Kan jeg legge til prefiks som INV- eller FAK- foran fakturanummeret?»
 - «Hvorfor fikk kreditnotaen et fakturanummer?»
-- "How are invoice numbers assigned in Myntos?"
+- "How are invoice numbers and custom prefixes configured in Myntos?"
 - "Can I set up YYYY-XXXX invoice numbers that reset each year?"
 
 ## Before they start
@@ -56,18 +57,26 @@ leaves no gap.
      unique across years.
    - **«Fortløpende nummer»** (`1, 2, 3 …`): continues sequentially without
      resetting at year end.
-4. Choose **«Antall sifre»**:
+4. Optionally set **«Prefiks (valgfritt)»** (for example `INV-` for
+   `INV-2026-0001` or `FAK-` for `FAK-1001`; 1–8 uppercase letters/digits
+   starting with a letter and optional trailing `-`; `TEST-` is reserved for
+   test companies). Under bokføringsforskriften § 5-1-3, «Prefiks (valgfritt)»
+   can only be set or changed **before the company has issued its first invoice
+   or credit note**; once any document is issued, the prefix locks permanently
+   so the series stays unbroken. Even with an alphabetic prefix, the Norwegian
+   KID on the invoice stays strictly numeric.
+5. Choose **«Antall sifre»**:
    - In «Årstall og løpenummer» mode, pick 2 to 6 digits (for example
      `2026-01`, `2026-001`, `2026-0001`, `2026-00001`, or `2026-000001`), and
      choose **«Skilletegn»**: **«Bindestrek»** (`2026-0001`) or
      **«Ingen skilletegn»** (`20260001`).
    - In «Fortløpende nummer» mode, choose **«Ingen nullutfylling (1, 2, 3 …)»**
      or zero-pad to 2–6 digits (`0001`, `00001`, etc.).
-5. Optionally raise «Neste løpenummer i …» (or «Neste fakturanummer») to a
+6. Optionally raise «Neste løpenummer i …» (or «Neste fakturanummer») to a
    higher integer (for example to continue a series from a previous program or
    to start at `2026-0029` after 28 earlier invoices). The preview box above the
    form updates immediately to show «Neste fakturanummer».
-6. Press «Lagre fakturanummerering».
+7. Press «Lagre fakturanummerering».
 
 The same format and starting number controls are also available under
 «Innstillinger for selskapet» → «Tilpasning» → «Fakturanummerering»
@@ -79,6 +88,7 @@ og migrering» → «Migrering og bytte» → «Startnummer for fakturaserien»)
 | What they see | Why | What to do |
 | --- | --- | --- |
 | The number is one higher than expected | Someone else issued an invoice or credit note first | Nothing; the preview is not a reservation |
+| «Prefiks (valgfritt)» is locked | The company has already issued at least one invoice or credit note | Under bokføringsforskriften § 5-1-3 the prefix cannot be changed after the first issued document |
 | «Fakturaserien kan ikke gå bakover …» | Requested next number is lower than the current counter or an already-issued document in that format and year | Enter an integer at or above the minimum shown below the input field |
 | No «Lagre fakturanummerering» button under «Innstillinger» | Their role is «Leser» or «Revisor» | Ask an «Administrator» or «Eier» for «Medlem» or higher |
 

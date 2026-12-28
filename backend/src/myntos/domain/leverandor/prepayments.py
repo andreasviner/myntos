@@ -38,13 +38,12 @@ from myntos.domain.ledger import kontoplan, parties, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     BANK_ACCOUNT,
-    PAYABLES_ACCOUNT,
     SUPPLIER_PREPAYMENT_ACCOUNT,
     SUPPLIER_PREPAYMENT_ALT_ACCOUNT,
     SUPPLIER_PREPAYMENT_APPLICATION_VOUCHER_TYPE,
     SUPPLIER_PREPAYMENT_VOUCHER_TYPE,
 )
-from myntos.domain.ledger.errors import ChartIncompleteError, InactiveAccountError
+from myntos.domain.ledger.errors import InactiveAccountError
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -305,17 +304,6 @@ async def _resolve_payment_account(
     return account
 
 
-async def _resolve_payables_account(db: AsyncSession, company: Company) -> Account:
-    account = await db.scalar(
-        select(Account).where(
-            Account.company_id == company.id, Account.account_number == PAYABLES_ACCOUNT
-        )
-    )
-    if account is None:
-        raise ChartIncompleteError(f"kontoplanen mangler konto {PAYABLES_ACCOUNT}")
-    return account
-
-
 async def record_prepayment(
     db: AsyncSession,
     *,
@@ -468,17 +456,9 @@ async def apply_prepayment(
     ``Dr 2400`` (carrying ``party_id`` and ``settles_supplier_invoice_pk``) /
     ``Cr 1480`` (or ``1570``, carrying ``party_id``).
     """
-    locked_prep = await db.scalar(
-        select(SupplierPrepayment.id)
-        .where(
-            SupplierPrepayment.id == prepayment_id,
-            SupplierPrepayment.company_id == company.id,
-        )
-        .with_for_update()
-    )
-    if locked_prep is None:
-        raise SupplierPrepaymentNotFoundError("finner ikke forskuddsbetalingen")
-
+    # Canonical lock order: SupplierInvoice -> SupplierPrepayment ->
+    # SupplierPrepaymentApplication -> Journal(KJOP) (shared with
+    # reverse_supplier_invoice, reverse_application, reverse_prepayment).
     locked_inv = await db.scalar(
         select(SupplierInvoice.id)
         .where(
@@ -489,6 +469,17 @@ async def apply_prepayment(
     )
     if locked_inv is None:
         raise SupplierInvoiceNotFoundError("finner ikke leverandørfakturaen")
+
+    locked_prep = await db.scalar(
+        select(SupplierPrepayment.id)
+        .where(
+            SupplierPrepayment.id == prepayment_id,
+            SupplierPrepayment.company_id == company.id,
+        )
+        .with_for_update()
+    )
+    if locked_prep is None:
+        raise SupplierPrepaymentNotFoundError("finner ikke forskuddsbetalingen")
 
     prepayment = await get_prepayment_row(db, company=company, prepayment_id=prepayment_id)
     invoice = await leverandor_service.get_supplier_invoice(
@@ -545,7 +536,7 @@ async def apply_prepayment(
     financial_year = await ledger_service.ensure_financial_year(
         db, company, applied_date.year, on=applied_date
     )
-    payables_account = await _resolve_payables_account(db, company)
+    payables_account = await leverandor_service.resolve_payables_account(db, company)
     prep_account = await _resolve_prepayment_account(
         db, company, prepayment.prepayment_account_code
     )
@@ -653,6 +644,19 @@ async def reverse_application(
     )
     if locked_prep is None:
         raise SupplierPrepaymentNotFoundError("finner ikke forskuddsbetalingen")
+    # Lock the target application BEFORE acquiring Journal(KJOP) so the lock
+    # order matches reverse_supplier_invoice (Prepayment -> Application -> Journal).
+    locked_app = await db.scalar(
+        select(SupplierPrepaymentApplication.id)
+        .where(
+            SupplierPrepaymentApplication.id == application_id,
+            SupplierPrepaymentApplication.prepayment_id == prepayment_id,
+            SupplierPrepaymentApplication.company_id == company.id,
+        )
+        .with_for_update()
+    )
+    if locked_app is None:
+        raise SupplierPrepaymentApplicationNotFoundError("finner ikke forskuddsavregningen")
     prepayment = await get_prepayment_row(db, company=company, prepayment_id=prepayment_id)
     application = next((a for a in prepayment.applications if a.id == application_id), None)
     if application is None:

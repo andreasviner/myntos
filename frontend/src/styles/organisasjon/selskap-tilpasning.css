@@ -316,7 +316,8 @@
 .org-series-option-field {
   margin: 0;
 }
-.org-series-option-field select {
+.org-series-option-field select,
+.org-series-option-field input {
   font-family: var(--font-numeric);
   font-variant-numeric: tabular-nums;
 }

@@ -28,6 +28,8 @@ describe('clienterrors sanitization', () => {
       '/vis-dokument/{id}',
     );
     expect(sanitizePagePath('/konto/person@example.no')).toBe('/');
+    expect(sanitizePagePath('/konto/person%40example.no')).toBe('/');
+    expect(sanitizePagePath('/konto/person%40example.no/innstillinger')).toBe('/');
   });
 
   it('extracts only exception class names and never error messages', () => {
@@ -37,10 +39,11 @@ describe('clienterrors sanitization', () => {
     expect(extractExceptionName('raw string containing PII')).toBe('Error');
   });
 
-  it('parses V8 and Firefox stacks, drops extensions and foreign origins, and reverses order', () => {
+  it('parses V8 (including async/new/alias) and Firefox stacks, drops extensions and foreign origins, and reverses order', () => {
     const v8Stack = [
       'TypeError: secret customer text',
-      '    at renderRow (https://myntos.no/_astro/faktura.CPaoaM5R.js:120:14)',
+      '    at async renderRow [as handle] (https://myntos.no/_astro/faktura.CPaoaM5R.js:120:14)',
+      '    at new InvoiceCard (https://myntos.no/_astro/card.AA11BB22.js:18:5)',
       '    at https://myntos.no/_astro/api.AB12CD34.js:45:9',
       '    at inject (chrome-extension://abcdef/content.js:1:1)',
       '    at widget (https://thirdparty.example/script.js:10:2)',
@@ -48,6 +51,7 @@ describe('clienterrors sanitization', () => {
     const frames = parseStackFrames(v8Stack, 'https://myntos.no', '/faktura/');
     expect(frames).toEqual([
       { file: '/_astro/api.AB12CD34.js', line: 45, function: '<anonymous>' },
+      { file: '/_astro/card.AA11BB22.js', line: 18, function: 'InvoiceCard' },
       { file: '/_astro/faktura.CPaoaM5R.js', line: 120, function: 'renderRow' },
     ]);
 
@@ -57,6 +61,16 @@ describe('clienterrors sanitization', () => {
     ].join('\n');
     expect(parseStackFrames(firefoxStack, 'https://myntos.no', '/')).toEqual([
       { file: '/_astro/index.12345678.js', line: 88, function: 'handleClick' },
+    ]);
+
+    const encodedEmailStack = [
+      'Error: boom',
+      '    at leak (https://myntos.no/_astro/user%40example.no.js:12:4)',
+      '    at leak2 (https://myntos.no/_astro/user%40example.no.js:13:4)',
+      '    at safe (https://myntos.no/_astro/ok.12345678.js:14:4)',
+    ].join('\n');
+    expect(parseStackFrames(encodedEmailStack, 'https://myntos.no', '/')).toEqual([
+      { file: '/_astro/ok.12345678.js', line: 14, function: 'safe' },
     ]);
   });
 
@@ -135,6 +149,7 @@ describe('clienterrors sanitization', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const err1 = new TypeError('early');
+    err1.stack = 'TypeError: early\n    at boot (https://myntos.no/_astro/faktura.1111AAAA.js:10:2)';
     reportClientError('unhandled_error', err1);
     expect(fetchMock).toHaveBeenCalledTimes(0);
 
@@ -143,6 +158,7 @@ describe('clienterrors sanitization', () => {
 
     resetClientErrorReporting();
     const err2 = new RangeError('early2');
+    err2.stack = 'RangeError: early2\n    at boot (https://myntos.no/_astro/faktura.1111AAAA.js:12:4)';
     reportClientError('unhandled_error', err2);
     expect(fetchMock).toHaveBeenCalledTimes(0);
 
@@ -223,6 +239,29 @@ describe('clienterrors sanitization', () => {
     reportClientError('unhandled_error', injectedNamed);
     expect(fetchMock).toHaveBeenCalledTimes(0);
 
+    // Frameless WebView / WKUserScript / eval / extension unhandled_error reports
+    // (zero first-party frames and no first-party filename) are dropped.
+    const wkUserScriptErr = new Error('bridge error');
+    wkUserScriptErr.stack = 'run@user-script:1:42';
+    expect(shouldIgnoreEvent({ error: wkUserScriptErr, origin, page: '/' })).toBe(true);
+    reportClientError('unhandled_error', wkUserScriptErr);
+    reportClientError('unhandled_rejection', wkUserScriptErr);
+
+    const evalInjectionErr = new Error('injected eval');
+    evalInjectionErr.stack = 'eval code\neval@[native code]';
+    expect(shouldIgnoreEvent({ error: evalInjectionErr, origin, page: '/' })).toBe(true);
+    reportClientError('unhandled_error', evalInjectionErr);
+
+    const anonVmErr = new Error('extension vm');
+    anonVmErr.stack = 'Error: extension vm\n    at eval (<anonymous>:1:1)\n    at VM42:1:9';
+    expect(shouldIgnoreEvent({ error: anonVmErr, origin, page: '/' })).toBe(true);
+    reportClientError('unhandled_error', anonVmErr);
+
+    const stacklessHostErr = new Error('opaque webview error');
+    stacklessHostErr.stack = '';
+    reportClientError('unhandled_error', stacklessHostErr, { filename: '', lineno: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
     reportClientError('unhandled_rejection', extRej);
     expect(fetchMock).toHaveBeenCalledTimes(0);
 
@@ -240,6 +279,12 @@ describe('clienterrors sanitization', () => {
       'TypeError: real inline bug\n    at myntosInlineHeader (https://myntos.no/priser/:115:15)';
     reportClientError('unhandled_error', realInlineBug);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Explicit first-party caught_error still reports even without parsed frames.
+    const caughtErr = new Error('explicit catch');
+    caughtErr.stack = '';
+    reportUnexpectedError(caughtErr);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('reports zero-PII untranslated_en_ui only when enabled and deduplicates per slot', () => {

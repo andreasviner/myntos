@@ -11,12 +11,10 @@ import {
   convertQuoteToInvoice,
   createQuote,
   deleteQuote,
-  fetchQuotePdf,
   getFakturaCatalogue,
   listParties,
   listProducts,
   listQuotes,
-  quotePdfUrl,
   updateQuote,
   updateQuoteStatus,
   type Company,
@@ -53,6 +51,7 @@ import {
 } from './tilbud';
 import { buildQuoteLineRow } from './tilbud_line_row';
 import { localizedKindLabel, renderQuotesTableView } from './tilbud_list_render';
+import { createTilbudPdfPreview } from './tilbud_pdf_preview';
 
 export function mountTilbudPage(): void {
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -91,12 +90,14 @@ export function mountTilbudPage(): void {
   const quotesEmpty = el<HTMLDivElement>('#quotes-empty');
   const convertedBanner = el<HTMLDivElement>('#converted-banner');
   const convertedText = el<HTMLParagraphElement>('#converted-text');
-  const pdfPreviewCard = el<HTMLDivElement>('#pdf-preview-card');
-  const pdfPreviewTitle = el<HTMLHeadingElement>('#pdf-preview-title');
-  const pdfPreviewDownload = el<HTMLAnchorElement>('#pdf-preview-download');
-  const pdfPreviewClose = el<HTMLButtonElement>('#pdf-preview-close');
-  const pdfPreviewStatus = el<HTMLParagraphElement>('#pdf-preview-status');
-  const pdfPreviewFrame = el<HTMLIFrameElement>('#pdf-preview-frame');
+  const pdfPreview = createTilbudPdfPreview({
+    card: el<HTMLDivElement>('#pdf-preview-card'),
+    title: el<HTMLHeadingElement>('#pdf-preview-title'),
+    download: el<HTMLAnchorElement>('#pdf-preview-download'),
+    close: el<HTMLButtonElement>('#pdf-preview-close'),
+    status: el<HTMLParagraphElement>('#pdf-preview-status'),
+    frame: el<HTMLIFrameElement>('#pdf-preview-frame'),
+  });
 
   let company: Company;
   let catalogue: FakturaCatalogue;
@@ -107,11 +108,18 @@ export function mountTilbudPage(): void {
   let expandedQuoteId: number | null = null;
   let focusedQuoteId: number | null = null;
   let confirmDeleteId: number | null = null;
-  let previewObjectUrl: string | null = null;
   let editableLines: EditableQuoteLine[] = [];
 
   function mayWrite(): boolean {
-    return canInCompany(company, 'ledger:write');
+    return canInCompany(company, 'quotes:write');
+  }
+
+  function mayConvert(): boolean {
+    return canInCompany(company, 'invoices:write');
+  }
+
+  function canReadBooks(): boolean {
+    return canInCompany(company, 'invoices:read');
   }
 
   function quoteVatActive(): boolean {
@@ -409,62 +417,6 @@ export function mountTilbudPage(): void {
     form.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  function closePdfPreview(): void {
-    if (previewObjectUrl !== null) {
-      URL.revokeObjectURL(previewObjectUrl);
-      previewObjectUrl = null;
-    }
-    pdfPreviewFrame.src = 'about:blank';
-    show(pdfPreviewFrame, false);
-    show(pdfPreviewCard, false);
-    setStatus(pdfPreviewStatus, '');
-  }
-
-  async function openPdfPreview(quote: QuoteResponse): Promise<void> {
-    closePdfPreview();
-    pdfPreviewTitle.textContent = `${localizedKindLabel(quote.kind)} ${quote.quote_number} (PDF)`;
-    pdfPreviewDownload.href = quotePdfUrl(company.id, quote.id);
-    show(pdfPreviewCard, true);
-
-    if (!navigator.pdfViewerEnabled) {
-      setStatus(
-        pdfPreviewStatus,
-        t(
-          'Nettleseren din viser ikke PDF direkte inne på siden. Bruk «Last ned PDF» i stedet.',
-          'Your browser does not display PDFs inline. Use "Download PDF" instead.',
-        ),
-      );
-      return;
-    }
-
-    setStatus(pdfPreviewStatus, t('Henter PDF …', 'Loading PDF …'), 'ok');
-    try {
-      const blob = await fetchQuotePdf(company.id, quote.id);
-      if (blob === null) {
-        setStatus(
-          pdfPreviewStatus,
-          t(
-            'Vi fikk ikke vist PDF-en her. Bruk «Last ned PDF» i stedet.',
-            'Could not display the PDF here. Use "Download PDF" instead.',
-          ),
-        );
-        return;
-      }
-      previewObjectUrl = URL.createObjectURL(blob);
-      pdfPreviewFrame.src = previewObjectUrl;
-      setStatus(pdfPreviewStatus, '');
-      show(pdfPreviewFrame, true);
-      pdfPreviewCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    } catch (error: unknown) {
-      setStatus(
-        pdfPreviewStatus,
-        error instanceof ApiError
-          ? error.message
-          : t('Kunne ikke hente PDF.', 'Could not load PDF.'),
-      );
-    }
-  }
-
   async function runStatusAction(quote: QuoteResponse, action: QuoteStatusAction): Promise<void> {
     setStatus(pageStatus, '');
     try {
@@ -537,6 +489,8 @@ export function mountTilbudPage(): void {
       filterStatus: filterStatus.value as QuoteStatus | '',
       filterQuery: filterSearch.value,
       canWrite: mayWrite(),
+      canConvert: mayConvert(),
+      canReadBooks: canReadBooks(),
       expandedQuoteId,
       focusedQuoteId,
       confirmDeleteId,
@@ -548,7 +502,7 @@ export function mountTilbudPage(): void {
         renderQuotesTable();
       },
       onOpenPdfPreview: (quote) => {
-        void openPdfPreview(quote);
+        void pdfPreview.open(company.id, quote);
       },
       onEdit: (quote) => loadQuoteIntoEditor(quote),
       onStatusAction: (quote, action) => {
@@ -577,7 +531,6 @@ export function mountTilbudPage(): void {
   issueDateInput.addEventListener('change', renderLinesEditor);
   docDiscountMode.addEventListener('change', syncDiscountVisibility);
   docDiscountValueInput.addEventListener('input', recalculateLiveTotals);
-  pdfPreviewClose.addEventListener('click', closePdfPreview);
   cancelEditBtn.addEventListener('click', resetEditor);
   resetFormBtn.addEventListener('click', resetEditor);
   filterSearch.addEventListener('input', renderQuotesTable);

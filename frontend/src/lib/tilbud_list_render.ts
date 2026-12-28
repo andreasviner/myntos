@@ -64,6 +64,8 @@ export interface RenderQuotesTableOptions {
   filterStatus: QuoteStatus | '';
   filterQuery: string;
   canWrite: boolean;
+  canConvert?: boolean;
+  canReadBooks?: boolean;
   expandedQuoteId: number | null;
   focusedQuoteId: number | null;
   confirmDeleteId: number | null;
@@ -86,6 +88,8 @@ export function renderQuotesTableView(options: RenderQuotesTableOptions): void {
     filterStatus,
     filterQuery,
     canWrite,
+    canConvert = canWrite,
+    canReadBooks = true,
     expandedQuoteId,
     focusedQuoteId,
     confirmDeleteId,
@@ -181,14 +185,14 @@ export function renderQuotesTableView(options: RenderQuotesTableOptions): void {
     toggleBtn.addEventListener('click', () => onToggleExpand(quote.id));
     actionWrap.append(toggleBtn);
 
-    if (canWrite && canConvertQuote(quote)) {
+    if (canConvert && canConvertQuote(quote)) {
       const convertBtn = document.createElement('button');
       convertBtn.type = 'button';
       convertBtn.className = 'btn btn-primary btn-small';
       convertBtn.textContent = t('Opprett fakturautkast →', 'Create invoice draft →');
       convertBtn.addEventListener('click', () => onConvert(quote, convertBtn));
       actionWrap.append(convertBtn);
-    } else if (quote.status === 'fakturert') {
+    } else if (canReadBooks && quote.status === 'fakturert') {
       const invLink = document.createElement('a');
       invLink.className = 'btn btn-ghost btn-small';
       invLink.href = '/faktura/#fakturaer';

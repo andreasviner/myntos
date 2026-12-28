@@ -38,7 +38,6 @@ from myntos.domain.ledger.posting import quantize_money as _q2
 
 ZERO = Decimal("0.00")
 ZERO_PAR = Decimal("0")
-TWO_DEC = Decimal("0.01")
 SIX_DEC = Decimal("0.000001")
 
 # Organisation forms that file RF-1086 (aksjeloven / allmennaksjeloven).

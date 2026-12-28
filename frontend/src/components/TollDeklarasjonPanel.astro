@@ -1,0 +1,275 @@
+---
+/**
+ * Fanen «Tolldeklarasjon (81–85)» på `/toll-og-mva/`: henting fra Altinn, skjemaet,
+ * filopplastingen og listen over registrerte deklarasjoner.
+ *
+ * Verdien, avgiftene og frakten har hvert sitt felt fordi mva skal regnes av de to
+ * første og aldri av den siste. Skriptene ligger i `lib/toll_og_mva/`, stilen i
+ * `styles/toll-og-mva.css`.
+ */
+import Mascot from './Mascot.astro';
+import QuickSupplierPanel from './QuickSupplierPanel.astro';
+import { CUSTOMS_CODE_OPTIONS } from '../lib/skatt_ekstra';
+import '../styles/toll-og-mva.css';
+---
+
+<section id="panel-toll" class="tab-panel" role="tabpanel">
+  <section class="card altinn-card" id="toll-altinn-card">
+    <div class="altinn-head">
+      <h2 class="card-title">Hent deklarasjonsoversikt fra Altinn (Tolletaten)</h2>
+      <span class="badge" id="toll-altinn-badge" hidden></span>
+    </div>
+    <p class="card-hint">
+      Hent månedlige deklarasjonsoversikter (TVINN) direkte fra Tolletaten via Altinn.
+      Importerte deklarasjoner lagres som registrerte og bokføres først når du trykker «Bokfør
+      innførselsmva».
+    </p>
+
+    <div class="altinn-notice" id="toll-altinn-notice" hidden>
+      <p id="toll-altinn-notice-text"></p>
+      <div class="altinn-notice-actions">
+        <a
+          class="btn btn-soft btn-small"
+          id="toll-altinn-setup-link"
+          href="/organisasjon/#altinn"
+          hidden
+        >
+          Sett opp Altinn-tilkobling
+        </a>
+        <a
+          class="btn btn-soft btn-small"
+          id="toll-altinn-company-link"
+          href="/organisasjon/#selskap"
+          hidden
+        >
+          Gå til Innstillinger for selskapet
+        </a>
+        <a
+          class="btn btn-ghost btn-small"
+          id="toll-altinn-inbox-link"
+          href="https://af.altinn.no"
+          target="_blank"
+          rel="noopener noreferrer"
+          hidden
+        >
+          Åpne innboks i Altinn ↗
+        </a>
+      </div>
+    </div>
+
+    <p class="altinn-readonly-note" id="toll-altinn-readonly" hidden>
+      Du har lesetilgang. Rollen din kan ikke hente eller importere tolldeklarasjoner.
+    </p>
+
+    <form id="toll-altinn-form" novalidate hidden>
+      <div class="field-row">
+        <label class="field">
+          <span>År</span>
+          <select id="toll-altinn-year" name="year"></select>
+        </label>
+        <label class="field">
+          <span>Standard mva-kode</span>
+          <select id="toll-altinn-code" name="default_mva_code">
+            {CUSTOMS_CODE_OPTIONS.map((opt) => (
+              <option value={opt.code}>{opt.label}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <details class="altinn-advanced" id="toll-altinn-advanced">
+        <summary>Avansert</summary>
+        <div class="altinn-advanced-body">
+          <p class="card-hint">
+            Overstyr årsvalget med et bestemt tidsrom (maks 366 dager per henting). La feltene
+            stå tomme for å hente hele valgt år.
+          </p>
+          <div class="field-row">
+            <label class="field">
+              <span>Fra dato</span>
+              <input type="date" id="toll-altinn-from" name="from_date" />
+            </label>
+            <label class="field">
+              <span>Til dato</span>
+              <input type="date" id="toll-altinn-to" name="to_date" />
+            </label>
+          </div>
+        </div>
+      </details>
+      <div class="actions">
+        <button type="button" class="btn btn-soft" id="toll-altinn-preview" disabled>
+          Forhåndsvis fra Altinn
+        </button>
+        <button type="submit" class="btn btn-primary" id="toll-altinn-import" disabled>
+          Hent og importer fra Altinn
+        </button>
+      </div>
+    </form>
+
+    <p class="status" id="toll-altinn-status" hidden></p>
+    <div class="altinn-result-block" id="toll-altinn-result" hidden aria-live="polite"></div>
+  </section>
+
+  <div class="split-grid" id="toll-write-cards" hidden>
+    <section class="card">
+      <h2 class="card-title">Registrer tolldeklarasjon</h2>
+      <p class="card-hint">
+        Innførselsmva beregnes av verdien på varene pluss toll og andre avgifter. Begge tallene
+        står i deklarasjonen.
+      </p>
+      <form id="toll-form" novalidate>
+        <div class="field-row">
+          <label class="field">
+            <span>Deklarasjonsnummer</span>
+            <input type="text" name="declaration_number" maxlength="64" placeholder="TOL-2026-001" />
+          </label>
+          <label class="field">
+            <span>Deklarasjonsdato</span>
+            <input type="date" name="declaration_date" id="toll-date" />
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span>Leverandør</span>
+            <input type="text" name="supplier_name" maxlength="255" placeholder="Utenlandsk leverandør" />
+          </label>
+          <label class="field">
+            <span>Valuta</span>
+            <input type="text" name="currency" maxlength="3" value="NOK" />
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span>Tollverdi (NOK)</span>
+            <input type="text" name="customs_value_nok" inputmode="decimal" placeholder="10 000,00" />
+            <span class="field-hint">
+              Statistisk verdi i rubrikk 46. Frakt til Norge er vanligvis med her.
+            </span>
+          </label>
+          <label class="field">
+            <span>Toll og andre avgifter (NOK)</span>
+            <input type="text" name="import_charges_nok" inputmode="decimal" placeholder="0,00" />
+            <span class="field-hint">
+              Rubrikk 47: toll, særavgifter og forskningsavgift. Regnes med i mva-grunnlaget.
+            </span>
+          </label>
+        </div>
+        <label class="field">
+          <span>Mva-kode</span>
+          <select name="mva_code">
+            {CUSTOMS_CODE_OPTIONS.map((opt) => (
+              <option value={opt.code}>{opt.label}</option>
+            ))}
+          </select>
+        </label>
+        <details class="altinn-advanced">
+          <summary>Avansert: frakt og eget mva-grunnlag</summary>
+          <div class="altinn-advanced-body">
+            <div class="field-row">
+              <label class="field">
+                <span>Frakt (NOK)</span>
+                <input type="text" name="freight_nok" inputmode="decimal" placeholder="0,00" />
+                <span class="field-hint">
+                  Bare når frakten skal føres som kostnad sammen med deklarasjonen. Regnes ikke med
+                  i mva-grunnlaget.
+                </span>
+              </label>
+              <label class="field">
+                <span>Eget mva-grunnlag (NOK)</span>
+                <input type="text" name="vat_basis_nok" inputmode="decimal" />
+                <span class="field-hint">
+                  La feltet stå tomt til vanlig. Loven har egne regler for kunst og antikviteter,
+                  tanntekniske produkter, varer som kommer tilbake etter reparasjon og skadde
+                  varer (mval. § 4-11). Regn ut grunnlaget selv for disse, så brukes beløpet som
+                  det står.
+                </span>
+              </label>
+            </div>
+          </div>
+        </details>
+        <p class="toll-basis-preview" id="toll-basis-preview" aria-live="polite" hidden></p>
+        <div class="actions">
+          <button type="submit" class="btn btn-primary" id="toll-submit">
+            Registrer tolldeklarasjon
+          </button>
+        </div>
+        <p class="status" id="toll-form-status" hidden></p>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Importer fra Tolletaten (XML, CSV eller ZIP)</h2>
+      <p class="card-hint">
+        Last opp deklarasjonsoversikt i XML, CSV (semikolon eller komma) eller ZIP fra Altinn og
+        Tolletaten. Utførsel, omberegninger og varer på tollager hoppes over. Forhåndsvis først
+        for å kontrollere koder og grunnlag.
+      </p>
+      <form id="toll-import-form" novalidate>
+        <label class="field">
+          <span>Tolletaten XML-, CSV- eller ZIP-fil</span>
+          <input
+            type="file"
+            id="toll-import-file"
+            accept=".xml,.csv,.zip,text/csv,application/xml,application/zip"
+          />
+        </label>
+        <label class="field">
+          <span>Standard mva-kode</span>
+          <select id="toll-import-code">
+            {CUSTOMS_CODE_OPTIONS.map((opt) => (
+              <option value={opt.code}>{opt.label}</option>
+            ))}
+          </select>
+        </label>
+        <div class="actions">
+          <button type="button" class="btn btn-ghost" id="toll-import-preview">
+            Forhåndsvis fil
+          </button>
+          <button type="submit" class="btn btn-primary" id="toll-import-submit">
+            Importer deklarasjoner
+          </button>
+        </div>
+        <p class="status" id="toll-import-status" hidden></p>
+      </form>
+      <div id="toll-import-result" hidden></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2 class="card-title">Registrerte tolldeklarasjoner</h2>
+    <p class="status" id="toll-table-status" hidden></p>
+    <div class="table-scroll" id="toll-table-scroll">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Deklarasjon</th>
+            <th>Dato</th>
+            <th>Leverandør</th>
+            <th>Kode</th>
+            <th class="num">Mva-grunnlag</th>
+            <th class="num">Innførselsmva</th>
+            <th>Status</th>
+            <th>Handling</th>
+          </tr>
+        </thead>
+        <tbody id="toll-rows"></tbody>
+      </table>
+    </div>
+    <div class="empty-box empty-box-compact" id="toll-empty" hidden>
+      <Mascot pose="tom" width={88} />
+      <p>Ingen tolldeklarasjoner registrert for året.</p>
+    </div>
+    {/* Flyttes inn under deklarasjonen når det blir spurt om hvem som skal ha betalt. */}
+    <div hidden>
+      <button
+        type="button"
+        class="btn btn-ghost btn-small"
+        id="toll-new-supplier-toggle"
+        aria-expanded="false"
+        aria-controls="toll-new-supplier-panel"
+      >
+        Ny leverandør
+      </button>
+      <QuickSupplierPanel idPrefix="toll-" />
+    </div>
+  </section>
+</section>

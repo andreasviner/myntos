@@ -19,6 +19,7 @@ export const CATALOG_CATEGORIES: ReadonlyArray<{
   labelEn: string;
 }> = [
   { value: 'alle', labelNb: 'Alle', labelEn: 'All' },
+  { value: 'bank', labelNb: 'Bank', labelEn: 'Bank' },
   { value: 'nettbutikk', labelNb: 'Nettbutikk', labelEn: 'Webshop' },
   { value: 'betaling', labelNb: 'Betaling', labelEn: 'Payments' },
   { value: 'kassasystem', labelNb: 'Kassasystem', labelEn: 'POS' },
@@ -50,6 +51,8 @@ export const COMMERCE_TAX_CODE_OPTIONS: ReadonlyArray<{
 
 export function categoryLabel(category: ConnectorCategory): string {
   switch (category) {
+    case 'bank':
+      return t('Bank', 'Bank');
     case 'nettbutikk':
       return t('Nettbutikk', 'Webshop');
     case 'betaling':
@@ -69,6 +72,14 @@ type SvgShape =
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const CATEGORY_ICON_SHAPES: Record<ConnectorCategory, readonly SvgShape[]> = {
+  bank: [
+    { tag: 'path', attrs: { d: 'M3 9.5L12 4l9 5.5' } },
+    { tag: 'line', attrs: { x1: '3', y1: '19.5', x2: '21', y2: '19.5' } },
+    { tag: 'line', attrs: { x1: '6', y1: '10', x2: '6', y2: '17' } },
+    { tag: 'line', attrs: { x1: '10', y1: '10', x2: '10', y2: '17' } },
+    { tag: 'line', attrs: { x1: '14', y1: '10', x2: '14', y2: '17' } },
+    { tag: 'line', attrs: { x1: '18', y1: '10', x2: '18', y2: '17' } },
+  ],
   nettbutikk: [
     {
       tag: 'path',

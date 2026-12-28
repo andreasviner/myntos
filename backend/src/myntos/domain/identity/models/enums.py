@@ -25,6 +25,10 @@ class OrganizationRole(enum.StrEnum):
 
     OWNER = "owner"
     ADMIN = "admin"
+    # External accountant role sitting cleanly between member and admin: full
+    # bookkeeping, payroll, chart-of-accounts, and year-end closing capabilities
+    # without organization settings, member management, billing, or deletion.
+    REGNSKAPSFORER = "regnskapsforer"
     MEMBER = "member"
     VIEWER = "viewer"
     REVISOR = "revisor"
@@ -32,6 +36,15 @@ class OrganizationRole(enum.StrEnum):
     # ansatt.myntos.no. Holds strictly self-scoped time, employee portal, and
     # isolated KI/agent permissions, never ledger:read or member:read.
     EMPLOYEE = "ansatt"
+    # Zero-books sales & invoicing role restricted to outgoing sales invoices,
+    # credit notes, reminders, recurring invoices, quotes/orders, customers, and
+    # products (without bank/payment booking, bad-debt write-offs, suppliers,
+    # general ledger, payroll, filings, or company settings).
+    FAKTURA = "faktura"
+    # Zero-books pre-sales role restricted to quotes and order confirmations
+    # (/tilbud/), customers (never suppliers), and read-only products. Never
+    # holds ledger:read, ledger:write, invoice conversion, or member access.
+    TILBUD = "tilbud"
 
 
 class IdentityProvider(enum.StrEnum):
@@ -99,9 +112,8 @@ class EmailTokenPurpose(enum.StrEnum):
     """What a link mailed to an account's own address is for.
 
     One table holds every kind, and the purpose is part of every lookup, so a
-    confirmation link can never be replayed as a password reset. Like the role
-    and provider columns, a VARCHAR with no CHECK (``native_enum=False`` makes
-    none), which is why the values added for BankID needed no migration.
+    confirmation link can never be replayed as a password reset or an email
+    change. Stored as a VARCHAR guarded by ``ck_user_email_token_purpose_valid``.
 
     - ``switch_to_password`` is the link a BankID account asks for to move to
       e-mail and password. Not ``reset_password``, though it also sets one:
@@ -120,6 +132,11 @@ class EmailTokenPurpose(enum.StrEnum):
       onto a synthetic ``@released.invalid`` placeholder so the real owner of
       the inbox can register their own account, without signing the caller in,
       setting a password, or exposing or deleting the BankID account.
+    - ``change_email`` is the single-use confirmation link mailed to a user's
+      requested ``new_email`` address after they re-confirm their identity (and
+      TOTP second factor if enabled). Redeeming it atomically moves
+      ``app_user.email`` to ``new_email``, marks the new address verified, and
+      revokes all active sessions.
     """
 
     VERIFY_EMAIL = "verify_email"
@@ -127,6 +144,7 @@ class EmailTokenPurpose(enum.StrEnum):
     SWITCH_TO_PASSWORD = "switch_to_password"  # noqa: S105 - a purpose name, not a password
     BANKID_NOTICE = "bankid_notice"
     RELEASE_UNCONFIRMED_EMAIL = "release_unconfirmed_email"
+    CHANGE_EMAIL = "change_email"
 
 
 class AgentKeyScope(enum.StrEnum):

@@ -11,7 +11,7 @@ Validation runs in two stages:
 1. :func:`validate_webhook_url`: purely syntactic + IP-literal check at
    create/update time (no live DNS dependency, so offline tests and edits stay
    fast and deterministic).
-2. :func:`verify_host_addresses`: DNS resolution check immediately before an
+2. :func:`verify_host_addresses_async`: DNS resolution check immediately before an
    outbound HTTP send (with redirects disabled on the HTTP client), defending
    against DNS rebinding to private or loopback addresses.
 """
@@ -49,9 +49,16 @@ HostResolver = Callable[[str, int], list[Any]]
 
 
 def is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """Return True if ``ip`` is loopback, private, link-local, CGNAT, or non-global."""
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        return is_blocked_ip(ip.ipv4_mapped)
+    """Return True if ``ip`` is loopback, private, link-local, site-local, CGNAT, or non-global."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return is_blocked_ip(ip.ipv4_mapped)
+        if ip.sixtofour is not None and is_blocked_ip(ip.sixtofour):
+            return True
+        if ip.teredo is not None and (is_blocked_ip(ip.teredo[0]) or is_blocked_ip(ip.teredo[1])):
+            return True
+        if ip.is_site_local:
+            return True
     if (
         ip.is_private
         or ip.is_loopback
@@ -206,51 +213,13 @@ def _validate_resolved_infos(infos: list[Any]) -> list[str]:
     return validated
 
 
-def verify_host_addresses(
-    url: str,
-    *,
-    allow_insecure: bool = False,
-    resolver: HostResolver | None = None,
-) -> list[str]:
-    """Resolve ``url``'s host and refuse if any address is private, loopback, or link-local.
-
-    Returns the deduplicated list of validated IP strings. Defends against DNS
-    rebinding where a public domain name resolves to an internal address.
-    """
-    cleaned = validate_webhook_url(url, allow_insecure=allow_insecure)
-    if allow_insecure:
-        return []
-
-    parsed = urlparse(cleaned)
-    host = (parsed.hostname or "").rstrip(".")
-    port = parsed.port or 443
-
-    literal = _parse_ip_literal(host)
-    if literal is not None:
-        if is_blocked_ip(literal):
-            raise InvalidWebhookUrlError("webhook-adressen peker på en blokkert IP-adresse")
-        return [str(literal)]
-
-    resolve_fn: HostResolver = resolver or (
-        lambda h, p: socket.getaddrinfo(h, p, type=socket.SOCK_STREAM)
-    )
-    try:
-        infos = resolve_fn(host, port)
-    except OSError as error:
-        raise InvalidWebhookUrlError(
-            "kunne ikke slå opp vertsnavnet for webhook-adressen"
-        ) from error
-
-    return _validate_resolved_infos(infos)
-
-
 async def verify_host_addresses_async(
     url: str,
     *,
     allow_insecure: bool = False,
     resolver: HostResolver | None = None,
 ) -> list[str]:
-    """Async counterpart to :func:`verify_host_addresses` that never blocks the event loop."""
+    """Resolve ``url``'s host without blocking the event loop and refuse private/local IPs."""
     cleaned = validate_webhook_url(url, allow_insecure=allow_insecure)
     if allow_insecure:
         return []

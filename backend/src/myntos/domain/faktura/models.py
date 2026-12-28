@@ -560,6 +560,7 @@ MAX_SEQUENTIAL_DIGITS = 6
 DEFAULT_SEQUENTIAL_DIGITS = 1
 VALID_YEAR_SEPARATORS: frozenset[str] = frozenset({"-", ""})
 DEFAULT_YEAR_SEPARATOR = "-"
+DEFAULT_DOCUMENT_PREFIX = ""
 
 
 class DocumentSeries(Base):
@@ -595,6 +596,10 @@ class DocumentSeries(Base):
             "sequential_digits >= 1 AND sequential_digits <= 6",
             name="sequential_digits_range",
         ),
+        CheckConstraint(
+            "length(prefix) <= 9",
+            name="prefix_length",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -608,6 +613,11 @@ class DocumentSeries(Base):
             values_callable=lambda e: [m.value for m in e],
         ),
         default=DEFAULT_DOCUMENT_NUMBER_FORMAT,
+    )
+    prefix: Mapped[str] = mapped_column(
+        String(16),
+        default=DEFAULT_DOCUMENT_PREFIX,
+        server_default=DEFAULT_DOCUMENT_PREFIX,
     )
     year_digits: Mapped[int] = mapped_column(Integer, default=DEFAULT_YEAR_DIGITS)
     year_separator: Mapped[str] = mapped_column(String(4), default=DEFAULT_YEAR_SEPARATOR)

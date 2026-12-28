@@ -21,6 +21,10 @@ import {
   type CreateSupplierInvoiceFxPayload,
 } from '../api_valuta_oppgjor';
 import { clearStatus, el, setStatus } from '../dom';
+import {
+  confirmDuplicateSupplierInvoice,
+  postWithDuplicateConfirm,
+} from '../duplicate_supplier_confirm';
 import { kroner } from '../format';
 import { t } from '../i18n';
 import { formatCurrencyAmount, formatExchangeRate } from '../leverandorfaktura';
@@ -33,15 +37,17 @@ export interface SupplierInvoiceCreateDeps {
     payload: CreateSupplierInvoiceFxPayload,
   ) => Promise<SupplierInvoiceFx>;
   attachDocument: (companyId: number, invoiceId: number, file: File) => Promise<unknown>;
+  confirmDuplicate?: (detailMessage: string) => Promise<boolean>;
 }
 
 const DEFAULT_DEPS: SupplierInvoiceCreateDeps = {
   createInvoice: createSupplierInvoiceFx,
   attachDocument: attachSupplierInvoiceDocument,
+  confirmDuplicate: confirmDuplicateSupplierInvoice,
 };
 
 export interface SupplierFormSubmissionOutcome {
-  status: 'completed' | 'attachment_failed' | 'create_failed';
+  status: 'completed' | 'attachment_failed' | 'create_failed' | 'cancelled';
   created: SupplierInvoiceFx | null;
   failedFileName?: string;
   errorMessage?: string;
@@ -91,7 +97,18 @@ export class SupplierInvoiceSubmitter {
         };
       }
       try {
-        invoice = await this.deps.createInvoice(companyId, payload);
+        const result = await postWithDuplicateConfirm(
+          (allowDuplicate) =>
+            this.deps.createInvoice(
+              companyId,
+              allowDuplicate ? { ...payload, allow_duplicate: true } : payload,
+            ),
+          this.deps.confirmDuplicate ?? confirmDuplicateSupplierInvoice,
+        );
+        if (result.status === 'cancelled') {
+          return { status: 'cancelled', created: null };
+        }
+        invoice = result.value;
         this.pendingInvoice = invoice;
         this.uploadedFiles.clear();
       } catch (error: unknown) {
@@ -331,6 +348,9 @@ export function bindSupplierInvoiceForm(host: SupplierInvoiceFormHost): Supplier
     void submitter
       .submit(host.getCompanyId(), payload, files)
       .then(async (outcome) => {
+        if (outcome.status === 'cancelled') {
+          return;
+        }
         if (outcome.status === 'completed' && outcome.created !== null) {
           restoreNormalUi();
           host.resetForm();

@@ -4,8 +4,8 @@
 import {
   ApiError,
   checkFaktura,
-  getForsendelse,
   issueFaktura,
+  refreshForsendelse,
   sendFaktura,
   type EhfSending,
   type Faktura,
@@ -180,13 +180,14 @@ export async function sendFromDone(ctx: FakturaContext, item: Faktura, ask: bool
  * changed. A send that cannot be asked about keeps the status it had.
  */
 export async function refreshPending(ctx: FakturaContext): Promise<void> {
+  if (!ctx.state.mayWrite) return;
   const pending = ctx.state.documents.filter((item) => item.ehf_sending?.status === 'pending');
   if (pending.length === 0) return;
   let changed = false;
   await Promise.all(
     pending.map(async (item) => {
       try {
-        const fresh = await getForsendelse(ctx.state.company.id, item.id);
+        const fresh = await refreshForsendelse(ctx.state.company.id, item.id);
         if (fresh.status !== item.ehf_sending?.status) changed = true;
         item.ehf_sending = fresh;
       } catch {

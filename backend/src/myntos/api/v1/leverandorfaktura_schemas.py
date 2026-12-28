@@ -107,6 +107,29 @@ class SupplierAttachmentResponse(BaseModel):
     sha256: str
 
 
+class SupplierCreditNoteApplicationResponse(BaseModel):
+    """One offset application linking a supplier credit note to a supplier invoice on 2400."""
+
+    id: int
+    company_id: int
+    credit_note_id: int
+    credit_note_number: str
+    supplier_invoice_id: int
+    supplier_invoice_number: str
+    party_id: int
+    supplier_name: str
+    currency: str
+    applied_amount: Decimal
+    applied_date: date
+    voucher_id: int
+    voucher_no: str
+    reversed_by_voucher_id: int | None
+    reversed_by_voucher_no: str | None
+    created_by_id: int | None
+    created_by_name: str | None
+    created_at: datetime
+
+
 class SupplierInvoiceResponse(BaseModel):
     id: int
     company_id: int
@@ -155,6 +178,7 @@ class SupplierInvoiceResponse(BaseModel):
     lines: list[SupplierInvoiceLineResponse]
     attachments: list[SupplierAttachmentResponse]
     removed_attachments: list[RemovedAttachmentResponse] = []
+    credit_note_applications: list[SupplierCreditNoteApplicationResponse] = []
 
 
 class SupplierInvoiceListResponse(BaseModel):
@@ -239,6 +263,50 @@ class SupplierPrepaymentListResponse(BaseModel):
     open_total: Decimal
     open_count: int
     items: list[SupplierPrepaymentResponse]
+
+
+# --- Supplier credit-note offsets (avregning av leverandørkreditnota på 2400) ----
+
+
+class ApplySupplierCreditNoteRequest(BaseModel):
+    """Apply part or all of an open supplier credit note against an unpaid 2400 invoice."""
+
+    supplier_invoice_id: int
+    applied_amount: Decimal | None = Field(default=None, gt=0)
+    applied_date: date | None = None
+
+
+class ReverseCreditNoteOffsetRequest(BaseModel):
+    """Written reason required to reverse a supplier credit-note offset application."""
+
+    reason: str = Field(min_length=5, max_length=4000)
+
+
+class SupplierCreditNoteApplicationListResponse(BaseModel):
+    """Offset applications and remaining balance for a credit note or supplier invoice."""
+
+    company_id: int
+    document_id: int
+    is_credit_note: bool
+    currency: str
+    gross_amount: Decimal
+    applied_amount: Decimal
+    remaining_amount: Decimal
+    payment_state: SupplierPaymentState
+    items: list[SupplierCreditNoteApplicationResponse]
+
+
+class SupplierCreditNoteOffsetResponse(BaseModel):
+    """Result of applying or reversing a supplier credit-note offset, with updated balances."""
+
+    company_id: int
+    application: SupplierCreditNoteApplicationResponse
+    credit_note_paid_amount: Decimal
+    credit_note_outstanding: Decimal
+    credit_note_payment_state: SupplierPaymentState
+    invoice_paid_amount: Decimal
+    invoice_outstanding: Decimal
+    invoice_payment_state: SupplierPaymentState
 
 
 # --- Foreign-currency rate lookup & year-end FX revaluation (valutavurdering) ----

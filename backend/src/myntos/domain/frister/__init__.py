@@ -4,13 +4,14 @@ docs/FEATURES.md row 22 is the feature; this is its first half. Every date here
 is computed by Myntos from the law and from what the company's own books and
 filings say, so it works for every company today, without the systembruker
 that Skatteetaten's Frister API needs (docs/integrations/skatteetaten.md).
-When that API is reachable, its date wins for any obligation both name: it
-knows about postponements and changed terms that Myntos cannot see.
+When that API is reachable, a later date from it wins for any obligation both
+name: it knows about postponements that Myntos cannot see.
 
 - :mod:`.rules`: the yearly deadlines per organisation form, with the
   paragraph each comes from, and nothing that touches a database.
 - :mod:`.service`: the list for one company: which deadlines apply, which are
   met, and which Myntos cannot know about.
+- :mod:`.skatteetaten_overlay`: Skatteetaten's own deadlines laid over that list.
 
 **A date is never later than the law's.** The MVA terms move off a weekend,
 as :mod:`myntos.domain.mva.periods` already does; holidays are not modelled,

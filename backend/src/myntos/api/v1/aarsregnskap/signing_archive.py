@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Query, Response
 from fastapi.responses import JSONResponse
 
@@ -24,6 +26,7 @@ from myntos.api.deps import (
 from myntos.api.files import file_response
 from myntos.core.clock import utc_now
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.errors import NotForAgentKeysError
 from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.integrations.aarsregnskap import AarsregnskapClientError
 from myntos.integrations.altinn.instances import AltinnInstanceError, InstanceRef
@@ -320,12 +323,14 @@ async def download_archived_document(
     context: CurrentCompany,
     db: DbSession,
     storage: Storage,
-    doc_type: str = Query(alias="type"),
+    doc_type: Annotated[str, Query(alias="type", max_length=32)],
 ) -> Response:
     """Download an archived XML, PDF attachment, or Altinn receipt from an årsregnskap filing.
 
     ``type`` is one of ``hovedskjema``, ``underskjema``, ``vedlegg_pdf``,
     ``kvittering_pdf``, or ``signatur_json``. Needs ``ledger:read``.
+    ``signatur_json`` contains the signer's unmasked fødselsnummer, so it is
+    closed to API keys (403 ``not_for_agent_keys``) and requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     allowed_types = {
@@ -336,7 +341,14 @@ async def download_archived_document(
         "signatur_json",
     }
     if doc_type not in allowed_types:
-        raise InvalidAarsregnskapDataError(f"ukjent dokumenttype: {doc_type}")
+        raise InvalidAarsregnskapDataError("ukjent dokumenttype")
+    if doc_type == "signatur_json":
+        if context.agent_key is not None:
+            raise NotForAgentKeysError(
+                "signaturdokumentet inneholder fødselsnummer og kan bare lastes ned av et "
+                "menneske i Myntos."
+            )
+        require_permission(context.membership.role, Permission.LEDGER_WRITE)
     doc = await aarsregnskap_service.get_filing_document(
         db, context.company, aarsregnskap_filing_id, doc_type
     )

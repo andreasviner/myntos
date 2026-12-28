@@ -56,6 +56,8 @@ export interface PendingKiAttachment {
   previewUrl?: string | null;
   /** Original uploaded file kept in memory so confirming a KI voucher proposal can archive it. */
   file?: File;
+  /** Company-scoped temporary attachment token returned by `POST .../ki/les` for archive-on-confirm. */
+  workingAttachmentId?: string | null;
 }
 
 export interface PreparedDirectImage {
@@ -280,6 +282,7 @@ export function toAttachmentInputs(
       page_count: item.pageCount,
       truncated: item.truncated,
       ...(hasImage ? { image_data_uri: item.imageDataUri } : {}),
+      ...(item.workingAttachmentId ? { working_attachment_id: item.workingAttachmentId } : {}),
     });
   }
   return ready;

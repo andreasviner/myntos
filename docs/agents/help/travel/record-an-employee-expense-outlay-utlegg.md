@@ -24,7 +24,7 @@ When an employee pays a company expense with their personal card, such as a trai
 ## Steps
 
 1. Open «Mer» → «Reise og kjørebok» (`https://myntos.no/reise/`) on the «Reiseregning og utlegg» tab.
-2. Under «Ny reiseregning eller utleggsrapport», select «Utleggsrapport (kun kvitteringsutlegg)».
+2. Under «Ny reiseregning eller utleggsrapport», select «Utleggsrapport (kvitteringsutlegg)».
 3. Enter the employee's name, link «Koblet til ansatt i lønn (valgfritt)» if you want it reimbursed through payroll, and give the report a clear title and purpose.
 4. Under «Linjer», add each receipt line («+ Legg til linje»):
    - «Beskrivelse» and «Bruttobeløp (kr)» (the total paid including VAT).

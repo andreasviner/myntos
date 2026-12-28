@@ -1,4 +1,5 @@
 ---
+import '../styles/charts.css';
 import '../styles/favorites-bar.css';
 import '../styles/feedback-dialog.css';
 import '../styles/ki-thinking.css';
@@ -26,7 +27,7 @@ import {
   GETTING_STARTED_FEATURED as gettingStartedFeatured,
   NAV_FEATURES as features,
 } from '../lib/layout_nav';
-import { safeExternalHttpsUrl } from '../lib/links';
+import { safeExternalHttpsUrl, safeJsonForScript } from '../lib/links';
 import {
   APP_NAME,
   buildBaseStructuredData,
@@ -225,7 +226,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     <script
       type="application/ld+json"
       is:inline
-      set:html={JSON.stringify(structuredData).replace(/</g, '\\u003c')}
+      set:html={safeJsonForScript(structuredData)}
     />
     {/*
       The SVG is what modern browsers use, and it carries its own
@@ -425,7 +426,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
         // which is the right way to be out of date. See lib/tenant.ts.
         const stored = store.getItem('myntos.company');
         const company = stored === null ? null : JSON.parse(stored);
-        if (company !== null && typeof company === 'object' && typeof company.name === 'string') {
+        if (company !== null && typeof company === 'object' && Number.isInteger(company.id) && company.id > 0 && typeof company.name === 'string') {
           window.myntosCompany = company;
           document.documentElement.dataset.company = String(company.id);
         }
@@ -655,6 +656,34 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
             </a>
 
             <MerMenu pathname={pathname} inMerMenu={inMerMenu} />
+
+            {/* For faktura-roller uten regnskapstilgang: fokusert arbeidsflate for faktura, massefakturering, tilbud, kunder og produkter. */}
+            <a class="nav-link" href="/faktura/" data-sales-only-item aria-current={navCurrent('/faktura/')}>
+              Faktura
+            </a>
+            <a class="nav-link" href="/massefakturering/" data-sales-only-item aria-current={navCurrent('/massefakturering/')}>
+              Massefakturering
+            </a>
+            <a class="nav-link" href="/tilbud/" data-sales-only-item aria-current={navCurrent('/tilbud/')}>
+              Tilbud og ordre
+            </a>
+            <a class="nav-link" href="/parter/" data-sales-only-item aria-current={navCurrent('/parter/')}>
+              Kunder
+            </a>
+            <a class="nav-link" href="/produkter/" data-sales-only-item aria-current={navCurrent('/produkter/')}>
+              Produkter
+            </a>
+
+            {/* For tilbud-roller uten regnskapstilgang: fokusert arbeidsflate for tilbud, kunder og produkter. */}
+            <a class="nav-link" href="/tilbud/" data-quotes-only-item aria-current={navCurrent('/tilbud/')}>
+              Tilbud og ordre
+            </a>
+            <a class="nav-link" href="/parter/" data-quotes-only-item aria-current={navCurrent('/parter/')}>
+              Kunder
+            </a>
+            <a class="nav-link" href="/produkter/" data-quotes-only-item aria-current={navCurrent('/produkter/')}>
+              Produkter
+            </a>
 
             {/* For ansatt-kontoer uten regnskapstilgang på offentlige sider og /konto/:
                 erstatter regnskapsfanene med trygge lenker uten omdirigeringsløkker. */}
@@ -1115,15 +1144,14 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
                   <div class="hjelp-ki-samtale" data-hjelp-ki-samtale hidden aria-live="polite">
                     <div class="hjelp-ki-samtale-hode">
-                      <span class="pill">Myntos KI</span>
                       <div class="hjelp-ki-samtale-valg">
-                        <a class="hjelp-ki-lenke" href="/ki/">Full KI-chat →</a>
+                        <a class="hjelp-ki-lenke" href="/ki/" data-hjelp-ki-full>Full KI-chat →</a>
                         <button type="button" class="btn btn-ghost btn-small" data-hjelp-ki-tom>
                           Tøm
                         </button>
                       </div>
                     </div>
-                    <div class="hjelp-ki-meldinger" data-hjelp-ki-meldinger></div>
+                    <div class="ki-conversation" data-compact data-hjelp-ki-meldinger></div>
                   </div>
 
                   <form class="hjelp-ki-skjema" data-hjelp-ki-skjema novalidate>
@@ -1231,7 +1259,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
           type="application/json"
           data-page-help-articles
           is:inline
-          set:html={JSON.stringify(pageHelpArticles).replace(/</g, '\\u003c')}
+          set:html={safeJsonForScript(pageHelpArticles)}
         />
       </>
     )}
@@ -1754,10 +1782,14 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   html[data-auth='inn'][data-home-view='public'] [data-home-section='dashboard'],
   html[data-auth='inn'][data-home-view='public'] [data-home-signup-cta],
   html[data-portal-only='true'] [data-books-only],
+  html[data-sales-only='true'] [data-books-only],
+  html[data-quotes-only='true'] [data-books-only],
   html[data-books='nei'] .nav-primary [data-books-only],
   html[data-books='nei'] [data-quicknav-trigger],
   html[data-books='nei'] .nav-menu-selskap [data-books-only]:not([data-company-add]),
   html:not([data-portal-only='true']) [data-portal-only-item],
+  html:not([data-sales-only='true']) [data-sales-only-item],
+  html:not([data-quotes-only='true']) [data-quotes-only-item],
   html[data-ki='off'] [data-ki-only] {
     display: none !important;
   }
@@ -2583,11 +2615,6 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     flex-shrink: 0;
   }
 
-  .footer-kronel-link {
-    color: var(--kronel-ink);
-    font-weight: 600;
-  }
-
   /* Hele raden er knappen, og den fyller menyens bredde: et treffområde man
      ikke kan bomme på med tommelen. */
   .nav-selskap-rad {
@@ -3304,144 +3331,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     padding-inline: 0;
   }
 
-  .site-footer {
-    border-top: 1px solid var(--border);
-    background: var(--bg-tint);
-    font-size: 0.89rem;
-    color: var(--muted);
-  }
-
-  .site-footer-inner {
-    padding-block: 2.75rem 2.15rem;
-  }
-
-  /* Innloggede arbeidssider trenger ikke full markedsføringsbunn under tabellene;
-     bunnteksten slankes til en rolig linje, mens besøkende, søkemotorer og
-     innloggede som leser offentlige sider eller /?forside=1 ser alle fire
-     kolonnene. */
-  html[data-auth='inn']:not([data-home-view='public']):not([data-public-page='true']) .site-footer-inner,
-  .site-footer-minimal .site-footer-inner {
-    padding-block: 1.2rem;
-  }
-
-  html[data-auth='inn']:not([data-home-view='public']):not([data-public-page='true']) .footer-grid {
-    display: none;
-  }
-
-  html[data-auth='inn']:not([data-home-view='public']):not([data-public-page='true']) .footer-base,
-  .site-footer-minimal .footer-base {
-    margin-top: 0;
-    padding-top: 0;
-    border-top: none;
-  }
-
-  .footer-base-links {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem;
-  }
-
-  .footer-auth-link,
-  .footer-slim-only {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem;
-  }
-
-  html[data-home-view='public'] .footer-slim-only,
-  html[data-public-page='true'] .footer-slim-only {
-    display: none;
-  }
-
-  .footer-sep {
-    color: var(--border-strong);
-  }
-
-  .footer-grid {
-    display: grid;
-    gap: 2rem 2.25rem;
-    grid-template-columns: minmax(13rem, 1.45fr) repeat(4, minmax(8.5rem, 1fr));
-  }
-
-  @media (max-width: 56rem) {
-    .footer-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 1.75rem 1.5rem;
-    }
-
-    .footer-brand {
-      grid-column: 1 / -1;
-    }
-  }
-
-  @media (max-width: 30rem) {
-    .footer-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 1.6rem 1rem;
-    }
-
-    .footer-col a {
-      overflow-wrap: break-word;
-    }
-  }
-
-  .footer-logo {
-    height: 1.7rem;
-    width: auto;
-  }
-
-  .footer-tagline {
-    margin: 0.6rem 0 0;
-    max-width: 18rem;
-    font-size: 0.88rem;
-  }
-
-  .footer-col {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-  }
-
-  .footer-col h2 {
-    margin: 0 0 0.3rem;
-    font-size: 0.78rem;
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-    color: var(--faint);
-    font-weight: 700;
-  }
-
-  .footer-col a {
-    color: var(--muted);
-    text-decoration: none;
-    font-size: 0.9rem;
-  }
-
-  .footer-col a:hover {
-    color: var(--fg-strong);
-  }
-
-  .footer-base {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 0.5rem 2rem;
-    margin-top: 2.5rem;
-    padding-top: 1.25rem;
-    border-top: 1px solid var(--border);
-  }
-
-  .site-footer .meta {
-    margin: 0;
-    font-size: 0.83rem;
-    color: var(--faint);
-  }
-
-  .site-footer .meta a {
-    color: var(--muted);
-  }
+  /* Bunntekst-reglene (.site-footer, .footer-grid, .footer-col, .footer-base)
+     ligger i SiteFooter.astro. */
 
   /* --- Buttons ------------------------------------------------------------ */
 
@@ -4170,6 +4061,14 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     border-color: var(--faint);
   }
 
+  /* Standard nettleser-plassholder (#757575) faller under WCAG AA 4,5:1 både
+     mot --surface-2 i lyst tema og mot --bg i mørkt tema. */
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--faint);
+    opacity: 1;
+  }
+
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
@@ -4611,343 +4510,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     }
   }
 
-  /* --- Diagrammer ------------------------------------------------------------
-     lib/charts.ts bygger dem med skript, og en sides egen <style> når aldri
-     det et skript lager, så alt om dem står her. Fargen kommer gjennom --c,
-     som klassene chart-c1 til chart-c6 og chart-cc setter, fordi et
-     SVG-attributt ikke kan inneholde var(). SVG-en tegnes like bred som boksen
-     sin (skriptet måler den), så 12px tekst er 12px også på en telefon.
-  ------------------------------------------------------------------------- */
-
-  .chart {
-    /* Det kolonnene og sektorene skilles med. Et kort er --surface; en side
-       som legger et diagram på en annen flate, setter denne der. */
-    --chart-bg: var(--surface);
-    /* Forklaringen under ringen velger oppsett etter diagrammets egen bredde,
-       ikke skjermens. Prisen: diagrammet har ingen bredde av seg selv, så det
-       må stå i noe som gir det bredde (en blokk, et grid-spor). I en
-       flex-rad eller en boks med margin: auto og uten width krymper det til
-       ingenting. */
-    container-type: inline-size;
-    min-width: 0;
-    margin: 0;
-  }
-
-  .chart-title {
-    margin: 0 0 0.75rem;
-    font-size: 1.05rem;
-    font-weight: 700;
-    color: var(--fg);
-  }
-
-  .chart-c1 {
-    --c: var(--chart-1);
-  }
-
-  .chart-c2 {
-    --c: var(--chart-2);
-  }
-
-  .chart-c3 {
-    --c: var(--chart-3);
-  }
-
-  .chart-c4 {
-    --c: var(--chart-4);
-  }
-
-  .chart-c5 {
-    --c: var(--chart-5);
-  }
-
-  .chart-c6 {
-    --c: var(--chart-6);
-  }
-
-  .chart-cc {
-    --c: var(--chart-compare);
-  }
-
-  .chart-svg {
-    display: block;
-    width: 100%;
-    height: auto;
-    overflow: visible;
-  }
-
-  /* Tekst i teksttokens, aldri i seriens farge: en oransje etikett på hvitt
-     er for svak til å leses, og fargen sier allerede hvilken serie det er. */
-  .chart-svg text {
-    font-family: var(--font);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    fill: var(--muted);
-  }
-
-  /* Navnene på stolpene er det som leses der, ikke akseverdier. */
-  .chart-svg .chart-label {
-    font-size: 13px;
-    fill: var(--fg);
-  }
-
-  .chart-grid line,
-  .chart-axis {
-    stroke-width: 1px;
-  }
-
-  .chart-grid line {
-    stroke: var(--border);
-  }
-
-  .chart-axis {
-    stroke: var(--border-strong);
-  }
-
-  .chart-mark {
-    fill: var(--c);
-  }
-
-  /* Året selv står foran fjoråret og overlapper det. Kanten i flatens farge
-     skiller dem; paint-order legger den under fyllet, så bare den ytre
-     halvdelen (2px) synes og kolonnen ikke blir smalere. */
-  .chart-front {
-    stroke: var(--chart-bg);
-    stroke-width: 4px;
-    paint-order: stroke;
-  }
-
-  /* Linjene og punktene slipper musen gjennom til måneden under, som har
-     tooltipen. */
-  .chart-line {
-    fill: none;
-    stroke: var(--c);
-    stroke-width: 2px;
-    stroke-linejoin: round;
-    stroke-linecap: round;
-    pointer-events: none;
-  }
-
-  .chart-dot {
-    fill: var(--c);
-    stroke: var(--chart-bg);
-    stroke-width: 2px;
-    pointer-events: none;
-  }
-
-  .chart-slice {
-    fill: var(--c);
-    stroke: var(--chart-bg);
-    stroke-width: 2px;
-    stroke-linejoin: round;
-  }
-
-  .chart-hit {
-    fill: transparent;
-  }
-
-  .chart-slot:hover .chart-hit {
-    fill: var(--fg);
-    fill-opacity: 0.05;
-  }
-
-  .chart-slice:hover {
-    fill-opacity: 0.8;
-  }
-
-  .chart-key {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 1rem;
-    margin: 0 0 0.6rem;
-    padding: 0;
-    list-style: none;
-    font-size: 0.85rem;
-    color: var(--muted);
-  }
-
-  .chart-key li {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-
-  .chart-swatch {
-    flex: none;
-    width: 0.75rem;
-    height: 0.75rem;
-    border-radius: 3px;
-    background: var(--c);
-  }
-
-  .chart-donut {
-    display: grid;
-    gap: 1rem;
-    justify-items: center;
-  }
-
-  .chart-donut .chart-svg {
-    max-width: 11rem;
-  }
-
-  .chart-legend {
-    width: 100%;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    font-size: 0.9rem;
-  }
-
-  .chart-legend li {
-    display: grid;
-    grid-template-columns: 0.75rem minmax(0, 1fr) auto 3.4rem;
-    align-items: start;
-    gap: 0 0.6rem;
-    padding: 0.35rem 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .chart-legend .chart-swatch {
-    margin-top: 0.3rem;
-  }
-
-  .chart-legend-value,
-  .chart-legend-share {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-
-  .chart-legend-share {
-    color: var(--muted);
-  }
-
-  .chart-legend .chart-legend-sum {
-    border-bottom: none;
-    font-weight: 600;
-  }
-
-  .chart-legend-sum .chart-legend-label {
-    grid-column: 2;
-  }
-
-  /* Ringen ved siden av listen bare når det er god plass. I et halvt kort
-     (to diagrammer side om side) ble kontonavnene ellers brutt over to linjer
-     i en smal kolonne, så der står ringen over listen. */
-  @container (min-width: 36rem) {
-    .chart-donut {
-      grid-template-columns: 10rem minmax(0, 1fr);
-      align-items: center;
-      justify-items: stretch;
-    }
-  }
-
-  /* På en smal telefon får navnet hele linjen, og beløp og andel står under
-     det, i stedet for at et kontonavn brytes over fire linjer. */
-  @container (max-width: 20rem) {
-    .chart-legend li {
-      grid-template-columns: 0.75rem minmax(0, 1fr) auto;
-    }
-
-    .chart-legend-label {
-      grid-column: 2 / -1;
-    }
-
-    .chart-legend-value {
-      grid-column: 2;
-      text-align: left;
-    }
-  }
-
-  .chart-caption {
-    margin: 0.75rem 0 0;
-    color: var(--muted);
-    font-size: 0.9rem;
-  }
-
-  /* Et diagram uten tall: én setning i stedet for en tom ring eller tabell. */
-  .chart-nothing {
-    margin: 0;
-    color: var(--muted);
-  }
-
-  .chart-numbers {
-    margin-top: 0.6rem;
-    font-size: 0.9rem;
-  }
-
-  .chart-numbers > summary {
-    width: fit-content;
-    color: var(--accent);
-    cursor: pointer;
-  }
-
-  .chart-numbers .table-scroll {
-    margin-top: 0.4rem;
-  }
-
-  /* Tabellen flukter med diagrammet over den, og på en telefon er de to
-     ytterste polstringene det som ellers dytter «Andel» ut av kortet. */
-  .chart table.data {
-    font-size: 0.875rem;
-  }
-
-  .chart table.data th,
-  .chart table.data td {
-    padding: 0.45rem 0.6rem;
-  }
-
-  .chart table.data tr > :first-child {
-    padding-left: 0;
-  }
-
-  .chart table.data tr > :last-child {
-    padding-right: 0;
-  }
-
-  /* En lang serie («Resultat før skatt») i versaler på én linje tok bredden
-     fra månedene, som da ble brutt i to. */
-  .chart table.data thead th.num {
-    white-space: normal;
-  }
-
-  .chart table.data th.chart-month {
-    white-space: nowrap;
-  }
-
-  .chart table.data tbody tr:last-child th {
-    border-bottom: none;
-  }
-
-  /* Hver rad begynner med en th (måneden eller navnet), og th i table.data
-     er ellers en liten kolonneoverskrift i versaler. */
-  .chart table.data tbody th,
-  .chart table.data tfoot th {
-    font-size: inherit;
-    font-weight: 400;
-    text-transform: none;
-    letter-spacing: normal;
-    color: var(--fg);
-  }
-
-  .chart table.data tfoot th,
-  .chart table.data tfoot td {
-    font-weight: 600;
-    border-bottom: none;
-    border-top: 1px solid var(--border-strong);
-  }
-
-  .chart table.data td.chart-none {
-    color: var(--faint);
-  }
-
-  .chart-figure {
-    margin: 0;
-    font-size: 2rem;
-    font-weight: 700;
-    line-height: 1.2;
-    font-variant-numeric: tabular-nums;
-    color: var(--fg-strong);
-  }
+  /* Diagram-stiler ligger i src/styles/charts.css (importert over). */
 
   .visually-hidden {
     position: absolute;
@@ -5240,7 +4803,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   .hjelp-ki-samtale-hode {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 0.5rem;
     padding-bottom: 0.5rem;
     border-bottom: 1px solid var(--border);
@@ -5260,301 +4823,6 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
   .hjelp-ki-lenke:hover {
     text-decoration: underline;
-  }
-
-  .hjelp-ki-meldinger {
-    display: flex;
-    flex-direction: column;
-    gap: 0.85rem;
-  }
-
-  .hjelp-ki-msg {
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-  }
-
-  .hjelp-ki-msg--user {
-    align-items: flex-end;
-  }
-
-  .hjelp-ki-msg--user .hjelp-ki-boble {
-    max-width: 90%;
-    padding: 0.55rem 0.85rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface-2);
-    font-size: 0.9rem;
-    line-height: 1.48;
-    white-space: pre-wrap;
-  }
-
-  .hjelp-ki-msg--assistant .hjelp-ki-boble {
-    width: 100%;
-    font-size: 0.9rem;
-    line-height: 1.58;
-    color: var(--fg);
-  }
-
-  .hjelp-ki-boble > :first-child {
-    margin-top: 0;
-  }
-
-  .hjelp-ki-boble > :last-child {
-    margin-bottom: 0;
-  }
-
-  .hjelp-ki-boble p,
-  .hjelp-ki-boble ul,
-  .hjelp-ki-boble ol {
-    margin: 0.45rem 0;
-  }
-
-  .hjelp-ki-boble ul,
-  .hjelp-ki-boble ol {
-    padding-left: 1.2rem;
-  }
-
-  .hjelp-ki-boble h3,
-  .hjelp-ki-boble h4,
-  .hjelp-ki-boble h5 {
-    margin: 0.65rem 0 0.25rem;
-    font-size: 0.94rem;
-    color: var(--fg-strong);
-  }
-
-  .hjelp-ki-boble code {
-    font-family: var(--font-numeric);
-    font-size: 0.84em;
-    padding: 0.08rem 0.3rem;
-    border-radius: 5px;
-    background: var(--surface-2);
-  }
-
-  .hjelp-ki-boble .chat-table-wrap {
-    overflow-x: auto;
-    min-width: 0;
-    margin: 0.5rem 0;
-  }
-
-  .hjelp-ki-boble table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.82rem;
-  }
-
-  .hjelp-ki-boble th,
-  .hjelp-ki-boble td {
-    padding: 0.35rem 0.5rem;
-    border-bottom: 1px solid var(--border);
-    text-align: left;
-  }
-
-  .hjelp-ki-boble th {
-    font-weight: 700;
-    background: var(--surface-2);
-    color: var(--fg-strong);
-  }
-
-  .hjelp-ki-charts {
-    display: grid;
-    gap: 0.6rem;
-  }
-
-  .hjelp-ki-chart-card {
-    padding: 0.65rem 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-  }
-
-  .hjelp-ki-chart-period {
-    margin: 0.35rem 0 0;
-    font-size: 0.78rem;
-    color: var(--muted);
-  }
-
-  .chat-pdfs {
-    display: grid;
-    gap: 0.85rem;
-    width: 100%;
-    margin-top: 0.4rem;
-  }
-
-  .chat-pdf-card {
-    padding: 0.95rem 1.05rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
-    min-width: 0;
-  }
-
-  .chat-pdf-card--compact {
-    padding: 0.7rem 0.8rem;
-    gap: 0.45rem;
-  }
-
-  .chat-pdf-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.45rem;
-  }
-
-  .chat-pdf-badges {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem;
-  }
-
-  .chat-pdf-badge {
-    padding: 0.12rem 0.5rem;
-    border-radius: var(--radius-pill);
-    background: var(--accent-soft);
-    border: 1px solid var(--accent-line);
-    color: var(--accent);
-    font-size: 0.74rem;
-    font-weight: 700;
-    letter-spacing: 0.03em;
-  }
-
-  .chat-pdf-kind {
-    padding: 0.12rem 0.5rem;
-    border-radius: var(--radius-pill);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    color: var(--muted);
-    font-size: 0.74rem;
-    font-weight: 600;
-  }
-
-  .chat-pdf-meta {
-    font-size: 0.78rem;
-    color: var(--muted);
-    font-family: var(--font-numeric);
-    overflow-wrap: anywhere;
-  }
-
-  .chat-pdf-title {
-    margin: 0;
-    font-size: 0.98rem;
-    font-weight: 700;
-    color: var(--fg-strong);
-  }
-
-  .chat-pdf-subtitle {
-    margin: 0;
-    font-size: 0.86rem;
-    color: var(--muted);
-    line-height: 1.4;
-  }
-
-  .chat-pdf-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem;
-  }
-
-  .chat-pdf-status {
-    margin: 0;
-    font-size: 0.82rem;
-    color: var(--muted);
-  }
-
-  .chat-pdf-err {
-    margin: 0;
-    padding: 0.45rem 0.65rem;
-    border-radius: var(--radius-small);
-    background: var(--danger-bg);
-    border: 1px solid var(--danger-line);
-    color: var(--danger);
-    font-size: 0.82rem;
-  }
-
-  .chat-pdf-preview {
-    margin-top: 0.25rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    overflow: hidden;
-  }
-
-  .chat-pdf-preview .chat-pdf-status {
-    padding: 0.85rem;
-  }
-
-  .chat-pdf-frame {
-    display: block;
-    width: 100%;
-    height: min(68vh, 38rem);
-    border: 0;
-    background: #ffffff;
-  }
-
-  .chat-pdf-card--compact .chat-pdf-frame {
-    height: min(52vh, 24rem);
-  }
-
-  .chat-pdf-building {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.55rem;
-    padding: 0.6rem 0.85rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    color: var(--fg-strong);
-    font-size: 0.88rem;
-    font-weight: 600;
-    width: fit-content;
-  }
-
-  .chat-pdf-building-icon {
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
-  }
-
-  .hjelp-ki-msg-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem;
-  }
-
-  .hjelp-ki-level-pill {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.1rem 0.48rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-pill);
-    background: var(--surface-2);
-    font-size: 0.74rem;
-    font-weight: 600;
-    color: var(--muted);
-  }
-
-  .hjelp-ki-notices {
-    display: grid;
-    gap: 0.25rem;
-    padding: 0.45rem 0.65rem;
-    border: 1px solid var(--gold);
-    border-radius: var(--radius-small);
-    background: var(--gold-soft);
-    font-size: 0.8rem;
-    color: var(--fg);
-  }
-
-  .hjelp-ki-forslag-merknad {
-    margin: 0.25rem 0 0;
-    font-size: 0.82rem;
-    color: var(--muted);
   }
 
   .hjelp-artikler-bunn {
@@ -6550,7 +5818,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     .hero-split,
     .section-split,
     .section-split-flip {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
       gap: 1.5rem;
     }
 
@@ -6562,6 +5830,10 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
       grid-template-columns: minmax(0, 1fr) auto;
       align-items: start;
       gap: 1rem;
+    }
+
+    .page-banner h1 {
+      overflow-wrap: break-word;
     }
 
     .page-banner-art {
@@ -6596,6 +5868,19 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     .auth-head .myntos-mascot {
       width: 4.5rem;
       height: auto;
+    }
+  }
+
+  /* På smale mobiler (under 36rem) får innledningen og knappene i .page-banner
+     full skjermbredde i stedet for å klemmes i venstre kolonne ved siden av en
+     dekorativ maskot med stort tomt felt under. */
+  @media (max-width: 36rem) {
+    .page-banner {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .page-banner > .page-banner-art {
+      display: none;
     }
   }
 

@@ -89,25 +89,16 @@ def bdxl_hostname(orgnr: str, *, sml_zone: str | None = None) -> str:
     return f"{digest.lower()}.{META_SCHEME}.{zone}"
 
 
-def _parse_smp_port(parsed_url: object, *, scheme: str, port: int | None) -> int | None:
-    del parsed_url
+def _parse_smp_port(*, scheme: str, port: int | None) -> int | None:
     effective = port if port is not None else (443 if scheme == "https" else 80)
     return effective if effective in _ALLOWED_SMP_PORTS else None
 
 
 def _is_global_ip(ip: _IPAddress) -> bool:
     """Return True only for globally routable unicast IP addresses."""
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return bool(
-        ip.is_global
-        and not ip.is_private
-        and not ip.is_loopback
-        and not ip.is_link_local
-        and not ip.is_multicast
-        and not ip.is_reserved
-        and not ip.is_unspecified
-    )
+    from myntos.domain.webhooks.ssrf import is_blocked_ip
+
+    return not is_blocked_ip(ip)
 
 
 async def _resolve_host_ips(hostname: str, port: int) -> list[_IPAddress]:
@@ -130,7 +121,7 @@ async def _validate_smp_target(url: str) -> None:
     try:
         parsed = urlparse(url)
         scheme = parsed.scheme.lower()
-        port = _parse_smp_port(parsed, scheme=scheme, port=parsed.port)
+        port = _parse_smp_port(scheme=scheme, port=parsed.port)
     except ValueError as error:
         raise SmpLookupError("ugyldig SMP-adresse") from error
 
@@ -177,11 +168,16 @@ def _extract_smp_url(service: str, regexp: str) -> str | None:
     parts = regexp.split(delimiter)
     if len(parts) < 3:
         return None
-    candidate = parts[2].strip()
+    raw_candidate = parts[2]
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_candidate):
+        return None
+    candidate = raw_candidate.strip()
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in candidate):
+        return None
     try:
         parsed = urlparse(candidate)
         scheme = parsed.scheme.lower()
-        port = _parse_smp_port(parsed, scheme=scheme, port=parsed.port)
+        port = _parse_smp_port(scheme=scheme, port=parsed.port)
     except ValueError:
         return None
     if (
@@ -189,6 +185,8 @@ def _extract_smp_url(service: str, regexp: str) -> str | None:
         or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
         or port is None
     ):
         return None

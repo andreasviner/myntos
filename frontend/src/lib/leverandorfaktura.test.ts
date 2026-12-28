@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { CashFlowType, SupplierInvoice } from './api';
 import {
-  SUPPLIER_CURRENCY_OPTIONS,
   canApplyPrepayment,
+  canOffsetCreditNote,
   canPaySupplierInvoice,
   canReversePrepayment,
   canReverseSupplierInvoice,
@@ -11,7 +11,9 @@ import {
   formatCurrencyAmount,
   formatExchangeRate,
   isOpenSupplierState,
+  matchingOpenInvoicesForCreditNote,
   matchingOpenInvoicesForPrepayment,
+  minDecimalAmount,
   prepaymentStatusLabel,
   prepaymentStatusTone,
   purchaseCategories,
@@ -189,10 +191,6 @@ describe('supplier invoice presentation helpers', () => {
   });
 
   it('formats foreign currencies, estimates NOK, and computes realized FX gain/loss on 8060/8160', () => {
-    expect(SUPPLIER_CURRENCY_OPTIONS.map((c) => c.code)).toContain('EUR');
-    expect(SUPPLIER_CURRENCY_OPTIONS.map((c) => c.code)).toContain('USD');
-    expect(SUPPLIER_CURRENCY_OPTIONS.map((c) => c.code)).toContain('GBP');
-
     expect(formatCurrencyAmount('1250.50', 'EUR')).toContain('EUR');
     expect(formatCurrencyAmount('1250.50', 'EUR')).toContain('250,50');
     expect(formatExchangeRate('11.452500')).toBe('11,4525');
@@ -232,5 +230,79 @@ describe('supplier invoice presentation helpers', () => {
 
     expect(revaluationKindLabel('kundefordring')).toBe('Kundefordring (1500)');
     expect(revaluationKindLabel('leverandorgjeld')).toBe('Leverandørgjeld (2400)');
+  });
+
+  it('filters matching open supplier invoices for credit-note offset and picks exact decimal minimum', () => {
+    expect(
+      canOffsetCreditNote({
+        is_credit_note: true,
+        reversed_by_voucher_id: null,
+        payment_state: 'ubetalt',
+        outstanding: '500.00',
+      }),
+    ).toBe(true);
+    expect(
+      canOffsetCreditNote({
+        is_credit_note: false,
+        reversed_by_voucher_id: null,
+        payment_state: 'ubetalt',
+        outstanding: '500.00',
+      }),
+    ).toBe(false);
+    expect(
+      canOffsetCreditNote({
+        is_credit_note: true,
+        reversed_by_voucher_id: 99,
+        payment_state: 'reversert',
+        outstanding: '0.00',
+      }),
+    ).toBe(false);
+
+    const invoices = [
+      {
+        id: 10,
+        party_id: 7,
+        currency: 'NOK',
+        is_credit_note: false,
+        reversed_by_voucher_id: null,
+        payment_state: 'ubetalt',
+        outstanding: '1200.50',
+      },
+      {
+        id: 11,
+        party_id: 7,
+        currency: 'EUR',
+        is_credit_note: false,
+        reversed_by_voucher_id: null,
+        payment_state: 'ubetalt',
+        outstanding: '400.00',
+      },
+      {
+        id: 12,
+        party_id: 8,
+        currency: 'NOK',
+        is_credit_note: false,
+        reversed_by_voucher_id: null,
+        payment_state: 'ubetalt',
+        outstanding: '900.00',
+      },
+      {
+        id: 13,
+        party_id: 7,
+        currency: 'NOK',
+        is_credit_note: true,
+        reversed_by_voucher_id: null,
+        payment_state: 'ubetalt',
+        outstanding: '300.00',
+      },
+    ] as unknown as SupplierInvoice[];
+
+    expect(
+      matchingOpenInvoicesForCreditNote({ id: 13, party_id: 7, currency: 'NOK' }, invoices).map(
+        (i) => i.id,
+      ),
+    ).toEqual([10]);
+    expect(minDecimalAmount('500.00', '1200.50')).toBe('500.00');
+    expect(minDecimalAmount('1200.50', '350.25')).toBe('350.25');
   });
 });

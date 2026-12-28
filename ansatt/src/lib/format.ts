@@ -87,7 +87,7 @@ export function fmtDays(value: string | number | null | undefined): string {
 export function fmtDateNo(iso: string | null | undefined): string {
   if (!iso) return '–';
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  if (!match) return escapeHtml(iso);
+  if (!match) return iso;
   const [, y, m, d] = match;
   if (isEnglish()) {
     const year = Number(y);
@@ -102,7 +102,7 @@ export function fmtDateNo(iso: string | null | undefined): string {
     ) {
       return DATE_EN.format(date);
     }
-    return escapeHtml(iso);
+    return iso;
   }
   return `${d}.${m}.${y}`;
 }
@@ -114,38 +114,62 @@ export function isoDate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-export function escapeHtml(input: string): string {
-  return input
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+export function safeFilenameSegment(raw: string | undefined, fallback = 'fil'): string {
+  const cleaned = (raw ?? '').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
+  return cleaned.length > 0 ? cleaned.slice(0, 64) : fallback;
 }
 
-export function renderMarkdownSimple(md: string): string {
-  const lines = escapeHtml(md).split('\n');
-  const out: string[] = [];
-  let inList = false;
+function appendInlineMarkdown(parent: Node, text: string): void {
+  const tokenRe = /`([^`]+)`|\*\*([^*\n]+?)\*\*/g;
+  let lastIdx = 0;
+  let m: RegExpExecArray | null = tokenRe.exec(text);
+  while (m !== null) {
+    if (m.index > lastIdx) {
+      parent.appendChild(document.createTextNode(text.slice(lastIdx, m.index)));
+    }
+    if (m[1] !== undefined) {
+      const code = document.createElement('code');
+      code.textContent = m[1];
+      parent.appendChild(code);
+    } else if (m[2] !== undefined) {
+      const strong = document.createElement('strong');
+      strong.textContent = m[2];
+      parent.appendChild(strong);
+    }
+    lastIdx = m.index + m[0].length;
+    m = tokenRe.exec(text);
+  }
+  if (lastIdx < text.length) {
+    parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+  }
+}
+
+/**
+ * Render simple markdown (`**bold**`, `` `code` ``, unordered `-`/`*` lists,
+ * paragraphs) into pure DOM nodes with zero `innerHTML` usage.
+ */
+export function renderMarkdownFragment(md: string): DocumentFragment {
+  const frag = document.createDocumentFragment();
+  const lines = md.split('\n');
+  let currentList: HTMLUListElement | null = null;
   for (const raw of lines) {
-    const line = raw
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/`([^`]+)`/g, '<code>$1</code>');
-    if (/^\s*[-*]\s+/.test(raw)) {
-      if (!inList) {
-        out.push('<ul>');
-        inList = true;
+    const listMatch = /^\s*[-*]\s+(.*)$/.exec(raw);
+    if (listMatch !== null) {
+      if (currentList === null) {
+        currentList = document.createElement('ul');
+        frag.appendChild(currentList);
       }
-      out.push(`<li>${line.replace(/^\s*[-*]\s+/, '')}</li>`);
+      const li = document.createElement('li');
+      appendInlineMarkdown(li, listMatch[1] ?? '');
+      currentList.appendChild(li);
     } else {
-      if (inList) {
-        out.push('</ul>');
-        inList = false;
+      currentList = null;
+      if (raw.trim() !== '') {
+        const p = document.createElement('p');
+        appendInlineMarkdown(p, raw);
+        frag.appendChild(p);
       }
-      if (line.trim() === '') out.push('');
-      else out.push(`<p>${line}</p>`);
     }
   }
-  if (inList) out.push('</ul>');
-  return out.join('\n');
+  return frag;
 }

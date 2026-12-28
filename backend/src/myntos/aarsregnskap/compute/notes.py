@@ -43,6 +43,20 @@ def default_accounting_principles_text(year: int, *, small_company: bool = True)
     )
 
 
+def _parse_bool(raw: object, default: bool = False) -> bool:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        low = raw.strip().lower()
+        if low in {"true", "1", "ja", "yes"}:
+            return True
+        if low in {"false", "0", "nei", "no", ""}:
+            return False
+    return bool(raw)
+
+
 def _build_notes(
     *,
     year: int,
@@ -66,11 +80,11 @@ def _build_notes(
             year, small_company=draft.small_company
         )
 
-    usikkerhet_drift = bool(raw.get("usikkerhet_fortsatt_drift", False))
+    usikkerhet_drift = _parse_bool(raw.get("usikkerhet_fortsatt_drift"), False)
     usikkerhet_tekst = str(raw.get("usikkerhet_fortsatt_drift_tekst") or "").strip()
 
     antall_aarsverk = _parse_decimal(raw.get("antall_aarsverk"), Decimal("0"))
-    har_otp = bool(raw.get("har_otp_plikt", False))
+    har_otp = _parse_bool(raw.get("har_otp_plikt"), False)
     otp_tekst = str(raw.get("otp_tekst") or "").strip()
     if not otp_tekst:
         if har_otp:

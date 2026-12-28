@@ -1,4 +1,4 @@
-"""Supplier prepayments (forskuddsbetaling) and year-end FX revaluation routes."""
+"""Supplier prepayments, credit-note offsets (2400), and year-end FX revaluation routes."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from myntos.api.deps import (
     key_post,
 )
 from myntos.api.v1.leverandorfaktura_schemas import (
+    ApplySupplierCreditNoteRequest,
     ApplySupplierPrepaymentRequest,
     CreateSupplierPrepaymentRequest,
     FxClosingRateResponse,
@@ -23,8 +24,12 @@ from myntos.api.v1.leverandorfaktura_schemas import (
     FxRevaluationPreviewResponse,
     FxRevaluationVoucherLineResponse,
     PostFxRevaluationRequest,
+    ReverseCreditNoteOffsetRequest,
     ReverseFxRevaluationRequest,
     ReversePrepaymentRequest,
+    SupplierCreditNoteApplicationListResponse,
+    SupplierCreditNoteApplicationResponse,
+    SupplierCreditNoteOffsetResponse,
     SupplierExchangeRateResponse,
     SupplierPrepaymentApplicationResponse,
     SupplierPrepaymentListResponse,
@@ -32,9 +37,14 @@ from myntos.api.v1.leverandorfaktura_schemas import (
 )
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.leverandor import credit_note_offset as credit_note_offset_service
 from myntos.domain.leverandor import prepayments as prepayments_service
 from myntos.domain.leverandor import revaluation as revaluation_service
 from myntos.domain.leverandor import service as leverandor_service
+from myntos.domain.leverandor.credit_note_offset import (
+    CreditNoteApplicationView,
+    CreditNoteOffsetResult,
+)
 from myntos.domain.leverandor.prepayments import PrepaymentView
 from myntos.domain.leverandor.revaluation import (
     FxRevaluationBooked,
@@ -156,6 +166,168 @@ def _revaluation_booked_response(
         voucher_type=booked.voucher_type,
         description=booked.description,
     )
+
+
+def _credit_note_application_response(
+    view: CreditNoteApplicationView,
+) -> SupplierCreditNoteApplicationResponse:
+    return SupplierCreditNoteApplicationResponse(
+        id=view.id,
+        company_id=view.company_id,
+        credit_note_id=view.credit_note_id,
+        credit_note_number=view.credit_note_number,
+        supplier_invoice_id=view.supplier_invoice_id,
+        supplier_invoice_number=view.supplier_invoice_number,
+        party_id=view.party_id,
+        supplier_name=view.supplier_name,
+        currency=view.currency,
+        applied_amount=view.applied_amount,
+        applied_date=view.applied_date,
+        voucher_id=view.voucher_id,
+        voucher_no=view.voucher_no,
+        reversed_by_voucher_id=view.reversed_by_voucher_id,
+        reversed_by_voucher_no=view.reversed_by_voucher_no,
+        created_by_id=view.created_by_id,
+        created_by_name=view.created_by_name,
+        created_at=view.created_at,
+    )
+
+
+def _credit_note_offset_response(
+    company_id: int, result: CreditNoteOffsetResult
+) -> SupplierCreditNoteOffsetResponse:
+    return SupplierCreditNoteOffsetResponse(
+        company_id=company_id,
+        application=_credit_note_application_response(result.application),
+        credit_note_paid_amount=result.credit_note_settlement.paid_amount,
+        credit_note_outstanding=result.credit_note_settlement.outstanding,
+        credit_note_payment_state=result.credit_note_settlement.payment_state,
+        invoice_paid_amount=result.invoice_settlement.paid_amount,
+        invoice_outstanding=result.invoice_settlement.outstanding,
+        invoice_payment_state=result.invoice_settlement.payment_state,
+    )
+
+
+@router.get(
+    "/companies/{company_id}/leverandorfakturaer/{credit_note_id}/avregninger",
+    openapi_extra=KEY_READ,
+)
+async def list_supplier_credit_note_applications(
+    credit_note_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+) -> SupplierCreditNoteApplicationListResponse:
+    """List offset applications (avregninger on 2400) for a supplier credit note or invoice.
+
+    Returns every posted offset application (both active and reversed) linked to
+    ``credit_note_id``, together with derived ``applied_amount``,
+    ``remaining_amount``, and ``payment_state``. Works for both a supplier credit
+    note (listing invoices it has been offset against) and a regular supplier
+    invoice (listing credit notes applied to reduce it).
+
+    Refusals: 404 ``supplier_invoice_not_found`` if the document does not exist
+    or belongs to another company. Needs ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    listed = await credit_note_offset_service.list_credit_note_applications(
+        db, company=context.company, credit_note_id=credit_note_id
+    )
+    return SupplierCreditNoteApplicationListResponse(
+        company_id=context.company.id,
+        document_id=listed.document_id,
+        is_credit_note=listed.is_credit_note,
+        currency=listed.currency,
+        gross_amount=listed.gross_amount,
+        applied_amount=listed.applied_amount,
+        remaining_amount=listed.remaining_amount,
+        payment_state=listed.payment_state,
+        items=[_credit_note_application_response(item) for item in listed.items],
+    )
+
+
+@router.post(
+    "/companies/{company_id}/leverandorfakturaer/{credit_note_id}/avregn",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("avregne leverandørkreditnota mot leverandørfaktura"),
+)
+async def apply_supplier_credit_note(
+    credit_note_id: int,
+    payload: ApplySupplierCreditNoteRequest,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> SupplierCreditNoteOffsetResponse:
+    """Offset part or all of an open supplier credit note against an unpaid supplier invoice.
+
+    Posts an immutable zero-cash, VAT-free voucher in journal ``KJOP`` on
+    ``applied_date`` (defaulting to today in Norway): ``Debit 2400`` settling
+    ``supplier_invoice_id`` and ``Credit 2400`` settling ``credit_note_id`` (both
+    carrying the supplier ``party_id`` and ``settles_supplier_invoice_pk``).
+    Derived ``paid_amount``, ``outstanding``, ``payment_state``, open payables
+    totals, overdue totals, and liquidity forecasts update automatically for
+    both documents.
+
+    Omit ``applied_amount`` to automatically offset the maximum eligible amount
+    ``min(credit_note_remaining, invoice_outstanding)``. Both documents must
+    belong to this company, share the exact same supplier and currency, and be
+    open (not reversed or already settled). Enforces open financial years,
+    monthly period locks, and wound-up company limits on ``applied_date``.
+
+    Refusals: 404 ``supplier_invoice_not_found``, 422
+    ``invalid_credit_note_offset`` / ``credit_note_offset_supplier_mismatch`` /
+    ``credit_note_offset_exceeds_remaining`` / ``payment_exceeds_outstanding``,
+    409 ``supplier_invoice_not_payable`` / ``period_locked`` /
+    ``closed_financial_year`` / ``period_outside_books``. Needs ``ledger:write``
+    and ``post`` scope.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    result = await credit_note_offset_service.apply_credit_note(
+        db,
+        company=context.company,
+        credit_note_id=credit_note_id,
+        supplier_invoice_id=payload.supplier_invoice_id,
+        applied_amount=payload.applied_amount,
+        applied_date=payload.applied_date,
+        created_by_user_id=user.id,
+    )
+    return _credit_note_offset_response(context.company.id, result)
+
+
+@router.post(
+    "/companies/{company_id}/leverandorfakturaer/avregninger/{application_id}/reversering",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("reversere avregning av leverandørkreditnota"),
+)
+async def reverse_supplier_credit_note_application(
+    application_id: int,
+    payload: ReverseCreditNoteOffsetRequest,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> SupplierCreditNoteOffsetResponse:
+    """Reverse one supplier credit-note offset application with a written reason.
+
+    Posts a mirrored reversal voucher in journal ``KJOP`` on the original offset
+    posting date via ``posting.build_reversal`` (keeping
+    ``settles_supplier_invoice_pk`` on both 2400 lines so both the credit note
+    and the supplier invoice reopen automatically), enforces period locks and
+    open financial years, and stores ``reason`` (5 to 4000 characters) in
+    ``VoucherExplanation``.
+
+    Refusals: 404 ``supplier_credit_note_application_not_found``, 409
+    ``credit_note_offset_already_reversed`` / ``period_locked`` /
+    ``closed_financial_year`` / ``period_outside_books``, 422
+    ``invalid_credit_note_offset``. Needs ``ledger:write`` and ``post`` scope.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    result = await credit_note_offset_service.reverse_credit_note_application(
+        db,
+        company=context.company,
+        application_id=application_id,
+        reason=payload.reason,
+        created_by_user_id=user.id,
+    )
+    return _credit_note_offset_response(context.company.id, result)
 
 
 @router.get("/companies/{company_id}/leverandorfaktura/forskudd", openapi_extra=KEY_READ)

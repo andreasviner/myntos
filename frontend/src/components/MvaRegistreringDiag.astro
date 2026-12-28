@@ -1,0 +1,71 @@
+{/* GAP-P15: Ekstern omsetning før oppstart (eget toppnivå-kort rett under fremdriftskortet) */}
+
+<section class="card ext-turnover-card" id="external-turnover-card" aria-labelledby="ext-turnover-heading">
+  <div class="card-head-row">
+    <div>
+      <h2 class="card-title" id="ext-turnover-heading">Ekstern omsetning før oppstart</h2>
+      <p class="card-hint">
+        Flyttet du til Myntos midt i året med bare inngående balanse? Registrer avgiftspliktig
+        omsetning fra tidligere regnskapssystem for å få riktig 12-måneders grenseberegning. Tallet
+        brukes bare for mva-grensen, aldri i mva-meldingen eller skattemeldingen.
+      </p>
+    </div>
+    <span class="status-badge" id="ext-turnover-expired-badge" data-tone="warn" hidden>
+      Utløpt (eldre enn 12 mnd.)
+    </span>
+  </div>
+
+  <dl class="ext-turnover-metrics">
+    <div>
+      <dt>Bokført i Myntos (12 mnd.)</dt>
+      <dd class="num" id="ext-metric-booked">0,00 kr</dd>
+    </div>
+    <div>
+      <dt>Ekstern omsetning medregnet</dt>
+      <dd class="num" id="ext-metric-applied">0,00 kr</dd>
+    </div>
+    <div>
+      <dt>Samlet avgiftspliktig omsetning</dt>
+      <dd class="num" id="ext-metric-total">0,00 kr</dd>
+    </div>
+  </dl>
+
+  <p class="callout" data-tone="warn" id="ext-turnover-disclaimer" hidden></p>
+
+  <form id="ext-turnover-form" class="ext-turnover-form" novalidate hidden>
+    <div class="field-row">
+      <label class="field">
+        <span>Ekstern avgiftspliktig omsetning (kr)</span>
+        <input
+          type="text"
+          id="ext-turnover-amount"
+          inputmode="decimal"
+          placeholder="0,00"
+        />
+      </label>
+      <label class="field">
+        <span>Per dato</span>
+        <input type="date" id="ext-turnover-as-of" />
+        <span class="field-hint">Siste dato omsetningen gjelder til (kan ikke være i fremtiden).</span>
+      </label>
+      <label class="field">
+        <span>Merknad (valgfritt)</span>
+        <input
+          type="text"
+          id="ext-turnover-note"
+          maxlength="255"
+          placeholder="F.eks. Omsetning jan–apr i tidligere program"
+        />
+      </label>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary btn-small" id="ext-turnover-save">
+        Lagre ekstern omsetning
+      </button>
+      <button type="button" class="btn btn-ghost btn-small" id="ext-turnover-clear" hidden>
+        Nullstill
+      </button>
+    </div>
+  </form>
+  <p class="status" id="ext-turnover-status" hidden></p>
+</section>

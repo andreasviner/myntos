@@ -114,6 +114,13 @@ export function groupDuplicateFiles(
   return groups;
 }
 
+function duplicateVoucherRef(
+  match: Pick<DuplicateDocumentMatch, 'voucher_no' | 'journal_id'>,
+): string {
+  const journal = (match.journal_id ?? '').trim();
+  return journal ? `${journal} ${match.voucher_no}` : match.voucher_no;
+}
+
 /**
  * Whether a backend warning string in `InvoiceSuggestion.warnings` is already
  * represented by our dedicated duplicate-file banner. Filtering these out of
@@ -124,11 +131,15 @@ export function isDuplicateWarningLine(
   matches: readonly DuplicateDocumentMatch[],
 ): boolean {
   if (matches.length === 0) return false;
-  return matches.some(
-    (match) =>
+  return matches.some((match) => {
+    const ref = duplicateVoucherRef(match);
+    return (
+      warning.includes(`er kanskje allerede lastet opp (bilag ${ref}`) ||
       warning.includes(`er kanskje allerede lastet opp (bilag ${match.voucher_no}`) ||
-      warning.includes(`may already have been uploaded (voucher ${match.voucher_no}`),
-  );
+      warning.includes(`may already have been uploaded (voucher ${ref}`) ||
+      warning.includes(`may already have been uploaded (voucher ${match.voucher_no}`)
+    );
+  });
 }
 
 /** Headline for the duplicate warning card above the entry fields. */
@@ -142,15 +153,9 @@ export function duplicateWarningHeading(groupCount: number): string {
 export function duplicateVoucherSummary(match: DuplicateDocumentMatch): string {
   const when = isoDate(match.occurred_on);
   const desc = match.description.trim();
-  const base = t(`Bilag ${match.voucher_no} (${when})`, `Voucher ${match.voucher_no} (${when})`);
+  const ref = duplicateVoucherRef(match);
+  const base = t(`Bilag ${ref} (${when})`, `Voucher ${ref} (${when})`);
   return desc ? `${base}: ${desc}` : base;
-}
-
-/** Deep-link to the general voucher archive (`/bilag/`) for vouchers not in the cashflow table. */
-export function duplicateVoucherHref(
-  match: Pick<DuplicateDocumentMatch, 'financial_year' | 'voucher_no'>,
-): string {
-  return `/bilag/?aar=${match.financial_year}&sok=${encodeURIComponent(match.voucher_no)}`;
 }
 
 /**

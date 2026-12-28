@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, DbSession, key_write
 from myntos.core.clock import as_utc
-from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.produkter import service as produkt_service
 from myntos.domain.produkter.models import Product
 
@@ -63,7 +63,7 @@ class UpdateProductRequest(BaseModel):
     active: bool | None = None
 
 
-def _product_response(product: Product) -> ProductResponse:
+def _product_response(product: Product, *, include_cost_price: bool = True) -> ProductResponse:
     return ProductResponse(
         id=product.id,
         product_number=product.product_number,
@@ -72,7 +72,7 @@ def _product_response(product: Product) -> ProductResponse:
         unit=product.unit,
         unit_code=produkt_service.unit_code_for_product_unit(product.unit),
         unit_price=product.unit_price,
-        cost_price=product.cost_price,
+        cost_price=product.cost_price if include_cost_price else None,
         tax_code=product.tax_code,
         sales_account_number=product.sales_account_number,
         active=product.active,
@@ -87,26 +87,36 @@ async def list_produkter(
     db: DbSession,
     active_only: Annotated[bool, Query()] = False,
     sok: Annotated[str | None, Query(max_length=120)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[ProductResponse]:
     """List the company's registered products and services for invoicing.
 
     Master data, not bookkeeping: products are templates whose name, unit price
     (ex VAT), unit, SAF-T sales tax code and revenue account can be copied onto
     draft invoice lines. Active products sort before inactive ones, then by
-    ``product_number``.
+    ``product_number``. Paginate with ``limit`` (1 to 500, default 100) and
+    ``offset``.
 
     Pass ``active_only=true`` to hide deactivated products (useful when building
     an invoice line picker) and ``sok`` to search by product number, name, or
     description. Every item also includes ``unit_code``, the UN/ECE Rec 20 code
     corresponding to ``unit`` for direct use in ``POST …/faktura``.
 
-    Any role with ``ledger:read`` may call this route.
+    Any role with ``products:read`` may call this route (``cost_price`` is
+    redacted when the caller lacks ``ledger:read``).
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.PRODUCTS_READ)
+    include_cost = has_permission(context.membership.role, Permission.LEDGER_READ)
     items = await produkt_service.list_products(
-        db, company=context.company, active_only=active_only, search=sok
+        db,
+        company=context.company,
+        active_only=active_only,
+        search=sok,
+        limit=limit,
+        offset=offset,
     )
-    return [_product_response(item) for item in items]
+    return [_product_response(item, include_cost_price=include_cost) for item in items]
 
 
 @router.get("/companies/{company_id}/produkter/{product_id}", openapi_extra=KEY_READ)
@@ -117,14 +127,15 @@ async def get_produkt(
 ) -> ProductResponse:
     """Fetch one registered product or service from the company's product catalogue by id.
 
-    Returns net unit price, cost price, unit and UN/ECE ``unit_code``, SAF-T
-    ``tax_code``, ``sales_account_number``, and active flag. Refusals: 404
-    ``product_not_found`` when missing or belonging to another company. Needs
-    ``ledger:read``.
+    Returns net unit price, cost price (when caller holds ``ledger:read``), unit
+    and UN/ECE ``unit_code``, SAF-T ``tax_code``, ``sales_account_number``, and
+    active flag. Refusals: 404 ``product_not_found`` when missing or belonging
+    to another company. Needs ``products:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.PRODUCTS_READ)
+    include_cost = has_permission(context.membership.role, Permission.LEDGER_READ)
     item = await produkt_service.get_product(db, company=context.company, product_id=product_id)
-    return _product_response(item)
+    return _product_response(item, include_cost_price=include_cost)
 
 
 @router.post(
@@ -148,9 +159,10 @@ async def create_produkt(
 
     Refusals: 409 ``duplicate_product`` if ``product_number`` is already taken
     in this company; 422 ``invalid_product`` if price, tax code, unit, or sales
-    account is invalid. Requires ``ledger:write``.
+    account is invalid. Requires ``products:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.PRODUCTS_WRITE)
+    include_cost = has_permission(context.membership.role, Permission.LEDGER_READ)
     product = await produkt_service.create_product(
         db,
         company=context.company,
@@ -159,12 +171,12 @@ async def create_produkt(
         description=payload.description,
         unit=payload.unit,
         unit_price=payload.unit_price,
-        cost_price=payload.cost_price,
+        cost_price=payload.cost_price if include_cost else None,
         tax_code=payload.tax_code,
         sales_account_number=payload.sales_account_number,
         active=payload.active,
     )
-    return _product_response(product)
+    return _product_response(product, include_cost_price=include_cost)
 
 
 @router.patch(
@@ -186,9 +198,10 @@ async def update_produkt(
     Refusals: 404 ``product_not_found`` when the id is not in this company;
     409 ``duplicate_product`` if the new ``product_number`` collides; 422
     ``invalid_product`` if any supplied value fails validation. Requires
-    ``ledger:write``.
+    ``products:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.PRODUCTS_WRITE)
+    include_cost = has_permission(context.membership.role, Permission.LEDGER_READ)
     fields = payload.model_fields_set
     product = await produkt_service.update_product(
         db,
@@ -207,7 +220,11 @@ async def update_produkt(
         unit_price=payload.unit_price
         if "unit_price" in fields and payload.unit_price is not None
         else produkt_service.UNSET,
-        cost_price=payload.cost_price if "cost_price" in fields else produkt_service.UNSET,
+        cost_price=(
+            payload.cost_price
+            if ("cost_price" in fields and include_cost)
+            else produkt_service.UNSET
+        ),
         tax_code=payload.tax_code
         if "tax_code" in fields and payload.tax_code is not None
         else produkt_service.UNSET,
@@ -218,7 +235,7 @@ async def update_produkt(
         if "active" in fields and payload.active is not None
         else produkt_service.UNSET,
     )
-    return _product_response(product)
+    return _product_response(product, include_cost_price=include_cost)
 
 
 @router.delete(
@@ -238,7 +255,7 @@ async def delete_produkt(product_id: int, context: CurrentCompany, db: DbSession
 
     Refusals: 404 ``product_not_found`` when the id is not in this company;
     409 ``product_has_stock_movements`` when stock movements exist for this
-    product. Requires ``ledger:write``.
+    product. Requires ``products:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.PRODUCTS_WRITE)
     await produkt_service.delete_product(db, company=context.company, product_id=product_id)

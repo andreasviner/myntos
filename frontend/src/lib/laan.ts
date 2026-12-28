@@ -304,12 +304,6 @@ export function hasActiveLoanEvents(
   return loan.drawdown_transaction_id !== null || activeLoanEvents(loan).length > 0;
 }
 
-export function canDeleteLoan(
-  loan: Pick<CompanyLoan, 'events' | 'drawdown_transaction_id'>,
-): boolean {
-  return !hasActiveLoanEvents(loan);
-}
-
 export function canEditLoan(loan: Pick<CompanyLoan, 'status'>): boolean {
   return loan.status !== 'avsluttet';
 }

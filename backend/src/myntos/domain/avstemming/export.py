@@ -462,6 +462,8 @@ def _render_tax_and_vat_csv(report: ReconciliationReport, company: Company) -> b
     rows.append(["Netto skattebalanse (2500 - 2540)", _fmt_amount(td.net_tax_gl)])
     if td.skatteetaten is not None:
         rows.append(["Skatteetaten status", _safe_text(td.skatteetaten.status)])
+        if td.skatteetaten.status_melding:
+            rows.append(["Skatteetaten merknad", _safe_text(td.skatteetaten.status_melding)])
         if td.skatteetaten.tilgjengelig:
             rows.append(
                 ["Skatteetaten utestående krav", _fmt_amount(td.skatteetaten.sum_utestaaende)]

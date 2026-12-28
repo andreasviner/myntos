@@ -65,10 +65,10 @@ roles too). Never repeat a key back to the person.
      refundable from open VAT periods (`2700`/`2710`) and unpaid settled VAT
      (`2740`) («Merverdiavgift (MVA)»).
    - `bruk_banksaldo` (boolean, default `false`): start the forecast from the
-     cached live PSD2 bank balance (`live_available_total`, falling back to
-     `live_booked_total`) instead of the GL bank balance («Start fra
-     sanntidssaldo i banken (PSD2)»). When no live PSD2 NOK balance is
-     available, falls back to the GL balance (`opening_balance_source: "gl"`)
+     last balance of the connected bank accounts, over PSD2 or a direct bank
+     connection (`live_available_total`, falling back to `live_booked_total`),
+     instead of the GL bank balance («Start fra saldoen i banken»). When no
+     connected account has a NOK balance, falls back to the GL balance (`opening_balance_source: "gl"`)
      and adds a Bokmål warning.
    Inspect `opening_balance`, `opening_balance_source` (`"gl"` or `"live_bank"`),
    `gl_opening_balance`, `live_bank_accounts`, `live_booked_total`,

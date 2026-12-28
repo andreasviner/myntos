@@ -466,18 +466,68 @@ function buildPendingLiabilitiesMetric(summary: Summary): HubBankMetric | null {
   };
 }
 
+interface ConnectedBank {
+  bookedTotal: string | null;
+  availTotal: string | null;
+  accounts: {
+    name: string | null;
+    number: string | null;
+    syncedAt: string | null;
+    currency: string;
+    booked: string | null;
+    available: string | null;
+  }[];
+  /** Whether any account comes over PSD2, which has its own setup page and sync button. */
+  hasPsd2: boolean;
+}
+
+/** Every connected account: those over PSD2, and those from a direct bank connection. */
+function connectedBank({ forecast, psd2 }: HubDataInput): ConnectedBank | null {
+  const overPsd2 = psd2?.connected_accounts ?? [];
+  const direct = (forecast?.live_bank_accounts ?? []).filter(
+    (acct) => acct.connected_account_id === null,
+  );
+  if (overPsd2.length === 0 && direct.length === 0) return null;
+  const totals =
+    direct.length > 0
+      ? { booked: forecast?.live_booked_total, available: forecast?.live_available_total }
+      : { booked: psd2?.total_booked_nok, available: psd2?.total_available_nok };
+  return {
+    bookedTotal: totals.booked ?? null,
+    availTotal: totals.available ?? null,
+    accounts: [
+      ...overPsd2.map((acct) => ({
+        name: acct.name,
+        number: acct.company_bank_account ?? acct.bban ?? acct.iban,
+        syncedAt: acct.last_synced_at,
+        currency: acct.balance_currency ?? acct.currency ?? 'NOK',
+        booked: acct.booked_balance,
+        available: acct.available_balance,
+      })),
+      ...direct.map((acct) => ({
+        name: acct.name,
+        number: acct.account,
+        syncedAt: acct.last_synced_at,
+        currency: acct.currency,
+        booked: acct.booked_balance,
+        available: acct.available_balance,
+      })),
+    ],
+    hasPsd2: overPsd2.length > 0,
+  };
+}
+
 /**
- * Build the right-hand bank/cash model: live PSD2 balances when connected, or
+ * Build the right-hand bank/cash model: the balances from the bank when it is connected, or
  * booked GL bank/cash accounts for companies without bank integration.
  */
 export function buildHubBankModel(input: HubDataInput): HubBankModel {
-  const { company, summary, forecast, psd2 } = input;
+  const { company, summary, forecast } = input;
   const isPrivate = isPrivateCompany(company);
-  const hasLiveBank = psd2 !== null && psd2.connected_accounts.length > 0;
+  const bank = connectedBank(input);
 
-  if (hasLiveBank) {
-    const bookedTotal = psd2.total_booked_nok;
-    const availTotal = psd2.total_available_nok;
+  if (bank !== null) {
+    const { bookedTotal, availTotal } = bank;
     let subtitle = t('Tilkoblet bank', 'Connected bank');
     if (bookedTotal !== null && availTotal !== null) {
       subtitle =
@@ -493,33 +543,31 @@ export function buildHubBankModel(input: HubDataInput): HubBankModel {
       subtitle = t(`Disponibelt ${kroner(availTotal)}`, `Available ${kroner(availTotal)}`);
     }
 
-    const accounts: HubBankAccountRow[] = psd2.connected_accounts.map((acct) => {
+    const accounts: HubBankAccountRow[] = bank.accounts.map((acct) => {
       const metaParts: string[] = [];
-      const rawAcctNo = acct.company_bank_account ?? acct.bban ?? acct.iban;
-      if (rawAcctNo !== null && rawAcctNo !== '') {
-        metaParts.push(kontonummer(rawAcctNo));
+      if (acct.number !== null && acct.number !== '') {
+        metaParts.push(kontonummer(acct.number));
       }
       metaParts.push(
-        acct.last_synced_at !== null
-          ? t(`Synkronisert ${isoDate(acct.last_synced_at)}`, `Synced ${isoDate(acct.last_synced_at)}`)
+        acct.syncedAt !== null
+          ? t(`Synkronisert ${isoDate(acct.syncedAt)}`, `Synced ${isoDate(acct.syncedAt)}`)
           : t('Ikke synkronisert ennå', 'Not synced yet'),
       );
 
-      const ccy = acct.balance_currency ?? acct.currency ?? 'NOK';
       let primaryBalance = '–';
       let secondaryBalance: string | null = null;
-      if (acct.booked_balance !== null && acct.available_balance !== null) {
-        primaryBalance = formatPsd2AccountAmount(acct.booked_balance, ccy);
-        if (parseOre(acct.booked_balance) !== parseOre(acct.available_balance)) {
+      if (acct.booked !== null && acct.available !== null) {
+        primaryBalance = formatPsd2AccountAmount(acct.booked, acct.currency);
+        if (parseOre(acct.booked) !== parseOre(acct.available)) {
           secondaryBalance = t(
-            `Disponibelt ${formatPsd2AccountAmount(acct.available_balance, ccy)}`,
-            `Available ${formatPsd2AccountAmount(acct.available_balance, ccy)}`,
+            `Disponibelt ${formatPsd2AccountAmount(acct.available, acct.currency)}`,
+            `Available ${formatPsd2AccountAmount(acct.available, acct.currency)}`,
           );
         }
-      } else if (acct.booked_balance !== null) {
-        primaryBalance = formatPsd2AccountAmount(acct.booked_balance, ccy);
-      } else if (acct.available_balance !== null) {
-        primaryBalance = formatPsd2AccountAmount(acct.available_balance, ccy);
+      } else if (acct.booked !== null) {
+        primaryBalance = formatPsd2AccountAmount(acct.booked, acct.currency);
+      } else if (acct.available !== null) {
+        primaryBalance = formatPsd2AccountAmount(acct.available, acct.currency);
         secondaryBalance = t('Disponibelt', 'Available');
       }
 
@@ -588,8 +636,11 @@ export function buildHubBankModel(input: HubDataInput): HubBankModel {
       mode: 'live',
       title: t('Bank i sanntid', 'Live bank'),
       subtitle,
-      showSyncButton: canInCompany(company, 'ledger:write'),
-      headerLink: { label: t('Oppsett →', 'Setup →'), href: '/organisasjon/#bankintegrasjon' },
+      showSyncButton: bank.hasPsd2 && canInCompany(company, 'ledger:write'),
+      headerLink: {
+        label: t('Oppsett →', 'Setup →'),
+        href: bank.hasPsd2 ? '/organisasjon/#bankintegrasjon' : '/organisasjon/#tilkoblinger',
+      },
       accounts,
       metrics,
       footerLinks: [
@@ -599,7 +650,7 @@ export function buildHubBankModel(input: HubDataInput): HubBankModel {
     };
   }
 
-  // Booked GL fallback for companies without live PSD2 bank integration.
+  // Booked GL fallback for companies without a connected bank.
   const behind = summary !== null ? booksBehind(summary) : null;
   let subtitle = t('Bokført i regnskapet', 'Booked in your accounts');
   if (summary !== null) {

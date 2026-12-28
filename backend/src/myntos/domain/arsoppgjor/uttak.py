@@ -69,6 +69,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.domain.arsoppgjor import takseringsregler as regler
+from myntos.domain.arsoppgjor._years import find_financial_year as _financial_year
 from myntos.domain.arsoppgjor.buskap import catalogue, year_refusal
 from myntos.domain.arsoppgjor.closing import normalised_form
 from myntos.domain.arsoppgjor.errors import (
@@ -209,15 +210,6 @@ def _product(known: regler.YearRates, code: str) -> regler.UttakProduct | None:
     if code == regler.ANNET_UTTAK:
         return regler.ANNET_PRODUCT
     return known.product(code)
-
-
-async def _financial_year(db: AsyncSession, company: Company, year: int) -> FinancialYear | None:
-    found: FinancialYear | None = await db.scalar(
-        select(FinancialYear).where(
-            FinancialYear.company_id == company.id, FinancialYear.year == year
-        )
-    )
-    return found
 
 
 # --- Reading ------------------------------------------------------------------------

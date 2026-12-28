@@ -16,9 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.amelding import builder, jsonwriter, reconcile, xmlwriter
 from myntos.amelding.builder import AmeldingPayload
 from myntos.amelding.elsewhere import (
-    _employee_count_for_month as _employee_count_for_month,
-)
-from myntos.amelding.elsewhere import (
     extract_confirmed_months as extract_confirmed_months,
 )
 from myntos.amelding.elsewhere import (
@@ -42,9 +39,6 @@ from myntos.amelding.errors import (
 )
 from myntos.amelding.models import AmeldingReconciliation, AmeldingStatus, AmeldingSubmission
 from myntos.amelding.reconcile import ReconciliationResult
-from myntos.amelding.sammenstilling import (
-    SammenstillingEmployeeSummary as SammenstillingEmployeeSummary,
-)
 from myntos.amelding.sammenstilling import (
     list_sammenstilling as list_sammenstilling,
 )

@@ -131,6 +131,8 @@ class WooCommerceAdapter(BaseConnectorAdapter):
                 help_en="Must use https:// and point directly to your WordPress/WooCommerce site.",
             ),
         ),
+        day_event_prefix="woo_day_",
+        order_event_prefix="woo_order_",
     )
 
     def validate_inputs(

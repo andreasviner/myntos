@@ -2,10 +2,7 @@
  * Typed API client for recurring invoice templates (faste fakturaer / abonnement),
  * live previews (JSON + A4 PDF), execution history, and immediate runs.
  */
-import { reportClientError } from '../clienterrors';
-import { applyLanguageHeader } from '../i18n';
-import { activeCompanyId } from '../tenant';
-import { API_BASE_URL, json, request, WrongCompanyError } from './core';
+import { fetchCompanyBlob, json, PDF_FILE_TYPES, request } from './core';
 import type { KiLevel } from './ki';
 import type {
   Faktura,
@@ -282,36 +279,25 @@ export const previewSavedRecurring = (
     `/api/v1/companies/${companyId}/faste-fakturaer/${recurringId}/forhandsvis`,
   );
 
-export const fetchRecurringPayloadPreviewPdf = async (
+export const fetchRecurringPayloadPreviewPdf = (
   companyId: number,
   payload: RecurringPreviewPayload,
-): Promise<Blob | null> => {
-  const path = `/api/v1/companies/${companyId}/faste-fakturaer/forhandsvis-pdf?inline=1`;
-  const active = activeCompanyId();
-  if (active !== null && companyId !== active) {
-    reportClientError(
-      'wrong_company',
-      new WrongCompanyError('Recurring PDF preview blocked across company boundary', active, companyId),
-    );
-    return null;
-  }
-  try {
-    const headers = new Headers({ 'Content-Type': 'application/json' });
-    applyLanguageHeader(headers);
-    const response = await fetch(`${API_BASE_URL}${path}`, {
-      method: 'POST',
-      credentials: 'include',
-      cache: 'no-store',
-      headers,
-      body: JSON.stringify(payload),
-    });
-    const type = response.headers.get('Content-Type') ?? '';
-    if (!response.ok || !type.startsWith('application/pdf')) return null;
-    return await response.blob();
-  } catch {
-    return null;
-  }
-};
+): Promise<Blob | null> =>
+  fetchCompanyBlob(
+    companyId,
+    `/api/v1/companies/${companyId}/faste-fakturaer/forhandsvis-pdf?inline=1`,
+    {
+      allowedTypes: PDF_FILE_TYPES,
+      returnNullOnWrongCompany: true,
+      reportUnexpected5xx: true,
+      init: {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    },
+  );
 
 export interface RecurringMissingField {
   field: string;
@@ -377,31 +363,17 @@ export interface RecurringFakturaDraft {
   ki_level: KiLevel | null;
 }
 
-export const fetchSavedRecurringPreviewPdf = async (
+export const fetchSavedRecurringPreviewPdf = (
   companyId: number,
   recurringId: number,
-): Promise<Blob | null> => {
-  const path = `/api/v1/companies/${companyId}/faste-fakturaer/${recurringId}/forhandsvis-pdf?inline=1`;
-  const active = activeCompanyId();
-  if (active !== null && companyId !== active) {
-    reportClientError(
-      'wrong_company',
-      new WrongCompanyError('Recurring PDF preview blocked across company boundary', active, companyId),
-    );
-    return null;
-  }
-  try {
-    const headers = new Headers();
-    applyLanguageHeader(headers);
-    const response = await fetch(`${API_BASE_URL}${path}`, {
-      credentials: 'include',
-      cache: 'no-store',
-      headers,
-    });
-    const type = response.headers.get('Content-Type') ?? '';
-    if (!response.ok || !type.startsWith('application/pdf')) return null;
-    return await response.blob();
-  } catch {
-    return null;
-  }
-};
+): Promise<Blob | null> =>
+  fetchCompanyBlob(
+    companyId,
+    `/api/v1/companies/${companyId}/faste-fakturaer/${recurringId}/forhandsvis-pdf?inline=1`,
+    {
+      allowedTypes: PDF_FILE_TYPES,
+      returnNullOnWrongCompany: true,
+      reportUnexpected5xx: true,
+      init: { cache: 'no-store' },
+    },
+  );

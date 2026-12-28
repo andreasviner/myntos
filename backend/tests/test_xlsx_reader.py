@@ -9,7 +9,7 @@ from xml.sax.saxutils import escape
 import pytest
 
 from myntos.saft.errors import InvalidSaftFileError
-from myntos.saft.xlsx_reader import is_xlsx, read_xlsx, read_xlsx_sheet_names
+from myntos.saft.xlsx_reader import is_xlsx, read_xlsx
 
 
 def _col_letter(index: int) -> str:
@@ -159,8 +159,8 @@ def test_reads_multisheet_shared_strings_dates_and_clean_decimals() -> None:
         ]
     )
     assert is_xlsx(raw)
-    assert read_xlsx_sheet_names(raw) == ["Hovedbok", "Saldobalanse"]
     sheets = read_xlsx(raw)
+    assert [sheet.name for sheet in sheets] == ["Hovedbok", "Saldobalanse"]
     assert len(sheets) == 2
     assert sheets[0].name == "Hovedbok"
     assert sheets[0].rows[0] == ("Dato", "Konto", "Beskrivelse", "Beløp")

@@ -14,7 +14,6 @@ import base64
 import hashlib
 import logging
 import sys
-import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -22,6 +21,7 @@ from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.domain._concurrency import make_loop_semaphore
 from myntos.domain.faktura.errors import InvalidLogoError, LogoNotFoundError
 from myntos.domain.ledger.models import Company
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError
@@ -232,18 +232,7 @@ def jpeg_dimensions(data: bytes) -> tuple[int, int]:
 
 
 _CHILD_CONCURRENCY = 2
-_CHILD_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
-    weakref.WeakKeyDictionary()
-)
-
-
-def _child_semaphore() -> asyncio.Semaphore:
-    loop = asyncio.get_running_loop()
-    sem = _CHILD_SEMAPHORES.get(loop)
-    if sem is None:
-        sem = asyncio.Semaphore(_CHILD_CONCURRENCY)
-        _CHILD_SEMAPHORES[loop] = sem
-    return sem
+_CHILD_SEMAPHORES, _child_semaphore = make_loop_semaphore(_CHILD_CONCURRENCY)
 
 
 async def _normalize_in_child(content: bytes) -> bytes:

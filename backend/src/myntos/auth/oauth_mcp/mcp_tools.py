@@ -651,8 +651,6 @@ EMPLOYEE_MCP_TOOLS: Final[list[dict[str, Any]]] = [
     },
 ]
 
-MCP_TOOLS: Final[list[dict[str, Any]]] = [*ACCOUNTING_MCP_TOOLS, *EMPLOYEE_MCP_TOOLS]
-
 
 def _tools_for_role(role: Any) -> list[dict[str, Any]]:
     """Return only the MCP tools the caller's role is actually permitted to use."""

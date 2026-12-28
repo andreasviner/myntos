@@ -1,0 +1,533 @@
+/* En samtale med KI, lik overalt: /ki/, hjelpevinduet, Kontohjelp og Analyse.
+   Bygges av lib/ki_conversation/. Kort for utkast og PDF har egne stilark. */
+
+.ki-conversation {
+  display: flex;
+  flex-direction: column;
+  gap: 1.35rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.chat-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.chat-msg--user {
+  align-items: flex-end;
+}
+
+.chat-msg--assistant + .chat-msg--user {
+  margin-top: 0.25rem;
+  padding-top: 1.15rem;
+  border-top: 1px solid var(--border);
+}
+
+.chat-msg--assistant {
+  align-items: flex-start;
+}
+
+.chat-bubble {
+  max-width: 100%;
+  font-size: 0.96rem;
+  line-height: 1.62;
+  color: var(--fg);
+}
+
+.chat-msg--user .chat-bubble {
+  max-width: min(34rem, 86%);
+  padding: 0.72rem 1.05rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius) var(--radius) 4px var(--radius);
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+  font-size: 0.95rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  box-shadow: 0 1px 2px rgb(10 26 22 / 5%);
+}
+
+:root[data-theme='dark'] .chat-msg--user .chat-bubble {
+  box-shadow: none;
+}
+
+.chat-msg--assistant .chat-bubble {
+  width: 100%;
+  padding: 0.1rem 0;
+}
+
+.chat-msg--assistant .chat-bubble > :is(p, ul, ol, h3, h4, h5) {
+  max-width: 68ch;
+}
+
+.chat-bubble > :first-child {
+  margin-top: 0;
+}
+
+.chat-bubble > :last-child {
+  margin-bottom: 0;
+}
+
+.chat-bubble p {
+  margin: 0 0 0.65rem;
+}
+
+.chat-bubble strong {
+  font-weight: 650;
+  color: var(--fg-strong);
+}
+
+.chat-bubble :is(h3, h4, h5) {
+  margin: 1.1rem 0 0.4rem;
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--fg-strong);
+}
+
+.chat-bubble :is(ul, ol) {
+  margin: 0.45rem 0 0.75rem;
+  padding-left: 1.35rem;
+}
+
+.chat-bubble li + li {
+  margin-top: 0.28rem;
+}
+
+.chat-bubble code {
+  padding: 0.1rem 0.36rem;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-2);
+  font-family: var(--font-numeric);
+  font-size: 0.86em;
+  color: var(--fg-strong);
+}
+
+.chat-bubble .chat-inline-link {
+  color: var(--accent);
+  font-weight: 560;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+.chat-bubble .chat-inline-link:hover {
+  color: var(--accent-hover);
+}
+
+.chat-table-wrap {
+  max-width: 100%;
+  margin: 0.75rem 0;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+}
+
+.chat-bubble table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-bubble :is(th, td) {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.chat-bubble tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.chat-bubble th {
+  background: var(--surface-2);
+  font-size: 0.8rem;
+  font-weight: 680;
+  color: var(--muted);
+}
+
+.chat-streaming-cursor::after {
+  content: '▍';
+  margin-left: 0.12rem;
+  color: var(--accent);
+  animation: chat-blink 1s steps(2, start) infinite;
+}
+
+@keyframes chat-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+/* --- Diagramkort i samtalen ------------------------------------------------ */
+
+.chat-charts {
+  display: grid;
+  gap: 1rem;
+  width: 100%;
+  margin-top: 0.25rem;
+}
+
+.chat-chart-card {
+  min-width: 0;
+  padding: 1.25rem 1.4rem 1.1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.chat-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  margin-bottom: 0.7rem;
+}
+
+.chat-chart-head .chart-title {
+  margin: 0;
+}
+
+.chat-chart-period {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.chat-chart-card > .chat-chart-period {
+  margin-top: 0.6rem;
+}
+
+/* --- Modellnivå og varsler ------------------------------------------------- */
+
+.chat-msg-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.1rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.chat-level-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  padding: 0.14rem 0.56rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.chat-level-pill::before {
+  content: '';
+  width: 0.38rem;
+  height: 0.38rem;
+  border-radius: var(--radius-pill);
+  background: var(--faint);
+}
+
+.chat-level-pill[data-level='medium'],
+.chat-level-pill[data-level='thinking'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chat-level-pill[data-level='medium']::before,
+.chat-level-pill[data-level='thinking']::before {
+  background: var(--accent);
+}
+
+.chat-level-pill[data-level='ultra'] {
+  border-color: var(--ultra-line);
+  background: var(--ultra-soft);
+  color: var(--ultra-ink);
+}
+
+.chat-level-pill[data-level='ultra']::before {
+  background: var(--ultra);
+}
+
+.chat-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0.25rem 0 0;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-small);
+  background: var(--gold-soft);
+  font-size: 0.84rem;
+  color: var(--gold-ink);
+}
+
+/* --- PDF-er KI har laget (lib/chatpdf.ts) ---------------------------------- */
+
+.chat-pdfs {
+  display: grid;
+  gap: 0.85rem;
+  width: 100%;
+  margin-top: 0.35rem;
+}
+
+.chat-pdf-card {
+  padding: 1rem 1.15rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.chat-pdf-card--compact {
+  padding: 0.75rem 0.85rem;
+  border-radius: var(--radius-small);
+  gap: 0.45rem;
+}
+
+.chat-pdf-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+
+.chat-pdf-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.chat-pdf-badge {
+  padding: 0.12rem 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.chat-pdf-kind {
+  padding: 0.12rem 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.chat-pdf-meta {
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-family: var(--font-numeric);
+  overflow-wrap: anywhere;
+}
+
+.chat-pdf-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--fg-strong);
+}
+
+.chat-pdf-subtitle {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.chat-pdf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.chat-pdf-status {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.chat-pdf-err {
+  margin: 0;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-small);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-line);
+  color: var(--danger);
+  font-size: 0.82rem;
+}
+
+.chat-pdf-preview {
+  margin-top: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.chat-pdf-preview .chat-pdf-status {
+  padding: 0.85rem;
+}
+
+.chat-pdf-frame {
+  display: block;
+  width: 100%;
+  height: min(68vh, 38rem);
+  border: 0;
+  background: #ffffff;
+}
+
+.chat-pdf-card--compact .chat-pdf-frame {
+  height: min(52vh, 24rem);
+}
+
+.chat-pdf-building {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--fg-strong);
+  font-size: 0.88rem;
+  font-weight: 600;
+  width: fit-content;
+}
+
+.chat-pdf-building-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+/* --- Plassering (innebygd samtale på f.eks. Analyse) ----------------------- */
+
+.ki-conversation-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35rem 0.5rem;
+  margin-bottom: 1rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.ki-conversation-choices {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.ki-conversation-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 2rem;
+  padding: 0.28rem 0.7rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
+  background: transparent;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.ki-conversation-action:hover {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--fg-strong);
+  text-decoration: none;
+}
+
+.ki-conversation-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Hjelpevinduet er smalt. */
+.ki-conversation[data-compact] {
+  gap: 1rem;
+}
+
+.ki-conversation[data-compact] .chat-bubble {
+  font-size: 0.9rem;
+}
+
+.ki-conversation[data-compact] .chat-msg--user .chat-bubble {
+  max-width: 92%;
+  padding: 0.55rem 0.85rem;
+}
+
+.ki-conversation[data-compact] .chat-chart-card {
+  padding: 0.85rem 0.95rem;
+  border-radius: var(--radius-small);
+}
+
+.ki-conversation[data-compact] .chat-chart-period {
+  white-space: normal;
+}
+
+.ki-conversation[data-compact] .chat-bubble table {
+  font-size: 0.82rem;
+}
+
+@media (max-width: 40rem) {
+  .chat-chart-card {
+    padding: 1rem 1rem 0.95rem;
+  }
+
+  .chat-chart-period {
+    white-space: normal;
+  }
+
+  .ki-conversation-action {
+    min-height: 2.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-streaming-cursor::after {
+    animation: none;
+  }
+}

@@ -19,13 +19,12 @@ from myntos.core.media_subprocess import safe_media_subprocess_env
 from myntos.domain.faktura.pdf.metrics import _split_token
 from myntos.domain.feedback import _screenshot_worker
 from myntos.domain.koblinger.adapters.base import (
-    normalize_shopify_domain,
     oslo_date_range_to_utc,
     to_oslo_date,
     validate_external_https_url,
 )
 from myntos.domain.koblinger.adapters.generic_webhook import GenericWebhookAdapter
-from myntos.domain.koblinger.adapters.shopify import ShopifyAdapter
+from myntos.domain.koblinger.adapters.shopify import ShopifyAdapter, normalize_shopify_domain
 from myntos.domain.koblinger.adapters.stripe import StripeAdapter
 from myntos.domain.koblinger.adapters.woocommerce import WooCommerceAdapter
 from myntos.domain.koblinger.booking import BookingOverrides, _resolve_sale_line_tax_code
@@ -718,10 +717,14 @@ async def test_saft_detect_pdf_and_printout_scrub_subprocess_env(
 
     class _FakeProc:
         returncode = 0
+        stdin = None
 
-        async def communicate(self, payload: bytes) -> tuple[bytes, bytes]:
-            del payload
-            return b'{"pages":1,"loose_pages":0,"vouchers":[]}', b""
+        def __init__(self) -> None:
+            self.stdout = asyncio.StreamReader()
+            self.stdout.feed_data(b'{"pages":1,"loose_pages":0,"vouchers":[]}')
+            self.stdout.feed_eof()
+            self.stderr = asyncio.StreamReader()
+            self.stderr.feed_eof()
 
         def kill(self) -> None:
             pass
@@ -1133,10 +1136,196 @@ def test_selfhost_caddyfile_and_init_script_invariants() -> None:
 
     repo_root = Path(__file__).resolve().parents[2]
     caddyfile = (repo_root / "infra" / "docker" / "Caddyfile").read_text(encoding="utf-8")
-    assert "@http not protocol https" in caddyfile
-    assert "header @http {" in caddyfile
-    assert "handle @missingAsset {" in caddyfile
+    active_caddy = "\n".join(
+        line for line in caddyfile.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert "@http not protocol https" in active_caddy
+    assert "header @http {" in active_caddy
+    assert "handle @missingAsset {" in active_caddy
+    assert "file_server" in active_caddy
+    assert "try_files" not in active_caddy
+    expected_csp = (
+        "connect-src 'self' https://challenges.cloudflare.com; "
+        "img-src 'self' data: blob:; "
+        "font-src 'self'; "
+        "frame-src 'self' blob: https://challenges.cloudflare.com; "
+        "worker-src 'none'"
+    )
+    csp_lines = [line for line in active_caddy.splitlines() if "Content-Security-Policy" in line]
+    assert len(csp_lines) == 4
+    assert all(expected_csp in line for line in csp_lines)
 
     init_sh = (repo_root / "scripts" / "init-selfhost.sh").read_text(encoding="utf-8")
     assert "STORAGE_ENCRYPTION_KEY=" in init_sh
     assert "DATA_ENCRYPTION_KEY=" in init_sh
+
+
+def test_bankid_link_and_unverified_reclaim_purge_all_non_federated_credentials(
+    client: TestClient,
+    database_url: str,
+) -> None:
+    """BankID link and unverified-email OIDC reclaim purge TOTP, biometric, passkey, OAuth."""
+    import asyncio
+
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+    from myntos.auth.oauth_models import OAuthAuthCode
+    from myntos.auth.oidc import OidcProfile
+    from myntos.auth.passkey_models import PasskeyChallenge, PasskeyCredential
+    from myntos.core.clock import utc_now
+    from myntos.domain.identity.models import (
+        BiometricDevice,
+        BiometricLoginChallenge,
+        BiometricPlatform,
+        IdentityProvider,
+        TotpLoginChallenge,
+        User,
+        UserRecoveryCode,
+        UserTotp,
+    )
+    from myntos.domain.identity.service import providers as id_providers
+
+    session1 = register(client, "bankid-purge@example.no", full_name="BankID Bruker")
+    company_id = int(
+        create_company(client, session1["memberships"][0]["organization_id"], name="Purge AS")["id"]
+    )
+    register(client, "squatter-reclaim@example.no", full_name="Squatter Bruker")
+
+    async def _seed_all_credentials(db: AsyncSession, user: User, tag: str) -> None:
+        now = utc_now()
+        exp = now + timedelta(minutes=5)
+        db.add(UserTotp(user_id=user.id, secret_encrypted=b"enc-totp", confirmed_at=now))
+        db.add(UserRecoveryCode(user_id=user.id, code_hash=f"{tag}1".ljust(64, "0")))
+        db.add(
+            TotpLoginChallenge(
+                user_id=user.id,
+                token_hash=f"{tag}2".ljust(64, "0"),
+                issue_bearer_token=False,
+                expires_at=exp,
+            )
+        )
+        device = BiometricDevice(
+            user_id=user.id,
+            key_id_hash=f"{tag}3".ljust(64, "0"),
+            device_name="iPhone",
+            platform=BiometricPlatform.IOS,
+            public_key_spki="spki-test",
+            public_key_fingerprint=f"{tag}4".ljust(64, "0"),
+        )
+        db.add(device)
+        await db.flush()
+        db.add(
+            BiometricLoginChallenge(
+                device_id=device.id,
+                user_id=user.id,
+                token_hash=f"{tag}5".ljust(64, "0"),
+                nonce=f"nonce-{tag}",
+                expires_at=exp,
+            )
+        )
+        db.add(
+            PasskeyCredential(
+                user_id=user.id,
+                credential_id=f"cred-{tag}",
+                public_key_pem="-----BEGIN PUBLIC KEY-----\nTEST\n-----END PUBLIC KEY-----",
+                algorithm=-7,
+                sign_count=0,
+                device_name="Key",
+                transports="[]",
+            )
+        )
+        db.add(
+            PasskeyChallenge(
+                challenge=f"chal-{tag}",
+                purpose="login",
+                rp_id="testserver",
+                user_id=user.id,
+                expires_at=exp,
+            )
+        )
+        db.add(
+            OAuthAuthCode(
+                code_hash=f"{tag}6".ljust(64, "0"),
+                client_id="myntos_oc_test",
+                user_id=user.id,
+                company_id=company_id,
+                redirect_uri="http://localhost:8765/cb",
+                scopes="read",
+                code_challenge="a" * 43,
+                code_challenge_method="S256",
+                expires_at=exp,
+            )
+        )
+        await db.flush()
+
+    async def _remaining_counts(db: AsyncSession, user_id: int) -> tuple[int, ...]:
+        models = (
+            UserTotp,
+            UserRecoveryCode,
+            TotpLoginChallenge,
+            BiometricDevice,
+            BiometricLoginChallenge,
+            PasskeyCredential,
+            PasskeyChallenge,
+            OAuthAuthCode,
+        )
+        return tuple(
+            [len(list(await db.scalars(select(m).where(m.user_id == user_id)))) for m in models]
+        )
+
+    async def _verify_both_flows() -> tuple[tuple[int, ...], tuple[int, ...]]:
+        engine = create_async_engine(database_url)
+        try:
+            async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+                # 1. BankID linking switches to BankID-only and purges all 8 tables.
+                user1 = await db.scalar(select(User).where(User.email == "bankid-purge@example.no"))
+                assert user1 is not None
+                await _seed_all_credentials(db, user1, "a")
+                _, became_bankid = await id_providers.link_provider(
+                    db,
+                    user1,
+                    IdentityProvider.BANKID,
+                    OidcProfile(
+                        subject="bankid-sub-1",
+                        email=None,
+                        email_verified=False,
+                        full_name="BankID Bruker",
+                    ),
+                )
+                assert became_bankid is True
+                assert user1.password_hash is None
+                counts1 = await _remaining_counts(db, user1.id)
+
+                # 2. Unverified-email OIDC reclaim purges all 8 tables and lifts lockout.
+                user2 = await db.scalar(
+                    select(User).where(User.email == "squatter-reclaim@example.no")
+                )
+                assert user2 is not None
+                user2.email_verified_at = None
+                user2.failed_login_attempts = 5
+                user2.locked_until = utc_now() + timedelta(minutes=15)
+                await _seed_all_credentials(db, user2, "b")
+                result = await id_providers.sign_in_with_provider(
+                    db,
+                    IdentityProvider.GOOGLE,
+                    OidcProfile(
+                        subject="google-sub-reclaim",
+                        email="squatter-reclaim@example.no",
+                        email_verified=True,
+                        full_name="Ekte Eier",
+                    ),
+                )
+                assert result.reclaimed is True
+                assert user2.password_hash is None
+                assert user2.failed_login_attempts == 0
+                assert user2.locked_until is None
+                counts2 = await _remaining_counts(db, user2.id)
+                await db.commit()
+                return counts1, counts2
+        finally:
+            await engine.dispose()
+
+    counts_bankid, counts_reclaim = asyncio.run(_verify_both_flows())
+    assert counts_bankid == (0, 0, 0, 0, 0, 0, 0, 0)
+    assert counts_reclaim == (0, 0, 0, 0, 0, 0, 0, 0)

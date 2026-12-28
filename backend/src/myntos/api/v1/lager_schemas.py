@@ -199,7 +199,7 @@ class CreatePurchaseOrderRequest(BaseModel):
     expected_date: date | None = None
     currency: str = Field(default="NOK", min_length=3, max_length=3)
     notes: str | None = Field(default=None, max_length=2000)
-    lines: list[PurchaseOrderLineRequest] = Field(min_length=1)
+    lines: list[PurchaseOrderLineRequest] = Field(min_length=1, max_length=500)
 
 
 class UpdatePurchaseOrderRequest(BaseModel):
@@ -209,7 +209,7 @@ class UpdatePurchaseOrderRequest(BaseModel):
     expected_date: date | None = None
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     notes: str | None = Field(default=None, max_length=2000)
-    lines: list[PurchaseOrderLineRequest] | None = None
+    lines: list[PurchaseOrderLineRequest] | None = Field(default=None, max_length=500)
 
 
 class UpdatePurchaseOrderStatusRequest(BaseModel):
@@ -224,7 +224,7 @@ class GoodsReceiptLineRequest(BaseModel):
 
 class ReceivePurchaseOrderRequest(BaseModel):
     received_on: date
-    lines: list[GoodsReceiptLineRequest] = Field(min_length=1)
+    lines: list[GoodsReceiptLineRequest] = Field(min_length=1, max_length=500)
     reference: str | None = Field(default=None, max_length=120)
     batch_number: str | None = Field(default=None, max_length=64)
 
@@ -244,7 +244,7 @@ class StocktakeItemRequest(BaseModel):
 class StocktakeRequest(BaseModel):
     warehouse_id: int
     counted_on: date
-    items: list[StocktakeItemRequest] = Field(min_length=1)
+    items: list[StocktakeItemRequest] = Field(min_length=1, max_length=2000)
     reference: str | None = Field(default=None, max_length=120)
     post_to_ledger: bool = False
     confirm_ledger_reconciliation: bool = False
@@ -283,6 +283,36 @@ class StocktakeResponse(BaseModel):
     voucher_id: int | None
     voucher_no: str | None
     journal_id: str | None
+    count_id: int
+
+
+class StockCountLineResponse(BaseModel):
+    product_id: int
+    product_number: str
+    product_name: str
+    unit: str
+    book_qty: Decimal
+    counted_qty: Decimal
+    unit_cost: Decimal
+    counted_value_nok: Decimal
+    valuation: str
+
+
+class StockCountResponse(BaseModel):
+    id: int
+    company_id: int
+    warehouse_id: int | None
+    warehouse_name: str
+    counted_on: date
+    reference: str
+    counted_by: str | None
+    created_at: datetime
+    lines: list[StockCountLineResponse]
+    book_value_nok: Decimal
+    counted_value_nok: Decimal
+    voucher_id: int | None
+    voucher_no: str | None
+    reversed: bool
 
 
 class ReverseStocktakeRequest(BaseModel):

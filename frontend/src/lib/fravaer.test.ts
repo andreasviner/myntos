@@ -27,7 +27,6 @@ import {
   isNavResourceReadyForYtelse,
   milestoneStatusMeta,
   navApiFamilyLabel,
-  navEndringAarsakLabel,
   navForespoerselStatusMeta,
   navReadyServiceLabels,
   normaliseDecimalInput,
@@ -111,9 +110,6 @@ describe('fravaer pure helpers', () => {
     expect(ytelseToNavApiFamily('omsorgspenger')).toBe('sif');
 
     expect(NAV_ENDRING_AARSAK_OPTIONS).toHaveLength(12);
-    expect(navEndringAarsakLabel('VarigLoennsendring')).toBe('Varig lønnsendring');
-    expect(navEndringAarsakLabel('Sykefravaer')).toBe('Sykefravær');
-    expect(navEndringAarsakLabel('Feilregistrert')).toBe('Feilregistrert');
 
     const readyStatus: NavIntegrationStatus = {
       company_id: 1,

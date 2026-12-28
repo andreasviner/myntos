@@ -47,62 +47,12 @@ from myntos.api.deps import (
 )
 from myntos.api.files import file_response
 from myntos.api.v1.saft_innlesing_schemas import (
-    AccountMappingEntrySchema as AccountMappingEntrySchema,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    AccountToAddResponse as AccountToAddResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    ArchiveFolderResponse as ArchiveFolderResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    ArchiveResponse as ArchiveResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    ArchiveSkippedResponse as ArchiveSkippedResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    ComparisonReviewResponse as ComparisonReviewResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    DimensionToAddResponse as DimensionToAddResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    ImportedDocumentPageResponse as ImportedDocumentPageResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    ImportedDocumentResponse as ImportedDocumentResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    ImportFileResponse as ImportFileResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    ImportFindingResponse as ImportFindingResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    ImportResponse as ImportResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    MoveReviewResponse as MoveReviewResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    OpeningResponse as OpeningResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    PartyToAddResponse as PartyToAddResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import Review as Review
-from myntos.api.v1.saft_innlesing_schemas import (
-    SourceAccountResponse as SourceAccountResponse,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    UpdateAccountMappingItem as UpdateAccountMappingItem,
-)
-from myntos.api.v1.saft_innlesing_schemas import (
-    UpdateAccountMappingsRequest as UpdateAccountMappingsRequest,
+    ImportedDocumentPageResponse,
+    ImportedDocumentResponse,
+    ImportResponse,
+    UpdateAccountMappingsRequest,
 )
 from myntos.api.v1.saft_innlesing_schemas import UploadFields as _UploadFields
-from myntos.api.v1.saft_innlesing_schemas import YearResponse as YearResponse
 from myntos.core.error_messages_en import localize_text
 from myntos.core.i18n import current_language
 from myntos.db.session import get_session_factory
@@ -371,23 +321,41 @@ async def upload_files(
     # are (core/security.py, BodySizeLimitMiddleware). The parameters above are
     # all in the path and the headers, so nothing has read the body yet.
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    active_imports = await db.scalar(
-        select(func.count())
-        .select_from(SaftImport)
-        .where(
-            SaftImport.company_id == context.company.id,
-            SaftImport.status.in_((ImportStatus.READING, ImportStatus.READY, ImportStatus.POSTING)),
+    can_import = has_permission(context.membership.role, Permission.LEDGER_WRITE)
+    active_rows = (
+        await db.execute(
+            select(SaftImport.purpose, func.count())
+            .where(
+                SaftImport.company_id == context.company.id,
+                SaftImport.purpose.in_(
+                    (ImportPurpose.IMPORT.value, ImportPurpose.SAMMENLIGNING.value)
+                ),
+                SaftImport.status.in_(
+                    (ImportStatus.READING, ImportStatus.READY, ImportStatus.POSTING)
+                ),
+            )
+            .group_by(SaftImport.purpose)
         )
-    )
-    if (active_imports or 0) >= 10:
-        logger.error(
-            "SAF-T upload rejected: active import limit reached (active=%d, limit=%d)",
-            active_imports or 0,
-            10,
+    ).all()
+    active_by_purpose = {str(purpose): int(count) for purpose, count in active_rows}
+    active_imports = int(active_by_purpose.get(ImportPurpose.IMPORT.value, 0))
+    active_comparisons = int(active_by_purpose.get(ImportPurpose.SAMMENLIGNING.value, 0))
+    # Reject before spooling a 2 GB multipart body whenever the caller's allowed
+    # purpose quota(s) are already full.
+    if (not can_import and active_comparisons >= 5) or (
+        active_imports >= 10 and active_comparisons >= 5
+    ):
+        logger.warning(
+            "SAF-T upload rejected: active import limit reached (imports=%d, comparisons=%d)",
+            active_imports,
+            active_comparisons,
         )
         raise InvalidSaftFileError(
             "selskapet har allerede 10 aktive eller upostede importer. "
             "Slett eller fullfør en eksisterende import før du laster opp en ny."
+            if can_import and active_imports >= 10
+            else "selskapet har allerede 5 aktive sammenligninger. "
+            "Slett en eksisterende sammenligning før du laster opp en ny."
         )
     # Release the database connection before reading up to 2 GB of multipart
     # upload data and writing working copies to storage.
@@ -398,8 +366,19 @@ async def upload_files(
         purpose = ImportPurpose.SAMMENLIGNING if fields.sammenlign else ImportPurpose.IMPORT
         if purpose is ImportPurpose.IMPORT:
             require_permission(context.membership.role, Permission.LEDGER_WRITE)
-        elif fields.fra_aar is not None:
-            raise InvalidSaftFileError("startår gjelder bare ved import, ikke sammenligning")
+            if active_imports >= 10:
+                raise InvalidSaftFileError(
+                    "selskapet har allerede 10 aktive eller upostede importer. "
+                    "Slett eller fullfør en eksisterende import før du laster opp en ny."
+                )
+        else:
+            if active_comparisons >= 5:
+                raise InvalidSaftFileError(
+                    "selskapet har allerede 5 aktive sammenligninger. "
+                    "Slett en eksisterende sammenligning før du laster opp en ny."
+                )
+            if fields.fra_aar is not None:
+                raise InvalidSaftFileError("startår gjelder bare ved import, ikke sammenligning")
         if (
             fields.fra_aar is not None
             and fields.til is not None
@@ -494,7 +473,7 @@ async def get_import(import_id: int, context: CurrentCompany, db: DbSession) -> 
 @router.put(
     "/companies/{company_id}/saft/innlesing/{import_id}/kontokobling",
     status_code=status.HTTP_202_ACCEPTED,
-    openapi_extra=KEY_PREVIEW,
+    openapi_extra=key_write("endre kontokobling for SAF-T-innlesing"),
 )
 async def update_import_account_mappings(
     import_id: int,
@@ -532,8 +511,7 @@ async def update_import_account_mappings(
     already posted); 422 ``invalid_account_mapping`` (invalid account number,
     locked reskontro/VAT account, balance-vs-P&L mismatch, deactivated target,
     or invalid bank-account flag) or ``import_not_postable`` (comparison import
-    or files expired after 14 days). Needs ``ledger:write``. For a key this is a
-    preview because nothing is posted to the books until ``POST …/foring``.
+    or files expired after 14 days). Needs ``ledger:write`` and ``write`` key scope.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     job = await jobs.start_mapping_update(

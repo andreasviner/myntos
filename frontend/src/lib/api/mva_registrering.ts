@@ -77,6 +77,19 @@ export interface MvaRegistrationChecklistStep {
   action_needed: boolean;
 }
 
+export interface ExcludedIncomeBreakdownItem {
+  reason_code: string;
+  account_number: string;
+  account_name: string;
+  tax_code: string | null;
+  journal_code: string;
+  entry_count: number;
+  amount: string;
+  voucher_ids: number[];
+  voucher_numbers: string[];
+  reclassify_hint: string;
+}
+
 export interface MvaRegistrationOverview {
   company_id: number;
   as_of: string;
@@ -91,7 +104,17 @@ export interface MvaRegistrationOverview {
   charitable_threshold: boolean;
   goal_hidden: boolean;
   rolling_12m_turnover: string;
+  booked_taxable_turnover_12m?: string;
+  total_taxable_turnover_12m?: string;
   excluded_income_12m: string;
+  excluded_income_breakdown?: ExcludedIncomeBreakdownItem[];
+  external_prior_turnover_amount?: string | null;
+  external_prior_turnover_as_of?: string | null;
+  external_prior_turnover_note?: string | null;
+  external_prior_turnover_applied?: string;
+  includes_external_prior_turnover?: boolean;
+  external_prior_turnover_expired?: boolean;
+  external_prior_turnover_disclaimer?: string | null;
   remaining_amount: string;
   progress_percent: number;
   crossed_on: string | null;
@@ -118,6 +141,12 @@ export interface MvaRegistrationOverview {
 export interface UpdateMvaGoalRequest {
   goal_hidden?: boolean;
   charitable_threshold?: boolean;
+}
+
+export interface UpdateExternalPriorTurnoverRequest {
+  amount?: string | null;
+  as_of?: string | null;
+  note?: string | null;
 }
 
 export interface ActivateMvaRegistrationRequest {
@@ -216,6 +245,16 @@ export const updateMvaGoalSettings = (
   json<MvaRegistrationOverview>(
     `/api/v1/companies/${companyId}/mva/registrering/maal`,
     'PATCH',
+    payload,
+  );
+
+export const updateMvaExternalPriorTurnover = (
+  companyId: number,
+  payload: UpdateExternalPriorTurnoverRequest,
+): Promise<MvaRegistrationOverview> =>
+  json<MvaRegistrationOverview>(
+    `/api/v1/companies/${companyId}/mva/registrering/ekstern-omsetning`,
+    'PUT',
     payload,
   );
 

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request, Response, status
 from fastapi.responses import JSONResponse
 
 from myntos.api.deps import DbSession
-from myntos.auth.rate_limit import SlidingWindowLimiter, client_ip
+from myntos.auth.rate_limit import SlidingWindowLimiter, rate_limit_ip
 from myntos.core.security import read_bounded_body
 from myntos.domain.koblinger import sync as koblinger_sync
 from myntos.domain.koblinger.errors import (
@@ -42,7 +42,7 @@ async def commerce_connector_webhook(
     and returns 200 on accepted/duplicate events, 401 on bad signature, 404 on unknown
     or paused connections, and 400 on malformed JSON.
     """
-    caller_ip = client_ip(request)
+    caller_ip = rate_limit_ip(request)
     ip_ok, ip_retry = _WEBHOOK_IP_LIMITER.allow(caller_ip, limit=_WEBHOOK_MAX_PER_IP_PER_MINUTE)
     if not ip_ok:
         return Response(

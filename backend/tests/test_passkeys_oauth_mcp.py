@@ -707,9 +707,9 @@ def test_oauth_pkce_flow_and_remote_mcp_server(feature_client: TestClient) -> No
         headers=mcp_headers,
     )
     tool_names = {t["name"] for t in tools_r.json()["result"]["tools"]}
-    from myntos.auth.oauth_mcp import MCP_TOOLS
+    from myntos.auth.oauth_mcp import ACCOUNTING_MCP_TOOLS, EMPLOYEE_MCP_TOOLS
 
-    assert tool_names == {t["name"] for t in MCP_TOOLS}
+    assert tool_names == {t["name"] for t in (*ACCOUNTING_MCP_TOOLS, *EMPLOYEE_MCP_TOOLS)}
 
     # Call each tool!
     ov = feature_client.post(

@@ -93,16 +93,7 @@ from myntos.domain.manuelt_bilag.views import (
     VoucherLine as VoucherLine,
 )
 from myntos.domain.manuelt_bilag.views import (
-    _ledger_lines as _ledger_lines,
-)
-from myntos.domain.manuelt_bilag.views import (
-    _lines as _lines,
-)
-from myntos.domain.manuelt_bilag.views import (
     _manual as _manual,
-)
-from myntos.domain.manuelt_bilag.views import (
-    _views as _views,
 )
 from myntos.domain.manuelt_bilag.views import (
     get as get,

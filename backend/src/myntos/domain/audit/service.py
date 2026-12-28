@@ -93,9 +93,13 @@ class AuditLogPage:
 _ROLE_LABELS: dict[OrganizationRole, str] = {
     OrganizationRole.OWNER: "Eier",
     OrganizationRole.ADMIN: "Administrator",
+    OrganizationRole.REGNSKAPSFORER: "Regnskapsfører",
     OrganizationRole.MEMBER: "Medlem",
     OrganizationRole.VIEWER: "Leser",
     OrganizationRole.REVISOR: "Revisor",
+    OrganizationRole.EMPLOYEE: "Ansatt",
+    OrganizationRole.FAKTURA: "Salg og faktura",
+    OrganizationRole.TILBUD: "Tilbud og ordre",
 }
 
 _YEAR_ACTION_LABELS: dict[str, str] = {

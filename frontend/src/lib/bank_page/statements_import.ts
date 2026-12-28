@@ -34,6 +34,7 @@ export interface StatementsImportController {
 
 export function createStatementsImportController(
   ctx: BankPageContext,
+  options?: { onPdfFileSelected?: (file: File) => void },
 ): StatementsImportController {
   function statementRow(statement: BankStatement): HTMLTableRowElement {
     const row = node('tr');
@@ -226,6 +227,12 @@ export function createStatementsImportController(
 
   function selectedImportFile(): File | null {
     return importFileInput.files?.[0] ?? droppedFile;
+  }
+
+  function isPdfImportFile(file: File): boolean {
+    const name = file.name.toLowerCase();
+    if (name.endsWith('.pdf')) return true;
+    return (file.type || '').toLowerCase() === 'application/pdf';
   }
 
   function isCsvImportFile(file: File): boolean {
@@ -473,15 +480,22 @@ export function createStatementsImportController(
 
   function syncImportFileDisplay(): void {
     const file = selectedImportFile();
+    if (file !== null && isPdfImportFile(file) && options?.onPdfFileSelected) {
+      importFileInput.value = '';
+      droppedFile = null;
+      options.onPdfFileSelected(file);
+      syncImportFileDisplay();
+      return;
+    }
     if (file === null) {
       delete importDropzone.dataset.hasFile;
       importFileTitle.textContent = t(
-        'Velg camt.053- eller CSV-fil fra nettbanken, eller dra den hit',
-        'Choose a camt.053 or CSV file from online banking, or drag it here',
+        'Velg camt.053-, CSV- eller PDF-fil fra nettbanken, eller dra den hit',
+        'Choose a camt.053, CSV, or PDF file from online banking, or drag it here',
       );
       importFileHint.textContent = t(
-        'ISO 20022 XML (.xml) eller CSV (.csv) fra nettbanken · Klikk for å velge fil',
-        'ISO 20022 XML (.xml) or CSV (.csv) from online banking · Click to choose a file',
+        'ISO 20022 XML (.xml), CSV (.csv) eller PDF (.pdf) · Klikk for å velge fil',
+        'ISO 20022 XML (.xml), CSV (.csv), or PDF (.pdf) · Click to choose a file',
       );
       importChosenName.textContent = '';
       show(importChosen, false);

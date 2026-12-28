@@ -7,10 +7,10 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import datetime
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, ValidationError
 
-from myntos.api.deps import CurrentCompany, DbSession, key_write
+from myntos.api.deps import CurrentCompany, DbSession, can_see_psd2, key_write
 from myntos.api.v1.companies_schemas import CompanyResponse
 from myntos.api.v1.enhetsregisteret import RegisteredUnitResponse, RoleResponse
 from myntos.core.clock import as_utc
@@ -138,7 +138,11 @@ def _role_response(role: brreg.Role) -> RoleResponse:
 
 
 async def _refresh(
-    db: DbSession, company: Company, membership: CompanyMembership
+    db: DbSession,
+    company: Company,
+    membership: CompanyMembership,
+    *,
+    include_psd2: bool = True,
 ) -> RefreshResponse:
     """Read the register and copy what it says onto ``company``."""
     from myntos.api.v1.companies import _company_response_with_counts
@@ -164,7 +168,9 @@ async def _refresh(
         ),
     )
     return RefreshResponse(
-        company=await _company_response_with_counts(db, company, membership),
+        company=await _company_response_with_counts(
+            db, company, membership, include_psd2=include_psd2
+        ),
         changed=changed,
         unit=unit_response,
         roles=await _with_access(
@@ -221,7 +227,9 @@ async def read_register(context: CurrentCompany, db: DbSession) -> RegisterRespo
     "/companies/{company_id}/hent",
     openapi_extra=key_write("hente selskapets opplysninger fra Enhetsregisteret på nytt"),
 )
-async def refresh_company(context: CurrentCompany, db: DbSession) -> RefreshResponse:
+async def refresh_company(
+    request: Request, context: CurrentCompany, db: DbSession
+) -> RefreshResponse:
     """Re-read everything Enhetsregisteret says about this company.
 
     The register is the authority for the address, the organisasjonsform, the
@@ -247,7 +255,12 @@ async def refresh_company(context: CurrentCompany, db: DbSession) -> RefreshResp
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     require_non_test_company(context.company, feature="Oppslag mot Enhetsregisteret")
     require_company_orgnr(context.company, feature="Oppslag mot Enhetsregisteret")
-    refreshed = await _refresh(db, context.company, context.membership)
+    refreshed = await _refresh(
+        db,
+        context.company,
+        context.membership,
+        include_psd2=can_see_psd2(request, context),
+    )
     if context.agent_key is not None:
         refreshed.roles = []
     return refreshed

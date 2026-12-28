@@ -1,4 +1,4 @@
-"""CRUD operations and general-ledger booking for customs declarations."""
+"""Registering, listing and correcting customs declarations before they are booked."""
 
 from __future__ import annotations
 
@@ -10,18 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
-from myntos.domain.ledger import period_locks, posting, vatstatus
-from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.chart import OUTPUT_VAT_ACCOUNT
-from myntos.domain.ledger.errors import InactiveAccountError
-from myntos.domain.ledger.models import Account, Company, Transaction, TransactionLine
-from myntos.domain.mva.errors import NotVatRegisteredError
-from myntos.domain.skatt_ekstra._common import (
-    ZERO,
-    check_money,
-    ensure_bilag_journal,
-    ensure_import_vat_account,
-)
+from myntos.domain.ledger.models import Company
 from myntos.domain.skatt_ekstra.errors import (
     CustomsDeclarationNotFoundError,
     CustomsDeclarationStateError,
@@ -29,9 +18,15 @@ from myntos.domain.skatt_ekstra.errors import (
     InvalidCustomsDeclarationError,
 )
 from myntos.domain.skatt_ekstra.models import CUSTOMS_STATUSES, CustomsDeclaration
+from myntos.domain.skatt_ekstra.toll.basis import (
+    ImportCosts,
+    checked,
+    checked_given_basis,
+    resolve_basis,
+    resolve_costs,
+)
 from myntos.domain.skatt_ekstra.toll.types import (
-    CUSTOMS_VOUCHER_TYPE,
-    DEDUCTIBLE_CUSTOMS_CODES,
+    UNBOOKED_CUSTOMS_STATUSES,
     _validate_currency,
     compute_customs_vat,
     validate_customs_code,
@@ -61,15 +56,20 @@ async def list_declarations(
 
 
 async def get_declaration(
-    db: AsyncSession, *, company: Company, declaration_id: int
+    db: AsyncSession, *, company: Company, declaration_id: int, for_update: bool = False
 ) -> CustomsDeclaration:
-    """Fetch one customs declaration belonging to ``company``, or 404."""
-    row = await db.scalar(
-        select(CustomsDeclaration).where(
-            CustomsDeclaration.id == declaration_id,
-            CustomsDeclaration.company_id == company.id,
-        )
+    """Fetch one customs declaration belonging to ``company``, or 404.
+
+    ``for_update`` makes a second request about the same declaration wait, so that two
+    presses at once never book or reverse it twice.
+    """
+    query = select(CustomsDeclaration).where(
+        CustomsDeclaration.id == declaration_id,
+        CustomsDeclaration.company_id == company.id,
     )
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    row = await db.scalar(query)
     if row is None:
         raise CustomsDeclarationNotFoundError("finner ikke tolldeklarasjonen")
     return row
@@ -85,10 +85,20 @@ async def create_declaration(
     currency: str = "NOK",
     customs_value_nok: Decimal,
     mva_code: str,
-    freight_duty_nok: Decimal = ZERO,
+    freight_duty_nok: Decimal | None = None,
+    import_charges_nok: Decimal | None = None,
+    freight_nok: Decimal | None = None,
+    vat_basis_nok: Decimal | None = None,
     created_by_user_id: int | None = None,
 ) -> CustomsDeclaration:
-    """Register a manual customs declaration before booking its import VAT voucher."""
+    """Register a customs declaration before booking its import VAT voucher.
+
+    ``import_charges_nok`` (duty and other import charges) is added to the VAT
+    basis and ``freight_nok`` is not. ``freight_duty_nok`` alone is one mixed
+    amount: the declaration is registered, but its basis stays unknown until
+    :func:`set_vat_basis` says how much of it is duty. ``vat_basis_nok`` is a
+    complete basis that nothing is added to.
+    """
     cleaned_number = declaration_number.strip()
     if not cleaned_number:
         raise InvalidCustomsDeclarationError("deklarasjonsnummer kan ikke være tomt")
@@ -97,13 +107,14 @@ async def create_declaration(
         raise InvalidCustomsDeclarationError("leverandørnavn kan ikke være tomt")
     checked_currency = _validate_currency(currency)
     checked_code = validate_customs_code(mva_code)
-    try:
-        checked_value = check_money(customs_value_nok, field_name="tollverdi", allow_zero=False)
-        checked_freight = check_money(freight_duty_nok, field_name="frakt og toll", allow_zero=True)
-    except ValueError as error:
-        raise InvalidCustomsDeclarationError(str(error)) from error
-
-    vat_amount = compute_customs_vat(checked_value, checked_code)
+    checked_value = checked(customs_value_nok, "tollverdi", allow_zero=False)
+    costs = resolve_costs(
+        freight_duty_nok=freight_duty_nok,
+        import_charges_nok=import_charges_nok,
+        freight_nok=freight_nok,
+    )
+    given_basis = None if vat_basis_nok is None else checked_given_basis(vat_basis_nok)
+    basis = resolve_basis(checked_value, costs, given_basis)
     row = CustomsDeclaration(
         company_id=company.id,
         declaration_number=cleaned_number[:64],
@@ -112,8 +123,11 @@ async def create_declaration(
         currency=checked_currency,
         customs_value_nok=checked_value,
         mva_code=checked_code,
-        vat_amount_nok=vat_amount,
-        freight_duty_nok=checked_freight,
+        vat_amount_nok=compute_customs_vat(checked_value if basis is None else basis, checked_code),
+        freight_duty_nok=costs.total,
+        import_charges_nok=costs.charges,
+        vat_basis_nok=basis,
+        vat_basis_given=given_basis is not None,
         status="registrert",
         transaction_pk=None,
         created_by_user_id=created_by_user_id,
@@ -129,169 +143,65 @@ async def create_declaration(
     return row
 
 
-def _require_active_account(accounts: dict[str, Account], number: str, label: str) -> Account:
-    cleaned = number.strip()
-    account = accounts.get(cleaned)
-    if account is None:
-        raise InvalidCustomsDeclarationError(f"{label} {cleaned!r} finnes ikke i kontoplanen")
-    if not account.is_active:
-        raise InactiveAccountError(
-            f"konto {cleaned} er deaktivert. Aktiver den i kontoplanen, eller velg en annen"
-        )
-    return account
-
-
-async def book_declaration(
+async def set_vat_basis(
     db: AsyncSession,
     *,
     company: Company,
     declaration_id: int,
-    cost_account_number: str = "4000",
-    contra_account_number: str = "2400",
-    created_by_user_id: int | None = None,
-) -> tuple[CustomsDeclaration, Transaction]:
-    """Post a balanced ``BILAG`` reverse-charge import VAT voucher for a customs declaration.
+    import_charges_nok: Decimal | None = None,
+    vat_basis_nok: Decimal | None = None,
+    mva_code: str | None = None,
+) -> CustomsDeclaration:
+    """Correct what the import VAT of a declaration that is not booked is calculated from.
 
-    Enforces period locks, open financial year, and VAT registration status on
-    ``declaration_date``. Uses ``2711`` / ``2700`` for deductible import VAT
-    (codes 81 and 83), ``cost_account`` / ``2700`` for non-deductible import VAT
-    (codes 82 and 84), and a memo basis pair carrying SAF-T ``TaxInformation`` so
-    the MVA-melding picks up codes 81-85 accurately without inflating cost of goods.
+    ``import_charges_nok`` splits a mixed amount: the rest of it is freight, and
+    the total stays. On a declaration that is already split, freight stays and the
+    total follows. ``vat_basis_nok`` replaces the calculation with a complete
+    basis, and leaving it out goes back to value plus charges when
+    ``import_charges_nok`` is given. A booked voucher is history and is refused until
+    it is reversed.
     """
-    decl = await get_declaration(db, company=company, declaration_id=declaration_id)
-    if decl.status != "registrert":
+    decl = await get_declaration(
+        db, company=company, declaration_id=declaration_id, for_update=True
+    )
+    if decl.status not in UNBOOKED_CUSTOMS_STATUSES:
         raise CustomsDeclarationStateError(
-            f"tolldeklarasjon {decl.declaration_number} har status «{decl.status}» og kan "
-            "ikke bokføres på nytt"
+            f"tolldeklarasjon {decl.declaration_number} er bokført, så mva-grunnlaget kan ikke "
+            "endres. Reverser bilaget først"
         )
-    if not vatstatus.registered_on(company, decl.declaration_date):
-        raise NotVatRegisteredError(
-            f"selskapet var ikke mva-registrert {decl.declaration_date.isoformat()}, og kan "
-            "ikke bokføre innførselsmva med kode 81-85"
+    if import_charges_nok is None and vat_basis_nok is None and mva_code is None:
+        raise InvalidCustomsDeclarationError(
+            "oppgi toll og andre avgifter, mva-grunnlag eller mva-kode"
         )
+    checked_code = decl.mva_code if mva_code is None else validate_customs_code(mva_code)
 
-    financial_year = await ledger_service.ensure_financial_year(
-        db, company, decl.declaration_date.year, on=decl.declaration_date
-    )
-    await period_locks.require_period_open(db, company=company, on=decl.declaration_date)
-
-    accounts = await ledger_service._accounts_by_number(db, company)
-    cost_account = _require_active_account(accounts, cost_account_number, "kostnadskonto")
-    output_vat = _require_active_account(accounts, OUTPUT_VAT_ACCOUNT, "utgående mva-konto")
-
-    tax_code = await ledger_service._resolve_tax_code(db, company, decl.mva_code)
-    rate = posting.rate_on(tax_code, decl.declaration_date)
-    vat_amount = posting.compute_tax(decl.customs_value_nok, rate)
-
-    text = f"Innførselsmva deklarasjon {decl.declaration_number} ({decl.supplier_name})"[:255]
-    basis_line = TransactionLine(
-        record_id="1",
-        account=cost_account,
-        description=f"Tollgrunnlag kode {decl.mva_code}: {decl.declaration_number}"[:255],
-        debit=decl.customs_value_nok,
-        credit=ZERO,
-    )
-    posting.set_tax_information(
-        basis_line,
-        tax_code=tax_code,
-        rate=rate,
-        basis=decl.customs_value_nok,
-        amount=vat_amount,
-    )
-    # Memo clearing credit on the same cost account so the foreign supplier
-    # invoice's cost booking is not doubled in P&L.
-    memo_clear_line = TransactionLine(
-        record_id="2",
-        account=cost_account,
-        description=f"Motpost tollgrunnlag {decl.declaration_number}"[:255],
-        debit=ZERO,
-        credit=decl.customs_value_nok,
-    )
-
-    lines: list[TransactionLine] = [basis_line, memo_clear_line]
-    next_rec = 3
-
-    if vat_amount > ZERO:
-        if decl.mva_code in DEDUCTIBLE_CUSTOMS_CODES:
-            input_import_vat = await ensure_import_vat_account(db, company)
-            lines.append(
-                TransactionLine(
-                    record_id=str(next_rec),
-                    account=input_import_vat,
-                    description=f"Fradrag innførselsmva kode {decl.mva_code}"[:255],
-                    debit=vat_amount,
-                    credit=ZERO,
+    costs = ImportCosts(total=decl.freight_duty_nok, charges=decl.import_charges_nok)
+    if import_charges_nok is not None:
+        charges = checked(import_charges_nok, "toll og andre avgifter", allow_zero=True)
+        if costs.charges is None:
+            if charges > costs.total:
+                raise InvalidCustomsDeclarationError(
+                    "toll og andre avgifter kan ikke være mer enn frakt og toll til sammen"
                 )
-            )
-            next_rec += 1
+            costs = ImportCosts(total=costs.total, charges=charges)
         else:
-            lines.append(
-                TransactionLine(
-                    record_id=str(next_rec),
-                    account=cost_account,
-                    description=(f"Ikke fradragsberettiget innførselsmva kode {decl.mva_code}")[
-                        :255
-                    ],
-                    debit=vat_amount,
-                    credit=ZERO,
-                )
-            )
-            next_rec += 1
+            costs = ImportCosts(total=costs.total - costs.charges + charges, charges=charges)
 
-        lines.append(
-            TransactionLine(
-                record_id=str(next_rec),
-                account=output_vat,
-                description=f"Beregnet innførselsmva kode {decl.mva_code}"[:255],
-                debit=ZERO,
-                credit=vat_amount,
-            )
-        )
-        next_rec += 1
+    if vat_basis_nok is not None:
+        given_basis: Decimal | None = checked_given_basis(vat_basis_nok)
+    elif import_charges_nok is None and decl.vat_basis_given:
+        given_basis = decl.vat_basis_nok
+    else:
+        given_basis = None
+    basis = resolve_basis(decl.customs_value_nok, costs, given_basis)
 
-    if decl.freight_duty_nok > ZERO:
-        contra_account = _require_active_account(accounts, contra_account_number, "motkonto")
-        lines.append(
-            TransactionLine(
-                record_id=str(next_rec),
-                account=cost_account,
-                description=f"Toll og fraktavgift, deklarasjon {decl.declaration_number}"[:255],
-                debit=decl.freight_duty_nok,
-                credit=ZERO,
-            )
-        )
-        next_rec += 1
-        lines.append(
-            TransactionLine(
-                record_id=str(next_rec),
-                account=contra_account,
-                description=f"Skyldig toll/frakt, deklarasjon {decl.declaration_number}"[:255],
-                debit=ZERO,
-                credit=decl.freight_duty_nok,
-            )
-        )
-
-    journal = await ensure_bilag_journal(db, company)
-    tx_no = await ledger_service._next_voucher_number(db, journal.id, financial_year.year)
-    tx = Transaction(
-        journal_id=journal.id,
-        transaction_id=tx_no,
-        financial_year=financial_year.year,
-        period=decl.declaration_date.month,
-        transaction_date=decl.declaration_date,
-        gl_posting_date=decl.declaration_date,
-        description=text,
-        voucher_type=CUSTOMS_VOUCHER_TYPE,
-        source_document_id=decl.declaration_number,
-        created_by_user_id=created_by_user_id,
+    decl.mva_code = checked_code
+    decl.freight_duty_nok = costs.total
+    decl.import_charges_nok = costs.charges
+    decl.vat_basis_nok = basis
+    decl.vat_basis_given = given_basis is not None
+    decl.vat_amount_nok = compute_customs_vat(
+        decl.customs_value_nok if basis is None else basis, checked_code
     )
-    tx.lines = lines
-    posting.post(tx)
-    db.add(tx)
     await db.flush()
-
-    decl.vat_amount_nok = vat_amount
-    decl.status = "bokfort"
-    decl.transaction_pk = tx.id
-    await db.flush()
-    return decl, tx
+    return decl

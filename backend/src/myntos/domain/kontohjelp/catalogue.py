@@ -13,8 +13,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from myntos.domain.ledger.deduction_limits import DEDUCTION_LIMITS_BY_YEAR
+
 TaxDeductible = Literal["ja", "delvis", "nei"]
 AppliesTo = Literal["alle", "AS", "ENK"]
+
+#: The two newest years, as the texts below name them.
+_LIMITS = sorted(DEDUCTION_LIMITS_BY_YEAR.items())[-2:]
+_MEAL_PER_PERSON = " og ".join(f"{one.client_meal} kr per person i {year}" for year, one in _LIMITS)
+_MEAL = " / ".join(f"{one.client_meal} kr i {year}" for year, one in _LIMITS)
+_GIFT = " og ".join(f"{one.client_gift} kr inkl. mva i {year}" for year, one in _LIMITS)
 
 
 @dataclass(frozen=True)
@@ -500,8 +508,7 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "lunsj med kunde",
             "bevertning",
             "bevertningsgrense",
-            "592",
-            "608",
+            *(str(one.client_meal) for _, one in _LIMITS),
             "alkohol",
             "brennevin",
             "vin",
@@ -513,11 +520,11 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "Utgifter til mat og drikke for kunder, leverandører og forretningsforbindelser "
             "(representasjon) er som hovedregel IKKE skattemessig fradragsberettiget og gir "
             "ALDRI fradrag for mva (mval. § 8-3). Før på 7360 Representasjon, ikke "
-            "fradragsberettiget. Kun beskjeden bevertning innenfor beløpsgrensen på 592 kr per "
-            "person i 2026 og 608 kr per person i 2027 (FSFIN § 6-21-2, i forretningstiden eller "
+            "fradragsberettiget. Kun beskjeden bevertning innenfor beløpsgrensen på "
+            f"{_MEAL_PER_PERSON} (FSFIN § 6-21-2, i forretningstiden eller "
             "i direkte tilknytning til forhandlinger, og helt uten brennevin; øl og vin i rimelig "
             "mengde kan inngå) gir skattefradrag på 7350. Grensen er absolutt: overstiges "
-            "beløpsgrensen per person (592 kr i 2026 / 608 kr i 2027) eller serveres det "
+            f"beløpsgrensen per person ({_MEAL}) eller serveres det "
             "brennevin, faller skattefradraget bort for hele beløpet. Noter alltid "
             "navn på deltakere, bedrift og formål på kvitteringen (bokføringsforskriften § 5-11)."
         ),
@@ -630,12 +637,12 @@ SCENARIOS: tuple[ScenarioEntry, ...] = (
             "vin til kunde",
             "profilartikkel",
             "merch",
-            "324",
+            *(str(one.client_gift) for _, one in _LIMITS),
         ),
         summary=(
             "Gaver til kunder er som hovedregel ikke fradragsberettiget (konto 7430, ingen "
             "mva-fradrag). Unntaket er enkle reklamegjenstander med firmalogo og bagatellmessig "
-            "verdi (inntil 324 kr inkl. mva i 2026 for skatt etter FSFIN § 6-21-5, og maks "
+            f"verdi (inntil {_GIFT} for skatt etter FSFIN § 6-21-5, og maks "
             "100 kr inkl. mva for mva-fradrag på profilartikler etter mval. § 8-3). Slike "
             "reklameartikler føres på 7420 eller 7320."
         ),
@@ -2847,8 +2854,8 @@ GLOSSARY_TERMS: tuple[GlossaryTerm, ...] = (
         short_definition=(
             "Tiltak som retter seg utad mot personer som ikke er knyttet til bedriften "
             "(kunder, leverandører, forretningsforbindelser), typisk mat og drikke på "
-            "restaurant. Som hovedregel uten skattefradrag (unntatt beskjeden bevertning "
-            "inntil 592 kr per person i 2026 uten brennevin) og alltid uten mva-fradrag."
+            "restaurant. Som hovedregel uten skattefradrag (unntatt beskjeden bevertning uten "
+            f"brennevin, inntil {_MEAL_PER_PERSON}) og alltid uten mva-fradrag."
         ),
         example=(
             "En kundemiddag på 2 400 kr med vin føres på 7360 med mva-kode 0 og deltakerliste "
@@ -3103,7 +3110,7 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         route="/bank/",
         page_title="Bankavstemming",
         summary=(
-            "Last opp kontoutskrift (camt.053 eller CSV) eller hent direkte fra banken (PSD2), "
+            "Last opp kontoutskrift (camt.053 eller CSV) eller hent direkte fra en tilkoblet bank, "
             "koble banklinjer mot bilag og fakturaer, sett opp bankregler for faste kostnader og "
             "splitt sammensatte innbetalinger."
         ),
@@ -3291,8 +3298,8 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         route="/analyse/",
         page_title="Analyse og KI-revisor",
         summary=(
-            "Se inntekter, kostnader og resultat over tid sammenlignet med i fjor, finn "
-            "faste kostnader og start dyp KI-analyse eller KI-revisor for å avdekke feil."
+            "Spør regnskapet hva dere har kjøpt og solgt, se inntekter og kostnader mot "
+            "året før, og start dyp analyse eller KI-revisor."
         ),
         scenario_ids=(
             "representasjon-kundemiddag",
@@ -3301,10 +3308,12 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         ),
         glossary_ids=("resultatregnskap", "likviditet"),
         help_articles=(
-            HelpArticleRef("analysis/see-income-and-costs", "Se inntekter og kostnader over tid"),
-            HelpArticleRef("analysis/run-a-deep-ki-analysis", "Kjør dyp KI-analyse"),
+            HelpArticleRef(
+                "analysis/see-income-and-costs", "Se inntekter og kostnader, og spør regnskapet"
+            ),
+            HelpArticleRef("analysis/run-a-deep-ki-analysis", "Kjør dyp analyse"),
             HelpArticleRef("analysis/run-the-ki-revisor", "Kjør KI-revisor"),
-            HelpArticleRef("analysis/dismiss-a-finding", "Avvis et funn fra KI-revisor"),
+            HelpArticleRef("analysis/dismiss-a-finding", "Si at et funn er riktig"),
         ),
     ),
     RouteHelpSpec(

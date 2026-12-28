@@ -43,7 +43,7 @@ the newest link works.
 | «Vi fikk ikke sendt e-posten. Prøv igjen om litt.» | The mail could not be sent just now. | Try again in a while. |
 | «du har bedt om for mange e-poster den siste timen, så vent litt og prøv igjen» | Too many links in one hour. | Wait, then use the last link that arrived. |
 | No card on the front page | The address is already confirmed, or this Myntos sends no e-mail at all. | Nothing to do. |
-| No e-mail arrives | Spam filter, or a typo in the address at signup. | Check the spam folder. The address on the account is shown under their name on «Din konto» (`https://myntos.no/konto/`). |
+| No e-mail arrives | Spam filter, or a typo in the address at signup. | Check the spam folder. The address on the account is shown under their name on «Din konto» (`https://myntos.no/konto/`). If there is a typo, open «Din konto» (`https://myntos.no/konto/#epost-bytte-kort`) and use «Endre e-postadresse» to switch to the right address. |
 
 ## Good to know
 
@@ -52,7 +52,10 @@ the newest link works.
   was reset with a mailed link (opening that link proves the same thing).
 - **Nothing is locked while unconfirmed.** Keeping books, inviting and
   accepting invitations all work as before.
-- No page lets a person change the address on the account; see
+- **Typed the wrong address at signup?** You do not need to confirm the
+  mistyped address first. Open «Din konto» (`https://myntos.no/konto/#epost-bytte-kort`),
+  use «Endre e-postadresse», confirm with your password (and 2FA if enabled),
+  and verify the new address: see
   [Change your name or e-mail address](https://myntos.no/llms/help/your-account/change-your-name-or-email-address.md).
 
 ## Related

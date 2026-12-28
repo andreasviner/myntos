@@ -46,12 +46,12 @@ separately, so the forecast always reflects the current books.
      2026 rules, and bimonthly AGA on the 15th of odd months),
    - «Merverdiavgift (MVA)» (unfiled VAT periods and unpaid balance on `2740`,
      placed on statutory holiday-adjusted MVA deadlines).
-4. If the company has an active PSD2 bank connection («Bankkobling (PSD2)»),
-   a «Sanntidssaldo i banken (PSD2)» panel appears showing «Bokført i banken»,
-   «Disponibelt i banken», «Avvik mot hovedbok», and «Ventende PSD2-betalinger».
-   Tick «Start fra sanntidssaldo i banken (PSD2)» to recalculate the forecast
-   and CSV export starting from the live bank balance instead of the general
-   ledger balance.
+4. If the company has a connected bank, over PSD2 or through a direct bank
+   connection under «Tilkoblinger», a «Saldo fra banken» panel appears showing
+   «Bokført i banken», «Disponibelt i banken», «Avvik mot hovedbok», and, with
+   PSD2, «Ventende PSD2-betalinger». Tick «Start fra saldoen i banken» to
+   recalculate the forecast and CSV export starting from the bank's balance
+   instead of the general ledger balance.
 5. Under «Diagramvisning», switch between «Per uke» and «Per måned» to update
    the two interactive charts («Forventet banksaldo per uke» / «per måned» and
    «Inn- og utbetalinger per uke» / «per måned»). Each chart also has a

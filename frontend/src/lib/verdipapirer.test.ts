@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ASSET_KIND_LABELS,
-  SECURITY_EVENT_TYPE_LABELS,
-  SECURITY_TYPE_LABELS,
   computeFormueSummary,
   computeFritaksmetodenPreview,
   computeSecuritiesBookSummary,
@@ -17,6 +15,8 @@ import {
   previewPurchaseTotalOre,
   previewSaleEstimate,
   previewValuationDeltaOre,
+  securityEventTypeLabel,
+  securityTypeLabel,
   sumBrokerBalancesOre,
   threePercentOfOre,
   validateKommuneNr,
@@ -90,7 +90,7 @@ describe('computeFormueSummary', () => {
 
 describe('labels and validators', () => {
   it('exposes labels for every security type and asset kind', () => {
-    expect(SECURITY_TYPE_LABELS.aksje_norsk).toBe('Norsk aksje');
+    expect(securityTypeLabel('aksje_norsk')).toBe('Norsk aksje');
     expect(ASSET_KIND_LABELS.eiendom).toBe('Fast eiendom');
   });
 
@@ -110,8 +110,8 @@ describe('labels and validators', () => {
   });
 
   it('provides event labels and fritaksmetoden type defaults', () => {
-    expect(SECURITY_EVENT_TYPE_LABELS.kjop).toBe('Kjøp');
-    expect(SECURITY_EVENT_TYPE_LABELS.verdiendring).toBe('Verdiendring');
+    expect(securityEventTypeLabel('kjop')).toBe('Kjøp');
+    expect(securityEventTypeLabel('verdiendring')).toBe('Verdiendring');
     expect(defaultFritaksmetodenForType('aksje_norsk')).toBe(true);
     expect(defaultFritaksmetodenForType('obligasjon')).toBe(false);
     expect(defaultFritaksmetodenForType('rentefond')).toBe(false);

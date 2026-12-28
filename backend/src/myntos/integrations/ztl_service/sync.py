@@ -261,6 +261,9 @@ async def sync_connected_account_transactions(
     consent.last_ztl_request_id = req_id or consent.last_ztl_request_id
 
     # Refresh real-time balance alongside transaction sync so Kontoavstemming stays exact.
+    # PSD2 only gives the balance of this moment, so it belongs to the Oslo day it was fetched
+    # on. It closes a statement that ends that same day, and no other.
+    balance_day: date | None = None
     booked_balance = acct.booked_balance
     available_balance = acct.available_balance
     balance_currency = acct.balance_currency or acct.currency
@@ -277,6 +280,7 @@ async def sync_connected_account_transactions(
         acct.available_balance = available_balance
         acct.balance_currency = balance_currency
         acct.balance_fetched_at = utc_now()
+        balance_day = oslo_now(acct.balance_fetched_at).date()
     except (BankStatementError, httpx.HTTPError):
         logger.warning("Balance refresh during AIS sync failed for connected account %s", acct.id)
 
@@ -424,9 +428,9 @@ async def sync_connected_account_transactions(
             (e.amount if e.direction == CashFlowDirection.INN else -e.amount)
             for e in parsed_entries
         )
-        has_verified_balance = booked_balance is not None
+        has_verified_balance = booked_balance is not None and balance_day == effective_to
         closing_bal = ZERO
-        if booked_balance is not None:
+        if booked_balance is not None and has_verified_balance:
             bal_ccy = (balance_currency or acct.currency or camt.NOK).upper()
             if bal_ccy == camt.NOK:
                 closing_bal = booked_balance.quantize(ORE)

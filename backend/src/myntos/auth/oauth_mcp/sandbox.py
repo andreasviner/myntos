@@ -53,6 +53,7 @@ from myntos.domain.ledger.models import (
 )
 from myntos.domain.ledger.test_company import TEST_BANK_ACCOUNT, next_synthetic_orgnr
 from myntos.domain.leverandor.models import (
+    SupplierCreditNoteApplication,
     SupplierInvoice,
     SupplierPrepayment,
     SupplierPrepaymentApplication,
@@ -512,7 +513,13 @@ async def _clear_sandbox_transactional_data(db: AsyncSession, company_id: int) -
     await db.execute(delete(DocumentSeries).where(DocumentSeries.company_id == company_id))
     await db.execute(delete(Product).where(Product.company_id == company_id))
 
-    # 2. Supplier prepayments & supplier invoices (clear 2400 settlement RESTRICT link first).
+    # 2. Supplier prepayments, offset credit notes & supplier invoices (clear the 2400
+    #    settlement RESTRICT link first).
+    await db.execute(
+        delete(SupplierCreditNoteApplication).where(
+            SupplierCreditNoteApplication.company_id == company_id
+        )
+    )
     await db.execute(
         delete(SupplierPrepaymentApplication).where(
             SupplierPrepaymentApplication.company_id == company_id

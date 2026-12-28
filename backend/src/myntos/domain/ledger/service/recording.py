@@ -448,6 +448,7 @@ async def reverse_cash_flow(
     created_by_user_id: int | None = None,
     replacing: bool = False,
     allow_mvaj: bool = False,
+    allow_customs: bool = False,
     reversal_date_override: date | None = None,
     fx_reversal_mode: Literal["nytt_aar", "rett"] = "nytt_aar",
     description_override: str | None = None,
@@ -583,9 +584,9 @@ async def reverse_cash_flow(
         raise CannotReverseHereError(
             "mva-justeringsbilag reverseres under MVA-justeringer, ikke i betalingsregisteret"
         )
-    if original.voucher_type == "tolldeklarasjon":
+    if original.voucher_type == "tolldeklarasjon" and not allow_customs:
         raise CannotReverseHereError(
-            "tolldeklarasjonsbilag reverseres under Toll og innførsels-mva, "
+            "tolldeklarasjonsbilag reverseres under Toll, spesial-mva og fiskeri, "
             "ikke i betalingsregisteret"
         )
     if journal_code == "KORT":

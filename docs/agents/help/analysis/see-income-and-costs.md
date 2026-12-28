@@ -1,116 +1,150 @@
 ---
-title: See how the business is going, month by month
-description: How a person sees the company's income (inntekter), costs (kostnader) and result before tax (resultat før skatt) over time on the «Analyse» page in Myntos, per month, per account and, with KI on, by what the money went to, for this year, the last twelve months or an earlier year, against the same dates a year earlier. Use when someone asks how the business is going, whether they earn more than last year, which month was best, what the money went to, or why the figures there differ from «Inn i år» on the overview.
+title: See income and costs, and ask what you spent
+description: How a person uses the «Analyse» page in Myntos to ask the accounts in their own words («Hvor mye papir kjøpte vi fra Staples i fjor?»), choose a period, filter by supplier, customer, project, category, account or topic, see every line behind a figure, and compare with the year before. Use when someone asks how the business is going, how much they bought or sold of something, what a project or supplier has cost, what the money went to, why a figure may be too low, or why the figures differ from «Inn i år» on the overview.
 pages: /analyse/
 skill: myntos-analyse
 ---
 
-# See how the business is going, month by month
+# See income and costs, and ask what you spent
 
-«Analyse» shows what the company earned, what it spent and the difference, for
-a period the person chooses, against the same dates a year earlier: three
-figures, a few sentences and four charts. Every number is read off the
-books, the way the income statement on «Regnskapet år for år» reads them. The
-one thing not to get wrong: **these are accounting figures, not money in the
-bank.** They leave out VAT and count an invoice on the day it was issued, not
-the day it was paid, so they will not match «Inn i år» on the overview. The
-page only shows; nothing on it changes the books. With the company's KI on,
-Myntos's KI reads the vouchers in the background to say what each cost and
-income was for, so the rings can show «Drivstoff» or «Husleie og lokaler»
-rather than an account number. It never makes or changes a figure. With KI
-off, nothing on the page asks an AI and the rings are by account.
+«Analyse» answers questions about what the company earned and spent. A person
+types a question, or just looks at the period, and gets one sentence with the
+answer, the figures for «Inntekter», «Kostnader» and «Resultat før skatt», a
+chart, and the lines behind them. Every amount is read off the books and added
+up by Myntos. No AI does the sums, and nothing is a sample.
+
+The one thing not to get wrong: **these are accounting figures, not money in
+the bank.** They leave out VAT that is deducted, and count an invoice on its
+own date, not the day it was paid. So they will not match «Inn i år» on the
+overview.
+
+With the company's KI on, Myntos's KI also reads the documents on the vouchers
+once and keeps every item line. That is why a question about «papir» can find
+the paper on an invoice that also has chairs on it.
 
 ## They might ask
 
-- «Hvordan går det i år?»
-- «Tjener vi mer enn i fjor?»
-- «Hvilken måned var best?»
+- «Hvor mye papir kjøpte vi fra Staples i fjor?»
+- «Hva har vi brukt på Hytta-prosjektet?»
+- «Hvordan går det i år? Tjener vi mer enn i fjor?»
 - «Hva går pengene til?»
+- «Hvordan ser jeg bilagene bak et tall på Analyse?»
+- «Kan jeg lagre et søk, for eksempel alt som gjelder drivstoff?»
 - «Hvorfor er inntektene på Analyse lavere enn «Inn i år» på forsiden?»
 - "Where do I see income and costs per month in Myntos?"
 
 ## Before they start
 
-Anyone with access to the company can see it, whatever their role. The page
-shows the company that is chosen in the company menu at the top; to see
-another company, switch there first
+Anyone with access to the company can use the page, whatever their role. It
+shows the company chosen in the company menu at the top
 ([Switch company](https://myntos.no/llms/help/overview/switch-company.md)).
+Saving a topic takes a role that may write in the books.
 
 ## Steps
 
-1. Press «Analyse» in the top menu (`https://myntos.no/analyse/`). The
-   company's name is the heading, with the organisation number under it.
-2. Choose the period with the buttons at the top:
-   - «I år» (chosen at first): 1 January to today.
-   - «Siste 12 måneder»: the twelve months up to today.
-   - «I fjor»: all of last year. The button is there only when the company
-     has last year in Myntos.
-   - A year before that: choose it in the list «Eldre år» beside the buttons.
-     The list is there only when the books have older years.
-3. Leave «Sammenlign med året før» ticked to compare with the same dates a
-   year earlier, or untick it to see the period on its own. The line under
-   the buttons says which dates are shown and which they are compared with.
-4. Read the three figures: «Inntekter», «Kostnader» and «Resultat før skatt».
-   Under each, the change against the year before, such as «+12 % fra samme
-   tid i fjor». The result's change is in kroner, not per cent.
-5. Under them, a few sentences say the most important thing in words.
-6. The charts:
-   - «Inntekter per måned» and «Kostnader per måned»: one column per month,
-     with the year before as paler columns behind.
-   - «Inntekter per konto» and «Kostnader per konto»: a ring of the largest
-     accounts, with the amount and share of each; «Andre» is the rest put
-     together, not one account.
-   - With KI on, once KI has read at least 90 % of the period's costs, the
-     costs ring becomes «Hva kostnadene gikk til», split by what the money
-     went to, with «Fordelt etter hva bilagene gjelder, lest av KI.» under
-     it; the same for income, «Hva inntektene kom fra». What KI has not read
-     yet is its own slice, «Ikke lest ennå». Each ring switches on its own,
-     so one can be by what it was for and the other by account.
-   - «Vis tallene» under a chart shows its figures as a table, to the øre.
-7. While KI reads, a line above the rings says «KI leser bilagene for å
-   fordele dem etter hva de gjelder (… av …). Siden oppdaterer seg selv.»
-   Nothing needs doing: the page fills in the rings by itself when the
-   reading is done. «Slik bruker Myntos KI» leads to what is sent and kept.
-   The figures are right while it reads; only the split changes.
+### Ask
 
-Myntos remembers the period and the comparison choice for each company on that
-browser, so the page opens the same way next time.
+1. Press «Analyse» in the top menu (`https://myntos.no/analyse/`).
+2. Type under «Lag grafer og spør KI om regnskapet» and press «Spør». With KI switched on and
+   write access, the reply and any requested charts (such as «Vis meg en graf
+   over lønn i år» or a comparison of income and costs) appear directly above
+   the box, and you can continue the conversation to create more charts,
+   answers, or drafts to approve. «Full KI-chat →» continues on «KI», and
+   «Ny samtale» starts a fresh thread.
+3. With KI off or read-only access, the same box searches the figures under
+   «Nøkkeltall» directly without using a model.
+
+### Choose the period under «Nøkkeltall»
+
+Under «Nøkkeltall» (below «Dyp analyse og KI-revisor»), press «Hittil i år», «I fjor»,
+«Siste 12 måneder», «All tid» or «Egne datoer». «Egne datoer» opens «Fra» and
+«Til», and whole earlier years to press. Then press «Vis». Myntos remembers the
+period for each company in that browser.
+
+The overview shows three headline figures («Inntekter», «Kostnader» and
+«Resultat før skatt» with operating margin), four standard charts (income per
+month, costs per month, profit per month, and «Fordeling» for costs or income),
+plus the interactive breakdown and lines below.
+
+### Narrow it down
+
+- «Legg til filter» opens a search for a customer or supplier, project,
+  category, account, department, topic, a word, or only income or only costs.
+- Each chip has a cross that takes it away, and «Ta bort alle» clears them.
+- A row under «Hva gikk pengene til?» can be pressed to see only that. The
+  switch «Kostnader» and «Inntekter» changes side, and the choices above the
+  list split it another way, for example by supplier, category, account or
+  project. «Vis tallene» shows the chart as a table.
+- The address of the page holds the question and the filters, so it can be
+  kept as a bookmark or sent to a colleague with access to the company.
+
+### See the lines behind the numbers
+
+Open «De … linjene bak tallene». Each line has its date, what it is, the
+customer or supplier, the voucher and the amount, and says why it counts, for
+example «Linje KI leste på dokumentet». The voucher number opens the voucher.
+«Usikker lesing» marks a line KI is not sure of.
+
+### Save a topic
+
+1. Ask for a word, for example «drivstoff», and press «Lagre som tema».
+2. Give it a «Navn», the «Ord å lete etter», and words that rule a line out
+   under «Ikke ta med linjer med». Press «Lagre tema».
+3. The topic is now under «Temaene deres». «Endre temaene» changes or deletes
+   it. A topic is words, so new vouchers are in it by themselves.
+
+### «Verdt en titt»
+
+The list holds things in the period that a person should decide, such as a
+missing receipt, a possible duplicate, or a document KI is not sure it read
+right. Nothing changes until someone says so. Press «Dette er riktig» when the
+books are right
+([Dismiss a finding](https://myntos.no/llms/help/analysis/dismiss-a-finding.md)),
+or settle a document with «Stemmer», «Rett opp» or «Les på nytt med sterkere
+KI» ([Correct what KI read from a document](https://myntos.no/llms/help/analysis/correct-what-ki-read-from-a-document.md)).
 
 ## If something stops them
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Ingen inntekter eller kostnader er ført ennå.» | Nothing is booked in the company yet | Book the first voucher under «Bokfør» ([Record a payment from a receipt](https://myntos.no/llms/help/payments/record-a-payment-from-a-receipt.md)), or bring the books over from the previous program |
-| «Ingen bilag i perioden» | The books have no vouchers in the chosen dates | Choose another period; the card says the date of the last voucher |
-| «Regnskapet i Myntos dekker ikke hele samme periode året før, så tallene sammenlignes ikke.» | The company was not in Myntos for all of the year before, so a percentage would compare a full period with part of one | Nothing is wrong. To compare, bring the earlier year over from the previous program |
-| «Regnskapet i Myntos begynner i …, så månedene før står tomme.» under the monthly charts | The period starts before the company's first voucher in Myntos | Nothing is wrong: the empty months are outside the books, not months with nothing earned |
-| «Det siste bilaget er datert …, så månedene etter står tomme til noe er ført.» | The period runs past the last booked voucher | Empty months are not booked yet, not zero. Book what is missing |
-| «Med KI på fordeler Myntos kostnadene etter hva de gjelder, ikke bare etter konto.» under the costs ring | The company has KI off, so the rings are by account | Nothing is wrong. Someone who manages the company can switch KI on with «Slå på KI» ([Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md)); the line is shown only to them |
-| The rings stay «per konto» with KI on | KI has read less than 90 % of that side, or is reading now, or Løynd did not answer just then | Wait, or open the page again later: each visit reads what is left, and Myntos tries again ten minutes after Løynd did not answer |
+| «Vi kjente ikke igjen noe å lete etter i spørsmålet, så her er alt i perioden.» | No word, supplier or project in the question was recognised | Ask with one plain word, or use «Legg til filter» |
+| «Vi fant ikke …» | Nothing in the period matches everything asked for | Press «Let uten …», «Let i de siste 12 månedene» or «Se alt i perioden» |
+| «KI leser … bilag nå, så tallet kan bli høyere.» | Documents are still being read | Wait. The page updates by itself |
+| «… bilag er ikke lest ennå, så tallet kan bli høyere.» | Those documents are not read yet | Open the page again later. Someone who may write in the books has to open it for the reading to start |
+| «… er ikke lest, siden KI er av. Tallet kan derfor være for lavt.» | With KI off, documents are not read, so items on them are not found | An owner or administrator can press «Slå på KI» ([Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md)) |
+| «… nevner … i teksten eller på dokumentet, men er ført på en annen eller uten navn. De er ikke regnet med.» | The voucher is booked on another customer or supplier, or on none | Look at those vouchers, or ask with the name as a word |
+| «Noe i lenken finnes ikke i dette regnskapet, så det er tatt bort.» | The link was made in another company, or what it names is gone | Check which company is chosen at the top |
+| «Ingen inntekter eller kostnader er ført ennå» | Nothing is booked yet | Press «Før det første bilaget» |
+| «Ingen bilag i perioden» | The books have nothing in those dates | Choose another period |
+| «Regnskapet i Myntos dekker ikke hele samme periode året før, så tallene sammenlignes ikke.» | The company was not in Myntos for all of the year before | Nothing is wrong. Bring the earlier year over from the previous program to compare |
+| «Analyse krever KI-tillegget» | A self-hosted Myntos without the KI add-on | The accounts are on «Regnskapet år for år» |
 
 ## Good to know
 
-- **«Resultat før skatt»** leaves out the tax cost and what the result is set
-  aside to, so it is not the year's result after tax. That is on «Regnskapet
-  år for år».
-- For a whole year, «Inntekter» less «Kostnader» is that year's result before
-  tax on «Regnskapet år for år», exactly.
+- The search, the figures and the fixed checks work with KI off. What is lost
+  is the items on documents and the split by category.
+- «Resultat før skatt» leaves out the tax cost. For a whole year it is that
+  year's result before tax on «Regnskapet år for år», exactly.
+- A category says what was bought, as KI reads it from the supplier, the text
+  and the document. It can differ from the account the voucher is booked on, and
+  it cannot be changed by hand. A category that comes to less than half a krone
+  is left out of the list, but counted in the total.
+- What was bought and booked as equipment or stock is not a cost, and is not
+  in the figures. Hours on a project are shown beside the figures, never in
+  them.
 - A figure that looks wrong is corrected in the voucher behind it, not here.
-  «Regnskapet år for år» leads from a line to the accounts and vouchers
-  behind it.
-- The sentences are written by fixed rules from the figures, not by AI, so the
-  page works the same with KI switched off. With KI on, a sentence may name
-  what KI read a cost to be, such as «Drivstoff har økt med 40 % fra samme
-  tid i fjor.», but the amounts and percentages are still the books'.
-- The KI reading is at «Lite» and costs nothing of the company's KI plan
-  ([What Myntos's KI does](https://myntos.no/llms/help/ai/what-myntos-ki-does.md)).
+- The page has no button for exporting. A finished report or the page can be
+  printed from the browser. The accounts themselves are exported elsewhere
+  ([Export the trial balance and general ledger](https://myntos.no/llms/help/reports/export-trial-balance-and-general-ledger.md)).
+- KI chat uses the same search and gives a link that opens the answer here
+  ([Ask Myntos KI anything about your books](https://myntos.no/llms/help/ai/ask-ki-about-your-books.md)).
 
 ## Related
 
-- [Run a deep KI analysis of a period](https://myntos.no/llms/help/analysis/run-a-deep-ki-analysis.md)
+- [Correct what KI read from a document](https://myntos.no/llms/help/analysis/correct-what-ki-read-from-a-document.md)
+- [Run a deep analysis of a period](https://myntos.no/llms/help/analysis/run-a-deep-ki-analysis.md)
 - [Run the KI-revisor review of a period](https://myntos.no/llms/help/analysis/run-the-ki-revisor.md)
 - [See the accounts for every year](https://myntos.no/llms/help/reports/see-the-accounts-for-every-year.md)
-- [Find what is behind a figure in the accounts](https://myntos.no/llms/help/reports/find-what-is-behind-a-figure.md)
 - [Read the overview](https://myntos.no/llms/help/overview/read-the-overview.md)
-- An agent with a key can read the same figures and charts through the API:
+- An agent with a key can ask the same questions through the API:
   [myntos-analyse](https://myntos.no/llms/skills/myntos-analyse.md)

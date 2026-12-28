@@ -97,7 +97,7 @@
     color: var(--fg-strong);
     font-family: var(--font-numeric);
   }
-  .org-bank-consent-form {
+  .org-bank-tilgang-form {
     margin-top: 1.1rem;
     padding-top: 1rem;
     border-top: 1px solid var(--border);
@@ -139,9 +139,9 @@
     border-color: var(--accent);
   }
   .org-bank-info-btn[aria-expanded='true'] {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-fg);
+    background: var(--accent-fill);
+    border-color: var(--accent-fill);
+    color: var(--accent-fill-fg);
   }
   @media (pointer: coarse) {
     .org-bank-info-btn {
@@ -561,7 +561,7 @@
     font-variant-numeric: tabular-nums;
     color: var(--muted);
   }
-  .org-bank-fee-consent-check {
+  .org-bank-fee-terms-check {
     display: flex;
     align-items: flex-start;
     gap: 0.65rem;
@@ -579,18 +579,18 @@
       border-color 140ms ease,
       background-color 140ms ease;
   }
-  .org-bank-fee-consent-check:hover {
+  .org-bank-fee-terms-check:hover {
     border-color: var(--accent-line);
   }
-  .org-bank-fee-consent-check:has(input:focus-visible) {
+  .org-bank-fee-terms-check:has(input:focus-visible) {
     border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--accent-soft);
   }
-  .org-bank-fee-consent-check:has(input:checked) {
+  .org-bank-fee-terms-check:has(input:checked) {
     border-color: var(--accent-line);
     background: var(--accent-soft);
   }
-  .org-bank-fee-consent-check input[type='checkbox'] {
+  .org-bank-fee-terms-check input[type='checkbox'] {
     flex: none;
     margin-top: 0.22rem;
     width: 1.05rem;
@@ -621,9 +621,9 @@
     gap: 0.45rem;
   }
   .org-bank-mode-btn[aria-pressed='true'] {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-fg);
+    background: var(--accent-fill);
+    border-color: var(--accent-fill);
+    color: var(--accent-fill-fg);
   }
   .org-bank-subform {
     padding: 0.95rem 1.05rem;

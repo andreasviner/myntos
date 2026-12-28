@@ -5,7 +5,7 @@
  * - Only attaches to `POST`, `PUT`, and `PATCH` requests.
  * - Skips multipart/FormData uploads, unauthenticated (`credentials: 'omit'`)
  *   calls, and secret-minting / auth endpoints where the backend explicitly
- *   refuses `Idempotency-Key` (400 `idempotency_not_supported`).
+ *   refuses `Idempotency-Key` (422 `idempotency_not_supported`).
  * - Caches a per-(method, path, body-fingerprint) UUID while a request is in
  *   flight or after a transient network / 5xx / `idempotency_in_progress`
  *   failure so clicking Save again after a lost connection sends the exact same
@@ -32,8 +32,11 @@ const FORBIDDEN_PREFIXES = [
   '/api/v1/account/devices',
   '/api/v1/account/notifications',
   '/api/v1/account/passkeys',
+  '/api/v1/account/email-change',
+  '/api/v1/account/erasure',
   '/api/v1/account/switch-to-email',
   '/api/v1/account/password',
+  '/api/v1/klienter/api-nokler/',
   '/api/v1/drift/',
   '/api/v1/klientfeil',
   '/api/v1/webhooks/',
@@ -52,9 +55,17 @@ const FORBIDDEN_SUFFIXES = [
   '/invitations',
   '/send-again',
   '/ki/backend',
+  '/sletting',
+  '/bankkobling/onboarding',
+  '/bankkobling/samtykke',
+  '/bankkobling/betalinger/godkjenn',
 ] as const;
 
-const FORBIDDEN_SEGMENTS = ['/koblinger/oauth/'] as const;
+const FORBIDDEN_SEGMENTS = [
+  '/koblinger/oauth/',
+  '/bankkobling/onboarding/',
+  '/godkjenninger/',
+] as const;
 
 interface PendingEntry {
   key: string;

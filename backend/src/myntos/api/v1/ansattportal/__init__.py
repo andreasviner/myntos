@@ -38,16 +38,6 @@ from .claims import (
     list_own_claims,
 )
 from .claims import router as claims_router
-from .helpers import (
-    _OSLO,
-    _absence_response,
-    _claim_response,
-    _find_own_employee,
-    _is_own_claim,
-    _require_own_employee,
-    _shift_response,
-    _today_oslo,
-)
 from .payroll_overview import (
     download_own_payslip_pdf,
     download_own_sammenstilling_pdf,
@@ -97,7 +87,6 @@ router.include_router(shifts_absence_router)
 router.include_router(claims_router)
 
 __all__ = [
-    "_OSLO",
     "CreateSelfAbsenceRequest",
     "CreateSelfClaimRequest",
     "PortalAbsenceResponse",
@@ -120,13 +109,6 @@ __all__ = [
     "PortalTravelRatesResponse",
     "PortalVacationBalanceResponse",
     "RequestShiftSwapPayload",
-    "_absence_response",
-    "_claim_response",
-    "_find_own_employee",
-    "_is_own_claim",
-    "_require_own_employee",
-    "_shift_response",
-    "_today_oslo",
     "attach_own_claim_receipt",
     "cancel_own_absence",
     "claim_open_shift",

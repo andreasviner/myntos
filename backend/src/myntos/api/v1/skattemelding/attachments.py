@@ -118,10 +118,6 @@ async def add_skattemelding_attachment(
         content = await file.read(limit + 1)
         raw_filename = file.filename or "vedlegg.pdf"
         content_type = file.content_type or "application/pdf"
-    else:
-        raise SkattemeldingAttachmentInvalidError(
-            "oppgi enten en PDF-fil (file) eller en eksisterende bilag_attachment_id"
-        )
 
     if not content.startswith(b"%PDF-"):
         raise SkattemeldingAttachmentInvalidError("skattemelding-vedlegg må være en gyldig PDF-fil")

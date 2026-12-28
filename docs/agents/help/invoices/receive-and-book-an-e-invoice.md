@@ -109,6 +109,7 @@ ever need to book it later.
 | «Fakturaen er i EUR. Skriv inn beløpet i norske kroner (NOK) …» | Foreign currency invoice | Enter the NOK amount actually paid from the bank in «Beløp i NOK (inkl. mva)» |
 | No «Bokfør som bilag» form | Their role is «Leser», or the invoice is already «Bokført» / «Avvist» | Ask someone with write access, or press «Åpne på nytt» if it was dismissed |
 | «Mottak av e-faktura er ikke satt opp i denne installasjonen av Myntos.» | The installation has no e-invoice access point configured | Upload the supplier's PDF under «Bokfør» instead |
+| «Fakturanummeret er allerede registrert» dialog | An active supplier invoice with the same supplier and invoice number already exists on account 2400 | Check the existing voucher first so the bill is not posted twice; press «Avbryt» (or «Avvis» on the inbox item) if it is a duplicate, or «Bokfør likevel» only if it is genuinely a separate invoice with a reused number |
 
 ## Good to know
 

@@ -98,8 +98,29 @@ describe('buildBaseStructuredData', () => {
     )!;
 
     expect(String(nbSoftware.disambiguatingDescription)).not.toContain('\u2014');
+    expect(String(nbSoftware.disambiguatingDescription)).toContain('938 193 045');
+    expect(String(nbSoftware.disambiguatingDescription)).toContain('Trondheim');
     expect(String(nbSoftware.disambiguatingDescription).toLowerCase()).not.toContain('åpen kildekode');
+    expect(String(enSoftware.disambiguatingDescription)).toContain('938 193 045');
+    expect(String(enSoftware.disambiguatingDescription)).toContain('Trondheim');
     expect(String(enSoftware.disambiguatingDescription).toLowerCase()).not.toContain('open source');
+    expect(typeof nbSoftware.keywords).toBe('string');
+    expect(String(enSoftware.keywords)).toContain('bookkeeping Norway');
+  });
+
+  it('scopes broad SoftwareApplication keywords to / and /about/ to avoid cannibalization', () => {
+    const compare = buildBaseStructuredData({
+      canonical: 'https://myntos.no/gratis-regnskapsprogram/',
+      description: 'Test',
+      lang: 'nb',
+      kiFromPrice: '49',
+      trustpilotUrl: null,
+      includeFullSoftware: true,
+    });
+    const software = (compare['@graph'] as Record<string, unknown>[]).find(
+      (n) => n['@type'] === 'SoftwareApplication',
+    )!;
+    expect(software.keywords).toBeUndefined();
   });
 
   it('omits bulky software nodes on secondary pages when includeFullSoftware is false', () => {

@@ -15,7 +15,13 @@ from typing import BinaryIO
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
-from myntos.core.xml_safe import DeclarationRefusedError, local_name, make_safe_parser
+from myntos.core.xml_safe import (
+    DEFAULT_MAX_XML_DEPTH,
+    DeclarationRefusedError,
+    XmlDepthExceededError,
+    local_name,
+    make_safe_parser,
+)
 from myntos.saft.errors import InvalidSaftFileError, PrintoutNotSaftError
 from myntos.saft.reader.types import (
     _CHUNK,
@@ -550,9 +556,13 @@ def saft_header_year_span(stream: Readable) -> tuple[int, int] | None:
     builder = ET.TreeBuilder()
     in_header = False
     header_root: ET.Element | None = None
+    depth = 0
 
     def start(tag: str, attrs: dict[str, str]) -> None:
-        nonlocal in_header, header_root
+        nonlocal in_header, header_root, depth
+        depth += 1
+        if depth > DEFAULT_MAX_XML_DEPTH:
+            raise XmlDepthExceededError(f"XML nesting depth exceeds {DEFAULT_MAX_XML_DEPTH}")
         local = local_name(tag)
         if local == "Header":
             in_header = True
@@ -563,7 +573,8 @@ def saft_header_year_span(stream: Readable) -> tuple[int, int] | None:
             raise _HeaderDoneError
 
     def end(tag: str) -> None:
-        nonlocal in_header
+        nonlocal in_header, depth
+        depth -= 1
         if in_header:
             builder.end(tag)
             if local_name(tag) == "Header":

@@ -70,7 +70,7 @@ MCP tools via Myntos's Remote MCP server: `get_my_shifts`,
 14. `GET /api/v1/companies/{company_id}/ansatt/utlegg`: list own expense and travel claims (zero GL accounts or voucher IDs).
 15. `POST /api/v1/companies/{company_id}/ansatt/utlegg`: create a draft `utlegg` or `reiseregning` owned by the caller.
 16. `DELETE /api/v1/companies/{company_id}/ansatt/utlegg/{claim_id}`: delete own `utkast` claim.
-17. `POST /api/v1/companies/{company_id}/ansatt/utlegg/{claim_id}/vedlegg`: attach a receipt image/PDF to own booked claim.
+17. `POST /api/v1/companies/{company_id}/ansatt/utlegg/{claim_id}/vedlegg`: attach a receipt image/PDF to own booked claim (needs `write`; always queues `202 approval_pending` for human approval on `/godkjenning/`).
 18. `POST /api/v1/companies/{company_id}/ansatt/utlegg/les-kvittering`: extract plain text from a receipt image/PDF via Løynd OCR (preview-only, zero books data).
 
 ## Steps: Privat ansatt-KI (isolated, shared company quota)

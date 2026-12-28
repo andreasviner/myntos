@@ -119,14 +119,17 @@ const EXACT: Record<string, string> = {
   'Aksjeselskaper må levere skattemelding, RF-1086 og årsregnskap (RR-0002) fra et sluttbrukersystem. Alt er 0 kr i Myntos, inkludert lønn og a-melding.':
     'Limited companies (AS) must submit tax returns, RF-1086, and annual accounts (RR-0002) through an accounting system. Everything is NOK 0 in Myntos, including payroll and A-melding.',
   'Les om regnskap for AS →': 'Read about accounting for AS →',
+  'Regnskap og årsoppgjør for AS →': 'Accounting and year-end for AS →',
   'Gratis regnskapsprogram for ENK': 'Free accounting software for ENK',
   'Enkeltpersonforetak får dobbel bokføring, bilag, faktura med EHF, kjørebok, mva-melding og næringsspesifikasjon rett til Skatteetaten for 0 kr.':
     'Sole proprietorships (ENK) get double-entry bookkeeping, receipts, EHF invoicing, mileage log, VAT returns, and business specification straight to Skatteetaten for NOK 0.',
   'Les om regnskap for ENK →': 'Read about accounting for ENK →',
+  'Regnskap for ENK og enkeltmannsforetak →': 'Accounting for sole proprietorships (ENK) →',
   'Gratis regnskapsprogram for holdingselskap': 'Free accounting software for holding companies',
   'Et holdingselskap med få bilag i året burde ikke betale 4 000–6 000 kr i programvare. Myntos støtter fritaksmetoden, verdipapirer, RF-1086 og RR-0002 til 0 kr.':
     'A holding company with a handful of vouchers a year should not pay NOK 4,000–6,000 for software. Myntos supports the participation exemption, securities, RF-1086, and RR-0002 for NOK 0.',
   'Les om regnskap for holding →': 'Read about accounting for holding companies →',
+  'Regnskap for holding- og investeringsselskap →': 'Accounting for holding & investment companies →',
   'Fem ting du bør sjekke før du velger': 'Five things to check before choosing',
   'Permanent gratis, betaperiode eller prøveperiode?':
     'Permanently free, beta period, or free trial?',
@@ -232,9 +235,13 @@ const EXACT: Record<string, string> = {
   'Flytteguider fra andre programmer': 'Migration guides from other programs',
   'Gratis regnskapsprogram for aksjeselskap (AS) | Myntos':
     'Free accounting software for limited companies (AS) | Myntos',
+  'Regnskapsprogram og årsoppgjør for AS (0 kr) | Myntos':
+    'Accounting and year-end software for AS (NOK 0) | Myntos',
   'Aksjeselskap (AS) · 0 kr for alltid': 'Limited company (AS) · NOK 0 forever',
   'Gratis regnskapsprogram for aksjeselskap (AS)':
     'Free accounting software for limited companies (AS)',
+  'Regnskapsprogram og årsoppgjør for aksjeselskap (AS)':
+    'Accounting and year-end software for limited companies (AS)',
   'Et lite aksjeselskap har mange lovpålagte innleveringer i løpet av året, og hos tradisjonelle leverandører koster abonnement, lønn og årsoppgjørsprogram raskt 4 000 til 6 000 kr i året. I Myntos er hele årshjulet for AS inkludert til 0 kr for alltid.':
     'A small Norwegian AS has many statutory filings each year, and with traditional vendors subscription, payroll, and year-end software quickly cost NOK 4,000–6,000 a year. In Myntos the entire AS annual cycle is included for NOK 0 forever.',
   'Sammenlign gratis alternativer': 'Compare free alternatives',
@@ -319,9 +326,13 @@ const EXACT: Record<string, string> = {
   // ENK page
   'Gratis regnskapsprogram for enkeltpersonforetak (ENK) | Myntos':
     'Free accounting software for sole proprietorships (ENK) | Myntos',
+  'Regnskapsprogram for ENK og enkeltmannsforetak (0 kr) | Myntos':
+    'Accounting software for sole proprietorships (ENK, NOK 0) | Myntos',
   'Enkeltpersonforetak (ENK) · 0 kr for alltid': 'Sole proprietorship (ENK) · NOK 0 forever',
   'Gratis regnskapsprogram for enkeltpersonforetak (ENK)':
     'Free accounting software for sole proprietorships (ENK)',
+  'Regnskapsprogram for enkeltpersonforetak (ENK)':
+    'Accounting software for sole proprietorships (ENK)',
   'Driver du enkeltpersonforetak ved siden av jobb eller på heltid, slipper du både manuelle Excel-ark og dyre årsabonnementer. Myntos gir deg komplett regnskap, faktura, mva-melding og skattemelding med næringsspesifikasjon for ENK til 0 kr for alltid.':
     'Whether you run a sole proprietorship on the side or full time, you can avoid both manual Excel sheets and expensive annual subscriptions. Myntos gives you full bookkeeping, invoicing, VAT returns, and ENK tax return with business specification for NOK 0 forever.',
   'Dette får du til 0 kr for Enkeltpersonforetak (ENK)':
@@ -387,7 +398,13 @@ const EXACT: Record<string, string> = {
   // Holding page
   'Gratis regnskapsprogram for holdingselskap | Myntos':
     'Free accounting software for holding companies | Myntos',
+  'Regnskapsprogram for holding- og investeringsselskap (0 kr) | Myntos':
+    'Accounting software for holding & investment companies (NOK 0) | Myntos',
+  'Regnskapsprogram for holding- og investeringsselskap':
+    'Accounting software for holding & investment companies',
   'Holdingselskap · 0 kr for alltid': 'Holding company · NOK 0 forever',
+  'Et holding- eller investeringsselskap har ofte bare en håndfull bilag i året (aksjekjøp, utbytte, bankgebyr og årsoppgjør), men krever like fullt RF-1086, skattemelding og årsregnskap hvert år. I Myntos fører du hele selskapet og leverer alle lovpålagte oppgaver til 0 kr.':
+    'A holding or investment company often has only a handful of vouchers a year (share purchases, dividends, bank fees, and year-end), yet still requires RF-1086, a tax return, and annual accounts every year. In Myntos you keep the entire company’s books and submit all statutory filings for NOK 0.',
   'Et holdingselskap har ofte bare en håndfull bilag i året (aksjekjøp, utbytte, bankgebyr og årsoppgjør), men krever like fullt RF-1086, skattemelding og årsregnskap hvert år. I Myntos fører du hele holdingselskapet og leverer alle lovpålagte oppgaver til 0 kr.':
     'A holding company often has only a handful of vouchers a year (share purchases, dividends, bank fees, and year-end), yet still requires RF-1086, a tax return, and annual accounts every year. In Myntos you keep the entire holding company’s books and submit all statutory filings for NOK 0.',
   'Dette får du til 0 kr for Holdingselskap': 'What you get for NOK 0 for a Holding company',
@@ -564,10 +581,12 @@ const EXACT: Record<string, string> = {
   'Medlemsregister, samlefakturering av kontingent (mva-kode 0), gaveinnberetning (§ 6-50), momskompensasjon og årsmøteregnskap til 0 kr.':
     'Member register, batch membership-dues invoicing (VAT code 0), gift reporting (§ 6-50), VAT compensation, and annual-meeting accounts for NOK 0.',
   'Les om regnskap for forening →': 'Read about accounting for associations →',
+  'Regnskap for forening og idrettslag →': 'Accounting for associations & sports clubs →',
   'Gratis regnskapsprogram for landbruk og gårdsbruk': 'Free accounting software for farms and agriculture',
   'Valgfritt landbrukstillegg med NIBIO-kontoer, 25 % mva på råmelk og slakt, avregninger, buskap og årlig mva-melding for primærnæring til 0 kr.':
     'Optional farm add-on with NIBIO accounts, 25% VAT on raw milk and slaughter, settlements, livestock register, and annual primary-sector VAT return for NOK 0.',
   'Les om regnskap for landbruk →': 'Read about accounting for farming →',
+  'Regnskap for landbruk og gårdsbruk →': 'Accounting for farming & agriculture →',
   'Permanent gratis, freemium eller prøveperiode?': 'Permanently free, freemium, or free trial?',
   'Mange søketreff på «gratis regnskapsprogram» viser egentlig 14 eller 30 dagers prøveperiode, eller gratis løpende føring der selve årsoppgjøret koster 1 290–1 590 kr/år. Sjekk om 0 kr gjelder både i hverdagen og når skattemeldingen skal leveres.':
     'Many search results for "free accounting software" are actually 14- or 30-day trials, or free day-to-day bookkeeping where year-end filing costs NOK 1,290–1,590/yr. Check whether NOK 0 applies both day to day and when filing tax returns.',
@@ -675,6 +694,10 @@ const EXACT: Record<string, string> = {
   // Forening
   'Gratis regnskapsprogram for forening og lag | Myntos':
     'Free accounting software for associations and clubs | Myntos',
+  'Regnskapsprogram for forening og idrettslag (0 kr) | Myntos':
+    'Accounting software for associations & sports clubs (NOK 0) | Myntos',
+  'Regnskapsprogram for forening og idrettslag':
+    'Accounting software for associations & sports clubs',
   'Forening og lag · 0 kr for alltid': 'Associations & clubs · NOK 0 forever',
   'Frivillige lag, idrettslag, velforeninger og organisasjoner bør bruke medlemskontingenten på aktivitet, ikke dyre programvarelisenser. Myntos gir hele foreningen regnskap, medlemsregister, kontingentfakturering, gaveinnberetning og beregning av momskompensasjon til 0 kr for alltid.':
     'Voluntary clubs, sports clubs, neighbourhood associations, and non-profits should spend membership dues on activities, not expensive software licences. Myntos gives your organisation bookkeeping, member register, dues invoicing, gift reporting, and VAT compensation calculations for NOK 0 forever.',
@@ -737,6 +760,10 @@ const EXACT: Record<string, string> = {
   // Landbruk
   'Gratis regnskapsprogram for landbruk og gårdsbruk | Myntos':
     'Free accounting software for farming and agriculture | Myntos',
+  'Regnskapsprogram for landbruk og gårdsbruk (0 kr) | Myntos':
+    'Accounting software for farming and agriculture (NOK 0) | Myntos',
+  'Regnskapsprogram for landbruk og gårdsbruk':
+    'Accounting software for farming and agriculture',
   'Landbruk og gårdsbruk · 0 kr for alltid': 'Farming & agriculture · NOK 0 forever',
   'Tradisjonelle landbruksprogrammer koster ofte mange tusen kroner i året, og vanlige systemer blander lett mva-satser på meieri- og slakteavregninger. Myntos har et valgfritt landbrukstillegg med NIBIO-kontoer, riktige 25 %-satser og årlig primærnærings-mva til 0 kr.':
     'Traditional farm accounting programs often cost thousands of kroner per year, while generic tools mix up VAT rates on dairy and slaughterhouse settlements. Myntos includes an optional farming add-on with NIBIO accounts, accurate 25% rates, and annual primary-sector VAT returns for NOK 0.',

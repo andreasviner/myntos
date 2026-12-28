@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-_WORD_SPLIT_RE = re.compile(r"[^0-9a-zæøå]+")
+_WORD_SPLIT_RE = re.compile(r"[\W_]+")
 
 # Strictly unambiguous grammatical filler words that never carry accounting
 # meaning on their own when substantive tokens are present. Never include
@@ -131,9 +131,6 @@ _STOP_WORDS: frozenset[str] = frozenset(
         "vil",
     }
 )
-
-# Kept as an alias for callers/tests referencing the previous module constant.
-_ENGLISH_STOP_WORDS: frozenset[str] = _STOP_WORDS
 
 # Multi-word Norwegian beginner phrases checked on word boundaries BEFORE
 # stop-word stripping, ordered longest-first so specific phrases win over

@@ -89,6 +89,8 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
 5. Optional disclosures below the date row:
    - Expand **«Fritekst på fakturaen»** to add a message, work log, or
      multi-line specification.
+   - Expand **«Internt notat»** to save an internal note for your own use,
+     analysis, and KI-revisor (never shown on the customer's PDF or EHF).
    - Expand **«Avansert»** for **«Leveringssted»** (prefilled with the
      company's town), **«Bestillingsnummer (PO)»**, **«Språk på faktura-PDF»**
      («Norsk (bokmål)» or «Engelsk (English)»), **«Valuta»**,

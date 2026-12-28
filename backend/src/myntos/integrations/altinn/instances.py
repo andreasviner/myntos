@@ -43,6 +43,7 @@ from typing import Any
 
 import httpx
 
+from myntos.integrations._http_safety import safe_path_segment, scrub_fnr_text
 from myntos.integrations.altinn.attachments import (
     DEFAULT_ALTINN_RULES,
     DEFAULT_MAX_ATTACHMENT_BYTES,
@@ -63,6 +64,7 @@ _HTTP_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 # rather than discovered from a 400 halfway through an upload set.
 MAX_ATTACHMENTS = DEFAULT_MAX_ATTACHMENTS
 MAX_ATTACHMENT_BYTES = DEFAULT_MAX_ATTACHMENT_BYTES
+MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024  # 25 MiB cap for Altinn receipts/validation data elements.
 
 # Altinn instance ids are "{instanceOwnerPartyId}/{guid}". Parsed rather than
 # split blindly so a surprising id is an error here, not a malformed URL later.
@@ -75,7 +77,7 @@ def _client() -> httpx.AsyncClient:
     Its own function so tests have a seam to replace with a stub transport, and
     so the timeout is decided in exactly one place.
     """
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 class AltinnInstanceError(Exception):
@@ -256,11 +258,12 @@ class AppInstanceClient:
         the data type allows exactly one. Skatteetaten's guide says PUT for that
         element and POST for everything else.
         """
-        from urllib.parse import quote
-
+        safe_element = safe_path_segment(
+            element_id, label="data element id", error_cls=AltinnInstanceError
+        )
         payload = await self._request(
             "PUT",
-            f"/instances/{ref.path}/data/{quote(element_id, safe='')}",
+            f"/instances/{ref.path}/data/{safe_element}",
             token=token,
             content=content,
             headers={
@@ -330,7 +333,7 @@ class AppInstanceClient:
         if response.status_code != httpx.codes.OK:
             raise AltinnInstanceError(
                 f"GET /instances/{ref.path}/validate failed ({response.status_code}): "
-                f"{response.text[:400]}"
+                f"{scrub_fnr_text(response.text)}"
             )
         try:
             payload = response.json()
@@ -361,18 +364,43 @@ class AppInstanceClient:
         payload = await self._request("GET", f"/instances/{ref.path}", token=token)
         return _instance_from(payload, fallback=ref)
 
-    async def download_data(self, ref: InstanceRef, *, token: str, element_id: str) -> bytes:
-        """Download one data element's bytes: a receipt PDF, a validation result."""
-        from urllib.parse import quote
-
-        response = await self._send(
-            "GET", f"/instances/{ref.path}/data/{quote(element_id, safe='')}", token=token
+    async def download_data(
+        self,
+        ref: InstanceRef,
+        *,
+        token: str,
+        element_id: str,
+        max_bytes: int = MAX_DOWNLOAD_BYTES,
+    ) -> bytes:
+        """Stream-download one data element's bytes with a hard byte ceiling."""
+        safe_element = safe_path_segment(
+            element_id, label="data element id", error_cls=AltinnInstanceError
         )
-        if response.status_code != httpx.codes.OK:
-            raise AltinnInstanceError(
-                f"could not download data element {element_id} ({response.status_code})"
-            )
-        return response.content
+        path = f"/instances/{ref.path}/data/{safe_element}"
+        headers = {"Authorization": f"Bearer {token}", "Accept": "*/*"}
+        async with _client() as http:
+            try:
+                async with http.stream("GET", f"{self._base}{path}", headers=headers) as response:
+                    if response.status_code != httpx.codes.OK:
+                        raise AltinnInstanceError(
+                            f"could not download data element {element_id} "
+                            f"({response.status_code})",
+                            status_code=response.status_code,
+                        )
+                    buf = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        buf.extend(chunk)
+                        if len(buf) > max_bytes:
+                            raise AltinnInstanceError(
+                                f"data element {element_id} exceeded {max_bytes} bytes"
+                            )
+                    return bytes(buf)
+            except httpx.HTTPError as error:
+                raise AltinnInstanceError(
+                    f"could not reach {self._base}",
+                    status_code=None,
+                    uncertain=True,
+                ) from error
 
     # --- HTTP ---------------------------------------------------------------------
 
@@ -425,7 +453,7 @@ class AppInstanceClient:
             # Altinn's problem details name the validation rule that failed, and
             # that is the difference between a fixable melding and a mystery.
             raise AltinnInstanceError(
-                f"{method} {path} failed ({response.status_code}): {response.text[:400]}",
+                f"{method} {path} failed ({response.status_code}): {scrub_fnr_text(response.text)}",
                 status_code=response.status_code,
                 uncertain=response.status_code >= 500,
             )

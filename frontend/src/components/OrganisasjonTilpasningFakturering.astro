@@ -99,6 +99,20 @@ import PdfStylePicker from './PdfStylePicker.astro';
 
           <div class="org-series-options-row">
             <label class="field org-series-option-field">
+              <span>Prefiks (valgfritt)</span>
+              <input
+                type="text"
+                id="org-series-prefix-input"
+                maxlength="9"
+                placeholder="INV-"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <span class="field-hint" id="org-series-prefix-hint">
+                1–8 bokstaver eller tall, valgfritt bindestrek til slutt (f.eks. INV- eller FAK-).
+              </span>
+            </label>
+            <label class="field org-series-option-field">
               <span>Antall sifre</span>
               <select id="org-series-digits-select"></select>
             </label>

@@ -1127,3 +1127,86 @@ def test_list_valued_unstructured_remittance_joins_cleanly(
     rows = _lines(client, comp["id"])
     assert len(rows) == 1
     assert rows[0]["remittance"] == "Faktura 2026-104 Kunde AS"
+
+
+def test_direct_api_source_supports_shift_match_and_intra_batch_e2e_dedup(
+    client: TestClient,
+) -> None:
+    """Direct bank API connectors (``direct-api``) get ±2-day E2E/KID shift & intra-batch dedup."""
+    from myntos.domain.bank import camt
+    from myntos.domain.bank.service.dedup import plan_bank_lines
+    from myntos.domain.ledger.cashflow import CashFlowDirection
+
+    session = register(client, "direct-dedup@example.no")
+    comp, _ = _create_company(client, orgnr=ORGNR_A, name="Direct Bank AS", session=session)
+    ba_id = comp["bank_accounts"][0]["id"]
+
+    # Seed one existing line dated 2026-03-10 with strong EndToEndId.
+    _seed_duplicate_ztl_line(
+        client,
+        company_id=comp["id"],
+        bank_account_id=ba_id,
+        tx_id="PRIOR-REF-1",
+        amount=Decimal("4200.00"),
+        booking_date=date(2026, 3, 10),
+        counterparty="Leverandor AS",
+        end_to_end_id="E2E-DIRECT-987654",
+    )
+
+    async def _run() -> list[str]:
+        async with _sessions(client)() as db:
+            entries = [
+                # Shifted by +1 day with same strong EndToEndId -> matched via Tier 2!
+                camt.ParsedEntry(
+                    booking_date=date(2026, 3, 11),
+                    value_date=date(2026, 3, 11),
+                    amount=Decimal("4200.00"),
+                    direction=CashFlowDirection.INN,
+                    currency="NOK",
+                    counterparty_name="Leverandor AS",
+                    remittance="Faktura 1",
+                    kid=None,
+                    end_to_end_id="E2E-DIRECT-987654",
+                    bank_reference="DIRECT-SHIFT-1",
+                    additional_info=None,
+                ),
+                # Two intra-batch duplicates with distinct refs but identical strong EndToEndId.
+                camt.ParsedEntry(
+                    booking_date=date(2026, 3, 12),
+                    value_date=date(2026, 3, 12),
+                    amount=Decimal("990.00"),
+                    direction=CashFlowDirection.UT,
+                    currency="NOK",
+                    counterparty_name="Sky AS",
+                    remittance="Abonnement",
+                    kid=None,
+                    end_to_end_id="E2E-INTRA-555555",
+                    bank_reference="DIRECT-NEW-A",
+                    additional_info=None,
+                ),
+                camt.ParsedEntry(
+                    booking_date=date(2026, 3, 12),
+                    value_date=date(2026, 3, 12),
+                    amount=Decimal("990.00"),
+                    direction=CashFlowDirection.UT,
+                    currency="NOK",
+                    counterparty_name="Sky AS",
+                    remittance="Abonnement",
+                    kid=None,
+                    end_to_end_id="E2E-INTRA-555555",
+                    bank_reference="DIRECT-NEW-B",
+                    additional_info=None,
+                ),
+            ]
+            plan = await plan_bank_lines(
+                db,
+                company_id=comp["id"],
+                bank_account_id=ba_id,
+                entries=entries,
+                source="direct-api",
+                skip_semantic_matches=True,
+                mutate_existing=False,
+            )
+            return [row.status for row in plan.rows]
+
+    assert asyncio.run(_run()) == ["overlapp", "ny", "overlapp"]

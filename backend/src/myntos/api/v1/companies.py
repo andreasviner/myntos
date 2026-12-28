@@ -110,6 +110,12 @@ def _company_response(
     books_accessible: bool = True,
 ) -> CompanyResponse:
     can_read_books = books_accessible and has_permission(membership.role, Permission.LEDGER_READ)
+    can_read_invoices = can_read_books or (
+        books_accessible and has_permission(membership.role, Permission.INVOICES_READ)
+    )
+    can_read_sales_tax = can_read_books or (
+        books_accessible and has_permission(membership.role, Permission.QUOTES_READ)
+    )
     can_manage = books_accessible and has_permission(
         membership.role, Permission.ORGANIZATION_MANAGE
     )
@@ -124,17 +130,19 @@ def _company_response(
         postal_code=company.postal_code,
         city=company.city,
         currency_code=company.currency_code,
-        vat_registered=company.vat_registered if can_read_books else False,
-        vat_registered_from=company.vat_registered_from if can_read_books else None,
-        vat_registered_until=company.vat_registered_until if can_read_books else None,
-        in_foretaksregisteret=company.in_foretaksregisteret if can_read_books else False,
+        vat_registered=company.vat_registered if can_read_sales_tax else False,
+        vat_registered_from=company.vat_registered_from if can_read_sales_tax else None,
+        vat_registered_until=company.vat_registered_until if can_read_sales_tax else None,
+        in_foretaksregisteret=company.in_foretaksregisteret if can_read_sales_tax else False,
         organisation_form=company.organisation_form,
         # Sorted here rather than trusted from the relationship: the collection
         # is ordered on load, and a row added or promoted in this same request
         # sits wherever it was appended. The interface reads "the first one" as
         # "the one invoices go to", so the order has to be a fact rather than a
         # coincidence of when the flush happened. Redacted for zero-books roles
-        # (e.g. ``ansatt``) so company bank accounts never leak outside books.
+        # (e.g. ``ansatt``, ``tilbud``) so company bank accounts never leak outside
+        # books/invoicing. For sales-only ``faktura``, omit PSD2 bank_name and
+        # ledger_account_number so zero banking/ledger internals are exposed.
         bank_accounts=(
             [
                 BankAccountResponse(
@@ -142,13 +150,19 @@ def _company_response(
                     account=account.account,
                     account_kind=getattr(account, "account_kind", "norsk_bank") or "norsk_bank",
                     label=account.label,
-                    bank_name=bank_service.resolve_connected_bank_name(
-                        account.id, account.account, connected_bank_names
+                    bank_name=(
+                        bank_service.resolve_connected_bank_name(
+                            account.id, account.account, connected_bank_names
+                        )
+                        if can_read_books
+                        else None
                     ),
                     iban=account.iban,
                     bic=account.bic,
                     currency=getattr(account, "currency", "NOK") or "NOK",
-                    ledger_account_number=getattr(account, "ledger_account_number", None),
+                    ledger_account_number=(
+                        getattr(account, "ledger_account_number", None) if can_read_books else None
+                    ),
                     is_primary=account.is_primary,
                     ocr_enabled=bool(getattr(account, "ocr_enabled", False)),
                     ocr_kid_format=faktura_kid.config_from_bank_account(account).kid_format,
@@ -159,7 +173,7 @@ def _company_response(
                     company.bank_accounts, key=lambda account: (not account.is_primary, account.id)
                 )
             ]
-            if can_read_books
+            if can_read_invoices
             else []
         ),
         ki_enabled=company.ki_enabled,
@@ -193,12 +207,14 @@ def _company_response(
         invoice_pdf_style=faktura_service.company_pdf_style_of(company),
         invoice_email_style=faktura_service.company_email_style_of(company),
         email_logo_layout=logo_service.email_logo_layout_of(company),
-        invoice_bcc_email=company.invoice_bcc_email if can_read_books else None,
+        invoice_bcc_email=company.invoice_bcc_email if can_read_invoices else None,
         recurring_default_channel=_recurring_channel_of(company),
-        recurring_setup_completed=company.is_recurring_setup_complete if can_read_books else False,
+        recurring_setup_completed=(
+            company.is_recurring_setup_complete if can_read_invoices else False
+        ),
         recurring_setup_completed_at=(
             None
-            if not can_read_books or company.recurring_setup_completed_at is None
+            if not can_read_invoices or company.recurring_setup_completed_at is None
             else as_utc(company.recurring_setup_completed_at)
         ),
         unbooked_incoming_count=unbooked_incoming_count if can_read_books else 0,

@@ -247,7 +247,7 @@ OPENAPI_TAGS: list[dict[str, str]] = [
         "name": "analyse",
         "description": (
             "Period-over-period financial analytics, reusable datasets, monthly breakdowns, "
-            "and optional deep AI analysis / KI-revisor reports."
+            "and optional deep analysis / KI-revisor reports."
         ),
     },
     {

@@ -65,6 +65,7 @@ until the payment actually leaves. The same page handles supplier credit notes
 | «Du har lesetilgang» | Their role is «Leser» | Ask a «Medlem», «Administrator» or «Eier» |
 | Invalid bank account message | «Leverandørens kontonummer» failed the Norwegian mod-11 check | Check the eleven digits on the invoice, or leave the field blank |
 | «selskapet var ikke mva-registrert …» | A VAT-deductible code was picked for an invoice dated before VAT registration | Choose VAT code «0» so the full gross amount is booked as cost |
+| «Fakturanummeret er allerede registrert» dialog | An active supplier invoice or credit note with the same number already exists for this supplier | Check the listed voucher so the bill is not recorded twice; press «Avbryt» if it is a duplicate, or «Bokfør likevel» only if the supplier genuinely reused the invoice number on a separate bill |
 
 ## Good to know
 

@@ -88,16 +88,3 @@ class CashFlowType:
             if self.direction is CashFlowDirection.INN
             else CashFlowDirection.INN
         )
-
-    @property
-    def is_income_statement(self) -> bool:
-        """False for anything that lands on the balance sheet.
-
-        Classes 1 and 2 in NS 4102 are the balance sheet and 3 upwards is the
-        income statement, so both prefixes belong here. It used to test only for
-        "2", which was correct while the two equity types were the only
-        non-P&L categories and became wrong the moment a purchase could be
-        capitalised to 1250: a driftsmiddel would have been counted as a cost in
-        the very figures capitalising it is meant to keep it out of.
-        """
-        return not self.account_number.startswith(("1", "2"))

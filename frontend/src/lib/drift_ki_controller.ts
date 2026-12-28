@@ -312,7 +312,11 @@ export function createDriftKiController(host: DriftKiHost): DriftKiController {
     if (item.answer !== null && item.answer !== '') {
       const replyBox = node('div', 'ki-answer');
       replyBox.append(
-        node('p', 'ki-answer-label', t('Svar fra KI', 'AI answer')),
+        node(
+          'p',
+          'ki-answer-label',
+          item.ki_used ? t('Svar fra KI', 'AI answer') : t('Resultat uten KI', 'Result without AI'),
+        ),
         node('p', 'ki-answer-body', item.answer),
       );
       row.append(replyBox);

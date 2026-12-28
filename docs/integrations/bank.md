@@ -329,6 +329,55 @@ documentation in one transaction (each using the line's exact `booking_date`,
   using recent posted voucher history, the company's catalogue/parties, and
   open Innboks items, validated strictly server-side before returning.
 
+## Direct bank connections
+
+A bank with an open API can be connected with the company's own key, without PSD2 and
+at 0 kr on every plan, under `/organisasjon/#tilkoblinger` («Bank»). Booked movements
+and balances then go straight into `BankStatement` / `BankStatementLine` on `/bank/`.
+Folio is the first such bank. Nothing outside its adapter depends on which bank it is.
+
+| What | Where |
+|---|---|
+| What a bank must offer (`BankConnectorAdapter`, `BankFeed*`) | `domain/koblinger/adapters/bank.py` |
+| The one sync for every bank: account matching, currency, deduplication (`plan_bank_lines`), archived JSON statement, KID settling | `domain/koblinger/bank_connection_sync.py` |
+| What Myntos holds from the bank per account (`bank_account_sources`) | `domain/bank/service/sources.py` |
+
+**Ask `bank_account_sources(db, company=…)` before using bank figures.** It answers per
+account and from the database alone: `tilkoblet` (PSD2 or a direct connection), `fil` (an
+uploaded statement) or `ingen`, with the balance, the day the balance is true for, the
+name of the bank and the newest day with lines. `direct_connections_by_account` and
+`direct_bank_names_by_company` answer the same for many companies at once. A page that
+asks for a PSD2 consent instead forgets everyone who is connected another way.
+
+**A balance belongs to one day.** A bank's current balance is only true for the Oslo day it
+was fetched. A sync that ends on an earlier day stores its lines, but the balance is marked
+as verified only when the bank gave a balance for that very day. It is never worked back
+from today's figure. The PSD2 sync follows the same rule. Statements from before
+2026-12-24 with `camt_version="ztl-v2"` whose `imported_at` (Oslo date) is not their
+`to_date` carry a balance from another day, and `bank_account_sources` passes them over. Code that
+reads `closing_balance` itself must ask `has_known_balance(statement)` first (or
+`closing_balance_holds()` in a query) and fall back to the newest statement that passes.
+
+### Add a bank
+
+1. Write `domain/koblinger/adapters/<bank>.py` with one subclass of
+   `BankConnectorAdapter`: a `manifest` with `category=ConnectorCategory.BANK` and
+   `config_fields=bank_config_fields(name)`, an `api_version`, and `fetch_accounts`,
+   `fetch_account_transactions` and `fetch_account_balance`. Raise `ConnectorAuthError`
+   when the bank refuses the key and `ConnectorSyncError` for other failures, with the
+   same sentences as `folio.py`; those have English patterns that carry the bank's name.
+2. Add it to `_ALL_ADAPTERS` in `domain/koblinger/adapters/__init__.py`.
+3. Test the adapter against the bank's documented answers (`tests/test_koblinger_folio.py`).
+
+That is all. The catalogue, the background sync, `/bank/`, `/avstemming/`, `/likviditet/`,
+`/klienter/`, the setup list and the front page follow by themselves, which
+`tests/test_direct_bank_connection.py` proves with a bank that exists only there. The same
+file fails when code outside the adapters names a connector or imports one. If a bank
+needs something special, give the interface or the manifest a field for it.
+
+`statement_format` (`<slug>-<api_version>`, at most 16 characters) is stored on every
+statement, so slug and version stay as they are once a bank is live.
+
 ## Related & follow-ups
 
 - **PSD2 / Open Banking (ZTL Payment V2):** live company onboarding, BankID
@@ -359,6 +408,16 @@ documentation in one transaction (each using the line's exact `booking_date`,
   so `/avstemming/` and bank-to-GL reconciliation never compare ledger `1920`
   against a fabricated `0.00` closing balance while still surfacing every
   unmatched CSV bank line.
+- **PDF bank statement import (`domain/bank/pdf_import.py`, `api/v1/bank/pdf_statements.py`,
+  `camt_version="pdf-v1"`):** supports digital Norwegian bank statement PDFs
+  (DNB, SpareBank 1, Nordea, Sbanken, Folio, and generic date/text/amount
+  tables) through two-step preview (`POST .../bank/pdf/forhandsvis`,
+  `KEY_PREVIEW`) and confirm (`POST .../bank/pdf`, `key_write`) with isolated
+  text extraction, optional KI structured-extraction fallback when
+  `company.ki_enabled` is true, strict server-side `Decimal` balance
+  verification (`has_verified_balance`), `plan_bank_lines` cross-source
+  deduplication, and byte-for-byte PDF archiving (`camt_version="pdf-v1"`).
+- **Direct bank connections:** see [the section above](#direct-bank-connections).
 - **Automated background & on-visit PSD2 AIS fetching:** implemented in
   `integrations/ztl_sync.py` (running hourly inside the FastAPI lifespan loop,
   auto-linking unlinked connected accounts whose BBAN/IBAN matches a registered

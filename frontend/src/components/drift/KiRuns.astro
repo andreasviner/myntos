@@ -1,0 +1,56 @@
+---
+import Mascot from '../Mascot.astro';
+---
+
+{/* Oppslag på en KI-kjøring i bakgrunnen, for når en kunde sier at den stoppet.
+    Fylles av lib/drift_ki_runs_controller.ts, og stilene står i styles/drift.css. */}
+<section class="block" aria-labelledby="ki-runs-title" data-ki-only>
+  <div class="block-head">
+    <h2 id="ki-runs-title">KI-kjøringer <span class="tally" id="ki-runs-tally"></span></h2>
+    <button
+      class="btn btn-ghost btn-small"
+      type="button"
+      id="ki-runs-toggle"
+      aria-expanded="false"
+      aria-controls="ki-runs-panel"
+    >
+      Vis kjøringer med problem
+    </button>
+  </div>
+  <p class="card-hint">
+    Arbeidet KI gjør i bakgrunnen: merking, dyp analyse, KI-revisor og dokumentlesing. Kunden finner
+    nummeret på analysesiden. Her står bare tall, koder og tider, aldri innhold eller hvem kjøringen
+    gjelder. Forløpet slettes etter 30 dager.
+  </p>
+  <form class="ki-run-form" id="ki-run-form" novalidate>
+    <label class="filter">
+      <span>Kjøringens nummer</span>
+      <input
+        type="text"
+        id="ki-run-number"
+        inputmode="numeric"
+        autocomplete="off"
+        maxlength="24"
+        placeholder="42"
+      />
+    </label>
+    <button class="btn btn-ghost btn-small" type="submit" id="ki-run-find">Finn kjøringen</button>
+  </form>
+  <p class="status" id="ki-runs-status" hidden></p>
+  <ul class="rows" id="ki-run-found"></ul>
+
+  <div id="ki-runs-panel" hidden>
+    <ul class="rows" id="ki-runs"></ul>
+    <div class="ki-pager" id="ki-runs-pager" hidden>
+      <span class="ki-pager-info" id="ki-runs-pager-info"></span>
+      <div class="ki-pager-actions">
+        <button class="btn btn-ghost btn-small" type="button" id="ki-runs-prev">Forrige</button>
+        <button class="btn btn-ghost btn-small" type="button" id="ki-runs-next">Neste</button>
+      </div>
+    </div>
+    <div class="empty-box empty-box-compact" id="ki-runs-empty" hidden>
+      <Mascot pose="levert" width={88} />
+      <p>Ingen kjøringer med problem de siste 30 dagene.</p>
+    </div>
+  </div>
+</section>

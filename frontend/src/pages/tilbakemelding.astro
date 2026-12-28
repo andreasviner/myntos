@@ -319,6 +319,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import {
     KIND_LABELS,
     STATUS_LABELS,
+    feedbackPageWithContext,
     pageFromReferrer,
     prefillFromFragment,
     type FeedbackKind,
@@ -376,6 +377,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // --- Skjemaet ---------------------------------------------------------------------
 
   const prefill = prefillFromFragment(window.location.hash);
+  let hiddenContext: string | null = prefill.context;
   if (prefill.kind !== null) choose(prefill.kind);
   if (prefill.text !== null) text.value = prefill.text;
   page.value = prefill.page ?? pageFromReferrer(document.referrer, window.location.origin) ?? '';
@@ -399,9 +401,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const answer = await sendFeedback({
           kind: chosenKind(),
           text: message,
-          page: page.value.trim() || null,
+          page: feedbackPageWithContext(page.value.trim() || null, hiddenContext),
           contact_email: email,
         });
+        hiddenContext = null;
         let screenshotError: string | null = null;
         if (imagePayload !== null) {
           try {
@@ -477,6 +480,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el<HTMLButtonElement>('#send-another').addEventListener('click', () => {
     form.reset();
     screenshot?.reset();
+    hiddenContext = null;
     page.value = '';
     setStatus(formStatus, '');
     show(sent, false);

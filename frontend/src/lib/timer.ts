@@ -294,6 +294,3 @@ export function summarizePortfolio(projects: readonly TimeProject[]): PortfolioT
     billedDurationSeconds,
   };
 }
-
-/** Alias used by KPI callers. */
-export const computeTimerKpis = summarizePortfolio;

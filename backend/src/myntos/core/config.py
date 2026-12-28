@@ -165,6 +165,15 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
     # Wrong TOTP / recovery-code guesses allowed on one login challenge before
     # the challenge is retired (wrong guesses also count toward account lockout).
     totp_challenge_max_attempts: int = 5
+    # Default email-code 2FA on normal email+password logins for verified
+    # accounts without TOTP (does not apply to Google, Microsoft, Apple, or
+    # Passkey logins, nor when outgoing email is unconfigured).
+    email_login_2fa_enabled: bool = True
+    # How long a 6-digit emailed login code stays valid.
+    email_otp_lifetime_minutes: int = 10
+    # Per-account sliding-window cap (per 15 minutes) to prevent email bombing
+    # if an attacker already holds a password.
+    email_otp_max_per_user_per_15m: int = 6
 
     # --- Outbound webhooks (Phase 7 / docs/FEATURES.md #54) ---
     # Fernet key (urlsafe base64, 32 bytes) used to encrypt per-endpoint HMAC
@@ -309,7 +318,7 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
     # loops, and runaway send bursts.
     mail_guard_enabled: bool = True
     mail_check_mx: bool = True
-    mail_max_per_recipient_per_hour: int = 5
+    mail_max_per_recipient_per_hour: int = 15
     mail_duplicate_cooldown_seconds: int = 60
     mail_global_max_per_minute: int = 30
     mail_global_max_per_hour: int = 250
@@ -627,10 +636,13 @@ class Settings(IntegrationSettingsMixin, BaseSettings):
     # Maskinporten plane - test: https://api-test.sits.no
     #                      prod: https://api.skatteetaten.no
     skatteetaten_api_base_url: str | None = None
-    # Optional dedicated host overrides for Skatteetaten Frister and Krav og
-    # betalinger (e.g. https://frister.api.skatteetaten.no/v1 or
-    # https://kravogbetalinger.api.skatteetaten.no/v1). When unset, both fall
-    # back to {skatteetaten_api_base_url}/api/{frister|kravogbetalinger}/v1.
+    # Optional overrides for Skatteetaten Frister and Krav og betalinger. Both
+    # APIs live on hosts of their own and answer 404 on the general one, so when
+    # unset skatteetaten_api_base_url only decides the environment:
+    #   https://{frister|kravogbetalinger}.api.skatteetaten.no/v1 in production,
+    #   https://{frister|kravogbetalinger}.api.skatteetaten-test.no/v1 in test.
+    # An override that names Skatteetaten's general host picks the environment
+    # the same way. Any other host (a test harness) is used as it stands.
     skatteetaten_frister_api_base_url: str | None = None
     skatteetaten_krav_api_base_url: str | None = None
     # Optional dedicated host/base overrides for Skatteetaten Skattekort til

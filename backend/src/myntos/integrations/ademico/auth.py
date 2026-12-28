@@ -38,7 +38,7 @@ def _monotonic() -> float:
 
 def _client(timeout: httpx.Timeout = _HTTP_TIMEOUT) -> httpx.AsyncClient:
     """The HTTP client. A function so tests can hand in a mock transport."""
-    return httpx.AsyncClient(timeout=timeout)
+    return httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False)
 
 
 def _pkg_client(timeout: httpx.Timeout = _HTTP_TIMEOUT) -> httpx.AsyncClient:

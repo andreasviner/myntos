@@ -30,6 +30,13 @@ class DeclarationRefusedError(Exception):
     """Raised by Expat handlers when XML contains a DTD or entity declaration."""
 
 
+class XmlDepthExceededError(DeclarationRefusedError):
+    """Raised when XML element nesting exceeds ``max_depth``."""
+
+
+DEFAULT_MAX_XML_DEPTH = 128
+
+
 def _refuse(*_: object) -> None:
     raise DeclarationRefusedError
 
@@ -58,39 +65,62 @@ def make_safe_parser() -> expat.XMLParserType:
     return parser
 
 
-def parse_xml_bytes(content: bytes) -> ET.Element:
-    """Parse ``content`` into an ElementTree root, refusing any DTD or entity.
+def parse_xml_bytes(content: bytes, *, max_depth: int | None = DEFAULT_MAX_XML_DEPTH) -> ET.Element:
+    """Parse ``content`` into an ElementTree root, refusing any DTD, entity, or deep nesting.
 
-    Raises :class:`DeclarationRefusedError` on DTD/entity declarations and
+    Raises :class:`DeclarationRefusedError` (or :class:`XmlDepthExceededError`
+    when ``max_depth`` is exceeded) on unsafe XML and
     :class:`xml.parsers.expat.ExpatError` on malformed XML.
     """
     builder = ET.TreeBuilder()
     parser = make_safe_parser()
-    parser.StartElementHandler = builder.start
-    parser.EndElementHandler = builder.end
+    depth = 0
+
+    def _start(tag: str, attrs: dict[str, str]) -> None:
+        nonlocal depth
+        depth += 1
+        if max_depth is not None and depth > max_depth:
+            raise XmlDepthExceededError(f"XML nesting depth exceeds {max_depth}")
+        builder.start(tag, attrs)
+
+    def _end(tag: str) -> None:
+        nonlocal depth
+        depth -= 1
+        builder.end(tag)
+
+    parser.StartElementHandler = _start
+    parser.EndElementHandler = _end
     parser.CharacterDataHandler = builder.data
     parser.Parse(content, True)
     return builder.close()
 
 
-def parse_xml_clark(content: bytes) -> ET.Element:
+def parse_xml_clark(content: bytes, *, max_depth: int | None = DEFAULT_MAX_XML_DEPTH) -> ET.Element:
     """Parse ``content`` into an ElementTree root with Clark-notation ``{ns}tag`` names.
 
     Drop-in XXE-hardened replacement for ``xml.etree.ElementTree.fromstring``
     when callers match ElementTree's ``{namespace}local`` tag/attribute format
     or re-serialize the parsed tree with ``ET.tostring``. Raises
-    :class:`DeclarationRefusedError` on DTD/entity declarations and
+    :class:`DeclarationRefusedError` (or :class:`XmlDepthExceededError` when
+    ``max_depth`` is exceeded) on unsafe XML and
     :class:`xml.parsers.expat.ExpatError` on malformed XML.
     """
     builder = ET.TreeBuilder()
     parser = make_safe_parser()
+    depth = 0
 
     def _start(tag: str, attrs: dict[str, str]) -> None:
+        nonlocal depth
+        depth += 1
+        if max_depth is not None and depth > max_depth:
+            raise XmlDepthExceededError(f"XML nesting depth exceeds {max_depth}")
         clark_tag = f"{{{tag}" if "}" in tag else tag
         clark_attrs = {(f"{{{k}" if "}" in k else k): v for k, v in attrs.items()}
         builder.start(clark_tag, clark_attrs)
 
     def _end(tag: str) -> None:
+        nonlocal depth
+        depth -= 1
         builder.end(f"{{{tag}" if "}" in tag else tag)
 
     parser.StartElementHandler = _start

@@ -82,6 +82,36 @@ class UpdateUnconfirmedEmailRequest(BaseModel):
     email: str = Field(max_length=320, json_schema_extra={"format": "email"})
 
 
+class UpdateAccountProfileRequest(BaseModel):
+    """Updated self-service display name for the signed-in person's account."""
+
+    # Validated in domain/identity/service via validate_full_name() so blank,
+    # too-short, too-long, or newline-bearing inputs return localized 422
+    # invalid_full_name (WARNING) instead of raw Pydantic 422s on /drift/.
+    full_name: str = Field(max_length=255)
+
+
+class EmailChangeRequest(BaseModel):
+    """Request a single-use link to change the signed-in account's email address."""
+
+    # Validated in domain/identity/email_tokens.py via validate_email_change_target()
+    # so typos or unchanged addresses return localized 422 invalid_email.
+    new_email: str = Field(max_length=320, json_schema_extra={"format": "email"})
+    # Always required when the account has a password (even right after login);
+    # ignored on passwordless federated accounts, which must have signed in
+    # within the last 10 minutes.
+    password: str | None = Field(default=None, max_length=1024)
+    # Required when confirmed TOTP two-factor authentication is enabled
+    # (accepts a 6-digit authenticator code or an unused recovery code).
+    totp_code: str | None = Field(default=None, max_length=64)
+
+
+class EmailChangeRequestResponse(BaseModel):
+    """Acknowledgement that a self-service email-change request was processed."""
+
+    email_sent: bool
+
+
 class EraseRequest(BaseModel):
     # Required when the account has a password, ignored when it has none. Not
     # validated against the password policy: an old password set under a

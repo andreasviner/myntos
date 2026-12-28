@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import functools
+import re
 from collections.abc import Sequence
 from typing import Any
 
 from fastapi.testclient import TestClient
 
 from myntos.api.deps import (
+    KEY_ALWAYS_APPROVE_EXTENSION,
     KEY_MOTTAK_MAIL_EXTENSION,
     KEY_PSD2_EXTENSION,
     KEY_SCOPE_EXTENSION,
     KEY_SEND_EXTENSION,
+    get_mailer,
 )
 from myntos.main import create_app
 
@@ -31,6 +34,51 @@ def write(client: TestClient, method: str, url: str, **kwargs: Any) -> Any:
     """
     headers = {"Origin": TEST_ORIGIN, **kwargs.pop("headers", {})}
     return client.request(method, url, headers=headers, **kwargs)
+
+
+_EMAIL_OTP_RE = re.compile(r"\b(\d{3})\s+(\d{3})\b")
+
+
+def login_with_password(
+    client: TestClient,
+    email: str,
+    password: str = "korrekt-hest-batteri-stift",  # noqa: S107
+    *,
+    issue_bearer_token: bool = False,
+    headers: dict[str, str] | None = None,
+) -> Any:
+    """Sign in with email/password, automatically completing default email-OTP step 2."""
+    payload: dict[str, Any] = {"email": email, "password": password}
+    if issue_bearer_token:
+        payload["issue_bearer_token"] = True
+    req_kwargs: dict[str, Any] = {"json": payload}
+    if headers is not None:
+        req_kwargs["headers"] = headers
+    response = write(client, "POST", "/api/v1/auth/login", **req_kwargs)
+    if response.status_code != 200:
+        return response
+    body = response.json()
+    if body.get("totp_required") is True and body.get("method") == "email":
+        outbox = client.app.dependency_overrides[get_mailer]()  # type: ignore[attr-defined]
+        code: str | None = None
+        for mail in reversed(outbox.sent):
+            if mail.to.lower() == email.lower():
+                match = _EMAIL_OTP_RE.search(mail.text)
+                if match is not None:
+                    code = f"{match.group(1)}{match.group(2)}"
+                    break
+        assert code is not None, f"expected email OTP for {email} in test outbox"
+        step2_payload: dict[str, Any] = {
+            "challenge_token": body["challenge_token"],
+            "code": code,
+        }
+        if issue_bearer_token:
+            step2_payload["issue_bearer_token"] = True
+        step2_kwargs: dict[str, Any] = {"json": step2_payload}
+        if headers is not None:
+            step2_kwargs["headers"] = headers
+        return write(client, "POST", "/api/v1/auth/login/totp", **step2_kwargs)
+    return response
 
 
 @functools.cache
@@ -95,6 +143,32 @@ def _declared_mottak_mail() -> frozenset[tuple[str, str]]:
 def is_mottak_mail(method: str, path: str) -> bool:
     """Whether a key's read waits on /godkjenning/ until Mottatt email access is enabled."""
     return (method, path) in _declared_mottak_mail()
+
+
+@functools.cache
+def _declared_always_approve() -> frozenset[tuple[str, str]]:
+    schema = app_openapi_schema()
+    return frozenset(
+        (method.upper(), path)
+        for path, operations in schema["paths"].items()
+        for method, operation in operations.items()
+        if operation.get(KEY_ALWAYS_APPROVE_EXTENSION) is True
+    )
+
+
+def is_always_approve(method: str, path: str) -> bool:
+    """Whether a key's write always waits for human approval (``always_approve=True``)."""
+    return (method, path) in _declared_always_approve()
+
+
+def waits_for_approval(method: str, path: str) -> bool:
+    """Whether a default-settings agent key holds on /godkjenning/ before executing."""
+    return (
+        is_send(method, path)
+        or is_always_approve(method, path)
+        or is_psd2(method, path)
+        or is_mottak_mail(method, path)
+    )
 
 
 def assert_key_refused(response: Any, method: str, path: str) -> None:

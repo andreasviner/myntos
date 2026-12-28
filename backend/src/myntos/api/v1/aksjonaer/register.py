@@ -186,7 +186,7 @@ async def get_aksjonaer_year(
         orgnr=company.orgnr,
         organisation_form=company.organisation_form,
         year=year,
-        submission_available=is_submission_available(),
+        submission_available=is_submission_available() and not company.is_test,
         systembruker_approved=sysuser is not None,
         contact_email_default=contact_email_default,
         contact_name_default=contact_name_default,

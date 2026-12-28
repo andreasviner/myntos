@@ -84,6 +84,7 @@ async def download_payment_progress_pdf(
     *,
     company: Company,
     instruction_id: int,
+    persist_request_id: bool = False,
     client: ZtlClient = ZTL_CLIENT,
 ) -> PaymentProgressPdfResult:
     """Download the ZTL FX payment progress proof PDF for a cross-border instruction."""
@@ -96,7 +97,7 @@ async def download_payment_progress_pdf(
         r"[^A-Za-z0-9._-]+", "-", (instr.end_to_end_id or str(instr.id)).strip()
     ).strip("-") or str(instr.id)
     filename = f"betalingsbevis-{safe_e2e}.pdf"
-    if req_id:
+    if persist_request_id and req_id:
         instr.last_ztl_request_id = req_id
         await db.flush()
     return PaymentProgressPdfResult(
@@ -118,7 +119,11 @@ async def archive_payment_progress_pdf(
 ) -> tuple[dokumentarkiv_service.DocumentView, BankPaymentInstruction, str | None]:
     """Download a ZTL FX payment proof PDF and store it in the company's dokumentarkiv."""
     downloaded = await download_payment_progress_pdf(
-        db, company=company, instruction_id=instruction_id, client=client
+        db,
+        company=company,
+        instruction_id=instruction_id,
+        persist_request_id=True,
+        client=client,
     )
     instr = downloaded.instruction
     title = (

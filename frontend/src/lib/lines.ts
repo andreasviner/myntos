@@ -12,7 +12,7 @@
  * hold and leave as the strings the API reads.
  */
 
-import { normaliseAmount } from './amount';
+import { formatOreBigInt, normaliseAmount, parseOreBigInt } from './amount';
 
 export type Direction = 'inn' | 'ut';
 
@@ -32,17 +32,6 @@ export interface Net {
   unreadable: number[];
 }
 
-function toOre(text: string): bigint {
-  const [kroner = '0', ore = ''] = text.split('.');
-  return BigInt(kroner) * 100n + BigInt(ore.padEnd(2, '0'));
-}
-
-function fromOre(ore: bigint): string {
-  const whole = ore / 100n;
-  const rest = ore % 100n;
-  return `${whole.toString()}.${rest.toString().padStart(2, '0')}`;
-}
-
 /** What the lines net to: money in adds, money out subtracts. */
 export function netOf(lines: Line[]): Net {
   let total = 0n;
@@ -54,9 +43,9 @@ export function netOf(lines: Line[]): Net {
       unreadable.push(index);
       return;
     }
-    const ore = toOre(normalised);
+    const ore = parseOreBigInt(normalised);
     total += line.direction === 'inn' ? ore : -ore;
   });
   const direction: Direction | null = total > 0n ? 'inn' : total < 0n ? 'ut' : null;
-  return { amount: fromOre(total < 0n ? -total : total), direction, unreadable };
+  return { amount: formatOreBigInt(total < 0n ? -total : total), direction, unreadable };
 }

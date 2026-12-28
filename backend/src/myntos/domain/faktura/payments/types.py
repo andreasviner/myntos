@@ -5,13 +5,13 @@ from __future__ import annotations
 import enum
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.clock import oslo_today
 from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.faktura.models import SalesDocument
 from myntos.domain.faktura.totals import effective_exchange_rate
@@ -26,7 +26,7 @@ from myntos.domain.ledger.service import PAYMENT_ACCOUNTS
 
 # The day a payment or refund may be dated up to is the day in Norway. In UTC a
 # payment typed in just after midnight on the day it came would look future-dated.
-_OSLO = ZoneInfo("Europe/Oslo")
+today_in_norway = oslo_today
 
 # A voucher's description column is 255 characters; a long buyer name must not
 # turn a payment or refund into a database error.
@@ -124,10 +124,6 @@ class _VoucherBreakdown:
     paid_nok: Decimal = ZERO
     fx_gain_loss: Decimal = ZERO
     overpayment_amount: Decimal = ZERO
-
-
-def today_in_norway() -> date:
-    return datetime.now(_OSLO).date()
 
 
 def _is_payable_kind(document: SalesDocument) -> bool:

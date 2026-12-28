@@ -16,6 +16,7 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
+from myntos.domain.bilag import context as bilag_context
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura import portal as portal_service
 from myntos.domain.faktura import service as faktura_service
@@ -69,7 +70,7 @@ async def issue_faktura(
     requires the company to be registered for e-invoicing first (422
     ``invoice_not_compliant``, ``field: "peppol_registration"``).
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     setup_required = await _peppol_setup_required(db, context.company)
     document = await faktura_service.issue(
         db,
@@ -100,11 +101,15 @@ async def issue_faktura(
     attachments = await portal_service.list_extra_attachments(
         db, company=context.company, document_pk=document.id
     )
+    internal_notes = await bilag_context.sales_document_internal_notes(
+        db, context.company.id, [document.id]
+    )
     return _faktura_response(
         document,
         credit_summary=summaries.get(document.id),
         settlement=settlement,
         attachments=attachments,
+        internal_note=internal_notes.get(document.id),
     )
 
 
@@ -137,7 +142,7 @@ async def credit_faktura(
     creditable; 422 ``credit_exceeds_invoice`` when the requested credit exceeds
     ``remaining_creditable``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     document = await faktura_service.credit_note(
         db,
         storage,
@@ -198,7 +203,7 @@ async def preview_change_faktura_date(
     has posted reminder fees; 422 ``invalid_invoice_date`` when out of range.
     Needs ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     setup_required = await _peppol_setup_required(db, context.company)
     preview = await faktura_service.preview_change_issue_date(
         db,
@@ -274,7 +279,7 @@ async def change_faktura_date(
     ``invalid_invoice_date`` or ``invoice_not_compliant``. Needs
     ``ledger:write`` (and ``post`` scope for keys).
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     setup_required = await _peppol_setup_required(db, context.company)
     result = await faktura_service.change_issue_date(
         db,
@@ -393,7 +398,7 @@ async def change_faktura_due_date(
     ``invalid_invoice_date`` (before ``issue_date``, unchanged, or invalid year).
     Requires ``ledger:write`` (and ``write`` scope for keys).
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     document = await faktura_service.change_due_date(
         db,
         company=context.company,

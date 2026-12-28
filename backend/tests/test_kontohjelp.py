@@ -682,3 +682,24 @@ def test_new_scenarios_are_wired_into_route_context() -> None:
     assert any(
         s.id == "tvangsmulkt-og-forsinkelsesgebyr" for s in context_for_route("/frister/").scenarios
     )
+
+
+def test_kontohjelp_diacritics_kraftfor_and_short_for_guard() -> None:
+    """'kraftfôr' and 'kraftfor' stay whole and match farming; 'fôr' never collides with 'for'."""
+    from myntos.domain.kontohjelp.search import tokenize_norwegian
+
+    assert tokenize_norwegian("Hvor mye har vi brukt på kraftfôr?")[-1] == "kraftfôr"
+
+    for query in ("kraftfôr", "kraftfor"):
+        res = search_kontohjelp(query)
+        assert res.scenarios, f"Expected scenario match for {query!r}"
+        assert res.scenarios[0].id == "landbruk-melk-slakt-tilskudd"
+
+    # Short 'fôr' must not fold to Norwegian preposition 'for' and pull in unrelated scenarios.
+    short_for = search_kontohjelp("fôr")
+    assert len(short_for.scenarios) <= 3
+    assert "forskuddsskatt-enk" not in [s.id for s in short_for.scenarios]
+
+    # 'fôret' must not fold to 'foret' and falsely prefix-match 'foretak'.
+    foret = search_kontohjelp("fôret")
+    assert all("enkeltpersonforetak" not in s.id for s in foret.scenarios)

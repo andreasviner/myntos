@@ -1,0 +1,92 @@
+{/* Importer CSV fra megler (Nordnet eller generell CSV) i journal VERD på /verdipapirer/. */}
+
+<details class="form-details" id="csv-import-details" hidden>
+  <summary>Importer CSV fra megler</summary>
+  <div class="verd-csv-wrap">
+    <p class="card-hint">
+      Last opp handelshistorikk (CSV eller TSV) fra Nordnet eller annen aksjemegler. Kjøp, salg og
+      utbytte forhåndsvises først med duplikatsjekk og kildeskattkobling før noe bokføres i
+      <code>VERD</code>.
+    </p>
+
+    <div class="verd-csv-picker">
+      <label class="btn btn-soft btn-small verd-csv-trigger" for="verd-csv-file">
+        <span>Velg CSV-fil</span>
+        <input
+          type="file"
+          id="verd-csv-file"
+          accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"
+          class="visually-hidden"
+        />
+      </label>
+      <span class="muted verd-csv-filename" id="verd-csv-filename">Ingen fil valgt</span>
+      <button type="button" class="btn btn-ghost btn-small" id="verd-csv-preview-btn" disabled>
+        Forhåndsvis CSV
+      </button>
+    </div>
+
+    <p class="status" id="verd-csv-status" hidden></p>
+
+    <div class="verd-csv-preview" id="verd-csv-preview-panel" hidden>
+      <div class="verd-csv-preview-head">
+        <div>
+          <strong id="verd-csv-broker-title">Forhåndsvisning av megler-CSV</strong>
+          <p class="muted verd-csv-summary" id="verd-csv-summary"></p>
+        </div>
+        <div class="verd-csv-counts" id="verd-csv-counts"></div>
+      </div>
+
+      <ul class="verd-csv-warnings" id="verd-csv-warnings" hidden></ul>
+
+      <div class="verd-csv-new-sec" id="verd-csv-new-sec-box" hidden>
+        <h3 class="verd-csv-subhead">Nye verdipapirer som ikke er registrert ennå</h3>
+        <ul class="verd-csv-new-sec-list" id="verd-csv-new-sec-list"></ul>
+        <label class="verd-csv-check">
+          <input type="checkbox" id="verd-csv-create-missing" />
+          <span>
+            Opprett manglende verdipapirer automatisk ved import (kontroller fritaksmetoden og
+            kontokode over)
+          </span>
+        </label>
+      </div>
+
+      <div class="verd-csv-options">
+        <label class="field">
+          <span>Megler- eller bankkonto</span>
+          <select id="verd-csv-cash-account"></select>
+        </label>
+        <label class="field">
+          <span>Kostprismetode ved salg</span>
+          <select id="verd-csv-cost-method">
+            <option value="fifo">FIFO (først inn, først ut)</option>
+            <option value="snitt">Gjennomsnittskostpris</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="table-scroll">
+        <table class="data verd-csv-table">
+          <thead>
+            <tr>
+              <th class="verd-csv-check-col"><span class="visually-hidden">Ta med</span></th>
+              <th>Dato</th>
+              <th>Type</th>
+              <th>Verdipapir</th>
+              <th class="num">Antall</th>
+              <th class="num">Brutto</th>
+              <th class="num">Kurtasje / kildeskatt</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="verd-csv-rows-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" class="btn btn-primary" id="verd-csv-import-btn" disabled>
+          Importer valgte transaksjoner
+        </button>
+      </div>
+    </div>
+  </div>
+</details>

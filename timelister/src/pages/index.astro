@@ -1,11 +1,12 @@
 ---
 import PortalLayout from '../layouts/PortalLayout.astro';
+import '../styles/week-page.css';
 ---
 
 <PortalLayout title="Min uke | Myntos Timelister">
   <header class="page-head">
     <div>
-      <p id="week-company" class="page-eyebrow"></p>
+      <p id="week-company" class="page-eyebrow" data-no-translate></p>
       <h1>Min uke</h1>
     </div>
   </header>
@@ -56,18 +57,20 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         </div>
 
         <div id="clock-running-controls" class="clock-controls" hidden>
-          <input
-            id="clock-stop-break"
-            class="input num"
-            type="number"
-            min="0"
-            max="480"
-            value="0"
-            style="max-width: 115px;"
-            aria-label="Ekstra pause i minutter ved stopp"
-            title="Ekstra pause i minutter ved stopp"
-            placeholder="Pause min"
-          />
+          <label class="clock-break-field" for="clock-stop-break">
+            <span class="clock-break-label">Pause (min)</span>
+            <input
+              id="clock-stop-break"
+              class="input num clock-break-input"
+              type="number"
+              min="0"
+              max="480"
+              value="0"
+              aria-label="Ekstra pause i minutter ved stopp"
+              title="Ekstra pause i minutter ved stopp"
+              placeholder="Pause min"
+            />
+          </label>
           <button id="btn-clock-pause" class="btn btn-gold" type="button">⏸ Pause</button>
           <button id="btn-clock-resume" class="btn btn-primary" type="button" hidden>
             ▶ Gjenoppta
@@ -126,17 +129,16 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       <div class="card-head">
         <h2>Ukesskjema (Man–Søn)</h2>
         <div class="grid-add-bar">
-          <select id="grid-add-project" class="input" aria-label="Prosjekt for ny rad" style="max-width: 240px;"></select>
+          <select id="grid-add-project" class="input grid-add-project" aria-label="Prosjekt for ny rad"></select>
           <input
             id="grid-add-activity"
-            class="input"
+            class="input grid-add-activity"
             type="text"
             placeholder="Aktivitet"
             aria-label="Aktivitet for ny rad"
             maxlength="80"
-            style="max-width: 180px;"
           />
-          <select id="grid-add-kind" class="input" aria-label="Timetype for ny rad" style="max-width: 150px;">
+          <select id="grid-add-kind" class="input grid-add-kind" aria-label="Timetype for ny rad">
             <option value="normal">Normaltid</option>
             <option value="overtid_50">Overtid 50 %</option>
             <option value="overtid_100">Overtid 100 %</option>
@@ -173,7 +175,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     <!-- Hurtigregistrering (støtter desimaltimer, TT:MM og Fra–Til klokkeslett) -->
     <details class="card detail-entry-disclosure">
       <summary class="detail-entry-summary">
-        <h2>Detaljregistrering (timer, TT:MM eller fra–til)</h2>
+        <span class="detail-entry-summary-title"><h2>Detaljregistrering (timer, TT:MM eller fra–til)</h2></span>
         <span class="muted-sm">Åpne for klokkeslett, pause og beskrivelse</span>
       </summary>
       <div class="detail-entry-body">
@@ -300,41 +302,38 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     api,
     type Company,
     type EntryKind,
-    type SelfActiveClock,
     type SelfProject,
     type SelfSummary,
     type SelfTimesheetPeriod,
     type SelfWeeklyTimesheet,
   } from '../lib/api';
+  import { refreshAfterWrite } from '../lib/async_guards';
   import {
     addDaysIso,
-    computeRangeSeconds,
-    entryKindLabel,
-    escapeHtml,
     fmtDateNo,
-    fmtDurationClock,
     fmtHoursUnit,
     fmtShortDateNo,
     fmtSignedHoursUnit,
     formatDuration,
     isoDate,
-    parseDurationInput,
     periodStatusLabel,
     resolveDurationSeconds,
   } from '../lib/format';
-  import { refreshAfterWrite } from '../lib/async_guards';
   import { LANG_EVENT, t } from '../lib/i18n';
   import { requirePortalContext } from '../lib/session';
+  import { createWeekClockAndEntryController } from '../lib/week_clock_and_entry';
   import { renderWeekGrid, type GridRow } from '../lib/week_grid';
+  import {
+    renderPeriodsPanel,
+    renderSummaryPanel,
+    renderWeekEntriesPanel,
+  } from '../lib/week_panels';
 
   let company: Company | null = null;
   let projects: SelfProject[] = [];
   let weekly: SelfWeeklyTimesheet | null = null;
   let cachedPeriods: SelfTimesheetPeriod[] | null = null;
   let cachedSummary: SelfSummary | null = null;
-  let activeClock: SelfActiveClock | null = null;
-  let clockFetchedAt = Date.now();
-  let clockTimer: number | null = null;
   let currentDateIso = isoDate(new Date());
   let bannerSeq = 0;
   let weekLoadGen = 0;
@@ -362,12 +361,21 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     }, 6000);
   }
 
+  const clockAndEntry = createWeekClockAndEntryController({
+    getCompany: () => company,
+    onShowBanner: showBanner,
+    onRefreshWeek: () => refreshWeek(),
+    onSelectWorkedDate: (iso) => {
+      currentDateIso = iso;
+    },
+  });
+
   function populateProjectSelects() {
     const ids = ['clock-project', 'grid-add-project', 'qe-project'];
     for (const id of ids) {
       const sel = $<HTMLSelectElement>(id);
       const prev = sel.value;
-      sel.innerHTML = '';
+      sel.replaceChildren();
       for (const p of projects) {
         const opt = document.createElement('option');
         opt.value = String(p.id);
@@ -393,7 +401,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     const sel = $<HTMLSelectElement>(projectSelectId);
     const box = $(containerId);
     const proj = projects.find((p) => String(p.id) === sel.value);
-    box.innerHTML = '';
+    box.replaceChildren();
     if (!proj || proj.activities.length === 0) return;
     for (const act of proj.activities) {
       const btn = document.createElement('button');
@@ -408,49 +416,6 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         }
       };
       box.appendChild(btn);
-    }
-  }
-
-  function renderClock() {
-    const display = $('clock-display');
-    const meta = $('clock-meta');
-    const startCtrl = $('clock-start-controls');
-    const runCtrl = $('clock-running-controls');
-    const pauseBtn = $('btn-clock-pause');
-    const resumeBtn = $('btn-clock-resume');
-
-    if (clockTimer !== null) {
-      window.clearInterval(clockTimer);
-      clockTimer = null;
-    }
-
-    if (!activeClock) {
-      display.textContent = '00:00:00';
-      meta.textContent = t(
-        'Velg prosjekt og trykk Start for å stemple inn.',
-        'Select a project and press Start to clock in.',
-      );
-      startCtrl.hidden = false;
-      runCtrl.hidden = true;
-      return;
-    }
-
-    startCtrl.hidden = true;
-    runCtrl.hidden = false;
-    pauseBtn.hidden = activeClock.is_paused;
-    resumeBtn.hidden = !activeClock.is_paused;
-    meta.innerHTML =
-      `<span data-no-translate>${escapeHtml(activeClock.project_code)} ${escapeHtml(activeClock.project_name)} · ${escapeHtml(activeClock.activity)}</span>` +
-      (activeClock.is_paused ? escapeHtml(t(' (på pause)', ' (paused)')) : '');
-
-    const updateTick = () => {
-      if (!activeClock) return;
-      const extra = activeClock.is_paused ? 0 : Math.floor((Date.now() - clockFetchedAt) / 1000);
-      display.textContent = fmtDurationClock(activeClock.elapsed_seconds + extra);
-    };
-    updateTick();
-    if (!activeClock.is_paused) {
-      clockTimer = window.setInterval(updateTick, 1000);
     }
   }
 
@@ -495,7 +460,13 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
     const warnBox = $('warnings-banner');
     if (w.warnings.length > 0) {
-      warnBox.innerHTML = w.warnings.map((msg) => `<div>⚠ ${escapeHtml(msg)}</div>`).join('');
+      warnBox.replaceChildren(
+        ...w.warnings.map((msg) => {
+          const line = document.createElement('div');
+          line.textContent = `⚠ ${msg}`;
+          return line;
+        }),
+      );
       warnBox.hidden = false;
     } else {
       warnBox.hidden = true;
@@ -522,79 +493,19 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       onRefreshWeek: refreshWeek,
     });
 
-    // Detailed entries table
-    const entriesBody = $('week-entries-body');
-    const allEntries = w.days.flatMap((d) => d.entries);
-    if (allEntries.length === 0) {
-      entriesBody.innerHTML =
-        `<tr><td colspan="7" class="muted">${escapeHtml(t('Ingen timer registrert i denne uken ennå.', 'No hours logged this week yet.'))}</td></tr>`;
-    } else {
-      entriesBody.innerHTML = allEntries
-        .map(
-          (e) => {
-            const entryDur = formatDuration(resolveDurationSeconds(e.duration_seconds, e.hours));
-            return `
-          <tr>
-            <td class="mono-cell">${fmtDateNo(e.worked_on)}</td>
-            <td data-no-translate>${escapeHtml(e.project_code)} · ${escapeHtml(e.project_name)}</td>
-            <td data-no-translate>${escapeHtml(e.activity)}</td>
-            <td>${escapeHtml(entryKindLabel(e.entry_kind))}</td>
-            <td class="num"><strong>${escapeHtml(entryDur)}</strong></td>
-            <td class="muted-sm" data-no-translate>${escapeHtml(e.description || '–')}</td>
-            <td class="actions-col">
-              ${
-                e.locked || lockedWeek
-                  ? `<span class="badge">${escapeHtml(t('Låst', 'Locked'))}</span>`
-                  : `<button class="btn btn-ghost btn-sm" type="button" data-del-entry="${e.id}">${escapeHtml(t('Slett', 'Delete'))}</button>`
-              }
-            </td>
-          </tr>`;
-          },
-        )
-        .join('');
-      entriesBody.querySelectorAll<HTMLButtonElement>('[data-del-entry]').forEach((btn) => {
-        btn.onclick = async () => {
-          if (btn.dataset.armed !== 'true') {
-            btn.dataset.armed = 'true';
-            btn.className = 'btn btn-danger btn-sm';
-            btn.textContent = t('Bekreft sletting', 'Confirm delete');
-            window.setTimeout(() => {
-              if (btn.isConnected && btn.dataset.armed === 'true') {
-                delete btn.dataset.armed;
-                btn.className = 'btn btn-ghost btn-sm';
-                btn.textContent = t('Slett', 'Delete');
-              }
-            }, 5000);
-            return;
-          }
-          const entryId = Number(btn.dataset.delEntry);
-          btn.disabled = true;
-          btn.textContent = t('Sletter …', 'Deleting …');
-          try {
-            await api.deleteMyEntry(cid, entryId);
-            const delMsg = t('Timeregistreringen ble slettet.', 'The time entry was deleted.');
-            showBanner(delMsg);
-            await refreshAfterWrite(refreshWeek, showBanner, delMsg);
-          } catch (err) {
-            showBanner(
-              err instanceof Error ? err.message : t('Kunne ikke slette.', 'Could not delete.'),
-              'err',
-            );
-            btn.disabled = false;
-            delete btn.dataset.armed;
-            btn.className = 'btn btn-ghost btn-sm';
-            btn.textContent = t('Slett', 'Delete');
-          }
-        };
-      });
-    }
+    renderWeekEntriesPanel({
+      companyId: cid,
+      entries: w.days.flatMap((d) => d.entries),
+      lockedWeek,
+      bodyEl: $('week-entries-body'),
+      onShowBanner: showBanner,
+      onRefreshWeek: refreshWeek,
+    });
   }
 
   async function refreshWeek() {
     if (!company) return;
     const gen = ++weekLoadGen;
-    // Bevar tastaturfokus når en celle i Ukesskjema lagrer ved Tab/blur,
-    // slik at brukeren kan taste fortløpende fra mandag til fredag uten å miste fokus.
     const active = document.activeElement;
     const focusCoord =
       active instanceof HTMLInputElement && active.classList.contains('grid-cell-input')
@@ -617,39 +528,9 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     await loadPeriods();
   }
 
-  async function refreshClock() {
-    if (!company) return;
-    const res = await api.getMyClock(company.id);
-    activeClock = res.clock;
-    clockFetchedAt = Date.now();
-    renderClock();
-  }
-
   function renderPeriods() {
     if (cachedPeriods === null) return;
-    const box = $('periods-list');
-    if (cachedPeriods.length === 0) {
-      box.textContent = t(
-        'Du har ikke sendt inn noen timelister ennå.',
-        'You have not submitted any timesheets yet.',
-      );
-      return;
-    }
-    box.innerHTML = `<table class="data-table"><thead><tr><th>${escapeHtml(t('Periode', 'Period'))}</th><th>${escapeHtml(t('Timer', 'Hours'))}</th><th>Status</th></tr></thead><tbody>${cachedPeriods
-      .slice(0, 12)
-      .map(
-        (p) => {
-          const pDur = formatDuration(
-            resolveDurationSeconds(p.hours.total_worked_duration_seconds, p.hours.total_worked_hours),
-          );
-          return `<tr>
-            <td class="num">${fmtDateNo(p.period_start)} – ${fmtDateNo(p.period_end)}</td>
-            <td class="num">${escapeHtml(pDur)}</td>
-            <td><span class="badge ${p.status === 'godkjent' || p.status === 'overfort_lonn' ? 'badge-ok' : p.status === 'avvist' ? 'badge-err' : 'badge-warn'}">${escapeHtml(periodStatusLabel(p.status))}</span></td>
-          </tr>`;
-        },
-      )
-      .join('')}</tbody></table>`;
+    renderPeriodsPanel($('periods-list'), cachedPeriods);
   }
 
   async function loadPeriods() {
@@ -660,42 +541,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
   function renderSummary() {
     if (cachedSummary === null) return;
-    const sum = cachedSummary;
-    const box = $('summary-content');
-    if (sum.entry_count === 0) {
-      box.textContent = t(
-        'Ingen registrerte timer i valgt tidsrom.',
-        'No logged hours in the selected period.',
-      );
-      return;
-    }
-    const entryWord =
-      sum.entry_count === 1 ? t('føring', 'entry') : t('føringer', 'entries');
-    const sumTotalDur = formatDuration(
-      resolveDurationSeconds(sum.total_worked_duration_seconds, sum.total_worked_hours),
-    );
-    const sumBillableDur = formatDuration(
-      resolveDurationSeconds(sum.billable_duration_seconds, sum.billable_hours),
-    );
-    box.innerHTML = `
-      <div style="margin-bottom:0.6rem;"><strong>${escapeHtml(t('Totalt', 'Total'))} ${escapeHtml(sumTotalDur)}</strong> (${sum.entry_count} ${escapeHtml(entryWord)} · ${escapeHtml(sumBillableDur)} ${escapeHtml(t('fakturerbar', 'billable'))})</div>
-      <table class="data-table">
-        <thead><tr><th>${escapeHtml(t('Prosjekt', 'Project'))}</th><th class="num">${escapeHtml(t('Timer', 'Hours'))}</th><th class="num">${escapeHtml(t('Fakturerbar', 'Billable'))}</th></tr></thead>
-        <tbody>
-          ${sum.by_project
-            .map((r) => {
-              const rTotal = formatDuration(
-                resolveDurationSeconds(r.total_duration_seconds, r.total_hours),
-              );
-              const rBill = formatDuration(
-                resolveDurationSeconds(r.billable_duration_seconds, r.billable_hours),
-              );
-              return `<tr><td data-no-translate>${escapeHtml(r.project_code)} · ${escapeHtml(r.project_name)}</td><td class="num">${escapeHtml(rTotal)}</td><td class="num">${escapeHtml(rBill)}</td></tr>`;
-            })
-            .join('')}
-        </tbody>
-      </table>
-    `;
+    renderSummaryPanel($('summary-content'), cachedSummary);
   }
 
   async function loadSummary() {
@@ -710,22 +556,6 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     renderSummary();
   }
 
-  function updateRangePreview() {
-    const s = $<HTMLInputElement>('qe-start').value;
-    const e = $<HTMLInputElement>('qe-end').value;
-    const brk = Number($<HTMLInputElement>('qe-break').value || '0');
-    const preview = $('qe-preview');
-    if (s && e) {
-      const sec = computeRangeSeconds(s, e, brk);
-      preview.textContent =
-        sec !== null
-          ? `${t('Beregnet', 'Calculated')}: ${formatDuration(sec)}`
-          : t('Slutt må være etter start', 'End time must be after start time');
-    } else {
-      preview.textContent = '';
-    }
-  }
-
   function wireEvents() {
     $('clock-project').addEventListener('change', () =>
       renderPresetChips('clock-project', 'clock-presets', 'clock-activity'),
@@ -734,104 +564,14 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       renderPresetChips('qe-project', 'entry-presets', 'qe-activity', 'qe-billable'),
     );
 
-    $('qe-start').addEventListener('input', updateRangePreview);
-    $('qe-end').addEventListener('input', updateRangePreview);
-    $('qe-break').addEventListener('input', updateRangePreview);
+    clockAndEntry.wireEvents();
 
     document.addEventListener(LANG_EVENT, () => {
-      renderClock();
+      clockAndEntry.renderClock();
       renderWeek();
       renderPeriods();
       renderSummary();
-      updateRangePreview();
-    });
-
-    $('btn-clock-start').addEventListener('click', async () => {
-      if (!company) return;
-      const projectId = Number($<HTMLSelectElement>('clock-project').value);
-      if (!projectId) return showBanner(t('Velg et prosjekt først.', 'Select a project first.'), 'err');
-      const activity = $<HTMLInputElement>('clock-activity').value.trim() || t('Arbeid', 'Work');
-      const kind = $<HTMLSelectElement>('clock-kind').value as EntryKind;
-      const btn = $<HTMLButtonElement>('btn-clock-start');
-      const idle = btn.textContent ?? '';
-      btn.disabled = true;
-      btn.textContent = t('Starter …', 'Starting …');
-      try {
-        activeClock = await api.startMyClock(company.id, {
-          project_id: projectId,
-          activity,
-          entry_kind: kind,
-        });
-        clockFetchedAt = Date.now();
-        renderClock();
-        showBanner(t('Stempling startet.', 'Timer started.'));
-      } catch (err) {
-        showBanner(
-          err instanceof Error ? err.message : t('Kunne ikke starte stempling.', 'Could not start timer.'),
-          'err',
-        );
-      } finally {
-        btn.disabled = false;
-        btn.textContent = idle;
-      }
-    });
-
-    $('btn-clock-pause').addEventListener('click', async () => {
-      if (!company) return;
-      try {
-        activeClock = await api.pauseMyClock(company.id);
-        clockFetchedAt = Date.now();
-        renderClock();
-      } catch (err) {
-        showBanner(
-          err instanceof Error ? err.message : t('Kunne ikke pause.', 'Could not pause timer.'),
-          'err',
-        );
-      }
-    });
-
-    $('btn-clock-resume').addEventListener('click', async () => {
-      if (!company) return;
-      try {
-        activeClock = await api.resumeMyClock(company.id);
-        clockFetchedAt = Date.now();
-        renderClock();
-      } catch (err) {
-        showBanner(
-          err instanceof Error ? err.message : t('Kunne ikke gjenoppta.', 'Could not resume timer.'),
-          'err',
-        );
-      }
-    });
-
-    $('btn-clock-stop').addEventListener('click', async () => {
-      if (!company) return;
-      const brk = Math.max(0, Number($<HTMLInputElement>('clock-stop-break').value || '0'));
-      const btn = $<HTMLButtonElement>('btn-clock-stop');
-      const idle = btn.textContent ?? '';
-      btn.disabled = true;
-      btn.textContent = t('Lagrer …', 'Saving …');
-      try {
-        const entry = await api.stopMyClock(company.id, { break_minutes: brk });
-        activeClock = null;
-        renderClock();
-        const entryDurNb = formatDuration(resolveDurationSeconds(entry.duration_seconds, entry.hours), 'nb');
-        const entryDurEn = formatDuration(resolveDurationSeconds(entry.duration_seconds, entry.hours), 'en');
-        const stopMsg = t(
-          `Stempling lagret: ${entryDurNb} på ${entry.project_name}.`,
-          `Timer saved: ${entryDurEn} on ${entry.project_name}.`,
-        );
-        showBanner(stopMsg);
-        await refreshAfterWrite(refreshWeek, showBanner, stopMsg);
-      } catch (err) {
-        showBanner(
-          err instanceof Error ? err.message : t('Kunne ikke stoppe stempling.', 'Could not stop timer.'),
-          'err',
-        );
-      } finally {
-        btn.disabled = false;
-        btn.textContent = idle;
-      }
+      clockAndEntry.updateRangePreview();
     });
 
     const runWeekNav = () => {
@@ -950,115 +690,6 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       renderWeek();
     });
 
-    $('quick-entry-form').addEventListener('submit', async (ev) => {
-      ev.preventDefault();
-      if (!company) return;
-      const project_id = Number($<HTMLSelectElement>('qe-project').value);
-      const dateInput = $<HTMLInputElement>('qe-date');
-      const worked_on = dateInput.value;
-      if (!worked_on) {
-        dateInput.focus();
-        return showBanner(t('Velg en dato.', 'Choose a date.'), 'err');
-      }
-      const activity = $<HTMLInputElement>('qe-activity').value.trim() || t('Arbeid', 'Work');
-      const entry_kind = $<HTMLSelectElement>('qe-kind').value as EntryKind;
-      const hoursInput = $<HTMLInputElement>('qe-hours');
-      const rawHours = hoursInput.value.trim();
-      const startTime = $<HTMLInputElement>('qe-start').value;
-      const endTime = $<HTMLInputElement>('qe-end').value;
-      const breakInput = $<HTMLInputElement>('qe-break');
-      const rawBreak = breakInput.value.trim();
-      const break_minutes = rawBreak === '' ? 0 : Number(rawBreak);
-      if (!Number.isInteger(break_minutes) || break_minutes < 0 || break_minutes > 480) {
-        breakInput.focus();
-        return showBanner(
-          t(
-            'Pause må være et helt tall mellom 0 og 480 minutter.',
-            'Break must be a whole number between 0 and 480 minutes.',
-          ),
-          'err',
-        );
-      }
-      const description = $<HTMLInputElement>('qe-desc').value.trim();
-      const billable = $<HTMLInputElement>('qe-billable').checked;
-
-      let hours: string | null = null;
-      let duration_minutes: number | null = null;
-      let started_at: string | null = null;
-      let ended_at: string | null = null;
-
-      if (rawHours) {
-        const parsed = parseDurationInput(rawHours, { allowZero: false });
-        if (!parsed.ok || parsed.kind === 'zero') {
-          hoursInput.focus();
-          const msg =
-            !parsed.ok && parsed.reason === 'minutes_range'
-              ? t(
-                  'Minutter i varighet (TT:MM) må være mellom 00 og 59.',
-                  'Minutes in duration (HH:MM) must be between 00 and 59.',
-                )
-              : t(
-                  'Oppgi gyldig varighet som desimaltimer eller TT:MM (f.eks. 7,5 eller 1:20).',
-                  'Enter a valid duration as decimal hours or HH:MM (e.g. 7.5 or 1:20).',
-                );
-          return showBanner(msg, 'err');
-        }
-        if (parsed.kind === 'hhmm') {
-          duration_minutes = parsed.durationMinutes;
-        } else {
-          hours = parsed.hours;
-        }
-      } else if (startTime && endTime) {
-        started_at = `${worked_on}T${startTime}:00`;
-        ended_at = `${worked_on}T${endTime}:00`;
-      } else {
-        return showBanner(
-          t(
-            'Oppgi enten antall timer eller både fra- og til-klokkeslett.',
-            'Enter either a number of hours or both start and end times.',
-          ),
-          'err',
-        );
-      }
-
-      const submitBtn = $<HTMLButtonElement>('btn-qe-submit');
-      const idleLabel = submitBtn.textContent ?? '';
-      submitBtn.disabled = true;
-      submitBtn.textContent = t('Lagrer …', 'Saving …');
-      try {
-        await api.createMyEntry(company.id, {
-          project_id,
-          worked_on,
-          ...(duration_minutes !== null
-            ? { duration_minutes }
-            : hours !== null
-              ? { hours }
-              : { started_at, ended_at }),
-          break_minutes,
-          activity,
-          description,
-          billable,
-          entry_kind,
-        });
-        $<HTMLInputElement>('qe-hours').value = '';
-        $<HTMLInputElement>('qe-desc').value = '';
-        const savedMsg = t('Timeregistrering lagret.', 'Time entry saved.');
-        showBanner(savedMsg);
-        currentDateIso = worked_on;
-        await refreshAfterWrite(refreshWeek, showBanner, savedMsg);
-      } catch (err) {
-        showBanner(
-          err instanceof Error
-            ? err.message
-            : t('Kunne ikke lagre registreringen.', 'Could not save the entry.'),
-          'err',
-        );
-      } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = idleLabel;
-      }
-    });
-
     $('btn-load-summary').addEventListener('click', () => {
       void loadSummary().catch((err: unknown) => {
         showBanner(
@@ -1068,25 +699,6 @@ import PortalLayout from '../layouts/PortalLayout.astro';
           'err',
         );
       });
-    });
-    $('btn-export-csv').addEventListener('click', async () => {
-      if (!company) return;
-      const fra = $<HTMLInputElement>('sum-from').value;
-      const til = $<HTMLInputElement>('sum-to').value;
-      try {
-        const blob = await api.downloadMySummaryCsv(company.id, fra, til);
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${t('mine-timer', 'my-hours')}-${fra}-${til}.csv`;
-        a.click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      } catch (err) {
-        showBanner(
-          err instanceof Error ? err.message : t('Kunne ikke eksportere CSV.', 'Could not export CSV.'),
-          'err',
-        );
-      }
     });
   }
 
@@ -1117,7 +729,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       wireEvents();
       projects = await api.listMyProjects(company.id);
       populateProjectSelects();
-      await Promise.all([refreshWeek(), refreshClock(), loadSummary()]);
+      await Promise.all([refreshWeek(), clockAndEntry.refreshClock(), loadSummary()]);
       $('workspace-loading').hidden = true;
       $('workspace').hidden = false;
     } catch (err) {
@@ -1134,215 +746,3 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   init();
 </script>
 
-<style>
-  .clock-card {
-    background: linear-gradient(135deg, var(--surface) 0%, var(--surface-2) 100%);
-    border-color: var(--accent-line);
-    margin-bottom: 1rem;
-  }
-  .clock-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-  }
-  .clock-label {
-    font-size: 0.78rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--accent);
-  }
-  .clock-time {
-    font-size: 1.9rem;
-    font-weight: 800;
-    color: var(--fg-strong);
-    line-height: 1.15;
-  }
-  .clock-controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-    flex: 1;
-    justify-content: flex-end;
-  }
-  .clock-controls .input {
-    max-width: 210px;
-  }
-
-  .week-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    margin: 1rem 0;
-  }
-  .week-nav,
-  .week-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem;
-  }
-  .week-heading {
-    font-size: 1rem;
-    color: var(--fg-strong);
-    margin: 0 0.25rem;
-  }
-
-  .grid-add-bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-    align-items: center;
-  }
-  .clock-presets {
-    margin-top: 0.65rem;
-  }
-  .grid-tip {
-    margin: 0.7rem 0 0;
-  }
-  .detail-entry-disclosure {
-    padding: 0;
-  }
-  .detail-entry-summary {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem 1rem;
-    padding: 1.15rem 1.35rem;
-    cursor: pointer;
-    list-style: none;
-  }
-  .detail-entry-summary::-webkit-details-marker {
-    display: none;
-  }
-  .detail-entry-summary h2 {
-    margin: 0;
-    font-size: 1.06rem;
-  }
-  .detail-entry-body {
-    padding: 0 1.35rem 1.35rem;
-    border-top: 1px solid var(--border);
-  }
-  .entry-presets-row {
-    margin: 0.85rem 0;
-  }
-  .week-grid :global(.sticky-col) {
-    position: sticky;
-    left: 0;
-    z-index: 2;
-    background: var(--surface);
-    min-width: 155px;
-    box-shadow: 1px 0 0 var(--border);
-  }
-  .week-grid thead :global(.sticky-col) {
-    background: var(--surface-2);
-    z-index: 3;
-  }
-  .week-grid :global(.day-col) {
-    text-align: center;
-    min-width: 86px;
-  }
-  .week-grid :global(.day-total) {
-    text-align: center;
-    white-space: nowrap;
-    font-size: 0.82rem;
-  }
-  .week-grid :global(.row-sum-cell) {
-    text-align: right;
-    font-weight: 700;
-    white-space: nowrap;
-  }
-  .week-grid :global(.day-sub) {
-    font-size: 0.72rem;
-    font-weight: 500;
-    opacity: 0.9;
-  }
-  .week-grid :global(.is-holiday) {
-    background: var(--gold-soft);
-    color: var(--gold-ink);
-  }
-  .week-grid :global(.day-cell) {
-    padding: 0.35rem 0.3rem;
-    text-align: center;
-  }
-  .week-grid :global(.grid-cell-input) {
-    width: 68px;
-    text-align: center;
-    padding: 0.42rem 0.3rem;
-    border-radius: 8px;
-    border: 1px solid var(--border-strong);
-    background: var(--surface);
-    color: var(--fg-strong);
-    font-size: 0.88rem;
-  }
-  :root[data-theme='dark'] .week-grid :global(.grid-cell-input) {
-    background: var(--bg);
-  }
-  .week-grid :global(.grid-cell-input:focus-visible) {
-    outline: none;
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-soft);
-  }
-  .week-grid :global(.grid-cell-input:disabled) {
-    background: var(--surface-2);
-    color: var(--muted);
-  }
-  .week-grid :global(.row-proj) {
-    font-weight: 600;
-    color: var(--fg-strong);
-  }
-  .week-grid :global(.row-meta) {
-    font-size: 0.78rem;
-    color: var(--muted);
-  }
-
-  .entry-form {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
-    gap: 0.75rem;
-  }
-  .entry-desc {
-    grid-column: 1 / -1;
-  }
-  .entry-submit-row {
-    grid-column: 1 / -1;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-  }
-  .checkbox-inline {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    font-size: 0.88rem;
-    font-weight: 600;
-    color: var(--fg);
-  }
-
-  .two-col {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-    gap: 1rem;
-    margin-top: 1rem;
-  }
-  .two-col .card + .card {
-    margin-top: 0;
-  }
-  .summary-filters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-    align-items: center;
-  }
-  .summary-filters .input {
-    max-width: 165px;
-  }
-</style>

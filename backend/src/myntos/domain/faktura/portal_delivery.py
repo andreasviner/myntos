@@ -411,12 +411,15 @@ async def list_document_email_logs(
     *,
     company: Company,
     document_kind: DocumentEmailKind | None = None,
+    allowed_kinds: tuple[DocumentEmailKind, ...] | None = None,
     limit: int = 100,
 ) -> list[DocumentEmailLog]:
     """List outbound document email logs strictly scoped to ``company``."""
     query = select(DocumentEmailLog).where(DocumentEmailLog.company_id == company.id)
     if document_kind is not None:
         query = query.where(DocumentEmailLog.document_kind == document_kind)
+    elif allowed_kinds is not None:
+        query = query.where(DocumentEmailLog.document_kind.in_(allowed_kinds))
     rows = await db.scalars(
         query.order_by(DocumentEmailLog.sent_at.desc(), DocumentEmailLog.id.desc()).limit(limit)
     )

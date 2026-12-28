@@ -135,6 +135,12 @@ const DESCRIPTION =
           <a href="/sammenlign/">Sammenlign</a>
         </nav>
         <a class="btn btn-soft btn-small" href="/" data-books-only>Tilbake til oversikten →</a>
+        <a class="btn btn-soft btn-small" href="/faktura/" data-sales-only-item>
+          Tilbake til faktura →
+        </a>
+        <a class="btn btn-soft btn-small" href="/tilbud/" data-quotes-only-item>
+          Tilbake til tilbud og ordre →
+        </a>
         <a
           class="btn btn-soft btn-small"
           href="https://timelister.myntos.no/"
@@ -277,32 +283,30 @@ const DESCRIPTION =
         />
         <div class="ki-welcome-copy">
           <p class="ki-welcome-title" id="ki-welcome-title">Hva kan jeg hjelpe med?</p>
-          <div class="ki-home-answer" id="ki-home-answer" aria-live="polite" hidden>
-            <div class="ki-home-answer-head">
-              <div class="ki-home-answer-meta">
-                <span class="ki-home-answer-title" id="ki-home-answer-title">Svar</span>
-                <span class="ki-home-answer-level" id="ki-home-answer-level" hidden></span>
+          <div class="ki-home-thread" id="ki-home-thread" hidden>
+            <div class="ki-home-history" id="ki-home-history" data-no-translate hidden></div>
+            <div class="ki-home-prompt" id="ki-home-prompt" data-no-translate hidden></div>
+            <div class="ki-home-answer" id="ki-home-answer" aria-live="polite" hidden>
+              <div class="ki-home-answer-head">
+                <div class="ki-home-answer-meta">
+                  <span class="ki-home-answer-title" id="ki-home-answer-title">Svar</span>
+                  <span class="ki-home-answer-level" id="ki-home-answer-level" hidden></span>
+                </div>
+                <button
+                  type="button"
+                  class="ki-home-answer-close"
+                  id="ki-home-answer-close"
+                  aria-label="Lukk svar"
+                >
+                  Lukk
+                </button>
               </div>
-              <button
-                type="button"
-                class="ki-home-answer-close"
-                id="ki-home-answer-close"
-                aria-label="Lukk svar"
-              >
-                Lukk
-              </button>
+              <div class="ki-home-answer-thinking" id="ki-home-answer-thinking" hidden></div>
+              <div class="ki-home-answer-body" id="ki-home-answer-body"></div>
+              <div class="ki-home-answer-proposals" id="ki-home-answer-proposals" hidden></div>
+              <ul class="ki-home-answer-notices" id="ki-home-answer-notices" hidden></ul>
+              <div class="ki-home-answer-actions" id="ki-home-answer-actions"></div>
             </div>
-            <p
-              class="ki-home-answer-question"
-              id="ki-home-answer-question"
-              data-no-translate
-              hidden
-            ></p>
-            <div class="ki-home-answer-thinking" id="ki-home-answer-thinking" hidden></div>
-            <div class="ki-home-answer-body" id="ki-home-answer-body"></div>
-            <div class="ki-home-answer-proposals" id="ki-home-answer-proposals" hidden></div>
-            <ul class="ki-home-answer-notices" id="ki-home-answer-notices" hidden></ul>
-            <div class="ki-home-answer-actions" id="ki-home-answer-actions"></div>
           </div>
           <form class="ki-welcome-form" id="ki-home-form" novalidate>
             <KiInput id="forside-ki" attachMode="context">

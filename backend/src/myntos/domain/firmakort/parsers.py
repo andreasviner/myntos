@@ -32,11 +32,16 @@ from myntos.domain.firmakort.models import CardIssuer
 ZERO = Decimal("0.00")
 ORE = Decimal("0.01")
 MAX_CARD_CSV_BYTES = 5 * 1024 * 1024
+MAX_CARD_CSV_ROWS = 10_000
 
 _SPACE_CHARS = re.compile(r"[\s\u00a0\u2009\u202f]+")
-_CURRENCY_WRAP = re.compile(
-    r"^(?:NOK|KR\.?|EUR|USD|GBP|SEK|DKK|CHF|PLN|CAD|AUD|JPY|ISK|[€$£])\s*"
-    r"|\s*(?:NOK|KR\.?|EUR|USD|GBP|SEK|DKK|CHF|PLN|CAD|AUD|JPY|ISK|[€$£])$",
+_MAX_AMOUNT_TEXT_LEN = 64
+_CURRENCY_PREFIX = re.compile(
+    r"^(?:NOK|KR\.?|EUR|USD|GBP|SEK|DKK|CHF|PLN|CAD|AUD|JPY|ISK|[€$£])\s*",
+    re.IGNORECASE,
+)
+_CURRENCY_SUFFIX = re.compile(
+    r"(?:NOK|KR\.?|EUR|USD|GBP|SEK|DKK|CHF|PLN|CAD|AUD|JPY|ISK|[€$£])$",
     re.IGNORECASE,
 )
 _INLINE_CURRENCY_PREFIX = re.compile(
@@ -359,14 +364,15 @@ def _parse_date(raw: str) -> date | None:
 def parse_decimal_amount(raw: str) -> Decimal | None:
     """Parse Norwegian or English formatted decimal string into quantized :class:`Decimal`."""
     text = raw.strip()
-    if not text or text in ("-", "--", "N/A", "null"):
+    if not text or len(text) > _MAX_AMOUNT_TEXT_LEN or text in ("-", "--", "N/A", "null"):
         return None
     text = text.replace("\u2212", "-").replace("\u2013", "-")
     negative = False
     if text.startswith("(") and text.endswith(")"):
         negative = True
         text = text[1:-1].strip()
-    text = _CURRENCY_WRAP.sub("", text).strip()
+    text = _CURRENCY_PREFIX.sub("", text).strip()
+    text = _CURRENCY_SUFFIX.sub("", text).strip()
     text = _SPACE_CHARS.sub("", text)
     if not text:
         return None
@@ -421,7 +427,7 @@ def parse_decimal_amount(raw: str) -> Decimal | None:
 def _extract_inline_currency(raw: str) -> str | None:
     """Extract an ISO currency code from inline prefixes/suffixes (e.g. ``€ 100``, ``429 kr``)."""
     text = raw.strip()
-    if not text:
+    if not text or len(text) > _MAX_AMOUNT_TEXT_LEN:
         return None
     for pattern in (_INLINE_CURRENCY_PREFIX, _INLINE_CURRENCY_SUFFIX):
         match = pattern.search(text)
@@ -553,10 +559,17 @@ def parse_card_csv(
 
     warnings: list[str] = []
     parsed_pre: list[tuple[int, date, str, str, Decimal, str, Decimal | None, bool, bool]] = []
+    non_empty_rows = 0
 
     for row_no, row in enumerate(raw_rows, start=2):
         if not row or not any(cell.strip() for cell in row):
             continue
+        non_empty_rows += 1
+        if non_empty_rows > MAX_CARD_CSV_ROWS:
+            raise InvalidCardStatementError(
+                f"CSV-filen inneholder mer enn {MAX_CARD_CSV_ROWS} rader. Del opp filen i mindre "
+                "perioder før import"
+            )
         raw_date = _cell(row, date_idx)
         tx_date = _parse_date(raw_date)
         if tx_date is None:

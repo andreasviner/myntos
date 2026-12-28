@@ -1,0 +1,94 @@
+---
+/**
+ * Progressive-disclosure extra fields at the bottom of the /kontantstrom/
+ * entry form: optional partial-VAT override, company dimensions, and a quiet
+ * collapsed-by-default internal note («Internt notat») saved purely for
+ * analysis and review.
+ */
+---
+
+{/* Valgfri overstyring for bilag der mva avviker fra vanlig sats (delvis mva som
+    mobilregninger, øresavrunding eller avgiftsfrie fradrag som strømstøtte). Foldet
+    bort som standard for å holde hverdagsføringen rolig. */}
+<details class="partial-vat-details" id="partial-vat-details" hidden>
+  <summary>Annet mva-beløp på fakturaen?</summary>
+  <label class="field partial-vat-field">
+    <span>Faktisk mva-beløp (valgfritt)</span>
+    <input
+      type="number"
+      name="vat_amount"
+      id="vat-amount-input"
+      step="0.01"
+      min="0"
+      inputmode="decimal"
+      placeholder="Beregnes automatisk"
+    />
+    <span class="field-hint">
+      La feltet stå tomt for automatisk mva. Oppgi mva-beløpet fra fakturaen ved delvis
+      mva (for eksempel mobilregninger), øresavrunding eller avgiftsfrie fradrag, så
+      deler Myntos bilaget automatisk i mva-pliktig og avgiftsfri del.
+    </span>
+  </label>
+</details>
+
+{/* Avdeling, prosjekt eller driftsgren: ett valg per dimensjon, bygget
+    fra selskapets egne under /avdelinger/. Skjult når selskapet ikke
+    har noen, som de fleste ikke har; da er det ikke et spørsmål. */}
+<div class="field-row" id="dimension-fields" hidden></div>
+
+{/* Internt notat: foldet sammen som standard for å holde hverdagsføringen rolig.
+    Lagres kun internt på bilaget (ikke i hovedbokens beskrivelse) for å gi
+    kontekst til analyse og KI-revisor senere. */}
+<details class="partial-vat-details internal-note-details" id="internal-note-details">
+  <summary>Internt notat</summary>
+  <label class="field partial-vat-field">
+    <span>Internt notat <span class="muted">(valgfritt)</span></span>
+    <textarea
+      name="internal_note"
+      id="internal-note-input"
+      rows="2"
+      maxlength="2000"
+      placeholder="Ekstra kontekst til regnskapet, analyse og KI-revisor (for eksempel deltakere, formål eller biltype)."
+    ></textarea>
+    <span class="field-hint">
+      Lagres kun internt på bilaget og hjelper analyse og KI-revisor senere.
+    </span>
+  </label>
+</details>
+
+<style>
+  .partial-vat-details {
+    margin: -0.35rem 0 0.95rem;
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+  .internal-note-details {
+    margin: 0.15rem 0 1rem;
+  }
+  .partial-vat-details summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--accent);
+    display: inline-block;
+    padding: 0.15rem 0;
+  }
+  .partial-vat-details summary:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .partial-vat-details summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  .partial-vat-field {
+    margin-top: 0.6rem;
+    padding: 0.75rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .partial-vat-field textarea {
+    resize: vertical;
+  }
+</style>

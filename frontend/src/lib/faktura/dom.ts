@@ -18,6 +18,8 @@ export interface FakturaDom {
   manualRow: HTMLParagraphElement;
   noteDetails: HTMLDetailsElement;
   noteSummary: HTMLSpanElement;
+  internalNoteDetails: HTMLDetailsElement;
+  internalNoteSummary: HTMLSpanElement;
   advancedDetails: HTMLDetailsElement;
   advancedActiveChips: HTMLSpanElement;
   advancedDefaultsSummary: HTMLSpanElement;
@@ -191,6 +193,8 @@ export interface FakturaDom {
   seriesFmtSeq: HTMLInputElement;
   seriesExampleYear: HTMLElement;
   seriesExampleSeq: HTMLElement;
+  seriesPrefixInput: HTMLInputElement;
+  seriesPrefixHint: HTMLSpanElement;
   seriesDigitsSelect: HTMLSelectElement;
   seriesSeparatorField: HTMLLabelElement;
   seriesSeparatorSelect: HTMLSelectElement;
@@ -222,6 +226,8 @@ export function queryFakturaDom(): FakturaDom {
     manualRow: el<HTMLParagraphElement>('#manual-row'),
     noteDetails: el<HTMLDetailsElement>('#note-details'),
     noteSummary: el<HTMLSpanElement>('#note-summary'),
+    internalNoteDetails: el<HTMLDetailsElement>('#internal-note-details'),
+    internalNoteSummary: el<HTMLSpanElement>('#internal-note-summary'),
     advancedDetails: el<HTMLDetailsElement>('#advanced-details'),
     advancedActiveChips: el<HTMLSpanElement>('#advanced-active-chips'),
     advancedDefaultsSummary: el<HTMLSpanElement>('#advanced-defaults-summary'),
@@ -395,6 +401,8 @@ export function queryFakturaDom(): FakturaDom {
     seriesFmtSeq: el<HTMLInputElement>('#series-fmt-seq'),
     seriesExampleYear: el<HTMLElement>('#series-example-year'),
     seriesExampleSeq: el<HTMLElement>('#series-example-seq'),
+    seriesPrefixInput: el<HTMLInputElement>('#series-prefix-input'),
+    seriesPrefixHint: el<HTMLSpanElement>('#series-prefix-hint'),
     seriesDigitsSelect: el<HTMLSelectElement>('#series-digits-select'),
     seriesSeparatorField: el<HTMLLabelElement>('#series-separator-field'),
     seriesSeparatorSelect: el<HTMLSelectElement>('#series-separator-select'),

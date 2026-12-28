@@ -4,6 +4,7 @@ import '../styles/compact-cards.css';
 import '../styles/kontantstrom-ask.css';
 import KiInput from '../components/KiInput.astro';
 import KontantstromCompactCard from '../components/KontantstromCompactCard.astro';
+import KontantstromExtraFields from '../components/KontantstromExtraFields.astro';
 import KontantstromMissingBilagDialog from '../components/KontantstromMissingBilagDialog.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
@@ -737,34 +738,7 @@ import Mascot from '../components/Mascot.astro';
             </label>
           </div>
 
-          {/* Valgfri overstyring for bilag der mva avviker fra vanlig sats (delvis mva som
-              mobilregninger, øresavrunding eller avgiftsfrie fradrag som strømstøtte). Foldet
-              bort som standard for å holde hverdagsføringen rolig. */}
-          <details class="partial-vat-details" id="partial-vat-details" hidden>
-            <summary>Annet mva-beløp på fakturaen?</summary>
-            <label class="field partial-vat-field">
-              <span>Faktisk mva-beløp (valgfritt)</span>
-              <input
-                type="number"
-                name="vat_amount"
-                id="vat-amount-input"
-                step="0.01"
-                min="0"
-                inputmode="decimal"
-                placeholder="Beregnes automatisk"
-              />
-              <span class="field-hint">
-                La feltet stå tomt for automatisk mva. Oppgi mva-beløpet fra fakturaen ved delvis
-                mva (for eksempel mobilregninger), øresavrunding eller avgiftsfrie fradrag, så
-                deler Myntos bilaget automatisk i mva-pliktig og avgiftsfri del.
-              </span>
-            </label>
-          </details>
-
-          {/* Avdeling, prosjekt eller driftsgren: ett valg per dimensjon, bygget
-              fra selskapets egne under /avdelinger/. Skjult når selskapet ikke
-              har noen, som de fleste ikke har; da er det ikke et spørsmål. */}
-          <div class="field-row" id="dimension-fields" hidden></div>
+          <KontantstromExtraFields />
 
           <button class="btn btn-primary btn-block" type="submit" id="entry-submit">
             Registrer utgift
@@ -822,7 +796,7 @@ import Mascot from '../components/Mascot.astro';
           </div>
           <div class="figure">
             <dt>Ut</dt>
-            <dd class="amount-out" id="fig-out">-</dd>
+            <dd id="fig-out">-</dd>
           </div>
           <div class="figure">
             <dt>Netto</dt>
@@ -1107,8 +1081,7 @@ import Mascot from '../components/Mascot.astro';
     margin: 1rem 0 0;
     padding: 0.6rem 0.75rem;
     background: var(--gold-soft);
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--gold);
+    border: 1px solid var(--gold-line);
     border-radius: var(--radius-small);
     font-size: 0.85rem;
     line-height: 1.5;
@@ -1553,8 +1526,7 @@ import Mascot from '../components/Mascot.astro';
     display: grid;
     gap: 0.5rem;
     background: var(--gold-soft);
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--gold);
+    border: 1px solid var(--gold-line);
     border-radius: var(--radius-small);
     font-size: 0.86rem;
     line-height: 1.5;
@@ -1562,7 +1534,6 @@ import Mascot from '../components/Mascot.astro';
   .doc-warnings[data-severity='danger'] {
     background: var(--danger-bg);
     border-color: var(--danger-line);
-    border-left-color: var(--danger);
     color: var(--danger);
     font-weight: 500;
   }
@@ -1573,8 +1544,7 @@ import Mascot from '../components/Mascot.astro';
     margin: 0 0 1rem;
     padding: 0.7rem 0.85rem;
     background: var(--gold-soft);
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--gold);
+    border: 1px solid var(--gold-line);
     border-radius: var(--radius-small);
     font-size: 0.86rem;
     line-height: 1.5;
@@ -1591,7 +1561,6 @@ import Mascot from '../components/Mascot.astro';
     padding: 0.85rem 0.95rem;
     background: var(--accent-soft);
     border: 1px solid var(--accent-line);
-    border-left: 4px solid var(--accent);
     border-radius: var(--radius-small);
     animation: receipt-in 240ms ease-out;
   }
@@ -1609,8 +1578,8 @@ import Mascot from '../components/Mascot.astro';
     height: 1.65rem;
     margin-top: 0.05rem;
     border-radius: 50%;
-    background: var(--accent);
-    color: var(--accent-fg);
+    background: var(--accent-fill);
+    color: var(--accent-fill-fg);
   }
   .posted-receipt-body {
     min-width: 0;
@@ -2238,29 +2207,6 @@ import Mascot from '../components/Mascot.astro';
     font-size: 0.82rem;
     color: var(--muted);
   }
-  .partial-vat-details {
-    margin: -0.35rem 0 0.95rem;
-    font-size: 0.86rem;
-    color: var(--muted);
-  }
-  .partial-vat-details summary {
-    cursor: pointer;
-    font-weight: 600;
-    color: var(--accent);
-    display: inline-block;
-    padding: 0.15rem 0;
-  }
-  .partial-vat-details summary:hover {
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-  .partial-vat-field {
-    margin-top: 0.6rem;
-    padding: 0.75rem 0.85rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-  }
   .side-card-action {
     margin: 0.85rem 0 0;
   }
@@ -2484,9 +2430,9 @@ import Mascot from '../components/Mascot.astro';
     cursor: pointer;
   }
   .direction input:checked + span {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-fg);
+    background: var(--accent-fill);
+    border-color: var(--accent-fill);
+    color: var(--accent-fill-fg);
   }
   .direction input:focus-visible + span {
     outline: 2px solid var(--accent);

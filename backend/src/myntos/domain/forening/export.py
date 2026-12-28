@@ -5,6 +5,7 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal
 from xml.etree import ElementTree as ET
 
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.forening.service import GiftReportSummary
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
@@ -84,8 +85,8 @@ def render_gaveinnberetning_xml(company: Company, summary: GiftReportSummary) ->
     ET.SubElement(leveranse, "inntektsaar").text = str(summary.financial_year)
 
     oppgavegiver = ET.SubElement(leveranse, "oppgavegiver")
-    ET.SubElement(oppgavegiver, "organisasjonsnummer").text = orgnr
-    ET.SubElement(oppgavegiver, "navn").text = company.name
+    ET.SubElement(oppgavegiver, "organisasjonsnummer").text = strip_illegal_xml_chars(orgnr)
+    ET.SubElement(oppgavegiver, "navn").text = strip_illegal_xml_chars(company.name)
 
     gaver = ET.SubElement(leveranse, "gaver")
     reported_sum = 0
@@ -102,9 +103,9 @@ def render_gaveinnberetning_xml(company: Company, summary: GiftReportSummary) ->
         reported_sum += whole_given
         deductible_sum += whole_ded
         el = ET.SubElement(gaver, "gave")
-        ET.SubElement(el, "giverNavn").text = donor.donor_name
+        ET.SubElement(el, "giverNavn").text = strip_illegal_xml_chars(donor.donor_name)
         if donor.donor_id_masked:
-            ET.SubElement(el, "giverId").text = donor.donor_id_masked
+            ET.SubElement(el, "giverId").text = strip_illegal_xml_chars(donor.donor_id_masked)
         ET.SubElement(el, "beloep").text = str(whole_given)
         ET.SubElement(el, "fradragsberettigetBeloep").text = str(whole_ded)
 

@@ -116,9 +116,6 @@ from myntos.saft.voucher_import.dimensions import (
     _journal as _journal,
 )
 from myntos.saft.voucher_import.dimensions import (
-    _product_name as _product_name,
-)
-from myntos.saft.voucher_import.dimensions import (
     account_map,
 )
 from myntos.saft.voucher_import.planner import plan
@@ -138,9 +135,6 @@ from myntos.saft.voucher_import.types import (
 )
 from myntos.saft.voucher_import.types import (
     _RATE as _RATE,
-)
-from myntos.saft.voucher_import.types import (
-    _RECORD_ID_LENGTH as _RECORD_ID_LENGTH,
 )
 from myntos.saft.voucher_import.types import (
     _SILENT_CODES as _SILENT_CODES,
@@ -179,21 +173,6 @@ from myntos.saft.voucher_import.types import (
 )
 from myntos.saft.voucher_import.types import (
     _shared as _shared,
-)
-from myntos.saft.voucher_import.vat import (
-    _base_of as _base_of,
-)
-from myntos.saft.voucher_import.vat import (
-    _is_rate_of as _is_rate_of,
-)
-from myntos.saft.voucher_import.vat import (
-    _ordinary as _ordinary,
-)
-from myntos.saft.voucher_import.vat import (
-    _reverse_charge_merged as _reverse_charge_merged,
-)
-from myntos.saft.voucher_import.vat import (
-    _reverse_charge_single as _reverse_charge_single,
 )
 from myntos.saft.voucher_import.vat import (
     is_placeholder_tax_code,

@@ -41,6 +41,7 @@ from myntos.integrations.nav.errors import (
     redact_fnr_like,
     validate_nav_uuid,
 )
+from myntos.integrations.nav.errors import extract_int as _extract_int
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ _NAV_TO_YTELSE: dict[str, str] = {
 
 def _client() -> httpx.AsyncClient:
     """HTTP client seam for ``httpx.MockTransport`` unit tests."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 def base_url(settings: Settings | None = None) -> str:
@@ -118,16 +119,6 @@ class ForeldrepengerInntektsmeldingStatus:
     status: str
     feilkode: str | None = None
     feilmelding: str | None = None
-
-
-def _extract_int(value: Any) -> int | None:
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip())
-    return None
 
 
 async def fetch_forespoersler(

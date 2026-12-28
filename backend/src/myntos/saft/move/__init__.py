@@ -40,7 +40,7 @@ from __future__ import annotations
 
 from myntos.saft.move.ordering import order_files
 from myntos.saft.move.runner import apply
-from myntos.saft.move.setup import observed_rates, record_observed_rates
+from myntos.saft.move.setup import record_observed_rates
 from myntos.saft.move.types import (
     MAX_FILES,
     MAX_TOTAL_LINES,
@@ -66,7 +66,6 @@ __all__ = [
     "YearFinding",
     "YearReport",
     "apply",
-    "observed_rates",
     "order_files",
     "record_observed_rates",
 ]

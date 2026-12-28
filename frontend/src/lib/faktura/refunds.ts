@@ -128,7 +128,7 @@ export function renderRefund(ctx: FakturaContext, item: Faktura): void {
         `${isoDate(entry.refunded_on)}, ${where}, voucher ${entry.voucher_no}${extraText}`,
       ),
     );
-    if (ctx.state.mayWrite) {
+    if (ctx.state.mayWriteBooks) {
       const revBtn = button(t('Reverser', 'Reverse'), () =>
         void undoRefund(ctx, item, entry.voucher_id, ctx.dom.refundStatus, revBtn),
       );
@@ -147,7 +147,7 @@ export function renderRefund(ctx: FakturaContext, item: Faktura): void {
   );
   show(el('#refund-fx-row'), isForeign);
 
-  const open = ctx.state.mayWrite && Number(rem) > 0;
+  const open = ctx.state.mayWriteBooks && Number(rem) > 0;
   show(ctx.dom.refundForm, open);
   show(el('#refund-closed'), !open);
   el('#refund-amount-hint').textContent = open

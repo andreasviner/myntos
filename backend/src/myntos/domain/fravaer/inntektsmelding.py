@@ -27,6 +27,7 @@ from xml.etree import ElementTree as ET
 from myntos import __version__
 from myntos.core.formatting import format_kroner as _fmt_kr
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, truncate
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn.feriepenger import (
@@ -133,10 +134,6 @@ class InntektsmeldingRenderData:
         return quantize_money(six_g_cap_on(self.first_absence_day) / Decimal("12"))
 
     @property
-    def monthly_6g_cap_provisional(self) -> bool:
-        return is_grunnbelop_provisional_on(self.first_absence_day)
-
-    @property
     def monthly_6g_cap_warning(self) -> str | None:
         return provisional_6g_warning(
             self.first_absence_day,
@@ -147,7 +144,7 @@ class InntektsmeldingRenderData:
 def _sub(parent: ET.Element, tag: str, text: str | None = None) -> ET.Element:
     elem = ET.SubElement(parent, tag)
     if text is not None:
-        elem.text = text
+        elem.text = strip_illegal_xml_chars(text)
     return elem
 
 

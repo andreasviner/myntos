@@ -535,7 +535,13 @@ def test_sec29_client_errors_allowlist_exception_and_never_silence_backend_alert
                 "kind": "unhandled_error",
                 "exception": "AttackerUniqueException_99887766",
                 "page": "/faktura/",
-                "frames": [],
+                "frames": [
+                    {
+                        "file": "/_astro/faktura.AB12CD34.js",
+                        "line": 12,
+                        "function": "renderInvoice",
+                    }
+                ],
             },
         )
         assert r.status_code == 204
@@ -571,7 +577,13 @@ def test_sec30_every_app_user_foreign_key_in_metadata_is_accounted_for_in_erasur
         if mod.name.endswith(".models") or "models" in mod.name or "chat_actions" in mod.name:
             importlib.import_module(mod.name)
 
-    erasure_src = pathlib.Path(erasure.__file__).read_text(encoding="utf-8")
+    from myntos.domain.identity import _erasure_checks
+
+    erasure_src = (
+        pathlib.Path(erasure.__file__).read_text(encoding="utf-8")
+        + "\n"
+        + pathlib.Path(_erasure_checks.__file__).read_text(encoding="utf-8")
+    )
     cls_by_table = {
         str(getattr(mapper.local_table, "name", "")): mapper.class_.__name__
         for mapper in Base.registry.mappers

@@ -347,6 +347,10 @@ const schema = [
     margin-top: 0.35rem;
   }
 
+  .pq-prose {
+    min-width: 0;
+  }
+
   .pq-prose p {
     max-width: 72ch;
   }
@@ -439,6 +443,7 @@ const schema = [
   }
 
   .pq-verify-box {
+    min-width: 0;
     padding: 1.15rem 1.25rem;
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -454,9 +459,10 @@ const schema = [
   .pq-verify-box pre {
     margin: 0.85rem 0;
     padding: 0.85rem 1rem;
+    border: 1px solid var(--border-strong);
     border-radius: var(--radius-small);
-    background: var(--fg);
-    color: var(--bg);
+    background: var(--bg);
+    color: var(--fg-strong);
     overflow-x: auto;
     font-size: 0.8rem;
     line-height: 1.5;
@@ -476,7 +482,7 @@ const schema = [
 
   @media (max-width: 46rem) {
     .pq-two-col {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
 
     .pq-table thead {

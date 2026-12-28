@@ -25,8 +25,14 @@ from myntos.api.deps import (
     Storage,
     key_post,
 )
-from myntos.api.v1.cashflow.helpers import _removed_attachment_response
-from myntos.api.v1.leverandorfaktura_extras import router as _extras_router
+from myntos.api.files import read_upload_capped
+from myntos.api.v1.cashflow.helpers import _label_for, _removed_attachment_response
+from myntos.api.v1.leverandorfaktura_extras import (
+    _credit_note_application_response,
+)
+from myntos.api.v1.leverandorfaktura_extras import (
+    router as _extras_router,
+)
 from myntos.api.v1.leverandorfaktura_schemas import (
     CreateSupplierInvoiceRequest,
     SupplierAttachmentResponse,
@@ -37,16 +43,17 @@ from myntos.api.v1.leverandorfaktura_schemas import (
     SupplierPaymentResponse,
 )
 from myntos.domain.bilag import service as bilag_service
-from myntos.domain.bilag.models import Attachment
+from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES, Attachment
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES
 from myntos.domain.ledger.chart import (
     SUPPLIER_PREPAYMENT_ACCOUNT,
     SUPPLIER_PREPAYMENT_ALT_ACCOUNT,
 )
+from myntos.domain.leverandor import credit_note_offset as credit_note_offset_service
 from myntos.domain.leverandor import service as leverandor_service
+from myntos.domain.leverandor.credit_note_offset import CreditNoteApplicationView
 from myntos.domain.leverandor.errors import InvalidSupplierInvoiceError
 from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.leverandor.service import (
@@ -59,13 +66,6 @@ from myntos.domain.webhooks import service as webhook_service
 router = APIRouter(tags=["leverandørfaktura"])
 
 ATTACH_TO_SUPPLIER_INVOICE = "/api/v1/companies/{company_id}/leverandorfakturaer/{id}/dokument"
-
-
-def _label_for(type_code: str | None) -> str | None:
-    if type_code is None:
-        return None
-    entry = CASH_FLOW_TYPES.get(type_code)
-    return entry.label if entry is not None else None
 
 
 async def _load_invoice_attachments(
@@ -93,6 +93,7 @@ def _invoice_response(
     attachments: list[Attachment] | None = None,
     removed_by_names: dict[int, str] | None = None,
     created_by_name: str | None = None,
+    credit_note_applications: list[CreditNoteApplicationView] | None = None,
 ) -> SupplierInvoiceResponse:
     active_atts, removed_atts = bilag_service.split_active_and_removed(attachments)
     names = removed_by_names or {}
@@ -205,6 +206,9 @@ def _invoice_response(
             )
             for a in removed_atts
         ],
+        credit_note_applications=[
+            _credit_note_application_response(app) for app in (credit_note_applications or ())
+        ],
     )
 
 
@@ -269,11 +273,14 @@ async def list_supplier_invoices(
     fra: Annotated[date | None, Query()] = None,
     til: Annotated[date | None, Query()] = None,
     sok: Annotated[str | None, Query(max_length=200)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> SupplierInvoiceListResponse:
     """List supplier invoices and credit notes (leverandørreskontro), with derived payment state.
 
     Returns open-payables headline totals (``unpaid_total``, ``unpaid_count``,
-    ``overdue_total``, ``overdue_count``) alongside the filtered ``items``.
+    ``overdue_total``, ``overdue_count``) alongside the filtered ``items``
+    (paginated with ``limit`` 1..500, default 100, and ``offset``).
     Filter with ``status`` (``ubetalt`` includes unpaid, partially paid and
     overdue bills; ``forfalt`` only overdue unpaid bills; ``betalt`` settled
     bills; ``reversert`` reversed bills; ``alle`` everything), optionally
@@ -295,9 +302,15 @@ async def list_supplier_invoices(
         til=til,
         sok=sok,
     )
-    voucher_pks = [inv.transaction_pk for inv, _ in rows]
+    page_rows = rows[offset : offset + limit]
+    voucher_pks = [inv.transaction_pk for inv, _ in page_rows]
     attachments, removed_names = await _load_invoice_attachments(db, context, voucher_pks)
-    authors = await ledger_service._author_names(db, [inv.created_by_user_id for inv, _ in rows])
+    authors = await ledger_service._author_names(
+        db, [inv.created_by_user_id for inv, _ in page_rows]
+    )
+    cn_apps = await credit_note_offset_service.applications_by_document_ids(
+        db, company=context.company, document_ids=[inv.id for inv, _ in page_rows]
+    )
     return SupplierInvoiceListResponse(
         company_id=context.company.id,
         unpaid_total=summary.unpaid_total,
@@ -315,8 +328,9 @@ async def list_supplier_invoices(
                     if inv.created_by_user_id is not None
                     else None
                 ),
+                credit_note_applications=cn_apps.get(inv.id, []),
             )
-            for inv, settlement in rows
+            for inv, settlement in page_rows
         ],
     )
 
@@ -437,6 +451,9 @@ async def get_supplier_invoice(
         db, context, [invoice.transaction_pk]
     )
     authors = await ledger_service._author_names(db, [invoice.created_by_user_id])
+    cn_apps = await credit_note_offset_service.applications_by_document_ids(
+        db, company=context.company, document_ids=[invoice.id]
+    )
     return _invoice_response(
         invoice,
         settlement,
@@ -447,6 +464,7 @@ async def get_supplier_invoice(
             if invoice.created_by_user_id is not None
             else None
         ),
+        credit_note_applications=cn_apps.get(invoice.id, []),
     )
 
 
@@ -474,7 +492,7 @@ async def attach_supplier_invoice_document(
     invoice = await leverandor_service.get_supplier_invoice(
         db, company=context.company, supplier_invoice_id=supplier_invoice_id
     )
-    content = await file.read()
+    content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
     attachment = await bilag_service.attach_document(
         db,
         storage,
@@ -544,6 +562,9 @@ async def register_supplier_payment(
         db, context, [invoice.transaction_pk]
     )
     authors = await ledger_service._author_names(db, [invoice.created_by_user_id])
+    cn_apps = await credit_note_offset_service.applications_by_document_ids(
+        db, company=context.company, document_ids=[invoice.id]
+    )
     await webhook_service.schedule_event(
         db,
         request,
@@ -563,6 +584,7 @@ async def register_supplier_payment(
             if invoice.created_by_user_id is not None
             else None
         ),
+        credit_note_applications=cn_apps.get(invoice.id, []),
     )
 
 
@@ -580,9 +602,11 @@ async def reverse_supplier_invoice(
     """Reverse an unpaid supplier invoice by posting a mirrored voucher in journal KJOP.
 
     Refuses if the invoice is already reversed (409
-    ``supplier_invoice_already_reversed``) or if any standing payments exist
-    against it (409 ``supplier_invoice_has_payments``; reverse the payments in
-    the cash-flow register first). Needs ``ledger:write``.
+    ``supplier_invoice_already_reversed``), if active credit-note offsets stand
+    against it (409 ``credit_note_has_offset_applications``; reverse those
+    offsets first), or if any standing payments exist against it (409
+    ``supplier_invoice_has_payments``; reverse the payments in the cash-flow
+    register first). Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     invoice, _, settlement = await leverandor_service.reverse_supplier_invoice(
@@ -595,6 +619,9 @@ async def reverse_supplier_invoice(
         db, context, [invoice.transaction_pk]
     )
     authors = await ledger_service._author_names(db, [invoice.created_by_user_id])
+    cn_apps = await credit_note_offset_service.applications_by_document_ids(
+        db, company=context.company, document_ids=[invoice.id]
+    )
     return _invoice_response(
         invoice,
         settlement,
@@ -605,6 +632,7 @@ async def reverse_supplier_invoice(
             if invoice.created_by_user_id is not None
             else None
         ),
+        credit_note_applications=cn_apps.get(invoice.id, []),
     )
 
 

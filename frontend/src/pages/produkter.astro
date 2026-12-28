@@ -15,13 +15,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h1>Varer og tjenester</h1>
     </div>
     <div class="head-actions">
-      <a class="btn btn-ghost" href="/faktura/">Til faktura</a>
+      <a class="btn btn-ghost" href="/faktura/" data-books-only>Til faktura</a>
+      <a class="btn btn-ghost" href="/faktura/" data-sales-only-item>Til faktura</a>
+      <a class="btn btn-ghost" href="/tilbud/" data-quotes-only-item>Til tilbud og ordre</a>
     </div>
   </header>
 
-  <p class="lead">
+  <p class="lead" data-books-only>
     Legg inn varer og tjenester du fakturerer ofte. Når du velger et produkt på en fakturalinje,
     fylles beskrivelse, enhet, pris eks. mva, mva-kode og salgskonto inn automatisk.
+  </p>
+  <p class="lead" data-sales-only-item>
+    Legg inn varer og tjenester du fakturerer ofte. Når du velger et produkt på en fakturalinje,
+    fylles beskrivelse, enhet, pris eks. mva, mva-kode og salgskonto inn automatisk.
+  </p>
+  <p class="lead" data-quotes-only-item>
+    Oversikt over varer og tjenester med salgspris, enhet og mva-kode som kan velges på tilbud og
+    ordrebekreftelser.
   </p>
 
   <p class="status" id="page-status" hidden></p>
@@ -60,7 +70,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <span>Pris eks. mva (kr)</span>
             <input type="text" name="unit_price" inputmode="decimal" required placeholder="1250,00" />
           </label>
-          <label class="field">
+          <label class="field" data-books-only>
             <span>Kostpris eks. mva <span class="muted">(valgfritt)</span></span>
             <input type="text" name="cost_price" inputmode="decimal" placeholder="0,00" />
           </label>
@@ -121,8 +131,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 <th>Produkt</th>
                 <th>Enhet</th>
                 <th class="num">Pris eks. mva</th>
-                <th class="num">Dekning</th>
-                <th>Mva / konto</th>
+                <th class="num" data-books-only>Dekning</th>
+                <th data-books-only>Mva / konto</th>
+                <th data-sales-only-item>Mva</th>
+                <th data-quotes-only-item>Mva</th>
                 <th>Status</th>
                 <th></th>
               </tr>
@@ -281,6 +293,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let company: Company;
   let catalogue: FakturaCatalogue;
   let mayWrite = false;
+  let canReadBooks = false;
   let allProducts: Product[] = [];
   let editingId: number | null = null;
 
@@ -405,18 +418,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       const marginCell = document.createElement('td');
       marginCell.className = 'num';
-      const margin = productMargin(product.unit_price, product.cost_price);
-      if (margin === null) {
-        marginCell.textContent = '-';
-      } else {
-        const pct = margin.marginPercent !== null ? ` (${String(margin.marginPercent).replace('.', ',')} %)` : '';
-        marginCell.textContent = `${kroner(margin.marginNok.toFixed(2))}${pct}`;
+      marginCell.setAttribute('data-books-only', '');
+      marginCell.hidden = !canReadBooks;
+      if (canReadBooks) {
+        const margin = productMargin(product.unit_price, product.cost_price);
+        if (margin === null) {
+          marginCell.textContent = '-';
+        } else {
+          const pct = margin.marginPercent !== null ? ` (${String(margin.marginPercent).replace('.', ',')} %)` : '';
+          marginCell.textContent = `${kroner(margin.marginNok.toFixed(2))}${pct}`;
+        }
       }
 
       const taxCell = document.createElement('td');
       const taxOpt = catalogue.tax_options.find((o) => o.tax_code === product.tax_code);
       const rateText = taxOpt ? `${formatDecimalInput(taxOpt.rate_percent)} %` : product.tax_code;
-      taxCell.textContent = `${rateText} / ${product.sales_account_number}`;
+      taxCell.textContent = canReadBooks ? `${rateText} / ${product.sales_account_number}` : rateText;
 
       const statusCell = document.createElement('td');
       const badge = document.createElement('span');
@@ -509,9 +526,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(formStatus, 'Skriv en gyldig enhetspris eks. mva (for eksempel 1250,00).');
       return;
     }
-    const rawCost = String(data.get('cost_price') ?? '').trim();
+    const rawCost = canReadBooks ? String(data.get('cost_price') ?? '').trim() : '';
     let parsedCost: string | null = null;
-    if (rawCost !== '') {
+    if (canReadBooks && rawCost !== '') {
       parsedCost = normaliseAmount(rawCost);
       if (parsedCost === null || parsedCost.startsWith('-')) {
         setStatus(formStatus, 'Skriv en gyldig kostpris eller la feltet stå tomt.');
@@ -536,7 +553,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             description: rawDesc || null,
             unit,
             unit_price: parsedPrice,
-            cost_price: parsedCost,
+            ...(canReadBooks ? { cost_price: parsedCost } : {}),
             tax_code: taxCode,
             sales_account_number: rawAccount || null,
           })
@@ -546,7 +563,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             description: rawDesc || null,
             unit,
             unit_price: parsedPrice,
-            cost_price: parsedCost,
+            ...(canReadBooks ? { cost_price: parsedCost } : {}),
             tax_code: taxCode,
             sales_account_number: rawAccount || undefined,
             active,
@@ -589,7 +606,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       company = current;
 
       el('#company-name').textContent = company.name;
-      mayWrite = canInCompany(company, 'ledger:write');
+      mayWrite = canInCompany(company, 'products:write');
+      canReadBooks = canInCompany(company, 'ledger:read');
       show(el('#form-card'), mayWrite);
       show(el('#readonly'), !mayWrite);
 

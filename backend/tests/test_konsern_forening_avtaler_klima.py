@@ -1024,3 +1024,129 @@ def test_deltakerfastsetting_per_year_shielding_rate_and_rf1321_wording() -> Non
     # RF-1321 wording must not claim "ready for Altinn" while official XSD is absent.
     assert "ready for altinn" not in (avanser_skatt.__doc__ or "").lower()
     assert "xsd" in (avanser_skatt.render_rf1321_xml.__doc__ or "").lower()
+
+
+def test_xml_exporters_strip_illegal_control_chars_and_konsern_preserves_none_orgnr(
+    batch_client: TestClient,
+) -> None:
+    """Forening/RF-1321/NAV XML strip XML 1.0 control chars; konsern keeps None orgnr."""
+    from myntos.core.xml_safe import parse_xml_bytes
+    from myntos.domain.forening import export as forening_export
+    from myntos.domain.forening.service import DonorSummaryRow, GiftReportSummary
+    from myntos.domain.fravaer.inntektsmelding import (
+        InntektsmeldingRenderData,
+        build_inntektsmelding_xml,
+    )
+    from myntos.domain.konsern.avanser_skatt import Rf1321ContractorRow
+    from myntos.domain.ledger.models import Company
+
+    # 1. Forening Gaveinnberetning XML strips C0 control characters.
+    dirty_company = Company(name="Klubb\x0b\x0c AS", orgnr="910000004")
+    gift_summary = GiftReportSummary(
+        company_id=1,
+        financial_year=2026,
+        min_threshold_nok=Decimal("500.00"),
+        max_deduction_nok=Decimal("25000.00"),
+        total_gift_count=1,
+        total_gifts_nok=Decimal("1000.00"),
+        qualifying_donor_count=1,
+        total_reportable_nok=Decimal("1000.00"),
+        total_deductible_capped_nok=Decimal("1000.00"),
+        donors=(
+            DonorSummaryRow(
+                donor_name="Giver\x00\x0b Navn",
+                donor_id_masked="910\x0c000012",
+                gift_count=1,
+                total_given_nok=Decimal("1000.00"),
+                qualifies=True,
+                reportable_amount_nok=Decimal("1000.00"),
+                deductible_capped_nok=Decimal("1000.00"),
+                missing_identifier_warning=False,
+            ),
+        ),
+    )
+    gave_xml = forening_export.render_gaveinnberetning_xml(dirty_company, gift_summary)
+    assert b"\x00" not in gave_xml and b"\x0b" not in gave_xml and b"\x0c" not in gave_xml
+    assert parse_xml_bytes(gave_xml) is not None
+
+    # 2. RF-1321 XML strips C0 control characters.
+    rf_xml = avanser_skatt.render_rf1321_xml(
+        company_name="Oppdragsgiver\x0b AS",
+        company_orgnr="910000004",
+        financial_year=2026,
+        rows=(
+            Rf1321ContractorRow(
+                party_id=1,
+                party_number="L-1",
+                name="Konsulent\x0c ENK",
+                orgnr="910000012",
+                address="Gate\x00 1",
+                total_excl_vat=Decimal("15000.00"),
+                voucher_count=2,
+            ),
+        ),
+    )
+    assert b"\x00" not in rf_xml and b"\x0b" not in rf_xml and b"\x0c" not in rf_xml
+    assert parse_xml_bytes(rf_xml) is not None
+
+    # 3. NAV Inntektsmelding XML strips C0 control characters.
+    im_xml = build_inntektsmelding_xml(
+        InntektsmeldingRenderData(
+            draft_id=1,
+            company_name="Arbeidsgiver\x0b AS",
+            company_orgnr="910000004",
+            underenhet_orgnr=None,
+            company_address=None,
+            employee_name="Ansatt Navn",
+            employee_number="1",
+            arbeidsforhold_id="AF-\x0b1",
+            fte_percent=Decimal("100.00"),
+            ytelse="sykepenger",
+            status="utkast",
+            first_absence_day=date(2026, 3, 1),
+            employer_period_start=date(2026, 3, 1),
+            employer_period_end=date(2026, 3, 16),
+            calculated_monthly_income=Decimal("50000.00"),
+            overridden_monthly_income=None,
+            income_basis_note=None,
+            employer_requests_refund=False,
+            refund_amount_monthly=Decimal("0.00"),
+            naturalytelser_dropped_monthly=Decimal("0.00"),
+            contact_name="Kontakt\x0c Person",
+            contact_phone="9988\x007766",
+            aarsak_innsending="Ny",
+        ),
+        employee_fnr_for_xml="010190 *****",
+        fnr_is_masked=True,
+    )
+    im_bytes = im_xml.encode("utf-8")
+    assert b"\x00" not in im_bytes and b"\x0b" not in im_bytes and b"\x0c" not in im_bytes
+    assert parse_xml_bytes(im_bytes) is not None
+
+    # 4. Konsern list_groups keeps None orgnr as None (never literal "None").
+    session = register(batch_client, "konsern-noorgnr@example.no", full_name="Konsern Eier")
+    org_id = session["memberships"][0]["organization_id"]
+    parent = write(
+        batch_client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": org_id,
+            "orgnr": None,
+            "is_private": True,
+            "name": "Uten Orgnr Mor",
+            "address_line": "Storgata 1",
+        },
+    )
+    assert parent.status_code == 201, parent.text
+    pid = parent.json()["id"]
+    created = write(
+        batch_client,
+        "POST",
+        f"/api/v1/companies/{pid}/konsern/grupper",
+        json={"name": "Konsern Uten Orgnr"},
+    )
+    assert created.status_code == 201, created.text
+    listed = batch_client.get(f"/api/v1/companies/{pid}/konsern/grupper")
+    assert listed.status_code == 200, listed.text
+    assert listed.json()[0]["members"][0]["member_orgnr"] is None

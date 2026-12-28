@@ -24,15 +24,12 @@ from myntos.api.v1.skatt_ekstra import (
     toll as toll_routes,
 )
 from myntos.api.v1.skatt_ekstra.avvikling import (
-    _liquidation_response,
     download_liquidation_protocol_pdf,
     get_liquidation_case,
     get_standalone_yearend_status,
     put_liquidation_case,
 )
 from myntos.api.v1.skatt_ekstra.fiskeri import (
-    _fishing_preview_response,
-    _to_deductions,
     book_fishing_settlement,
     create_line_quantity,
     get_line_quantities_summary,
@@ -40,7 +37,6 @@ from myntos.api.v1.skatt_ekstra.fiskeri import (
     preview_fishing_settlement,
 )
 from myntos.api.v1.skatt_ekstra.migrering import (
-    _csv_import_response,
     download_expenses_template_csv,
     download_sales_invoices_template_csv,
     import_bilag_zip,
@@ -51,7 +47,6 @@ from myntos.api.v1.skatt_ekstra.migrering import (
     set_invoice_start_number,
 )
 from myntos.api.v1.skatt_ekstra.mva_anlegg import (
-    _prop_preview_response,
     book_proportional_input_vat,
     get_asset_scope_summary,
     get_asset_scope_tag,
@@ -61,7 +56,6 @@ from myntos.api.v1.skatt_ekstra.mva_anlegg import (
     put_asset_scope_tag,
 )
 from myntos.api.v1.skatt_ekstra.schemas import (
-    _ZERO,
     AltinnCorrespondenceSummaryResponse,
     AltinnCustomsPullResponse,
     AltinnCustomsStatusResponse,
@@ -102,6 +96,8 @@ from myntos.api.v1.skatt_ekstra.schemas import (
     PullCustomsFromAltinnRequest,
     QuantitySummaryResponse,
     QuantitySummaryRowResponse,
+    ReverseCustomsDeclarationRequest,
+    ReverseCustomsDeclarationResponse,
     SalesInvoiceSpreadsheetImportResponse,
     ScopeSaldoBucketResponse,
     StandaloneStepResponse,
@@ -109,15 +105,15 @@ from myntos.api.v1.skatt_ekstra.schemas import (
     UpsertLiquidationRequest,
 )
 from myntos.api.v1.skatt_ekstra.toll import (
-    _customs_response,
     book_customs_declaration,
     create_customs_declaration,
     get_customs_altinn_status,
     import_customs_declarations,
     list_customs_declarations,
     pull_customs_from_altinn,
+    reverse_customs_declaration,
+    set_customs_vat_basis,
 )
-from myntos.core.clock import oslo_today as _today
 
 router = APIRouter()
 router.include_router(toll_routes.router)
@@ -127,7 +123,6 @@ router.include_router(fiskeri_routes.router)
 router.include_router(migrering_routes.router)
 
 __all__ = [
-    "_ZERO",
     "AltinnCorrespondenceSummaryResponse",
     "AltinnCustomsPullResponse",
     "AltinnCustomsStatusResponse",
@@ -168,18 +163,13 @@ __all__ = [
     "PullCustomsFromAltinnRequest",
     "QuantitySummaryResponse",
     "QuantitySummaryRowResponse",
+    "ReverseCustomsDeclarationRequest",
+    "ReverseCustomsDeclarationResponse",
     "SalesInvoiceSpreadsheetImportResponse",
     "ScopeSaldoBucketResponse",
     "StandaloneStepResponse",
     "StandaloneYearEndResponse",
     "UpsertLiquidationRequest",
-    "_csv_import_response",
-    "_customs_response",
-    "_fishing_preview_response",
-    "_liquidation_response",
-    "_prop_preview_response",
-    "_to_deductions",
-    "_today",
     "book_customs_declaration",
     "book_fishing_settlement",
     "book_proportional_input_vat",
@@ -209,6 +199,8 @@ __all__ = [
     "pull_customs_from_altinn",
     "put_asset_scope_tag",
     "put_liquidation_case",
+    "reverse_customs_declaration",
     "router",
+    "set_customs_vat_basis",
     "set_invoice_start_number",
 ]

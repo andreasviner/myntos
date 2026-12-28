@@ -171,7 +171,7 @@ async def list_faste_fakturaer(
 
     Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     templates = await recurring_service.list_recurring(
         db, company=context.company, active_only=active_only
     )
@@ -213,7 +213,7 @@ async def create_fast_faktura(
     ``invalid_line``, ``invalid_discount``, ``invalid_language``,
     ``invalid_pdf_style``, or ``unsupported_currency``. Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     if caller.key is not None and payload.automation_mode is RecurringAutomationMode.AUTO_SEND:
         raise InvalidRecurringInvoiceError(_AGENT_AUTO_SEND_GUARD_MSG)
 
@@ -278,7 +278,7 @@ async def preview_fast_faktura_payload(
     422 on invalid customer, lines, discount, language, currency, or email.
     Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     preview = await recurring_service.preview_recurring(
         db,
         company=context.company,
@@ -308,7 +308,7 @@ async def preview_fast_faktura_payload_pdf(
 
     Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     pdf_bytes, filename = await recurring_service.render_preview_pdf(
         db,
         storage,
@@ -345,7 +345,7 @@ async def generate_due_faste_fakturaer(
     Returns an empty list when no active templates are due today. Requires
     ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     excluded_ids = (
         await _pending_send_approval_template_ids(db, company_id=context.company.id)
         if caller.key is not None
@@ -395,7 +395,7 @@ async def preview_fast_faktura(
     Refusals: 404 ``recurring_invoice_not_found`` when the id is not in this
     company. Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     template = await recurring_service.get_recurring(
         db, company=context.company, recurring_id=recurring_id
     )
@@ -427,7 +427,7 @@ async def preview_fast_faktura_pdf(
 
     Refusals: 404 ``recurring_invoice_not_found``. Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     template = await recurring_service.get_recurring(
         db, company=context.company, recurring_id=recurring_id
     )
@@ -463,7 +463,7 @@ async def list_fast_faktura_historikk(
 
     Refusals: 404 ``recurring_invoice_not_found``. Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     runs = await recurring_service.list_runs(
         db, company=context.company, recurring_id=recurring_id, limit=limit
     )
@@ -492,7 +492,7 @@ async def update_fast_faktura(
     company; 422 on invalid dates, lines, discount, language, currency, or
     delivery settings. Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     fields = payload.model_fields_set
     if caller.key is not None:
         pausing_only = fields == {"active"} and payload.active is False
@@ -591,7 +591,7 @@ async def configure_fast_faktura_automatisering(
     ``invalid_recurring_invoice`` when email delivery is selected without a
     valid recipient address. Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     template = await recurring_service.update_recurring(
         db,
         company=context.company,
@@ -623,7 +623,7 @@ async def delete_fast_faktura(
     Refusals: 404 ``recurring_invoice_not_found`` when the id is not in this
     company. Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     await _guard_agent_recurring_mutation(
         db, context=context, caller=caller, recurring_id=recurring_id
     )
@@ -653,7 +653,7 @@ async def generate_fast_faktura(
     company; 422 ``invalid_recurring_invoice`` when the template is paused or
     past its ``end_date``. Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     await _guard_agent_recurring_mutation(
         db, context=context, caller=caller, recurring_id=recurring_id
     )
@@ -707,7 +707,7 @@ async def execute_fast_faktura(
     ``closed_financial_year``; 422 ``invalid_recurring_invoice`` or
     ``invoice_not_compliant``. Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     result = await recurring_service.execute_template(
         db,
         storage,

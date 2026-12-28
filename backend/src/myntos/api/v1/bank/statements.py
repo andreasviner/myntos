@@ -17,7 +17,7 @@ from myntos.api.deps import (
     can_see_psd2,
     key_post,
 )
-from myntos.api.files import file_response
+from myntos.api.files import file_response, read_upload_capped
 from myntos.api.v1.bank.helpers import (
     _mapping_response,
     _parse_csv_mapping_json,
@@ -31,9 +31,17 @@ from myntos.api.v1.bank.schemas import (
 )
 from myntos.core.error_messages_en import localize_text
 from myntos.domain.bank import service as bank_service
+from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.integrations import open_banking
 
 router = APIRouter(tags=["bank"])
+
+_EXTENSIONS_BY_MEDIA_TYPE = {
+    "text/csv": "csv",
+    "application/pdf": "pdf",
+    "application/json": "json",
+}
 
 
 @router.post(
@@ -55,7 +63,7 @@ async def import_statement(
     whose period overlaps one already imported adds only the lines that are new.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    content = await file.read()
+    content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
     result = await bank_service.import_statement_file(
         db,
         storage,
@@ -107,7 +115,7 @@ async def preview_csv_statement(
     ``bank_statement_conflict``; 413 ``document_too_large``. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    content = await file.read()
+    content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
     mapping = _parse_csv_mapping_json(mapping_json)
     preview = await bank_service.preview_statement_csv(
         db,
@@ -200,7 +208,7 @@ async def import_csv_statement(
     ``document_too_large``. Needs ``ledger:write`` and ``post`` key scope.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    content = await file.read()
+    content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
     mapping = _parse_csv_mapping_json(mapping_json)
     result = await bank_service.import_statement_csv(
         db,
@@ -278,19 +286,19 @@ async def download_statement(
     statement = await bank_service.get_statement(
         db, company=context.company, statement_pk=statement_id
     )
-    if statement.file.camt_version == "ztl-v2" and not can_see_psd2(request, context):
+    if open_banking.is_psd2_statement_format(statement.file.camt_version) and not can_see_psd2(
+        request, context
+    ):
         from myntos.domain.identity.errors import PermissionDeniedError
 
         raise PermissionDeniedError("Nøkkelen har ikke tilgang til kontoutskrifter fra PSD2.")
     content = await storage.load(statement.file.storage_key)
+    media_type = statement.file.content_type
+    extension = _EXTENSIONS_BY_MEDIA_TYPE.get(media_type, "xml")
     return file_response(
         content,
-        media_type=statement.file.content_type,
+        media_type=media_type,
         filename=statement.file.filename,
         disposition="attachment",
-        fallback=(
-            "kontoutskrift.csv"
-            if statement.file.camt_version == bank_service.CSV_CAMT_VERSION
-            else "kontoutskrift.xml"
-        ),
+        fallback=f"kontoutskrift.{extension}",
     )

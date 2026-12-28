@@ -232,7 +232,7 @@ async def mcp_endpoint(
         return _mcp_too_large_response()
     try:
         body = json.loads(raw_body)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         if oversized:
             return _mcp_too_large_response()
         return JSONResponse(

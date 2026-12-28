@@ -25,6 +25,7 @@ CORE_MODEL_MODULES: tuple[str, ...] = (
     "myntos.domain.avtaler.models",
     "myntos.domain.bank.models",
     "myntos.domain.bank.payment_models",
+    "myntos.domain.bilag.context_models",
     "myntos.domain.bilag.models",
     "myntos.domain.budsjett.models",
     "myntos.domain.byraa.models",

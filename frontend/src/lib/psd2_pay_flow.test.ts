@@ -149,6 +149,7 @@ describe('psd2_pay_flow helpers', () => {
 
   it('infers VATX for MVA claims and TAXS for other Skatteetaten claims', () => {
     expect(inferSkattekravPurposeCode('MVA', 'Merverdiavgift 1. termin')).toBe('VATX');
+    expect(inferSkattekravPurposeCode('ukjent', 'Value added tax')).toBe('VATX');
     expect(inferSkattekravPurposeCode('AGA', 'Arbeidsgiveravgift 2. termin')).toBe('TAXS');
   });
 

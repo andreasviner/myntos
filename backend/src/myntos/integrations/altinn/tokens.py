@@ -61,7 +61,7 @@ def _client() -> httpx.AsyncClient:
     Its own function so tests have a seam to replace with a stub transport, and
     so the timeout is decided in exactly one place.
     """
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 class AltinnError(Exception):

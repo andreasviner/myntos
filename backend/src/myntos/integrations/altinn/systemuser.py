@@ -43,6 +43,7 @@ import httpx
 
 from myntos.core.config import Settings, get_settings
 from myntos.core.urls import safe_https_url
+from myntos.integrations._http_safety import safe_path_segment, scrub_fnr_text
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +60,7 @@ _ALTINN_ERROR_CODE_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 
 def _client() -> httpx.AsyncClient:
     """The HTTP client one request runs on. A seam for tests."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 def _altinn_error_code(response: httpx.Response) -> str | None:
@@ -218,7 +219,7 @@ async def request_system_user(
             )
         raise SystemUserError(
             f"Altinn refused the system-user request ({response.status_code}): "
-            f"{response.text[:400]}",
+            f"{scrub_fnr_text(response.text)}",
             status_code=response.status_code,
             error_code=code,
         )
@@ -234,14 +235,13 @@ async def get_request(
     token: str, request_id: str, settings: Settings | None = None
 ) -> SystemUserRequest:
     """One request as Altinn holds it, to see whether it has been approved."""
-    from urllib.parse import quote
-
+    safe_req_id = safe_path_segment(request_id, label="request_id", error_cls=SystemUserError)
     settings = settings or get_settings()
     base = settings.altinn_platform_base_url.rstrip("/")
     async with _client() as http:
         try:
             response = await http.get(
-                f"{base}{_PATH}/{quote(request_id, safe='')}",
+                f"{base}{_PATH}/{safe_req_id}",
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             )
         except httpx.HTTPError as error:
@@ -250,7 +250,8 @@ async def get_request(
     if response.status_code != httpx.codes.OK:
         logger.error("Altinn system-user GET answered HTTP %d", response.status_code)
         raise SystemUserError(
-            f"Altinn would not return the request ({response.status_code}): {response.text[:300]}"
+            f"Altinn would not return the request ({response.status_code}): "
+            f"{scrub_fnr_text(response.text, limit=300)}"
         )
     try:
         payload = response.json()
@@ -284,7 +285,8 @@ async def requests_for_system(
     if response.status_code != httpx.codes.OK:
         logger.error("Altinn system-user list answered HTTP %d", response.status_code)
         raise SystemUserError(
-            f"Altinn would not list the requests ({response.status_code}): {response.text[:300]}"
+            f"Altinn would not list the requests ({response.status_code}): "
+            f"{scrub_fnr_text(response.text, limit=300)}"
         )
     try:
         payload = response.json()

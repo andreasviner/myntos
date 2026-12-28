@@ -17,9 +17,6 @@ from typing import TYPE_CHECKING
 from myntos.core.formatting import format_document_date, format_orgnr
 from myntos.domain.faktura.models import DEFAULT_LANGUAGE
 from myntos.domain.faktura.pdf import (
-    BOLD as BOLD,
-)
-from myntos.domain.faktura.pdf import (
     MARGIN as MARGIN,
 )
 from myntos.domain.faktura.pdf import (
@@ -29,9 +26,6 @@ from myntos.domain.faktura.pdf import (
     PAGE_WIDTH as PAGE_WIDTH,
 )
 from myntos.domain.faktura.pdf import (
-    REGULAR as REGULAR,
-)
-from myntos.domain.faktura.pdf import (
     _build_pdf,
     _exemption_reasons,
     _kroner,
@@ -39,9 +33,6 @@ from myntos.domain.faktura.pdf import (
     _subtotal_label,
     masthead,
     right_column_left,
-)
-from myntos.domain.faktura.pdf import (
-    text_width as text_width,
 )
 from myntos.domain.faktura.pdf import (
     truncate as truncate,

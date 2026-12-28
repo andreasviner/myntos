@@ -71,6 +71,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </dl>
 
         <div class="velkommen-knapper" id="knapper" hidden>
+          <button class="btn btn-primary" type="button" id="switch-account" hidden>
+            Bytt konto
+          </button>
           <a class="btn btn-primary" id="primary" href="/registrer/">Opprett konto</a>
           <a class="btn btn-ghost" id="secondary" href="/logg-inn/">Jeg har konto</a>
         </div>
@@ -126,6 +129,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <div class="velkommen-knapper">
         <a class="btn btn-ghost" href="/" data-auth-only="ut">Til forsiden</a>
         <a class="btn btn-primary" href="/" data-auth-only="inn" data-books-only>Til oversikten</a>
+        <a class="btn btn-primary" href="/faktura/" data-auth-only="inn" data-sales-only-item>
+          Til faktura
+        </a>
+        <a class="btn btn-primary" href="/tilbud/" data-auth-only="inn" data-quotes-only-item>
+          Til tilbud og ordre
+        </a>
         <a
           class="btn btn-primary"
           href="https://timelister.myntos.no/"
@@ -235,7 +244,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate } from '../lib/format';
   import { ROLE_DESCRIPTIONS } from '../lib/klienter';
+  import { performServerLogout } from '../lib/logout';
   import {
+    clearClientSessionState,
     isSessionUnreachable,
     loadSession,
     showSessionUnreachableNotice,
@@ -248,6 +259,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const innhold = el('#invitasjonen');
   const status = el<HTMLParagraphElement>('#status');
   const knapper = el<HTMLDivElement>('#knapper');
+  const switchAccount = el<HTMLButtonElement>('#switch-account');
   const primary = el<HTMLAnchorElement>('#primary');
   const secondary = el<HTMLAnchorElement>('#secondary');
 
@@ -300,6 +312,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (normalized === 'ansatt') {
       return 'føre egne timer og bruke ansattportalen';
     }
+    if (normalized === 'faktura') {
+      return 'lage fakturaer og tilbud';
+    }
+    if (normalized === 'tilbud') {
+      return 'lage tilbud og ordrebekreftelser';
+    }
     if (normalized === 'revisor' || normalized === 'auditor') {
       return 'se og gjennomgå regnskapet';
     }
@@ -321,7 +339,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         ? `Du er invitert til å ${handling} for ${invitation.company_name}`
         : `${who} har invitert deg til å ${handling} for ${invitation.company_name}`;
     el('#ingress').textContent =
-      'Myntos er et norsk regnskapsprogram. Slik får du tilgang til dette regnskapet.';
+      invitation.role === 'faktura'
+        ? 'Slik får du tilgang til fakturaer, tilbud, kunder og produkter.'
+        : invitation.role === 'tilbud'
+          ? 'Slik får du tilgang til tilbud, ordrebekreftelser, kunder og produkter.'
+          : 'Myntos er et norsk regnskapsprogram. Slik får du tilgang til dette regnskapet.';
     el('#felt-selskap').textContent = invitation.company_name;
     el('#felt-navn').textContent = invitation.full_name ?? '';
     show(el('#felt-navn-merkelapp'), invitation.full_name !== null);
@@ -375,14 +397,42 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           return;
         }
 
-        // Signed in as somebody else: the one thing worth saying is which
-        // address this invitation is for, and the way out is to sign out.
+        // Signed in as somebody else: keep the scrubbed invite token in
+        // sessionStorage and offer a dedicated «Bytt konto» button so switching
+        // accounts does not wipe `myntos.pending-invite`.
         if (session.user.email.toLowerCase() !== invitation.email.toLowerCase()) {
+          try {
+            window.sessionStorage.setItem(
+              INVITE_STORAGE_KEY,
+              JSON.stringify({
+                token,
+                email: invitation.email,
+                full_name: invitation.full_name,
+              }),
+            );
+          } catch {
+            // Best-effort storage.
+          }
           setStatus(
             status,
             `Du er logget inn som ${session.user.email}. Invitasjonen gjelder ${invitation.email}, ` +
               'så logg ut og inn igjen med den adressen.',
           );
+          switchAccount.onclick = () => {
+            switchAccount.disabled = true;
+            void performServerLogout()
+              .then((res) => {
+                if (!res.ok) {
+                  setStatus(status, res.message);
+                  switchAccount.disabled = false;
+                  return;
+                }
+                clearClientSessionState({ keepPendingInvite: true });
+                window.location.href = `/logg-inn/?neste=${encodeURIComponent('/invitasjon/')}`;
+              });
+          };
+          show(switchAccount, true);
+          primary.className = 'btn btn-ghost';
           primary.href = '/';
           primary.textContent = 'Til oversikten';
           show(secondary, false);
@@ -394,7 +444,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           status,
           invitation.role === 'ansatt'
             ? 'Gir deg tilgang til Timelister og Ansattportalen …'
-            : 'Gir deg tilgang til regnskapet …',
+            : invitation.role === 'faktura'
+              ? 'Gir deg tilgang til salg og faktura …'
+              : invitation.role === 'tilbud'
+                ? 'Gir deg tilgang til tilbud og ordrebekreftelser …'
+                : 'Gir deg tilgang til regnskapet …',
           'ok',
         );
         try {
@@ -406,11 +460,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           }
           setStatus(status, `Du har nå tilgang til ${invitation.company_name}.`, 'ok');
           const dest =
-            invitation.role === 'ansatt' && TIMELISTER_BASE_URL ? `${TIMELISTER_BASE_URL}/` : '/';
+            invitation.role === 'ansatt' && TIMELISTER_BASE_URL
+              ? `${TIMELISTER_BASE_URL}/`
+              : invitation.role === 'faktura'
+                ? '/faktura/'
+                : invitation.role === 'tilbud'
+                  ? '/tilbud/'
+                  : '/';
           el('#ingress').textContent =
             invitation.role === 'ansatt'
               ? 'Sender deg til timelister.myntos.no …'
-              : 'Sender deg til oversikten …';
+              : invitation.role === 'faktura'
+                ? 'Sender deg til faktura …'
+                : invitation.role === 'tilbud'
+                  ? 'Sender deg til tilbud og ordrebekreftelser …'
+                  : 'Sender deg til oversikten …';
           window.setTimeout(() => {
             window.location.href = dest;
           }, 1200);

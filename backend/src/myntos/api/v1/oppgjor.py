@@ -34,10 +34,12 @@ from myntos.api.deps import (
     DbSession,
     key_post,
 )
+from myntos.api.files import read_upload_capped
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.chart import BANK_ACCOUNT, PAYMENT_FEE_ACCOUNT
 from myntos.domain.oppgjor.common import BookedOppgjorVoucher, PlannedVoucherLine
 from myntos.domain.oppgjor.parsers import (
+    MAX_SETTLEMENT_CSV_BYTES,
     ParsedSettlement,
     PaymentProvider,
     ProviderChoice,
@@ -511,7 +513,7 @@ async def parse_settlement_endpoint(
     Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    content = await file.read()
+    content = await read_upload_capped(file, max_bytes=MAX_SETTLEMENT_CSV_BYTES)
     parsed = parse_settlement_csv(content, provider=provider, filename=file.filename)
     preview = await preview_settlement(
         db,

@@ -56,7 +56,7 @@ FIFO), supplier purchase orders with printable PDFs and goods receipt
 
 ## Steps: run stocktaking (varetelling) and post 1460 / 4300
 
-1. Under «Varetelling og bokføring (1460 / 4300)», pick «Lagersted»,
+1. Under «Varetelling», pick «Lagersted»,
    «Telledato», and «Referanse».
 2. Press «Fyll inn fra lagerbeholdning» to load current products and enter each
    counted quantity.
@@ -65,9 +65,14 @@ FIFO), supplier purchase orders with printable PDFs and goods receipt
    credits `1460`; surplus debits `1460` and credits `4300`).
 4. Press «Fullfør varetelling» to inspect the variance table and voucher number.
    If account `1460` holds stock outside the stock module so the resulting
-   `1460` adjustment differs from the counted variance, Myntos stops and asks
-   for explicit confirmation before adjusting `1460`.
-5. If a posted stocktake voucher was wrong, reverse it under Lager with a
+   `1460` adjustment differs from the counted variance, Myntos stops and asks.
+   Press «Lagre tellingen uten å bokføre» to keep the count and leave the
+   accounts alone, or «Juster konto 1460 til lagerverdien» to adjust `1460`.
+5. Every count is kept under «Tidligere tellinger», also when everything matched:
+   the day, who recorded it, each item with quantity, unit and value, and the
+   total. That list is the documentation the rules ask for at year end
+   (bokføringsforskriften § 6-1), so count even if you expect no difference.
+6. If a posted stocktake voucher was wrong, reverse it under Lager with a
    written reason rather than from «Bilag» (the reversal unwinds both the
    `1460`/`4300` ledger voucher and the stocktake movements together).
 

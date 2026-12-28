@@ -438,22 +438,6 @@ def extract_visual_invoice_pdf(xml: str) -> tuple[bytes, str] | None:
     return None
 
 
-def extract_embedded_pdf(xml: str) -> tuple[bytes, str] | None:
-    """Extract the first valid embedded PDF from a stored EHF XML string, if any.
-
-    Prefers the visual invoice PDF when present and falls back to the first
-    valid PDF attachment for backwards compatibility.
-    """
-    attachments = extract_embedded_attachments(xml)
-    for att in attachments:
-        if att.is_invoice_pdf:
-            return att.content, att.filename
-    for att in attachments:
-        if att.mime_type == PDF_CONTENT_TYPE:
-            return att.content, att.filename
-    return None
-
-
 def _extract_document_extras_from_root(root: ET.Element) -> IncomingDocumentExtras:
     credited_invoice_number: str | None = None
     for billing_ref in _children(root, "BillingReference"):

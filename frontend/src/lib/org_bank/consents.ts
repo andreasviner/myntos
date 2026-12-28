@@ -16,7 +16,7 @@ import {
   needsInitialConsentSync,
   normaliseAndValidateBankUserId,
 } from '../bank_payments';
-import { clearStatus, el, setStatus, show } from '../dom';
+import { clearStatus, el, maybe, setStatus, show } from '../dom';
 import { t } from '../i18n';
 import {
   errorMessage,
@@ -26,11 +26,15 @@ import {
 } from './state';
 
 export function syncBankUserIdHelp(ctx: OrgBankContext): void {
-  const bankSel = el<HTMLSelectElement>('#bank-consent-bank');
-  const country = el<HTMLSelectElement>('#bank-consent-country').value || 'NO';
-  const branchField = el<HTMLElement>('#bank-consent-branch-field');
-  const branch = branchField.hidden ? null : el<HTMLSelectElement>('#bank-consent-branch').value || null;
-  const usage = el<HTMLSelectElement>('#bank-consent-usage').value || 'BUSINESS';
+  const bankSel = maybe<HTMLSelectElement>('#bank-tilgang-bank');
+  const countryEl = maybe<HTMLSelectElement>('#bank-tilgang-country');
+  const branchField = maybe<HTMLElement>('#bank-tilgang-branch-field');
+  const branchEl = maybe<HTMLSelectElement>('#bank-tilgang-branch');
+  const usageEl = maybe<HTMLSelectElement>('#bank-tilgang-usage');
+  if (bankSel === null) return;
+  const country = countryEl?.value || 'NO';
+  const branch = branchField === null || branchField.hidden ? null : branchEl?.value || null;
+  const usage = usageEl?.value || 'BUSINESS';
   const chosen = ctx.state.loadedBanks.find((b) => b.bic === bankSel.value);
 
   const guide = getBankUserIdGuide({
@@ -41,8 +45,10 @@ export function syncBankUserIdHelp(ctx: OrgBankContext): void {
     usage,
   });
 
-  el<HTMLLabelElement>('#bank-consent-user-id-label').textContent = guide.label;
-  el<HTMLInputElement>('#bank-consent-user-id').placeholder = guide.placeholder;
+  const userIdLabel = maybe<HTMLLabelElement>('#bank-tilgang-user-id-label');
+  if (userIdLabel !== null) userIdLabel.textContent = guide.label;
+  const userIdInput = maybe<HTMLInputElement>('#bank-tilgang-user-id');
+  if (userIdInput !== null) userIdInput.placeholder = guide.placeholder;
   el<HTMLElement>('#bank-userid-help-title').textContent = guide.title;
   el<HTMLElement>('#bank-userid-help-summary').textContent = guide.summary;
   const stepsEl = el<HTMLOListElement>('#bank-userid-help-steps');
@@ -55,10 +61,13 @@ export function syncBankUserIdHelp(ctx: OrgBankContext): void {
 }
 
 export function syncSelectedBankDetails(ctx: OrgBankContext): void {
-  const bankSel = el<HTMLSelectElement>('#bank-consent-bank');
-  const branchField = el<HTMLElement>('#bank-consent-branch-field');
-  const branchSel = el<HTMLSelectElement>('#bank-consent-branch');
-  const constraintsEl = el<HTMLElement>('#bank-consent-constraints');
+  const bankSel = maybe<HTMLSelectElement>('#bank-tilgang-bank');
+  const branchField = maybe<HTMLElement>('#bank-tilgang-branch-field');
+  const branchSel = maybe<HTMLSelectElement>('#bank-tilgang-branch');
+  const constraintsEl = maybe<HTMLElement>('#bank-tilgang-constraints');
+  if (bankSel === null || branchField === null || branchSel === null || constraintsEl === null) {
+    return;
+  }
   const chosen = ctx.state.loadedBanks.find((b) => b.bic === bankSel.value);
   if (!chosen) {
     show(branchField, false);
@@ -94,9 +103,10 @@ export function syncSelectedBankDetails(ctx: OrgBankContext): void {
 }
 
 export function renderBankDropdown(ctx: OrgBankContext): void {
-  const bankSel = el<HTMLSelectElement>('#bank-consent-bank');
-  const branchField = el<HTMLElement>('#bank-consent-branch-field');
-  const constraintsEl = el<HTMLElement>('#bank-consent-constraints');
+  const bankSel = maybe<HTMLSelectElement>('#bank-tilgang-bank');
+  const branchField = maybe<HTMLElement>('#bank-tilgang-branch-field');
+  const constraintsEl = maybe<HTMLElement>('#bank-tilgang-constraints');
+  if (bankSel === null) return;
   const prevVal = bankSel.value;
 
   bankSel.replaceChildren();
@@ -105,8 +115,8 @@ export function renderBankDropdown(ctx: OrgBankContext): void {
     opt.value = '';
     opt.textContent = 'Ingen banker lastet ennå';
     bankSel.append(opt);
-    show(branchField, false);
-    show(constraintsEl, false);
+    if (branchField !== null) show(branchField, false);
+    if (constraintsEl !== null) show(constraintsEl, false);
     return;
   }
   for (const bank of ctx.state.loadedBanks) {
@@ -143,17 +153,18 @@ export async function loadBanksForConsent(
 
 export function openConsentForm(ctx: OrgBankContext): void {
   ctx.state.consentFormOpen = true;
-  const form = el<HTMLFormElement>('#bank-consent-form');
+  const form = maybe<HTMLFormElement>('#bank-tilgang-form');
+  if (form === null) return;
   show(form, true);
   syncBankUserIdHelp(ctx);
   if (ctx.state.loadedBanks.length === 0) {
     void loadBanksForConsent(
       ctx,
-      (el<HTMLSelectElement>('#bank-consent-country').value as 'NO' | 'SE' | 'DK') || 'NO',
+      (maybe<HTMLSelectElement>('#bank-tilgang-country')?.value as 'NO' | 'SE' | 'DK') || 'NO',
     );
   }
   form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  el<HTMLSelectElement>('#bank-consent-bank').focus();
+  maybe<HTMLSelectElement>('#bank-tilgang-bank')?.focus();
 }
 
 export async function handleRefreshConsent(
@@ -162,14 +173,14 @@ export async function handleRefreshConsent(
   btn: HTMLButtonElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
-  const statusNode = el<HTMLElement>('#bank-consents-panel-status');
-  clearStatus(statusNode);
+  if (company === null || !ctx.mayWrite()) return;
+  const statusNode = maybe<HTMLElement>('#bank-tilganger-panel-status');
+  if (statusNode !== null) clearStatus(statusNode);
   btn.disabled = true;
   try {
     const detail = await getOpenBankingConsent(company.id, consentId, true);
     const acctCount = detail.connected_accounts.length;
-    if (detail.sca?.sca_type === 'qr') {
+    if (detail.sca?.sca_type === 'qr' && statusNode !== null) {
       showScaChallenge(detail.sca, statusNode, 'QR-kode oppdatert.');
     }
     if (
@@ -177,31 +188,37 @@ export async function handleRefreshConsent(
       ctx.mayWrite() &&
       needsInitialConsentSync(detail.connected_accounts)
     ) {
-      setStatus(
-        statusNode,
-        t(
-          'Samtykket er aktivt. Henter saldo og transaksjoner fra banken …',
-          'Consent is active. Fetching balance and transactions from the bank …',
-        ),
-        'ok',
-      );
-      try {
-        const syncRes = await syncAllOpenBankingAccounts(company.id, {});
+      if (statusNode !== null) {
         setStatus(
           statusNode,
-          formatSyncAllSummary(syncRes, {
-            prefix: t('Samtykket er aktivt.', 'Consent is active.'),
-          }),
-          syncRes.accounts_failed > 0 && syncRes.accounts_synced === 0 ? 'error' : 'ok',
-        );
-      } catch {
-        setStatus(
-          statusNode,
-          `Samtykkestatus: ${detail.provider_status || detail.effective_status}.${acctCount > 0 ? ` Fant ${acctCount} konto(er).` : ''}`,
+          t(
+            'Samtykket er aktivt. Henter saldo og transaksjoner fra banken …',
+            'Consent is active. Fetching balance and transactions from the bank …',
+          ),
           'ok',
         );
       }
-    } else {
+      try {
+        const syncRes = await syncAllOpenBankingAccounts(company.id, {});
+        if (statusNode !== null) {
+          setStatus(
+            statusNode,
+            formatSyncAllSummary(syncRes, {
+              prefix: t('Samtykket er aktivt.', 'Consent is active.'),
+            }),
+            syncRes.accounts_failed > 0 && syncRes.accounts_synced === 0 ? 'error' : 'ok',
+          );
+        }
+      } catch {
+        if (statusNode !== null) {
+          setStatus(
+            statusNode,
+            `Samtykkestatus: ${detail.provider_status || detail.effective_status}.${acctCount > 0 ? ` Fant ${acctCount} konto(er).` : ''}`,
+            'ok',
+          );
+        }
+      }
+    } else if (statusNode !== null) {
       setStatus(
         statusNode,
         `Samtykkestatus: ${detail.provider_status || detail.effective_status}.${acctCount > 0 ? ` Fant ${acctCount} konto(er).` : ''}`,
@@ -210,7 +227,9 @@ export async function handleRefreshConsent(
     }
     await ctx.actions.reload(true);
   } catch (error) {
-    setStatus(statusNode, errorMessage(error, 'Fikk ikke oppdatert samtykkestatus.'));
+    if (statusNode !== null) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke oppdatert samtykkestatus.'));
+    }
   } finally {
     btn.disabled = false;
   }
@@ -222,7 +241,7 @@ export async function handleRevokeConsent(
   btn: HTMLButtonElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (company === null || !ctx.mayWrite()) return;
   if (
     !window.confirm(
       t(
@@ -233,15 +252,17 @@ export async function handleRevokeConsent(
   ) {
     return;
   }
-  const statusNode = el<HTMLElement>('#bank-consents-panel-status');
-  clearStatus(statusNode);
+  const statusNode = maybe<HTMLElement>('#bank-tilganger-panel-status');
+  if (statusNode !== null) clearStatus(statusNode);
   btn.disabled = true;
   try {
     await revokeOpenBankingConsent(company.id, consentId);
-    setStatus(statusNode, 'Banksamtykket er tilbakekalt.', 'ok');
+    if (statusNode !== null) setStatus(statusNode, 'Banksamtykket er tilbakekalt.', 'ok');
     await ctx.actions.reload(true);
   } catch (error) {
-    setStatus(statusNode, errorMessage(error, 'Fikk ikke tilbakekalt samtykket.'));
+    if (statusNode !== null) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke tilbakekalt samtykket.'));
+    }
   } finally {
     btn.disabled = false;
   }
@@ -253,26 +274,30 @@ export async function handleToggleAutoSync(
   checkbox: HTMLInputElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
-  const statusNode = el<HTMLElement>('#bank-consents-panel-status');
-  clearStatus(statusNode);
+  if (company === null || !ctx.mayWrite()) return;
+  const statusNode = maybe<HTMLElement>('#bank-tilganger-panel-status');
+  if (statusNode !== null) clearStatus(statusNode);
   const nextValue = checkbox.checked;
   checkbox.disabled = true;
   try {
     await updateConsentAutoSync(company.id, consentId, nextValue);
-    setStatus(
-      statusNode,
-      nextValue
-        ? 'Automatisk synkronisering er skrudd på.'
-        : 'Automatisk synkronisering er satt på pause.',
-      'ok',
-    );
+    if (statusNode !== null) {
+      setStatus(
+        statusNode,
+        nextValue
+          ? 'Automatisk synkronisering er skrudd på.'
+          : 'Automatisk synkronisering er satt på pause.',
+        'ok',
+      );
+    }
   } catch (error) {
     checkbox.checked = !nextValue;
-    setStatus(
-      statusNode,
-      errorMessage(error, 'Fikk ikke oppdatert innstillingen for automatisk synkronisering.'),
-    );
+    if (statusNode !== null) {
+      setStatus(
+        statusNode,
+        errorMessage(error, 'Fikk ikke oppdatert innstillingen for automatisk synkronisering.'),
+      );
+    }
   } finally {
     checkbox.disabled = !ctx.mayManage() || !ctx.state.latestStatus?.plan_allowed;
   }
@@ -281,66 +306,78 @@ export async function handleToggleAutoSync(
 export function bindConsentEvents(ctx: OrgBankContext): void {
   el<HTMLButtonElement>('#bank-connect-btn').addEventListener('click', () => {
     if (!ctx.state.latestStatus?.plan_allowed || !ctx.mayManage()) return;
+    const form = maybe<HTMLFormElement>('#bank-tilgang-form');
     if (ctx.state.consentFormOpen) {
       ctx.state.consentFormOpen = false;
-      show(el<HTMLFormElement>('#bank-consent-form'), false);
+      if (form !== null) show(form, false);
     } else {
       openConsentForm(ctx);
     }
   });
 
-  el<HTMLButtonElement>('#bank-open-consent-btn').addEventListener('click', () => {
+  maybe<HTMLButtonElement>('#bank-open-tilgang-btn')?.addEventListener('click', () => {
     if (!ctx.state.latestStatus?.plan_allowed || !ctx.mayManage()) return;
     openConsentForm(ctx);
   });
 
-  el<HTMLButtonElement>('#bank-consent-close').addEventListener('click', () => {
+  maybe<HTMLButtonElement>('#bank-tilgang-close')?.addEventListener('click', () => {
     ctx.state.consentFormOpen = false;
-    show(el<HTMLFormElement>('#bank-consent-form'), false);
+    const form = maybe<HTMLFormElement>('#bank-tilgang-form');
+    if (form !== null) show(form, false);
   });
 
-  el<HTMLSelectElement>('#bank-consent-country').addEventListener('change', () => {
-    const cc = el<HTMLSelectElement>('#bank-consent-country').value as 'NO' | 'SE' | 'DK';
+  maybe<HTMLSelectElement>('#bank-tilgang-country')?.addEventListener('change', () => {
+    const cc =
+      (maybe<HTMLSelectElement>('#bank-tilgang-country')?.value as 'NO' | 'SE' | 'DK') || 'NO';
     void loadBanksForConsent(ctx, cc);
     syncBankUserIdHelp(ctx);
   });
-  el<HTMLSelectElement>('#bank-consent-bank').addEventListener('change', () =>
+  maybe<HTMLSelectElement>('#bank-tilgang-bank')?.addEventListener('change', () =>
     syncSelectedBankDetails(ctx),
   );
-  el<HTMLSelectElement>('#bank-consent-branch').addEventListener('change', () =>
+  maybe<HTMLSelectElement>('#bank-tilgang-branch')?.addEventListener('change', () =>
     syncBankUserIdHelp(ctx),
   );
-  el<HTMLSelectElement>('#bank-consent-usage').addEventListener('change', () =>
+  maybe<HTMLSelectElement>('#bank-tilgang-usage')?.addEventListener('change', () =>
     syncBankUserIdHelp(ctx),
   );
-  el<HTMLButtonElement>('#bank-userid-help-btn').addEventListener('click', () => {
-    const isOpen = !el<HTMLElement>('#bank-userid-help-box').hidden;
+  maybe<HTMLButtonElement>('#bank-userid-help-btn')?.addEventListener('click', () => {
+    const helpBox = maybe<HTMLElement>('#bank-userid-help-box');
+    const isOpen = helpBox !== null && !helpBox.hidden;
     setUserIdHelpOpen(!isOpen);
   });
-  el<HTMLButtonElement>('#bank-userid-help-close').addEventListener('click', () => {
+  maybe<HTMLButtonElement>('#bank-userid-help-close')?.addEventListener('click', () => {
     setUserIdHelpOpen(false);
-    el<HTMLButtonElement>('#bank-userid-help-btn').focus();
+    maybe<HTMLButtonElement>('#bank-userid-help-btn')?.focus();
   });
 
-  el<HTMLFormElement>('#bank-consent-form').addEventListener('submit', async (event) => {
+  maybe<HTMLFormElement>('#bank-tilgang-form')?.addEventListener('submit', async (event) => {
     event.preventDefault();
     const company = ctx.currentCompany();
-    if (company === null) return;
-    const statusNode = el<HTMLElement>('#bank-consent-status');
-    const submitBtn = el<HTMLButtonElement>('#bank-consent-submit');
+    if (company === null || !ctx.mayWrite()) return;
+    const statusNode = maybe<HTMLElement>('#bank-tilgang-status');
+    const submitBtn = maybe<HTMLButtonElement>('#bank-tilgang-submit');
+    if (statusNode === null || submitBtn === null) return;
     clearStatus(statusNode);
 
-    const acctVal = el<HTMLSelectElement>('#bank-consent-account').value;
-    const validDays = Number(el<HTMLSelectElement>('#bank-consent-valid-days').value) as 90 | 180;
-    const bic = el<HTMLSelectElement>('#bank-consent-bank').value || null;
+    const acctVal = maybe<HTMLSelectElement>('#bank-tilgang-account')?.value ?? '';
+    const validDays = Number(
+      maybe<HTMLSelectElement>('#bank-tilgang-valid-days')?.value ?? '180',
+    ) as 90 | 180;
+    const bic = maybe<HTMLSelectElement>('#bank-tilgang-bank')?.value || null;
     const country =
-      (el<HTMLSelectElement>('#bank-consent-country').value as 'NO' | 'SE' | 'DK') || 'NO';
-    const branchField = el<HTMLElement>('#bank-consent-branch-field');
-    const branch = branchField.hidden ? null : el<HTMLSelectElement>('#bank-consent-branch').value || null;
-    const rawUserId = el<HTMLInputElement>('#bank-consent-user-id').value;
+      (maybe<HTMLSelectElement>('#bank-tilgang-country')?.value as 'NO' | 'SE' | 'DK') || 'NO';
+    const branchField = maybe<HTMLElement>('#bank-tilgang-branch-field');
+    const branch =
+      branchField === null || branchField.hidden
+        ? null
+        : maybe<HTMLSelectElement>('#bank-tilgang-branch')?.value || null;
+    const userIdInput = maybe<HTMLInputElement>('#bank-tilgang-user-id');
+    const rawUserId = userIdInput?.value ?? '';
     const usage =
-      (el<HTMLSelectElement>('#bank-consent-usage').value as 'BUSINESS' | 'PRIVATE') || 'BUSINESS';
-    const orgOverride = el<HTMLInputElement>('#bank-onboarding-orgnr').value.trim() || null;
+      (maybe<HTMLSelectElement>('#bank-tilgang-usage')?.value as 'BUSINESS' | 'PRIVATE') ||
+      'BUSINESS';
+    const orgOverride = maybe<HTMLInputElement>('#bank-onboarding-orgnr')?.value.trim() || null;
     const chosen = ctx.state.loadedBanks.find((b) => b.bic === bic);
     const userIdCheck = normaliseAndValidateBankUserId({
       rawValue: rawUserId,
@@ -358,10 +395,10 @@ export function bindConsentEvents(ctx: OrgBankContext): void {
     if (userIdCheck.error) {
       setStatus(statusNode, userIdCheck.error);
       setUserIdHelpOpen(true);
-      el<HTMLInputElement>('#bank-consent-user-id').focus();
+      userIdInput?.focus();
       return;
     }
-    el<HTMLInputElement>('#bank-consent-user-id').value = bankUserId;
+    if (userIdInput !== null) userIdInput.value = bankUserId;
 
     submitBtn.disabled = true;
     submitBtn.textContent = 'Starter samtykke …';

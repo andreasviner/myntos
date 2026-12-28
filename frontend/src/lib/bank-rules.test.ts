@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   filterAndSortVoucherCandidates,
   fromOre,
-  ruleCriteriaParts,
-  ruleDirectionLabel,
   suggestAllocation,
   summariseAllocations,
   summariseComposite,
@@ -267,29 +265,6 @@ describe('filterAndSortVoucherCandidates', () => {
 });
 
 describe('rule helpers and validation', () => {
-  it('formats direction labels and matching criteria parts', () => {
-    expect(ruleDirectionLabel('inn')).toBe('Inn på konto');
-    expect(ruleDirectionLabel('ut')).toBe('Ut fra konto');
-    expect(ruleDirectionLabel('begge')).toBe('Inn og ut');
-
-    const parts = ruleCriteriaParts(
-      {
-        direction: 'ut',
-        match_text: 'gebyr',
-        match_counterparty: 'DNB',
-        min_amount: '10.00',
-        max_amount: '500.00',
-      },
-      (v) => `${v} kr`,
-    );
-    expect(parts).toEqual([
-      'Ut fra konto',
-      'tekst inneholder «gebyr»',
-      'motpart inneholder «DNB»',
-      'beløp 10.00 kr til 500.00 kr',
-    ]);
-  });
-
   it('validates bank rule drafts against backend invariants', () => {
     expect(
       validateRuleDraft({

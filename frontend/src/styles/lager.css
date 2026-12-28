@@ -1,0 +1,247 @@
+/* `/lager/`: lagersteder, beholdning, innkjøpsordrer og varetelling. */
+
+.lager-page .page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+.lager-page .page-head h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+}
+.lager-page .head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.lager-page .eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin: 0 0 0.35rem;
+}
+.lager-page .kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.9rem;
+  margin: 1.25rem 0;
+}
+.lager-page .kpi-card {
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 0.95rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.lager-page .kpi-label {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.lager-page .kpi-value {
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-strong);
+}
+.lager-page .kpi-card.is-warn {
+  border-color: var(--gold);
+  background: var(--gold-soft);
+}
+.lager-page .section-gap {
+  margin-top: 1.4rem;
+}
+.lager-page .section-gap-sm {
+  margin-top: 0.9rem;
+}
+.lager-page .card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.85rem 1rem;
+  margin-bottom: 1rem;
+}
+.lager-page .card-head > :first-child {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.lager-page .filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  flex-shrink: 0;
+}
+.lager-page #filter-warehouse {
+  width: auto;
+  min-width: 11rem;
+  max-width: 16rem;
+}
+.lager-page .two-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: 1.2rem;
+  margin-top: 1.2rem;
+}
+.lager-page .split-narrow {
+  display: grid;
+  grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+@media (max-width: 60rem) {
+  .lager-page .split-narrow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.lager-page .subform {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: 1rem 1.1rem;
+}
+.lager-page .subform h3 {
+  margin: 0 0 0.7rem;
+  font-size: 1.02rem;
+}
+.lager-page .field-row-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem;
+}
+.lager-page .check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.lager-page .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 0.85rem;
+}
+.lager-page .po-lines-wrap {
+  margin-top: 0.85rem;
+}
+.lager-page .po-lines-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+.lager-page .receipt-panel {
+  margin-top: 1rem;
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.lager-page .num {
+  text-align: right;
+  font-family: var(--font-numeric);
+}
+
+/* Dynamisk genererte rader og merkelapper. */
+.lager-page #stock-table .badge-ok {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.lager-page #stock-table .badge-warn {
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+.lager-page #stock-table .badge-danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.lager-page #stock-table .subtext,
+.lager-page #po-table .subtext {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.lager-page #warehouses-table .row-actions,
+.lager-page #po-table .row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+.lager-page #po-lines .line-row,
+.lager-page #st-lines .line-row,
+.lager-page #receipt-lines .line-row {
+  display: grid;
+  grid-template-columns: minmax(10rem, 1.2fr) minmax(10rem, 1.5fr) 6rem 7rem auto;
+  gap: 0.5rem;
+  align-items: end;
+  margin-bottom: 0.5rem;
+}
+.lager-page #st-lines .line-row {
+  grid-template-columns: minmax(12rem, 2fr) minmax(7.5rem, 9rem) minmax(9.5rem, 11rem) auto;
+}
+@media (max-width: 44rem) {
+  .lager-page #st-lines .line-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.lager-page #receipt-lines .line-row {
+  grid-template-columns: minmax(12rem, 2fr) 7rem 7rem 7rem;
+}
+
+/* Varetelling: ledeteksten står over første rad, og over hver rad på mobil. */
+.lager-page .st-field {
+  display: grid;
+  gap: 0.25rem;
+}
+.lager-page .st-field > span {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+@media (min-width: 44.01rem) {
+  .lager-page .line-row:not(:first-child) .st-field > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (max-width: 44rem) {
+  .lager-page .filter-bar {
+    flex-shrink: 1;
+  }
+  .lager-page #po-lines .line-row,
+  .lager-page #receipt-lines .line-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lager-page .line-row {
+    border-top: 1px solid var(--border);
+    padding-top: 0.6rem;
+  }
+}
+
+/* Listene fra tidligere varetellinger */
+.lager-page .st-counts-title {
+  margin: 0 0 0.6rem;
+  font-size: 1.02rem;
+}
+.lager-page .st-count {
+  border-top: 1px solid var(--border);
+  padding: 0.6rem 0;
+}
+.lager-page .st-count > summary {
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.lager-page .st-count-details {
+  margin: 0.4rem 0 0.6rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+}

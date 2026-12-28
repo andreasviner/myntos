@@ -365,7 +365,8 @@ export type KiQuestionSurface =
   | 'timelister'
   | 'ansatt'
   | 'faktura'
-  | 'bilag';
+  | 'bilag'
+  | 'analyse';
 
 export type KiQuestionTriageStatus =
   | 0
@@ -498,6 +499,82 @@ export const classifyOperatorKiQuestions = (
     asOperator(key, { method: 'POST' }),
   );
 };
+
+/** One background KI run (Analyse, KI-revisor, document reading). Never whose it is. */
+export interface OperatorKiRun {
+  number: number;
+  kind: string;
+  status: string;
+  error_code: string | null;
+  step: string | null;
+  done: number;
+  total: number;
+  level: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  last_sign_at: string;
+  waited_seconds: number;
+  worked_seconds: number;
+  lines: number;
+  problem_lines: number;
+  /** Active, but nothing heard from for two hours. */
+  stuck: boolean;
+}
+
+export interface OperatorKiRunLine {
+  at: string;
+  event: string;
+  outcome: string;
+  ref: number | null;
+  waited_ms: number | null;
+  took_ms: number | null;
+  /** Numbers and codes, never text from the books. */
+  facts: Record<string, unknown>;
+}
+
+export interface OperatorKiRunDocument {
+  attachment_id: number;
+  status: string;
+  certainty: string;
+  reasons: string[];
+  source: string;
+  pages: number | null;
+  prompt_version: number;
+  level: string;
+  failures: number;
+  read_at: string;
+}
+
+export interface OperatorKiRunDetail extends OperatorKiRun {
+  period_from: string | null;
+  period_to: string | null;
+  language: string;
+  tokens_total: number;
+  trail: OperatorKiRunLine[];
+  documents: OperatorKiRunDocument[];
+}
+
+export interface OperatorKiRunList {
+  total: number;
+  limit: number;
+  offset: number;
+  items: OperatorKiRun[];
+}
+
+export const listOperatorKiRunProblems = (
+  key: string,
+  options: { limit: number; offset: number },
+): Promise<OperatorKiRunList> => {
+  const { limit, offset } = options;
+  return request<OperatorKiRunList>(
+    `${DRIFT}/ki-kjoringer?problemer=true&dager=30&limit=${limit}&offset=${offset}`,
+    asOperator(key),
+  );
+};
+
+export const getOperatorKiRun = (key: string, number: number): Promise<OperatorKiRunDetail> =>
+  request<OperatorKiRunDetail>(`${DRIFT}/ki-kjoringer/${number}`, asOperator(key));
 
 export const setServerErrorStatus = (
   key: string,

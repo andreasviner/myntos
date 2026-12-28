@@ -55,6 +55,20 @@
 
   <div class="series-controls-row">
     <label class="field series-option-field">
+      <span>Prefiks (valgfritt)</span>
+      <input
+        type="text"
+        id="series-prefix-input"
+        maxlength="9"
+        placeholder="INV-"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <span class="field-hint" id="series-prefix-hint">
+        1–8 bokstaver eller tall, valgfritt bindestrek til slutt (f.eks. INV- eller FAK-).
+      </span>
+    </label>
+    <label class="field series-option-field">
       <span>Antall sifre</span>
       <select id="series-digits-select"></select>
     </label>
@@ -218,6 +232,7 @@
     min-width: 0;
   }
   .series-option-field select,
+  .series-option-field input,
   .series-next-field input {
     width: 100%;
     font-family: var(--font-numeric);

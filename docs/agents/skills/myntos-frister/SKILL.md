@@ -59,13 +59,15 @@ to approve.
    external call (`kilde: "beregnet"`, `skatteetaten_status: "ikke_hentet"`).
    Pass `?fra_skatteetaten=true` to also fetch official company-specific
    deadlines from Skatteetaten's Frister API through the company's approved
-   Altinn 3 systembruker (`ske-frister`): Skatteetaten's date wins over the
-   computed date (including extensions / utsatt frist), sets
-   `kilde: "skatteetaten"`, records the statutory date in `opprinnelig_frist`
-   when moved, and appends any extra Skatteetaten deadlines as
-   `kind: "annen_skattefrist"`. If Skatteetaten cannot be reached or no
-   systembruker is approved, it falls back cleanly to computed dates and
-   explains why in `skatteetaten_status` and `skatteetaten_melding`.
+   Altinn 3 systembruker (`ske-frister`): a date Skatteetaten confirms sets
+   `kilde: "skatteetaten"`, a later date (an extension, utsatt frist) wins over
+   the computed one and keeps it in `opprinnelig_frist`, and a deadline that
+   fits no computed row is added with Skatteetaten's own title, usually as
+   `kind: "annen_skattefrist"`. Skatteetaten does not say whether a duty is
+   met, so an added row has `done: null`, also when its date has passed. If
+   Skatteetaten cannot be reached or no systembruker is approved, it falls back
+   cleanly to computed dates and explains why in `skatteetaten_status` and
+   `skatteetaten_melding`.
 
    Each row of `frister`:
    - `kind`: `mva_melding` (the VAT return for one period, «termin»),
@@ -170,8 +172,12 @@ program»), or you can through myntos-mva.
   Altinn 3 systembruker covering `ske-frister` and `?fra_skatteetaten=true` can
   be used.
 - `skatteetaten_status` and `skatteetaten_melding`: outcome of the optional
-  Skatteetaten Frister API lookup (`ikke_hentet`, `hentet`, `ikke_konfigurert`,
-  `mangler_systembruker`, or `utilgjengelig`).
+  Skatteetaten Frister API lookup (`ikke_hentet`, `hentet`, `delvis_hentet`,
+  `ikke_konfigurert`, `mangler_systembruker`, or `utilgjengelig`).
+- `skatteetaten_mangler`: with `delvis_hentet`, what Skatteetaten's answer
+  lacked: `skatt`, `merverdiavgift`, `forfalte` (the deadlines that have
+  passed), or `ukjent`. The dates for that part are the computed ones. Repeat
+  `skatteetaten_melding`, and do not say that Skatteetaten has no such deadline.
 - `unmarked_zero_mva_terms`: past-deadline VAT periods with zero vouchers that
   fall inside the company's books and VAT registration window and have not been
   filed or marked as `annet_program` (nor superseded by a later delivered

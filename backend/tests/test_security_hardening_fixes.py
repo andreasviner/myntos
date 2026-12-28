@@ -26,6 +26,7 @@ from tests.conftest import (
     RecordingMailer,
     invite_to_company,
     join_company,
+    login_with_password,
     register,
     verify_latest_email,
     write,
@@ -277,17 +278,10 @@ def test_demoted_admin_and_owner_invitations_are_revoked_scoped_to_company(
 
     # Original owner also adds med-eier as admin on c2, where med-eier invites someone.
     write(client, "POST", "/api/v1/auth/logout")
-    write(
-        client, "POST", "/api/v1/auth/login", json={"email": "eier2@firma.no", "password": PASSWORD}
-    )
+    assert login_with_password(client, "eier2@firma.no", PASSWORD).status_code == 200
     c2_join_tok = invite_to_company(client, c2["id"], email="med-eier@firma.no", role="admin")
     write(client, "POST", "/api/v1/auth/logout")
-    write(
-        client,
-        "POST",
-        "/api/v1/auth/login",
-        json={"email": "med-eier@firma.no", "password": PASSWORD},
-    )
+    assert login_with_password(client, "med-eier@firma.no", PASSWORD).status_code == 200
     assert (
         write(
             client, "POST", "/api/v1/auth/invitations/accept", json={"token": c2_join_tok}
@@ -299,9 +293,7 @@ def test_demoted_admin_and_owner_invitations_are_revoked_scoped_to_company(
     # Original owner demotes med-eier from owner -> admin on c1:
     # pending OWNER invite on c1 must be revoked; MEMBER invite on c1 and c2 invite survive.
     write(client, "POST", "/api/v1/auth/logout")
-    write(
-        client, "POST", "/api/v1/auth/login", json={"email": "eier2@firma.no", "password": PASSWORD}
-    )
+    assert login_with_password(client, "eier2@firma.no", PASSWORD).status_code == 200
     members_c1 = client.get(f"/api/v1/companies/{c1['id']}/members").json()
     med_id = next(m["user_id"] for m in members_c1 if m["email"] == "med-eier@firma.no")
 

@@ -22,6 +22,7 @@ import {
 } from './api';
 import { toCompositeLineValues } from './composite_lines';
 import { clearStatus, el, setStatus } from './dom';
+import { postWithDuplicateConfirm } from './duplicate_supplier_confirm';
 import { t } from './i18n';
 import type { KiInputs } from './kiinput';
 import { parseOre } from './meldinger';
@@ -326,7 +327,7 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
     const paidByName = paidPrivately
       ? el<HTMLInputElement>('#mail-book-paid-by-name').value.trim() || null
       : null;
-    void bookIncomingMail(getCompany().id, mailId, {
+    const bookPayload = {
       ...(payloadLines !== null
         ? { lines: payloadLines }
         : {
@@ -359,8 +360,16 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
       supplier_bank_account: asSupplierInvoice
         ? el<HTMLInputElement>('#mail-book-bank-account').value.trim() || null
         : null,
-    })
-      .then(async (updated) => {
+    };
+    void postWithDuplicateConfirm((allowDuplicate) =>
+      bookIncomingMail(getCompany().id, mailId, {
+        ...bookPayload,
+        ...(allowDuplicate ? { allow_duplicate: true } : {}),
+      }),
+    )
+      .then(async (outcome) => {
+        if (outcome.status === 'cancelled') return;
+        const updated = outcome.value;
         if (target?.account_number) {
           rememberRecentDirectAccount(getCompany().id, target.account_number);
         }
@@ -487,7 +496,7 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
         const companyId = getCompany().id;
         const projectId = getSelectedProjectId?.() ?? null;
         const extraMailIds = getExtraMailIds?.() ?? [];
-        const updated = await bookIncomingMail(companyId, mailId, {
+        const payNowPayload = {
           ...(payloadLines !== null
             ? { lines: payloadLines }
             : {
@@ -508,7 +517,15 @@ export function wireMailDetailActions(options: WireMailDetailActionsOptions): vo
           payment_reference: el<HTMLInputElement>('#mail-book-kid').value.trim() || null,
           supplier_bank_account:
             el<HTMLInputElement>('#mail-book-bank-account').value.trim() || null,
-        });
+        };
+        const outcome = await postWithDuplicateConfirm((allowDuplicate) =>
+          bookIncomingMail(companyId, mailId, {
+            ...payNowPayload,
+            ...(allowDuplicate ? { allow_duplicate: true } : {}),
+          }),
+        );
+        if (outcome.status === 'cancelled') return;
+        const updated = outcome.value;
         if (target?.account_number) {
           rememberRecentDirectAccount(companyId, target.account_number);
         }

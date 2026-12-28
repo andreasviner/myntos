@@ -429,8 +429,8 @@ export const ORG_SEARCH_ITEMS: readonly OrgSearchItem[] = [
     id: 'ki',
     titleNb: 'KI i Myntos (slå KI av eller på)',
     titleEn: 'AI in Myntos (turn AI on or off)',
-    subtitleNb: 'Styr om innebygd KI brukes for bilagslesing, KI-chat og Dyp KI-analyse, med lenker til KI-planer og Kronel.',
-    subtitleEn: 'Control built-in AI for receipt reading, AI chat, and Deep AI analysis, with links to AI plans and Kronel.',
+    subtitleNb: 'Styr om innebygd KI brukes for bilagslesing, KI-chat og dyp analyse, med lenker til KI-planer og Kronel.',
+    subtitleEn: 'Control built-in AI for receipt reading, AI chat, and deep analysis, with links to AI plans and Kronel.',
     tab: 'tilpasning',
     anchorId: 'ki',
     keywordsNb:

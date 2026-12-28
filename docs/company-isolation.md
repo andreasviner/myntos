@@ -275,6 +275,54 @@ portals (`timelister.myntos.no` and `ansatt.myntos.no`):
   `start_my_clock`, `stop_my_clock`, `get_my_shifts`, `get_my_vacation_balance`,
   `list_my_payslips`).
 
+## Quotes and orders (`tilbud`) zero-books isolation
+
+Alongside `ansatt`, Myntos enforces a second structural zero-books role wall
+for **`OrganizationRole.TILBUD` (`tilbud`)** so a salesperson or estimator can
+draft and send quotes and order confirmations without seeing the company's
+accounting books:
+
+- **Permissions**: holds ONLY `quotes:read`, `quotes:write`, `customers:read`,
+  `customers:write`, and `products:read`; never `ledger:read`, `ledger:write`,
+  `member:read`, `organization:read`, `agent_key:create`, or `billing:manage`.
+- **Structural path wall**: `enforce_company_access_gates` in
+  `api/deps_key_admission.py` denies every company route outside `/tilbud*`
+  (excluding `POST /tilbud/{id}/til-faktura`), customer-only `/parties*`,
+  read-only `/produkter*`, quote-only `/utsendelse/*`, `/faktura/logo`, and
+  `/sikkerhet/2fa-policy` with 403 `permission_denied`.
+- **Scoped master data & redaction**: `GET /companies` exposes public Brreg
+  VAT registration fields needed to default quote VAT codes while keeping bank
+  accounts, inbox counts, data-sharing, BCC, and setup state redacted;
+  `/parties` is strictly restricted to `party_type="kunde"` (suppliers return
+  403); `/produkter` is strictly read-only and redacts `cost_price` to `null`;
+  `/utsendelse/delingslenker` and `/utsendelse/epost/*` are strictly scoped to
+  `document_kind="tilbud"`.
+- Verified exhaustively against the live OpenAPI schema in
+  `backend/tests/test_tilbud_role_isolation.py`.
+
+## Sales and invoicing (`faktura`) zero-books isolation & external accountant (`regnskapsforer`)
+
+- **`OrganizationRole.FAKTURA` (`faktura`)** extends the zero-books sales boundary
+  to outgoing invoicing: holds ONLY `invoices:read`, `invoices:write`,
+  `quotes:read`, `quotes:write`, `customers:read`, `customers:write`,
+  `products:read`, and `products:write`; never `ledger:read`, `ledger:write`,
+  `member:read`, `organization:read`, `agent_key:create`, or `billing:manage`.
+  `enforce_company_access_gates` blocks every route outside outgoing invoices,
+  credit notes, reminders, recurring invoices, quotes (including conversion to
+  draft invoice), customer-only parties, products (with `cost_price` redacted
+  and preserved on update), and sales delivery, while strictly denying payment
+  booking (`innbetalinger`, `utbetalinger`), bad-debt write-offs (`tapsfor`),
+  company-level invoice/Peppol settings writes, incoming EHF, bank/PSD2,
+  suppliers, payroll, general ledger, and payslip/deadline email logs.
+- **`OrganizationRole.REGNSKAPSFORER` (`regnskapsforer`)** sits cleanly between
+  `member` and `admin`: full accounting, payroll, chart-of-accounts
+  (`ledger:chart`), and year-end closing (`ledger:close`) access without
+  `organization:manage`, `member:manage`, `organization:delete`,
+  `billing:manage`, or `integration:manage`, and is included in privileged 2FA
+  and verified-email invitation checks.
+- Verified exhaustively against the live OpenAPI schema in
+  `backend/tests/test_faktura_and_regnskapsforer_roles.py`.
+
 ---
 
 ## Gaps

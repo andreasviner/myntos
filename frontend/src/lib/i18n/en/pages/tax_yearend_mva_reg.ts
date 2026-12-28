@@ -10,7 +10,6 @@ export const MVA_REG_EXACT: TranslationDict = {
   'Følg 50 000 kr-grensen for merverdiavgift, aktiver mva-registrering, etterfakturer mva og før tilbakegående avgiftsoppgjør (§ 8-6).':
     'Track the 50,000 NOK VAT threshold, activate VAT registration, issue supplemental VAT invoices, and claim retroactive input VAT (§ 8-6).',
   Brødsmulesti: 'Breadcrumb',
-  'Mva-registrering': 'VAT registration',
   'Følg avgiftspliktig omsetning mot mva-grensen, aktiver registreringen når den er godkjent, etterfakturer mva på kryssingsfakturaer og krev tilbake mva på oppstartskjøp.':
     'Track taxable turnover against the VAT threshold, activate registration once approved, issue supplemental VAT invoices on crossing invoices, and reclaim VAT on startup purchases.',
   'Ikke aktuelt for privatperson': 'Not applicable for private individuals',
@@ -56,7 +55,6 @@ export const MVA_REG_EXACT: TranslationDict = {
   'Aktiver mva-registrering i steget over først, så blir etterfaktureringen klar til å forhåndsvises og utstedes.':
     'Activate VAT registration in the step above first to preview and issue supplemental VAT invoices.',
   Innbetalt: 'Paid',
-  'Mva-sats': 'VAT rate',
   'Ingen utstedte 0 %-fakturaer venter på etterfakturering av mva.':
     'No issued 0 % invoices are waiting for supplemental VAT invoicing.',
   Nettobeløp: 'Net amount',
@@ -65,10 +63,6 @@ export const MVA_REG_EXACT: TranslationDict = {
   'Allerede innbetalt (overføres)': 'Already paid (transferred)',
   'Gjenstår for kunden å betale': 'Remaining for customer to pay',
   Linje: 'Line',
-  'Mva-kode': 'VAT code',
-  Netto: 'Net',
-  Mva: 'VAT',
-  Sum: 'Total',
   'Ny fakturadato': 'New invoice date',
   'Merknad på den nye fakturaen': 'Note on the replacement invoice',
   'Utsted kreditnota og ny faktura med mva': 'Issue credit note and new VAT invoice',
@@ -96,7 +90,6 @@ export const MVA_REG_EXACT: TranslationDict = {
     'and credits the original expense or asset accounts with the VAT amount so the deduction is included in the VAT return and account 2710 reconciles to 0.00 NOK.',
   'Kjøp og konto': 'Purchase and account',
   'Opprinnelig brutto': 'Original gross',
-  'Inngående mva': 'Input VAT',
   'Ingen ubehandlede kjøp funnet i 3-årsperioden før registrering. Bruk «Legg til manuelt kjøp» dersom du har eldre kvitteringer fra før Myntos.':
     'No unclaimed purchases found in the 3-year period before registration. Use "Add manual purchase" if you have older receipts from before Myntos.',
   'Manuelle kjøp (før Myntos)': 'Manual purchases (prior to Myntos)',
@@ -111,7 +104,6 @@ export const MVA_REG_EXACT: TranslationDict = {
   'Kopier merknad': 'Copy note',
   'Åpne mva-meldingen →': 'Open VAT return →',
   'Bokførte tilbakegående oppgjør': 'Posted retroactive deductions',
-  Linjer: 'Lines',
   'Sum mva': 'Total VAT',
   // Updated links on /mva/ and /mva-justeringer/
   'Kontroller og send mva-meldingen linje for linje til Skatteetaten. Se':
@@ -127,4 +119,23 @@ export const MVA_REG_EXACT: TranslationDict = {
   'Bruk': 'Use',
   'for 50 000 kr-grensen, automatisk etterfakturering av mva og tilbakegående avgiftsoppgjør (§ 8-6). Skal etterfakturert mva flyttes til en annen termin (mval § 15-9), bruker du «Flytt mva mellom terminer» under.':
     'for the 50,000 NOK threshold, automated supplemental VAT invoicing, and retroactive input VAT deduction (§ 8-6). To move supplemental VAT to another period (mval § 15-9), use "Move VAT between periods" below.',
+  // GAP-P15 excluded income breakdown & external prior turnover
+  'Ikke-medregnet omsetning (siste 12 mnd.)': 'Excluded revenue (last 12 months)',
+  'Føringer på kontoer utenfor 3000–3199 eller med mva-kode 6 holdes utenfor 50 000 kr-grensen. Hvis avgiftspliktig salg er bokført på feil konto, kan du omklassifisere via':
+    'Entries on accounts outside 3000–3199 or using VAT code 6 are excluded from the 50,000 NOK threshold. If taxable sales were posted to the wrong account, you can reclassify them via',
+  Journal: 'Journal',
+  Føringer: 'Entries',
+  'Bilag og veiledning': 'Vouchers and guidance',
+  'Ekstern omsetning før oppstart': 'External turnover prior to start',
+  'Flyttet du til Myntos midt i året med bare inngående balanse? Registrer avgiftspliktig omsetning fra tidligere regnskapssystem for å få riktig 12-måneders grenseberegning. Tallet brukes bare for mva-grensen, aldri i mva-meldingen eller skattemeldingen.':
+    'Migrated to Myntos mid-year with opening balances only? Record taxable turnover from your previous accounting software for accurate 12-month threshold tracking. This figure is used solely for VAT threshold tracking, never in the VAT return or tax return.',
+  'Utløpt (eldre enn 12 mnd.)': 'Expired (older than 12 months)',
+  'Bokført i Myntos (12 mnd.)': 'Booked in Myntos (12 months)',
+  'Ekstern omsetning medregnet': 'External turnover included',
+  'Samlet avgiftspliktig omsetning': 'Total taxable turnover',
+  'Ekstern avgiftspliktig omsetning (kr)': 'External taxable turnover (NOK)',
+  'Siste dato omsetningen gjelder til (kan ikke være i fremtiden).':
+    'Latest date covered by this turnover (cannot be in the future).',
+  'F.eks. Omsetning jan–apr i tidligere program': 'E.g. Turnover Jan–Apr in previous software',
+  'Lagre ekstern omsetning': 'Save external turnover',
 };

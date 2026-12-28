@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -13,6 +14,7 @@ from myntos.core.clock import oslo_today
 from myntos.domain.faktura.errors import InvalidNumberSeriesError, NumberSeriesConflictError
 from myntos.domain.faktura.models import (
     DEFAULT_DOCUMENT_NUMBER_FORMAT,
+    DEFAULT_DOCUMENT_PREFIX,
     DEFAULT_SEQUENTIAL_DIGITS,
     DEFAULT_YEAR_DIGITS,
     DEFAULT_YEAR_SEPARATOR,
@@ -36,6 +38,61 @@ from myntos.domain.ledger.test_company import (
 # --- Issuing -------------------------------------------------------------------------
 
 _MAX_SERIES_NUMBER = 999_999_999
+# Optional alphanumeric prefix: 1-8 uppercase ASCII letters/digits starting with
+# a letter, optionally ending with a single hyphen (e.g. "INV-", "FAK-", "A-", "INV").
+# Maximum 9 characters keeps the longest formatted number (including "TEST-", a
+# four-digit year, hyphen, and 9-digit counter = 28 chars) well inside
+# SalesDocument.document_number (String(32)).
+_DOCUMENT_PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]{0,7}-?$", re.ASCII)
+_FALLBACK_YEAR_PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]{0,7}?(?=(?:19|20)\d{2}-\d+$)", re.ASCII)
+_FALLBACK_HYPHEN_PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]{0,7}-", re.ASCII)
+_FALLBACK_ALPHA_PREFIX_RE = re.compile(r"^[A-Z]{1,8}(?=\d)", re.ASCII)
+
+
+def normalize_document_prefix(raw: str) -> str:
+    """Trim, uppercase, and validate an optional custom invoice number prefix.
+
+    Empty or whitespace-only input normalises to ``""`` (no prefix). Non-empty
+    prefixes must match ``^[A-Z][A-Z0-9]{0,7}-?$`` (1-8 ASCII letters/digits
+    starting with a letter, optionally followed by ``-``). ``TEST-`` is
+    reserved for non-statutory practice invoices on test companies so real
+    invoices are never misclassified as ``TESTFAKTURA``.
+    """
+    cleaned = raw.strip().upper()
+    if not cleaned:
+        return DEFAULT_DOCUMENT_PREFIX
+    if not _DOCUMENT_PREFIX_RE.fullmatch(cleaned):
+        raise InvalidNumberSeriesError(
+            "prefiks må bestå av 1 til 8 bokstaver eller tall (A-Z, 0-9), starte med en "
+            "bokstav, og kan valgfritt avsluttes med bindestrek (f.eks. «INV-» eller «FAK-»)"
+        )
+    if cleaned.startswith(TEST_DOCUMENT_PREFIX):
+        raise InvalidNumberSeriesError(
+            "prefikset «TEST-» er forbeholdt testforetak og kan ikke brukes på vanlige fakturaer"
+        )
+    return cleaned
+
+
+def strip_document_prefix(
+    document_number: str,
+    *,
+    prefix: str = DEFAULT_DOCUMENT_PREFIX,
+) -> str:
+    """Strip ``TEST-`` and an optional custom prefix before parsing sequence bounds."""
+    core = strip_test_document_prefix(document_number)
+    if prefix and core.startswith(prefix):
+        return core[len(prefix) :]
+    if core and not core[0].isdigit():
+        year_match = _FALLBACK_YEAR_PREFIX_RE.match(core)
+        if year_match is not None:
+            return core[year_match.end() :]
+        hyphen_match = _FALLBACK_HYPHEN_PREFIX_RE.match(core)
+        if hyphen_match is not None:
+            return core[hyphen_match.end() :]
+        alpha_match = _FALLBACK_ALPHA_PREFIX_RE.match(core)
+        if alpha_match is not None:
+            return core[alpha_match.end() :]
+    return core
 
 
 @dataclass(frozen=True)
@@ -43,6 +100,8 @@ class NumberSeriesStatus:
     """Snapshot of a company's invoice numbering settings and § 5-1-3 bounds."""
 
     number_format: DocumentNumberFormat
+    prefix: str
+    can_change_prefix: bool
     sequence_digits: int
     year_digits: int
     year_separator: str
@@ -69,24 +128,28 @@ def format_document_number(
     year_digits: int = DEFAULT_YEAR_DIGITS,
     year_separator: str = DEFAULT_YEAR_SEPARATOR,
     sequential_digits: int = DEFAULT_SEQUENTIAL_DIGITS,
+    prefix: str = DEFAULT_DOCUMENT_PREFIX,
     is_test: bool = False,
 ) -> str:
-    """Format a sequence integer according to ``number_format`` and digit settings.
+    """Format a sequence integer according to ``number_format``, ``prefix``, and digit settings.
 
     ``YEAR_SEQUENCE`` prefixes the four-digit calendar year and optional
     separator (``"-"`` or ``""``), zero-padding the sequence to at least
     ``year_digits`` (2..6, growing naturally past the width without truncation).
     ``SEQUENTIAL`` outputs plain integers when ``sequential_digits == 1``
     (``1, 2, 1051``) or zero-padded integers for ``2..6`` (``0001, 0002``).
+    An optional ``prefix`` (e.g. ``"INV-"`` or ``"FAK-"``) is prepended before
+    the formatted body (e.g. ``"INV-2026-0001"`` or ``"FAK-1001"``).
     For test companies (``is_test=True``), prepends ``TEST-`` so internal
     ledger references can never be confused with a statutory § 5-1-3 series.
     """
     if number_format is DocumentNumberFormat.YEAR_SEQUENCE:
-        formatted = f"{year}{year_separator}{sequence:0{year_digits}d}"
+        body = f"{year}{year_separator}{sequence:0{year_digits}d}"
     elif sequential_digits > 1:
-        formatted = f"{sequence:0{sequential_digits}d}"
+        body = f"{sequence:0{sequential_digits}d}"
     else:
-        formatted = str(sequence)
+        body = str(sequence)
+    formatted = f"{prefix}{body}"
     return f"{TEST_DOCUMENT_PREFIX}{formatted}" if is_test else formatted
 
 
@@ -124,8 +187,11 @@ def _highest_issued_in_mode(
     number_format: DocumentNumberFormat,
     year: int,
     year_series_by_year: dict[int, int],
+    prefix: str = DEFAULT_DOCUMENT_PREFIX,
 ) -> int | None:
-    normalised_docs = [(strip_test_document_prefix(num), doc_date) for num, doc_date in issued_docs]
+    normalised_docs = [
+        (strip_document_prefix(num, prefix=prefix), doc_date) for num, doc_date in issued_docs
+    ]
     if number_format is DocumentNumberFormat.SEQUENTIAL:
         parsed = [
             int(num)
@@ -134,11 +200,11 @@ def _highest_issued_in_mode(
             and _unseparated_year_sequence(num, doc_date, year_series_by_year) is None
         ]
         return max(parsed) if parsed else None
-    prefix = f"{int(year)}-"
+    year_prefix = f"{int(year)}-"
     parsed_year: list[int] = []
     for num, doc_date in normalised_docs:
-        if num.startswith(prefix):
-            suffix = num[len(prefix) :]
+        if num.startswith(year_prefix):
+            suffix = num[len(year_prefix) :]
             if suffix.isascii() and suffix.isdigit():
                 parsed_year.append(int(suffix))
                 continue
@@ -186,6 +252,7 @@ async def _next_document_number(db: AsyncSession, company: Company, *, issue_dat
         series = DocumentSeries(
             company_id=company.id,
             number_format=DEFAULT_DOCUMENT_NUMBER_FORMAT,
+            prefix=DEFAULT_DOCUMENT_PREFIX,
             year_digits=DEFAULT_YEAR_DIGITS,
             year_separator=DEFAULT_YEAR_SEPARATOR,
             sequential_digits=DEFAULT_SEQUENTIAL_DIGITS,
@@ -218,6 +285,7 @@ async def _next_document_number(db: AsyncSession, company: Company, *, issue_dat
             year_digits=series.year_digits,
             year_separator=series.year_separator,
             sequential_digits=series.sequential_digits,
+            prefix=series.prefix,
             is_test=bool(getattr(company, "is_test", False)),
         )
 
@@ -231,6 +299,7 @@ async def _next_document_number(db: AsyncSession, company: Company, *, issue_dat
         year_digits=series.year_digits,
         year_separator=series.year_separator,
         sequential_digits=series.sequential_digits,
+        prefix=series.prefix,
         is_test=bool(getattr(company, "is_test", False)),
     )
 
@@ -252,6 +321,7 @@ async def peek_next_document_number(
     effective_date = on or oslo_today()
     series = await db.scalar(select(DocumentSeries).where(DocumentSeries.company_id == company.id))
     fmt = series.number_format if series is not None else DEFAULT_DOCUMENT_NUMBER_FORMAT
+    prefix = series.prefix if series is not None else DEFAULT_DOCUMENT_PREFIX
     year_digits = series.year_digits if series is not None else DEFAULT_YEAR_DIGITS
     year_separator = series.year_separator if series is not None else DEFAULT_YEAR_SEPARATOR
     sequential_digits = (
@@ -271,6 +341,7 @@ async def peek_next_document_number(
             year_digits=year_digits,
             year_separator=year_separator,
             sequential_digits=sequential_digits,
+            prefix=prefix,
             is_test=bool(getattr(company, "is_test", False)),
         )
     seq_next = series.next_number if series is not None else 1
@@ -281,6 +352,7 @@ async def peek_next_document_number(
         year_digits=year_digits,
         year_separator=year_separator,
         sequential_digits=sequential_digits,
+        prefix=prefix,
         is_test=bool(getattr(company, "is_test", False)),
     )
 
@@ -299,6 +371,7 @@ async def get_number_series(
     issued_docs = await _issued_documents_meta(db, company)
 
     fmt = series.number_format if series is not None else DEFAULT_DOCUMENT_NUMBER_FORMAT
+    prefix = series.prefix if series is not None else DEFAULT_DOCUMENT_PREFIX
     year_digits = series.year_digits if series is not None else DEFAULT_YEAR_DIGITS
     year_separator = series.year_separator if series is not None else DEFAULT_YEAR_SEPARATOR
     sequential_digits = (
@@ -311,6 +384,7 @@ async def get_number_series(
         number_format=DocumentNumberFormat.SEQUENTIAL,
         year=year,
         year_series_by_year=year_series_by_year,
+        prefix=prefix,
     )
     seq_min = max(seq_counter, (seq_highest + 1) if seq_highest is not None else 1)
 
@@ -320,6 +394,7 @@ async def get_number_series(
         number_format=DocumentNumberFormat.YEAR_SEQUENCE,
         year=year,
         year_series_by_year=year_series_by_year,
+        prefix=prefix,
     )
     year_min = max(year_counter, (year_highest + 1) if year_highest is not None else 1)
 
@@ -336,6 +411,8 @@ async def get_number_series(
 
     return NumberSeriesStatus(
         number_format=fmt,
+        prefix=prefix,
+        can_change_prefix=len(issued_docs) == 0,
         sequence_digits=active_digits,
         year_digits=year_digits,
         year_separator=year_separator,
@@ -349,6 +426,7 @@ async def get_number_series(
             year_digits=year_digits,
             year_separator=year_separator,
             sequential_digits=sequential_digits,
+            prefix=prefix,
             is_test=bool(getattr(company, "is_test", False)),
         ),
         minimum_next_number=active_min,
@@ -368,20 +446,26 @@ async def update_number_series(
     *,
     company: Company,
     number_format: DocumentNumberFormat | None = None,
+    prefix: str | None = None,
     next_number: int | None = None,
     year: int | None = None,
     sequence_digits: int | None = None,
     year_separator: str | None = None,
     today: date | None = None,
 ) -> NumberSeriesStatus:
-    """Update a company's invoice numbering format, digit width, separator, and/or next counter.
+    """Update a company's invoice numbering format, prefix, digit width, separator, and/or counter.
 
     Enforces bokføringsforskriften § 5-1-3:
     - Already-issued documents are never altered.
-    - Switching between ``year_sequence`` (e.g. ``2026-0001`` or ``20260001``)
-      and ``sequential`` (e.g. ``1, 2, 3`` or ``0001, 0002``) preserves each
-      format's own monotonic counter and digit preferences so neither series
-      can ever collide with an already-issued number.
+    - Changing ``prefix`` is only allowed before the company has issued its
+      first invoice or credit note, keeping the company's series consistent
+      across formats and cross-year backdating. Re-sending the current prefix
+      (or omitting ``prefix``) remains allowed after documents are issued.
+    - Switching between ``year_sequence`` (e.g. ``2026-0001``, ``20260001``, or
+      ``INV-2026-0001``) and ``sequential`` (e.g. ``1, 2, 3``, ``0001, 0002``,
+      or ``FAK-1001``) preserves each format's own monotonic counter and digit
+      preferences so neither series can ever collide with an already-issued
+      number.
     - ``next_number`` may only move forward within the chosen format (and year
       for ``year_sequence``), never backwards or onto an already-issued
       document number.
@@ -395,6 +479,8 @@ async def update_number_series(
     if year is not None and not 1900 <= year <= 9999:
         raise InvalidNumberSeriesError("årstallet må være et firesifret årstall")
 
+    normalised_prefix = normalize_document_prefix(prefix) if prefix is not None else None
+
     series = await db.scalar(
         select(DocumentSeries).where(DocumentSeries.company_id == company.id).with_for_update()
     )
@@ -402,6 +488,7 @@ async def update_number_series(
         series = DocumentSeries(
             company_id=company.id,
             number_format=DEFAULT_DOCUMENT_NUMBER_FORMAT,
+            prefix=DEFAULT_DOCUMENT_PREFIX,
             year_digits=DEFAULT_YEAR_DIGITS,
             year_separator=DEFAULT_YEAR_SEPARATOR,
             sequential_digits=DEFAULT_SEQUENTIAL_DIGITS,
@@ -411,6 +498,7 @@ async def update_number_series(
         await db.flush()
 
     target_format = number_format if number_format is not None else series.number_format
+    target_prefix = normalised_prefix if normalised_prefix is not None else series.prefix
     if target_format is DocumentNumberFormat.SEQUENTIAL:
         if year is not None:
             raise InvalidNumberSeriesError(
@@ -458,8 +546,15 @@ async def update_number_series(
     )
 
     issued_docs = await _issued_documents_meta(db, company)
+    if target_prefix != series.prefix and issued_docs:
+        raise NumberSeriesConflictError(
+            "kan ikke endre prefiks etter at det allerede er utstedt fakturaer eller "
+            "kreditnotaer (bokføringsforskriften § 5-1-3 krever en sammenhengende nummerserie)"
+        )
+
     issued_set = {num for num, _ in issued_docs}
     year_series_by_year = await _year_series_map(db, company)
+    is_test = bool(getattr(company, "is_test", False))
 
     if target_format is DocumentNumberFormat.YEAR_SEQUENCE:
         year_series = await db.scalar(
@@ -476,6 +571,7 @@ async def update_number_series(
             number_format=DocumentNumberFormat.YEAR_SEQUENCE,
             year=target_year,
             year_series_by_year=year_series_by_year,
+            prefix=target_prefix,
         )
         minimum_allowed = max(
             current_counter, (highest_issued + 1) if highest_issued is not None else 1
@@ -487,6 +583,8 @@ async def update_number_series(
                 year=target_year,
                 year_digits=target_year_digits,
                 year_separator=target_year_separator,
+                prefix=target_prefix,
+                is_test=is_test,
             )
             raise NumberSeriesConflictError(
                 f"kan ikke sette neste løpenummer til {next_number} for {target_year}: "
@@ -500,6 +598,8 @@ async def update_number_series(
             year=target_year,
             year_digits=target_year_digits,
             year_separator=target_year_separator,
+            prefix=target_prefix,
+            is_test=is_test,
         )
         if candidate in issued_set:
             raise NumberSeriesConflictError(
@@ -507,6 +607,7 @@ async def update_number_series(
                 f"eller et annet format"
             )
         series.number_format = DocumentNumberFormat.YEAR_SEQUENCE
+        series.prefix = target_prefix
         series.year_digits = target_year_digits
         series.year_separator = target_year_separator
         if year_series is None:
@@ -523,6 +624,7 @@ async def update_number_series(
             number_format=DocumentNumberFormat.SEQUENTIAL,
             year=effective_date.year,
             year_series_by_year=year_series_by_year,
+            prefix=target_prefix,
         )
         minimum_allowed = max(
             current_counter, (highest_issued + 1) if highest_issued is not None else 1
@@ -533,6 +635,8 @@ async def update_number_series(
                 minimum_allowed,
                 year=effective_date.year,
                 sequential_digits=target_sequential_digits,
+                prefix=target_prefix,
+                is_test=is_test,
             )
             raise NumberSeriesConflictError(
                 f"kan ikke sette neste fakturanummer til {next_number}: fakturaserien kan ikke "
@@ -545,6 +649,8 @@ async def update_number_series(
             desired,
             year=effective_date.year,
             sequential_digits=target_sequential_digits,
+            prefix=target_prefix,
+            is_test=is_test,
         )
         if candidate in issued_set:
             raise NumberSeriesConflictError(
@@ -552,6 +658,7 @@ async def update_number_series(
                 f"eller et annet format"
             )
         series.number_format = DocumentNumberFormat.SEQUENTIAL
+        series.prefix = target_prefix
         series.sequential_digits = target_sequential_digits
         series.next_number = desired
 

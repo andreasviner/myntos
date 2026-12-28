@@ -15,40 +15,51 @@ or pulled live from Altinn 3 Correspondence API (``deklarasjonsoversikt-altinn3`
 using the company's approved Altinn 3 systembruker. Pulled and imported rows
 always start in status ``registrert`` and are never auto-booked into the ledger.
 
+The VAT basis is the statistical value plus duty and other import charges
+(§ 4-11, see :mod:`~myntos.domain.skatt_ekstra.toll.basis`). A declaration whose
+duty share is unknown is registered, but waits for the answer before booking.
+
 Booking posts a balanced ``BILAG`` voucher using a memo cost-account basis pair
 (so the foreign supplier invoice is not double-counted in cost of goods) with
 SAF-T ``TaxInformation`` on the debit basis line and reverse-charge postings to
 ``2711`` (deductible input import VAT) and ``2700`` (output import VAT), ensuring
 exact agreement between the ledger, ``MVA-melding``, and VAT reconciliation.
+Duty and freight are owed to the supplier who is named, on ``2400``, or wait on
+``2990``. A booked declaration is corrected by reversing its voucher and booking it
+again (:mod:`~myntos.domain.skatt_ekstra.toll.booking`).
 """
 
 from __future__ import annotations
 
 from myntos.domain.skatt_ekstra.toll.altinn import (
-    _is_altinn_correspondence_available,
-    _is_pdf_attachment,
-    _is_published_attachment,
-    _is_structured_attachment,
-    _map_correspondence_error,
-    _resolve_pull_date_range,
     get_altinn_toll_status,
     pull_declarations_from_altinn,
 )
-from myntos.domain.skatt_ekstra.toll.crud import (
-    _require_active_account,
+from myntos.domain.skatt_ekstra.toll.basis import (
+    VatBasisSource,
+    basis_source,
+    freight_part,
+)
+from myntos.domain.skatt_ekstra.toll.booking import (
     book_declaration,
+    reverse_declaration,
+)
+from myntos.domain.skatt_ekstra.toll.crud import (
     create_declaration,
     get_declaration,
     list_declarations,
+    set_vat_basis,
 )
 from myntos.domain.skatt_ekstra.toll.csv_zip import (
-    _extract_csv_freight_duty,
     _is_zip_bytes,
     _parse_single_customs_file,
-    _parse_tolletaten_csv,
     _pick,
-    _validate_zip_member_path,
     extract_customs_files_from_zip,
+)
+from myntos.domain.skatt_ekstra.toll.followup import (
+    FollowUp,
+    ReversalBlock,
+    follow_ups,
 )
 from myntos.domain.skatt_ekstra.toll.imports import (
     _apply_parsed_items,
@@ -88,27 +99,10 @@ from myntos.domain.skatt_ekstra.toll.types import (
     validate_customs_code,
 )
 from myntos.domain.skatt_ekstra.toll.xml_parser import (
-    _child_text,
-    _direct_or_header_type_values,
-    _extract_importer_orgnr,
-    _extract_scope_freight_duty,
-    _extract_xml_customs_value,
-    _extract_xml_declaration_number,
-    _extract_xml_freight_duty,
-    _header_all_texts,
-    _header_party_name,
-    _header_text,
     _is_export_declaration,
-    _is_export_procedure_code,
-    _item_elements,
-    _iter_header_nodes,
-    _local_tag,
-    _normalize_norwegian,
     _normalize_orgnr_value,
-    _parse_date_text,
     _parse_tolletaten_xml,
     _resolve_mva_code_hint,
-    _sum_decimal_texts,
 )
 
 __all__ = [
@@ -138,52 +132,33 @@ __all__ = [
     "AltinnCustomsStatusCode",
     "CustomsImportResult",
     "CustomsImportRowResult",
+    "FollowUp",
     "ParsedCustomsRow",
+    "ReversalBlock",
+    "VatBasisSource",
     "_SkippedCustomsRow",
     "_apply_parsed_items",
-    "_child_text",
-    "_direct_or_header_type_values",
-    "_extract_csv_freight_duty",
-    "_extract_importer_orgnr",
-    "_extract_scope_freight_duty",
-    "_extract_xml_customs_value",
-    "_extract_xml_declaration_number",
-    "_extract_xml_freight_duty",
-    "_header_all_texts",
-    "_header_party_name",
-    "_header_text",
-    "_is_altinn_correspondence_available",
     "_is_export_declaration",
-    "_is_export_procedure_code",
-    "_is_pdf_attachment",
-    "_is_published_attachment",
-    "_is_structured_attachment",
     "_is_zip_bytes",
-    "_item_elements",
-    "_iter_header_nodes",
-    "_local_tag",
-    "_map_correspondence_error",
-    "_normalize_norwegian",
     "_normalize_orgnr_value",
-    "_parse_date_text",
     "_parse_single_customs_file",
-    "_parse_tolletaten_csv",
     "_parse_tolletaten_xml",
     "_pick",
-    "_require_active_account",
     "_resolve_mva_code_hint",
-    "_resolve_pull_date_range",
-    "_sum_decimal_texts",
     "_validate_currency",
-    "_validate_zip_member_path",
+    "basis_source",
     "book_declaration",
     "compute_customs_vat",
     "create_declaration",
     "extract_customs_files_from_zip",
+    "follow_ups",
+    "freight_part",
     "get_altinn_toll_status",
     "get_declaration",
     "import_declarations",
     "list_declarations",
     "pull_declarations_from_altinn",
+    "reverse_declaration",
+    "set_vat_basis",
     "validate_customs_code",
 ]

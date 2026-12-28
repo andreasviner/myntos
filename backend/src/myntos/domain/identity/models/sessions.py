@@ -65,6 +65,13 @@ class UserEmailToken(Base):
     __table_args__ = (
         UniqueConstraint("token_hash", name="uq_user_email_token_token_hash"),
         CheckConstraint("expires_at > created_at", name="expires_after_creation"),
+        CheckConstraint(
+            "purpose IN ("
+            "'verify_email', 'reset_password', 'switch_to_password', "
+            "'bankid_notice', 'release_unconfirmed_email', 'change_email'"
+            ")",
+            name="purpose_valid",
+        ),
         # The rate cap's query: one account, one purpose, newest first.
         Index("ix_user_email_token_user_purpose", "user_id", "purpose", "created_at"),
     )
@@ -72,8 +79,10 @@ class UserEmailToken(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
     purpose: Mapped[EmailTokenPurpose] = mapped_column(_purpose_type())
-    # The address the link was mailed to; see the class docstring.
+    # The account's email address at the time the link was minted; see the class docstring.
     email: Mapped[str] = mapped_column(String(EMAIL_LENGTH))
+    # Target email address for ``change_email`` tokens; NULL for all other purposes.
+    new_email: Mapped[str | None] = mapped_column(String(EMAIL_LENGTH), nullable=True)
     token_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

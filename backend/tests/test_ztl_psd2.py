@@ -286,7 +286,9 @@ def test_onboarding_start_resume_strip_pii_cancel_and_international(
     assert r2.json()["onboarding_url"] != first_url
 
     # Poll status: signers list NEVER exposes personalNumber.
-    polled = client.get(f"/api/v1/companies/{cid}/betalinger/bankkobling/onboarding?oppdater=true")
+    polled = write(
+        client, "POST", f"/api/v1/companies/{cid}/betalinger/bankkobling/onboarding/oppdater"
+    )
     assert polled.status_code == 200
     body = polled.json()
     assert len(body["signers"]) == 1
@@ -417,8 +419,10 @@ def test_ais_balance_and_transaction_sync_deduplication(
     _, acct_id = _setup_ready_account(client, fake_ztl, company_id=cid)
 
     # Test #6/#7: Real-time booked and available balances kept distinct.
-    bal = client.get(
-        f"/api/v1/companies/{cid}/betalinger/bankkobling/kontoer/{acct_id}/saldo",
+    bal = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/kontoer/{acct_id}/saldo/oppdater",
         headers=hdr,
     )
     assert bal.status_code == 200, bal.text
@@ -636,8 +640,10 @@ def test_domestic_single_basket_partial_failure_4eyes_retry_and_cancel(
     # Test #12: 4-eyes PartlySigned allows 2nd approver to start approval again.
     ext_pid = valid_instr["external_payment_id"]
     fake_ztl.payment_statuses[ext_pid] = {"status": "PartlySigned", "statusReason": None}
-    polled = client.get(
-        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{valid_instr['id']}?oppdater=true",
+    polled = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{valid_instr['id']}/oppdater",
         headers=hdr,
     )
     assert polled.status_code == 200
@@ -660,8 +666,10 @@ def test_domestic_single_basket_partial_failure_4eyes_retry_and_cancel(
         "statusReason": "InsufficientFunds",
         "statusReasonText": "Ikke dekning på konto",
     }
-    insuff = client.get(
-        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{valid_instr['id']}?oppdater=true",
+    insuff = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{valid_instr['id']}/oppdater",
         headers=hdr,
     )
     assert insuff.json()["status"] == "Failed"
@@ -669,8 +677,10 @@ def test_domestic_single_basket_partial_failure_4eyes_retry_and_cancel(
 
     # Test #15 & #16: Cancel ACCEPTED & cancel AUTHORIZATION_REQUIRED SCA.
     fake_ztl.payment_statuses[ext_pid] = {"status": "Scheduled", "statusReason": None}
-    client.get(
-        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{valid_instr['id']}?oppdater=true",
+    write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{valid_instr['id']}/oppdater",
         headers=hdr,
     )
     fake_ztl.cancel_mode = "AUTHORIZATION_REQUIRED"
@@ -865,8 +875,10 @@ def test_payroll_cutoff_international_split_separate_sca_and_balance_warning(
     ext_pr_id = pr_instr["external_payment_id"]
     for item in fake_ztl.payroll_statuses[ext_pr_id]:
         item["payrollStatus"] = "InProgress"
-    polled = client.get(
-        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{pr_instr['id']}?oppdater=true",
+    polled = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{pr_instr['id']}/oppdater",
         headers=hdr,
     )
     assert polled.status_code == 200

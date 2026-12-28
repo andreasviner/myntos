@@ -581,12 +581,13 @@ async def generate_monthly_rent_invoices(
     month_name = _MONTH_NAMES_NB[month]
     is_vat_reg = vatstatus.registered_on(company, delivery)
 
-    # Lock target leases so concurrent clicks cannot generate duplicate drafts
-    # for the same lease and billing month.
-    target_ids = [v.lease.id for v in targets]
+    # Lock target leases in ascending ID order so concurrent clicks cannot
+    # generate duplicate drafts or deadlock across overlapping lease sets.
+    target_ids = sorted({v.lease.id for v in targets})
     await db.execute(
         select(PropertyLease.id)
         .where(PropertyLease.company_id == company.id, PropertyLease.id.in_(target_ids))
+        .order_by(PropertyLease.id.asc())
         .with_for_update()
     )
 

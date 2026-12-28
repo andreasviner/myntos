@@ -26,9 +26,6 @@ REVIEW_EXTRA_EXACT_EN: dict[str, str] = {
         "This payment batch has already been sent to the bank via PSD2. Confirm a channel switch "
         "(confirm_channel_switch=true) if you still want to download a pain.001 file."
     ),
-    "en API-nøkkel kan ikke bekrefte kanalbytte for en betalingsbunt": (
-        "An API key cannot confirm a channel switch for a payment batch."
-    ),
     (
         "Betalingsbunten er allerede eksportert som pain.001-fil. Bekreft kanalbytte "
         "(confirm_channel_switch=true) hvis du likevel vil sende den via PSD2."
@@ -288,9 +285,6 @@ REVIEW_EXTRA_EXACT_EN: dict[str, str] = {
     ),
     "et bilag kan ikke føres både som ubetalt leverandørfaktura og som privat utlegg": (
         "A voucher cannot be posted both as an unpaid supplier invoice and as a private outlay."
-    ),
-    "oppgi beløp (gross_amount) når du ikke sender linjer (lines)": (
-        "Provide an amount (gross_amount) when not sending lines (lines)."
     ),
     "inntekt kan ikke føres som privat utlegg. Før inntekter via bank eller faktura": (
         "Income cannot be booked as a private outlay. Record income via bank or invoice."

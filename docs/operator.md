@@ -254,13 +254,18 @@ the sanitized page path and allowlisted slot name such as `i18n.findings`).
   query strings, URL hashes, numeric/UUID/token path segments, and all
   extension/third-party stack frames before sending, with `credentials: 'omit'`
   so session cookies and bearer tokens never accompany error reports.
-- **First-party inline-script ownership (`myntosInline*`):** browser extensions
-  and iOS WKWebView user scripts inject inline scripts whose stack URL is the
-  page URL (`<page>`) at arbitrary line numbers (not only `:1`). Every
-  executable `<script is:inline>` IIFE and timer callback in Myntos therefore
-  uses a `myntosInline*` function name, and `clienterrors.ts` drops unhandled
-  errors/rejections whose frames only point at `<page>` without any
-  `myntosInline*` frame (while keeping all `/_astro/` and `myntosInline*` errors).
+- **First-party inline-script ownership (`myntosInline*`) and frameless injection filtering:**
+  browser extensions and iOS WKWebView user scripts (`WKUserScript` `user-script:`,
+  `evaluateJavaScript`, extension `eval` / `<anonymous>` / `VM*` snippets) inject
+  scripts whose stack either points at the page URL (`<page>`) at arbitrary line
+  numbers or produces zero first-party frames (`frames: []`). Every executable
+  `<script is:inline>` IIFE and timer callback in Myntos therefore uses a
+  `myntosInline*` function name, `clienterrors.ts` drops unhandled web errors
+  with zero first-party frames or unowned `<page>`-only frames (and recognizes
+  V8 `async`/`new`/`[as ...]` frames so real first-party stacks are preserved),
+  and `api/v1/client_errors.py` mirrors the frameless / line-1 guard server-side
+  so cached pre-deploy tabs cannot pollute `/drift/` (while keeping all `/_astro/`,
+  `myntosInline*`, `caught_error`, API/SSE, i18n, and mobile reports).
 - **Strict server allowlisting & anti-amplification:** `api/v1/client_errors.py`
   checks `Origin` against `settings.all_cors_origins` for web apps (and requires
   no `Origin` plus `X-Myntos-Client: mobile_app` for `app="mobile"`), reads the
@@ -343,8 +348,12 @@ turns (`previous_messages`, up to 12 turns) centrally inside
 fallback in the same route). Every interactive AI surface (`frontpage`, `chat`,
 `help`, `faktura`, `bilag`, `timelister`, `ansatt`) attaches a lightweight
 `KiQuestionMeta` to `ki_request()` so logging lives in one place alongside
-weekly quota accounting; automated background `analyse` jobs do not use
-`ki_request()` and are never logged here.
+weekly quota accounting. The question field on `/analyse/` is the exception: no
+model answers there, so the search itself records what a signed-in person typed
+(`surface = analyse`, `ki_used = false`, never a filter or an agent key's call),
+with one line on how it was understood and how many lines it found in place of
+an answer. Background `analyse` jobs ask no question of anybody's and leave a
+trail of their own ([below](#background-ai-runs-get-apiv1driftki-kjoringer)).
 
 - **Strict anonymity & PII redaction:** `ki_question_log` has **no**
   `company_id`, `user_id`, `ip`, `thread_id`, or foreign key
@@ -383,6 +392,39 @@ weekly quota accounting; automated background `analyse` jobs do not use
   serially one-by-one (with a gentle 2 s pause between items) using Løynd's free
   tier (`loynd-lite`) only. All text is rendered strictly with `textContent` on
   `/drift/`.
+
+## Background AI runs (`GET /api/v1/drift/ki-kjoringer`)
+
+For «it stopped» and «it took all night». Every run behind `/analyse/`
+(tagging, document reading, «Dyp analyse», «KI-revisor») leaves a trail in
+`ki_run_event` for 30 days, and the page shows the customer the run's number.
+
+- `GET /api/v1/drift/ki-kjoringer?problemer=true&dager=30&limit=&offset=`: the
+  runs, newest first. With `problemer=true` only those that failed or ended with
+  an error code, those still active that nothing has been heard from for two
+  hours, and those with a question, document or batch that did not go well.
+- `GET /api/v1/drift/ki-kjoringer/{number}`: one run step by step, and the
+  documents it read, by the id of their attachment.
+
+Both are numbers and codes by construction (`myntos_ki.operator.runs` picks its
+columns by name): never the company, the period's figures, the run's notices or
+what a document says. On `/drift/`, **KI-kjøringer** looks a number up and
+fetches the list only when it is opened. Outcomes are shown as the codes they
+are. The ones that mean trouble in a customer's words:
+
+| Outcome | Where | What it means |
+|---|---|---|
+| `ki_unavailable` | question, run | The model did not answer, also after waiting and trying again. `cause` and `http` say why |
+| `ki_quota_exhausted`, `ki_plan_required`, `ki_subscription_required` | question, run | The company's KI plan is used up or missing for the level asked for |
+| `ki_turned_off` | run | Somebody turned KI off for the company while it ran |
+| `internal_error`, `error` | run, question | A fault in the code: look in the error log for the same time |
+| `not_opened` | document | The file could not be fetched from the store |
+| `uleselig` | document | The file holds nothing KI can read. `reasons` says why |
+| `feilet` | document | The model gave no usable answer. A later run tries again |
+| `some_failed` | vouchers | Some of a batch gave no usable tags, counted by reason |
+
+`again` (taken up after a restart), `reused` (the stored report was still right)
+and `cancelled` (somebody stopped it) are news, not trouble.
 
 What goes wrong in the filings is logged at ERROR since 2026-11-02 (a check
 or a submission that failed at Skatteetaten or Altinn, for both the

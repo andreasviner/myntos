@@ -301,19 +301,6 @@ def record_observed_rates(entries: SaftEntries, seen: dict[str, set[Decimal]]) -
                 seen.setdefault(standard, set()).add((tax.percentage / 100).quantize(_RATE))
 
 
-def observed_rates(files: Sequence[SaftEntries]) -> dict[str, set[Decimal]]:
-    """Every rate each standard VAT code was used at in ``files``, as fractions.
-
-    What lets the seeded rates be carried back to the years these files cover
-    (:func:`myntos.domain.ledger.service.open_earlier_years`): a code whose
-    lines all had today's rate proves today's rate for those years.
-    """
-    seen: dict[str, set[Decimal]] = {}
-    for entries in files:
-        record_observed_rates(entries, seen)
-    return seen
-
-
 async def _has_books_before(db: AsyncSession, company: Company, year: int) -> bool:
     found = await db.scalar(
         select(Transaction.id)

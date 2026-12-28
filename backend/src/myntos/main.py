@@ -746,6 +746,8 @@ def create_app() -> FastAPI:
             "X-RateLimit-Reset",
             "Idempotency-Replayed",
             "Content-Disposition",
+            "X-Merged-Attachments-Count",
+            "X-Skipped-Attachments-Count",
         ],
     )
     app.add_middleware(PortalScopedCorsMiddleware)

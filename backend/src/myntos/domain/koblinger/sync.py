@@ -13,7 +13,6 @@ import json
 import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
@@ -32,14 +31,20 @@ from myntos.domain.koblinger._adjustments import (
 from myntos.domain.koblinger._adjustments import (
     event_totals_differ as _event_totals_differ,
 )
+from myntos.domain.koblinger._sync_result import SyncResult
 from myntos.domain.koblinger.adapters import (
     BaseConnectorAdapter,
     ConnectionTestResult,
     get_adapter,
 )
+from myntos.domain.koblinger.adapters.bank import BankConnectorAdapter
 from myntos.domain.koblinger.adapters.base import (
     ConnectorEventBatch,
     oauth_token_expires_soon,
+)
+from myntos.domain.koblinger.bank_connection_sync import (
+    fetch_bank_accounts,
+    store_bank_accounts,
 )
 from myntos.domain.koblinger.booking import book_commerce_event, plan_canonical_voucher
 from myntos.domain.koblinger.canonical import (
@@ -67,27 +72,12 @@ from myntos.domain.ledger.errors import LedgerError
 from myntos.domain.ledger.models import Company
 from myntos.domain.webhooks.errors import InvalidWebhookUrlError
 from myntos.domain.webhooks.ssrf import build_ssrf_transport
+from myntos.storage.base import DocumentStorage
 
 logger = logging.getLogger(__name__)
 
 _HTTP_TIMEOUT_SECONDS = 25.0
 _MAX_SYNC_WINDOW_DAYS = 90
-_DAILY_ORDER_OVERLAP_PROVIDERS = frozenset({"shopify", "woocommerce"})
-# Providers whose ``EventKind.SETTLEMENT`` events still aggregate an entire
-# trading day (so mid-day polls are partial until the calendar day closes).
-_DAILY_AGGREGATE_SETTLEMENT_PROVIDERS = frozenset({"sumup", "vipps"})
-
-
-@dataclass(frozen=True)
-class SyncResult:
-    """Summary of one manual, scheduled, or webhook-triggered ingestion run."""
-
-    fetched_count: int
-    created_count: int
-    duplicate_count: int
-    auto_booked_count: int
-    needs_review_count: int
-    event_ids: tuple[int, ...] = ()
 
 
 def build_connector_http_client() -> httpx.AsyncClient:
@@ -241,38 +231,6 @@ async def test_saved_connection_live(
             await client.aclose()
 
 
-def _is_daily_aggregate_id(provider: str, external_event_id: str) -> bool:
-    return external_event_id.startswith(("shopify_day_", "woo_day_")) and (
-        provider in _DAILY_ORDER_OVERLAP_PROVIDERS
-    )
-
-
-def _is_single_order_id(provider: str, external_event_id: str) -> bool:
-    return external_event_id.startswith(("shopify_order_", "woo_order_")) and (
-        provider in _DAILY_ORDER_OVERLAP_PROVIDERS
-    )
-
-
-def _is_daily_aggregate_event(provider: str, canonical: CanonicalCommerceEvent) -> bool:
-    """True when ``canonical`` aggregates a calendar day that can grow until midnight."""
-    return canonical.kind is EventKind.DAILY_SALES or (
-        provider in _DAILY_AGGREGATE_SETTLEMENT_PROVIDERS
-    )
-
-
-def _connection_produces_daily_aggregates(
-    provider_slug: str,
-    default_kind: EventKind,
-    cfg: dict[str, Any],
-) -> bool:
-    """True when automatic polling emits daily aggregates (must stop at yesterday)."""
-    if provider_slug in _DAILY_AGGREGATE_SETTLEMENT_PROVIDERS:
-        return True
-    return default_kind is EventKind.DAILY_SALES and not (
-        provider_slug == "shopify" and cfg.get("sync_mode") == "payouts"
-    )
-
-
 async def ingest_canonical_events(
     db: AsyncSession,
     *,
@@ -292,6 +250,10 @@ async def ingest_canonical_events(
             needs_review_count=0,
         )
 
+    manifest = get_adapter(connection.provider).manifest
+    day_prefix, order_prefix = manifest.day_event_prefix, manifest.order_event_prefix
+    # Sums for a whole trading day can still grow until midnight.
+    settles_per_day = manifest.settles_per_day
     ext_ids = [ev.external_event_id[:160] for ev in events]
     existing_by_ext_id: dict[str, CommerceEvent] = {
         row.external_event_id: row
@@ -314,7 +276,11 @@ async def ingest_canonical_events(
     prior_adjs_by_parent: dict[str, list[CommerceEvent]] = defaultdict(list)
     if booked_ext_ids:
         like_clauses = [
-            CommerceEvent.external_event_id.like(f"{eid[:148]}__adj_%") for eid in booked_ext_ids
+            CommerceEvent.external_event_id.like(
+                f"{eid[:148].replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}__adj_%",
+                escape="\\",
+            )
+            for eid in booked_ext_ids
         ]
         # Include ALL prior __adj_* rows (including ``ignored``) so sequence numbers
         # never collide with an ignored adjustment and subsequent refunds surface cleanly.
@@ -335,11 +301,11 @@ async def ingest_canonical_events(
                     prior_adjs_by_parent[eid].append(adj_row)
                     break
 
-    # For providers that support BOTH daily order polling and per-order webhooks
-    # (Shopify, WooCommerce), track existing event_ids on the same trading days so
-    # overlapping daily summaries and single-order webhooks never auto-post twice.
+    # For providers that support BOTH daily order polling and per-order webhooks, track
+    # existing event_ids on the same trading days so overlapping daily summaries and
+    # single-order webhooks never auto-post twice.
     existing_same_day_ids: dict[date, set[str]] = {}
-    if connection.provider in _DAILY_ORDER_OVERLAP_PROVIDERS:
+    if day_prefix and order_prefix:
         event_dates = sorted({ev.event_date for ev in events})
         day_rows = await db.execute(
             select(CommerceEvent.event_date, CommerceEvent.external_event_id).where(
@@ -371,7 +337,7 @@ async def ingest_canonical_events(
         effective_ext_id = ext_id
         existing_row = existing_by_ext_id.get(ext_id)
         if existing_row is not None:
-            is_daily_agg = _is_daily_aggregate_event(connection.provider, canonical)
+            is_daily_agg = settles_per_day or canonical.kind is EventKind.DAILY_SALES
             is_unbooked = (
                 existing_row.status in {"pending", "needs_review"}
                 and existing_row.booked_voucher_id is None
@@ -382,7 +348,10 @@ async def ingest_canonical_events(
             )
             # Refresh unbooked single-order webhook events when an order update adds a refund.
             can_refresh_order = (
-                _is_single_order_id(connection.provider, ext_id) and is_unbooked and totals_changed
+                bool(order_prefix)
+                and ext_id.startswith(order_prefix)
+                and is_unbooked
+                and totals_changed
             )
             # Allow a full polled settlement (with balance transactions & fees)
             # to upgrade an earlier unbooked webhook stub (transaction_count == 0).
@@ -509,19 +478,19 @@ async def ingest_canonical_events(
             event_ids.append(row.id)
 
         overlap_warnings: list[str] = []
-        if connection.provider in _DAILY_ORDER_OVERLAP_PROVIDERS:
+        if day_prefix and order_prefix:
             same_day_existing = existing_same_day_ids.setdefault(
                 effective_canonical.event_date, set()
             )
-            if _is_daily_aggregate_id(connection.provider, effective_ext_id) and any(
-                _is_single_order_id(connection.provider, other) for other in same_day_existing
+            if effective_ext_id.startswith(day_prefix) and any(
+                other.startswith(order_prefix) for other in same_day_existing
             ):
                 overlap_warnings.append(
                     "Det finnes allerede enkeltordrer mottatt via webhook for denne dagen. "
                     "Kontroller før bokføring for å unngå dobbeltføring."
                 )
-            elif _is_single_order_id(connection.provider, effective_ext_id) and any(
-                _is_daily_aggregate_id(connection.provider, other) for other in same_day_existing
+            elif effective_ext_id.startswith(order_prefix) and any(
+                other.startswith(day_prefix) for other in same_day_existing
             ):
                 overlap_warnings.append(
                     "Det finnes allerede et samlet dagssalg for denne dagen. "
@@ -564,9 +533,8 @@ async def ingest_canonical_events(
         # Never auto-post an in-progress Norwegian calendar day's daily aggregate:
         # freezing today's partial revenue as an immutable voucher would drop later orders.
         is_open_daily_sales = (
-            _is_daily_aggregate_event(connection.provider, effective_canonical)
-            and effective_canonical.event_date >= today_oslo
-        )
+            settles_per_day or effective_canonical.kind is EventKind.DAILY_SALES
+        ) and effective_canonical.event_date >= today_oslo
         can_auto = (
             allow_auto_post
             and connection.auto_post
@@ -616,6 +584,54 @@ async def ingest_canonical_events(
     )
 
 
+async def _fetch_or_record_error[T](
+    db: AsyncSession,
+    *,
+    connection: CommerceConnection,
+    adapter: BaseConnectorAdapter,
+    creds: dict[str, Any],
+    cfg: dict[str, Any],
+    http_client: httpx.AsyncClient,
+    operation: Callable[[dict[str, Any]], Awaitable[T]],
+) -> T:
+    """Fetch from the provider, and leave a failure on the connection where the user can see it."""
+    try:
+        return await _run_with_oauth_refresh(
+            db,
+            connection=connection,
+            adapter=adapter,
+            creds=creds,
+            cfg=cfg,
+            http_client=http_client,
+            operation=operation,
+        )
+    except ConnectorAuthError as err:
+        connection.last_synced_at = utc_now()
+        connection.last_sync_status = "error"
+        connection.status = "error"
+        connection.last_error_code = "connector_auth"
+        connection.last_error_message = str(err)[:255]
+        # Commit error state before raising so FastAPI's DbSession exception rollback
+        # does not erase the recorded auth failure (same pattern as login lockout).
+        await db.commit()
+        raise
+    except (ConnectorSyncError, InvalidWebhookUrlError, httpx.HTTPError) as err:
+        if isinstance(err, httpx.HTTPError):
+            safe_error = f"fikk ikke kontakt med {adapter.manifest.name}: {type(err).__name__}"
+        elif isinstance(err, InvalidWebhookUrlError):
+            safe_error = f"blokkerte usikker adresse hos {adapter.manifest.name}: {err}"
+        else:
+            safe_error = str(err)
+        connection.last_synced_at = utc_now()
+        connection.last_sync_status = "error"
+        connection.last_error_code = "connector_sync"
+        connection.last_error_message = safe_error[:255]
+        await db.commit()
+        if isinstance(err, (httpx.HTTPError, InvalidWebhookUrlError)):
+            raise ConnectorSyncError(safe_error) from err
+        raise
+
+
 async def sync_connection(
     db: AsyncSession,
     *,
@@ -625,6 +641,8 @@ async def sync_connection(
     until: date | None = None,
     http_client: httpx.AsyncClient | None = None,
     allow_auto_post: bool = True,
+    storage: DocumentStorage | None = None,
+    user_id: int | None = None,
 ) -> SyncResult:
     """Pull events from ``connection``'s provider API and ingest them canonically."""
     adapter = get_adapter(connection.provider)
@@ -640,14 +658,11 @@ async def sync_connection(
 
     today = oslo_today()
     cfg = dict(connection.config_json or {})
-    produces_daily_agg = _connection_produces_daily_aggregates(
-        adapter.manifest.slug, adapter.manifest.default_event_kind, cfg
-    )
     if until is not None:
         target_until = until
-    elif produces_daily_agg:
-        # Automatic daily-aggregate polling (Shopify/Woo orders, SumUp, Vipps) only covers
-        # closed Norwegian calendar days so mid-day syncs never freeze partial-day revenue.
+    elif adapter.produces_daily_aggregates(cfg):
+        # Automatic polling of sums for a whole day only covers closed Norwegian calendar
+        # days, so mid-day syncs never freeze partial-day revenue.
         target_until = today - timedelta(days=1)
     else:
         target_until = today
@@ -673,7 +688,7 @@ async def sync_connection(
         effective_since = target_until - timedelta(days=30)
 
     effective_until = target_until
-    max_auto_window = 31 if adapter.manifest.slug == "vipps" else _MAX_SYNC_WINDOW_DAYS
+    max_auto_window = min(adapter.manifest.max_catch_up_days, _MAX_SYNC_WINDOW_DAYS)
     if (
         since is None
         and until is None
@@ -702,7 +717,38 @@ async def sync_connection(
     owns_client = http_client is None
     client = http_client or build_connector_http_client()
     try:
-        canonical_events = await _run_with_oauth_refresh(
+        if isinstance(adapter, BankConnectorAdapter):
+            fetched = await _fetch_or_record_error(
+                db,
+                connection=connection,
+                adapter=adapter,
+                creds=creds,
+                cfg=cfg,
+                http_client=client,
+                operation=lambda active_creds: fetch_bank_accounts(
+                    adapter,
+                    credentials=active_creds,
+                    config=cfg,
+                    since=effective_since,
+                    until=effective_until,
+                    http_client=client,
+                ),
+            )
+            return await store_bank_accounts(
+                db,
+                fetched,
+                company=company,
+                connection=connection,
+                adapter=adapter,
+                config=cfg,
+                since=effective_since,
+                until=effective_until,
+                cursor_date=cursor_date,
+                storage=storage,
+                user_id=user_id,
+                allow_auto_post=allow_auto_post,
+            )
+        canonical_events = await _fetch_or_record_error(
             db,
             connection=connection,
             adapter=adapter,
@@ -717,31 +763,6 @@ async def sync_connection(
                 http_client=client,
             ),
         )
-    except ConnectorAuthError as err:
-        connection.last_synced_at = utc_now()
-        connection.last_sync_status = "error"
-        connection.status = "error"
-        connection.last_error_code = "connector_auth"
-        connection.last_error_message = str(err)[:255]
-        # Commit error state before raising so FastAPI's DbSession exception rollback
-        # does not erase the recorded auth failure (same pattern as login lockout).
-        await db.commit()
-        raise
-    except (ConnectorSyncError, InvalidWebhookUrlError, httpx.HTTPError) as err:
-        if isinstance(err, httpx.HTTPError):
-            safe_error = f"fikk ikke kontakt med {adapter.manifest.name}: {type(err).__name__}"
-        elif isinstance(err, InvalidWebhookUrlError):
-            safe_error = f"blokkerte usikker adresse hos {adapter.manifest.name}: {err}"
-        else:
-            safe_error = str(err)
-        connection.last_synced_at = utc_now()
-        connection.last_sync_status = "error"
-        connection.last_error_code = "connector_sync"
-        connection.last_error_message = safe_error[:255]
-        await db.commit()
-        if isinstance(err, (httpx.HTTPError, InvalidWebhookUrlError)):
-            raise ConnectorSyncError(safe_error) from err
-        raise
     finally:
         if owns_client:
             await client.aclose()

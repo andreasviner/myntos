@@ -38,12 +38,17 @@ from myntos.api.deps import (
     DbSession,
     key_post,
 )
-from myntos.api.v1.arsoppgjor import FindingResponse
+from myntos.api.v1._findings import FindingResponse as FindingResponse
+from myntos.api.v1._findings import localize_findings as _findings
 from myntos.api.v1.cashflow import AttachmentResponse, TaxCodeResponse
-from myntos.api.v1.cashflow.helpers import _removed_attachment_response
+from myntos.api.v1.cashflow.helpers import (
+    _attachment_response as _attachment,
+)
+from myntos.api.v1.cashflow.helpers import (
+    _removed_attachment_response,
+)
 from myntos.api.v1.cashflow.schemas import RemovedAttachmentResponse
 from myntos.core.clock import oslo_today as _today
-from myntos.domain.arsoppgjor.findings import Finding
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.faktura.vat import percent
@@ -187,15 +192,6 @@ class ManualListResponse(BaseModel):
     entries: list[ManualVoucherResponse]
 
 
-def _findings(findings: list[Finding]) -> list[FindingResponse]:
-    from myntos.core.error_messages_en import localize_text
-
-    return [
-        FindingResponse(severity=f.severity.value, code=f.code, message=localize_text(f.message))
-        for f in findings
-    ]
-
-
 def _refused(error: InvalidManualVoucherError) -> JSONResponse:
     # The whole list rather than the first item, as the opening balance answers.
     from myntos.api.errors import localized_error_detail
@@ -232,16 +228,6 @@ def _line(line: service.VoucherLine) -> ManualLineResponse:
         vat_amount=line.vat_amount,
         generated=line.generated,
         dimension_value_ids=list(line.dimension_value_ids),
-    )
-
-
-def _attachment(attachment: Attachment) -> AttachmentResponse:
-    return AttachmentResponse(
-        id=attachment.id,
-        filename=attachment.filename,
-        content_type=attachment.content_type,
-        byte_size=attachment.byte_size,
-        sha256=attachment.sha256,
     )
 
 

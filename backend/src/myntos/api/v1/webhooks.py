@@ -65,14 +65,14 @@ class WebhookEndpointCreatedResponse(BaseModel):
 class CreateWebhookRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     url: str = Field(min_length=1, max_length=500)
-    events: list[str] = Field(min_length=1)
+    events: list[str] = Field(min_length=1, max_length=50)
     active: bool = True
 
 
 class UpdateWebhookRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     url: str | None = Field(default=None, min_length=1, max_length=500)
-    events: list[str] | None = Field(default=None, min_length=1)
+    events: list[str] | None = Field(default=None, min_length=1, max_length=50)
     active: bool | None = None
 
 

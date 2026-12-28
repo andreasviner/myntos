@@ -229,6 +229,7 @@ async def resolve_booking_target(
             prefer_reversal=True,
             segments=segments,
             registered=registered,
+            organisation_form=company.organisation_form,
         )
         fallback = {
             AccountType.KOSTNAD: "refusjon_annen_kostnad",
@@ -245,6 +246,7 @@ async def resolve_booking_target(
             prefer_reversal=False,
             segments=segments,
             registered=registered,
+            organisation_form=company.organisation_form,
         )
         fallback = "annen_inntekt"
     else:
@@ -255,6 +257,7 @@ async def resolve_booking_target(
             prefer_reversal=False,
             segments=segments,
             registered=registered,
+            organisation_form=company.organisation_form,
         )
         fallback = {
             AccountType.KOSTNAD: "annen_kostnad",

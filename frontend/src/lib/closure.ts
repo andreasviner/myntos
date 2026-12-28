@@ -66,9 +66,22 @@ export function loginIsRecent(plan: ClosurePlan, now: number): boolean {
   return plan.recent_login_until !== null && new Date(plan.recent_login_until).getTime() > now;
 }
 
+/**
+ * First financial year supported by Myntos SAF-T Financial XML (v1.30/v1.40).
+ * Matches `FIRST_EXPORTABLE_YEAR` in `backend/src/myntos/saft/export.py`.
+ * Older years are still exported in the complete ZIP (`regnskap_ÅR.xlsx` + bilag)
+ * but return 422 `unsupported_saft_version` on `/saft/?aar=<year>`.
+ */
+export const FIRST_SAFT_EXPORT_YEAR = 2025;
+
 /** Whether the SAF-T box is on the page at all: only when there is a file to download. */
 export function asksForSaft(plan: ClosurePlan): boolean {
   return plan.outcome === 'kept' && plan.years.length > 0;
+}
+
+/** Years from `plan` that have an individual SAF-T XML check/download on `/saft/`. */
+export function saftExportableYears(plan: ClosurePlan): number[] {
+  return plan.years.filter((year) => year >= FIRST_SAFT_EXPORT_YEAR);
 }
 
 /** Whether every question the deletion will ask has an answer on the page. */

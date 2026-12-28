@@ -1045,7 +1045,6 @@ def test_six_g_cap_provisional_warning_on_and_after_2027_05_01(
         refund_amount_monthly=Decimal("68274.50"),
         naturalytelser_dropped_monthly=Decimal("0.00"),
     )
-    assert render_data.monthly_6g_cap_provisional is True
     assert render_data.monthly_6g_cap_warning is not None
     pdf_bytes = im_render.render_inntektsmelding_pdf(render_data)
     assert pdf_bytes.startswith(b"%PDF-1.4")

@@ -348,7 +348,6 @@ const EXACT: Record<string, string> = {
   // /faktura/: Sales invoices, credit notes, reminders, recurring, logo
   // =========================================================================
   Salgsdokument: 'Sales document',
-  Produkter: 'Products',
   'Regler for fakturering': 'Invoicing rules',
   'Om fakturakrav, nummerering og kreditnota':
     'About invoice requirements, numbering, and credit notes',
@@ -408,10 +407,8 @@ const EXACT: Record<string, string> = {
     'and does not change where the company receives supplier invoices.',
   'Bekreft selskapet med ID-porten': 'Verify company with ID-porten',
   'Aktiver e-faktura (EHF)': 'Activate e-invoicing (EHF)',
-  'Oppdater selskapsadresse': 'Update company address',
   'Fakturerer du bare en privatperson?': 'Only invoicing an individual?',
   'Skriv faktura uten e-faktura': 'Write invoice without e-invoicing',
-  'Ny faktura': 'New invoice',
   'Lim inn kundens e-post eller beskriv salget': 'Paste the customer email or describe the sale',
   'Søk etter kunde, firmanavn eller org.nr. …': 'Search customer, company name, or org. no. …',
   'Søk etter kunde, firmanavn eller organisasjonsnummer':
@@ -506,6 +503,9 @@ const EXACT: Record<string, string> = {
   Fakturarabatt: 'Invoice discount',
   'Prosent (%)': 'Percentage (%)',
   'Fritekst på fakturaen': 'Free text on invoice',
+  'Kun for dere': 'Internal only',
+  'Valgfritt notat til eget bruk, analyse og KI-revisor. Vises aldri på fakturaen til kunden.':
+    'Optional note for your own use, analysis, and AI reviewer. Never shown on the customer invoice.',
   'Valgfri melding, dagslogg for måneden eller spesifikasjon til kunden. Lim gjerne inn flere linjer.':
     'Optional message, monthly daily log, or specification for the customer. Feel free to paste multiple lines.',
   'Støtter flere linjer. Hvis teksten ikke får plass på side 1, fortsetter den automatisk på side 2 av PDF-en.':
@@ -525,12 +525,10 @@ const EXACT: Record<string, string> = {
   'Last ned utkastet som PDF': 'Download draft as PDF',
   'Last ned PDF-utkast': 'Download draft PDF',
   'Utkastet som PDF': 'Draft as PDF',
-  'Send som EHF': 'Send as EHF',
   'Last ned EHF': 'Download EHF',
   'Se bilaget i regnskapet': 'View voucher in accounts',
   'Skriv en ny faktura': 'Write a new invoice',
   'Fakturaen som PDF': 'Invoice as PDF',
-  Innbetalinger: 'Incoming payments',
   'Registrer innbetalingen når pengene har kommet, med datoen og beløpet slik kontoutskriften viser dem. Er kontoutskriften lest inn, kan du heller føre den fra linjen under':
     'Record the payment once the funds arrive, with the date and amount as shown on the bank statement. If the bank statement has been imported, you can post it directly from the line under',
   ', så blir linjen avstemt med en gang.': ', so the line is reconciled immediately.',
@@ -579,7 +577,6 @@ const EXACT: Record<string, string> = {
   'Endrer fakturadato …': 'Changing invoice date …',
   'Ny fakturadato': 'New invoice date',
   'Gjeldende fakturadato': 'Current invoice date',
-  'Beløp inkl. mva': 'Amount incl. VAT',
   'Betalingsstatus': 'Payment status',
   'Vanligvis dagens dato.': "Normally today's date.",
   'En utstedt faktura kan ikke endres direkte etter norsk bokføringslov. Myntos krediterer denne fakturaen automatisk i bakgrunnen og oppretter en ny faktura med nytt fakturanummer, ny KID og den nye datoen.':
@@ -753,7 +750,6 @@ const EXACT: Record<string, string> = {
     'No recurring invoices yet. Create your first template below.',
   'Ny fast faktura': 'New recurring invoice',
   'F.eks. Månedlig driftsavtale': 'E.g. Monthly operations agreement',
-  Månedlig: 'Monthly',
   Kvartalsvis: 'Quarterly',
   Halvårlig: 'Semi-annually',
   Årlig: 'Annually',
@@ -772,27 +768,11 @@ const EXACT: Record<string, string> = {
   'Lagre fast faktura': 'Save recurring invoice',
   'Firmalogo på faktura-PDF og i selskapsvelgeren':
     'Company logo on invoice PDFs and in the company selector',
-  Fakturanummerering: 'Invoice numbering',
-  'Velg format for faktura- og kreditnotanummer. Allerede utstedte dokumenter endres ikke, og løpenummeret kan bare flyttes fremover (bokføringsforskriften § 5-1-3).':
-    'Choose the format for invoice and credit note numbers. Already-issued documents are not changed, and the sequence number can only move forward (Bookkeeping Regulations § 5-1-3).',
-  'Neste fakturanummer': 'Next invoice number',
-  'Forventet KID i dag': 'Expected KID today',
   'KID-stil, fast eller variabel lengde og OCR-avtale styres per bankkonto.':
     'KID style, fixed or variable length, and OCR agreement are configured per bank account.',
   'Beregnes ved lagring': 'Calculated when saved',
-  Nummerformat: 'Number format',
-  'Årstall og løpenummer': 'Year and sequence number',
   'Starter på 0001 ved hvert årsskifte.': 'Resets to 0001 each calendar year.',
-  'Nullstilles ved hvert årsskifte med årstall først.':
-    'Resets each calendar year with the year first.',
-  'Fortløpende nummer': 'Continuous sequence',
-  'Løper videre uten å nullstilles ved årsskifte.':
-    'Continues without resetting at the start of a new year.',
-  'Antall sifre': 'Number of digits',
-  Skilletegn: 'Separator',
   'Ingen nullutfylling (1, 2, 3 …)': 'No leading zeros (1, 2, 3 …)',
-  'Neste løpenummer': 'Next sequence number',
-  'Lagre fakturanummerering': 'Save invoice numbering',
   'Kunne ikke oppdatere fakturanummereringen.': 'Could not update invoice numbering.',
   'Oppgi et heltall på minst 1.': 'Enter a whole number of at least 1.',
   'Fakturanummeret er for høyt.': 'The invoice number is too high.',
@@ -802,14 +782,11 @@ const EXACT: Record<string, string> = {
     'Search by no., customer, org. no., KID, or reference …',
   'Filtrer etter dokumenttype': 'Filter by document type',
   'Filtrer etter år': 'Filter by year',
-  'Alle år': 'All years',
   'Skjul krediterte': 'Hide credited',
   'Nullstill filter': 'Reset filters',
   'Ingen fakturaer passer med valgt filter.': 'No invoices match the selected filters.',
   'Vis alle fakturaer': 'Show all invoices',
   'Sortert etter standard rekkefølge': 'Sorted by default order',
-  Handlinger: 'Actions',
-  Kopier: 'Copy',
   'Kopierer …': 'Copying …',
   'Kopier som ny faktura': 'Copy as new invoice',
   'Vi fikk ikke kopiert fakturaen.': 'Could not copy the invoice.',
@@ -828,7 +805,6 @@ const EXACT: Record<string, string> = {
   'Bytt logo': 'Replace logo',
   'Laster opp …': 'Uploading …',
   'Fjern logo': 'Remove logo',
-  'Utseende på faktura-PDF': 'Invoice PDF style',
   'Utseende på PDF': 'PDF style',
   Kjøpertype: 'Buyer type',
   'Næringsdrivende (bokføringspliktig)': 'Business (bookkeeping entity)',
@@ -837,23 +813,7 @@ const EXACT: Record<string, string> = {
     'All styles comply with Norwegian Bookkeeping Regulation § 5-1.',
   'Lagre som standard': 'Save as default',
   'Standard for selskapet': 'Company default',
-  'Ren og nøytral, slik Myntos er satt opp fra start.':
-    'Clean and neutral, as Myntos looks by default.',
-  Moderne: 'Modern',
-  'Nordisk grønntone, lys tabelltopp og betalingsboks.':
-    'Nordic green accent, tinted table header, and payment box.',
-  Klassisk: 'Classic',
-  'Seriffskrift (Times) og doble regnskapslinjer.':
-    'Serif typography (Times) and double accounting rules.',
-  Minimalistisk: 'Minimalist',
-  'Luftig oppsett med lette linjer og dempede ledetekster.':
-    'Airy layout with light hairlines and muted labels.',
-  Kontrast: 'Contrast',
-  'Mørk marineblå tabelltopp, tydelige rader og markert sum.':
-    'Deep navy table header, tinted rows, and bold total bar.',
   'Skjul detaljer': 'Hide details',
-  'Velg standard utseende for nye fakturaer. Du kan fortsatt velge et annet utseende på enkeltfakturaer under Avansert, og allerede utstedte fakturaer beholder utseendet de ble utstedt med.':
-    'Choose the default style for new invoices. You can still pick a different style for individual invoices under Advanced, and already issued invoices keep the style they were issued with.',
 
   // =========================================================================
   // /innkommende/: Incoming EHF & email invoices
@@ -926,8 +886,6 @@ const EXACT: Record<string, string> = {
   'Inntektskonto: føres som innbetaling (debet bank/kontant, kredit konto).':
     'Income account: posted as incoming payment (debit bank/cash, credit account).',
   '+ Ny leverandør': '+ New supplier',
-  'Hent fra Brreg': 'Look up in Brreg',
-  'Treff i Enhetsregisteret': 'Matches in Brønnøysundregistrene',
   'Beløp i NOK (inkl. mva)': 'Amount in NOK (incl. VAT)',
   'Beløp i NOK (valgfritt)': 'Amount in NOK (optional)',
   'Valutakurs (valgfritt)': 'Exchange rate (optional)',
@@ -943,7 +901,6 @@ const EXACT: Record<string, string> = {
     'Link to supplier automatically (create if not found)',
   'Bokfør som ubetalt leverandørfaktura': 'Post as unpaid supplier invoice',
   'Avsender og sikkerhet': 'Sender and security',
-  Avsender: 'Sender',
   'Vis tekniske detaljer': 'Show technical details',
   'Last ned original (.eml)': 'Download original (.eml)',
   'Automatisk KI-lesing av mottatte bilag': 'Automatic AI reading of received documents',
@@ -951,9 +908,6 @@ const EXACT: Record<string, string> = {
     'Automatically read new received emails and uploads with AI (excludes Spam)',
   'KI-nivå for automatisk lesing': 'AI level for automatic reading',
   'Lite (0 kr, anbefalt)': 'Lite (0 NOK, recommended)',
-  Medium: 'Medium',
-  Smart: 'Smart',
-  Ultra: 'Ultra',
   'Bekreft avsender for fremtiden': 'Confirm sender for the future',
   'Godkjenn avsender': 'Approve sender',
   'Godkjenn hele domenet': 'Approve entire domain',
@@ -1013,7 +967,6 @@ const EXACT: Record<string, string> = {
     'Post supplier invoices and credit notes to account 2400, and record payments here or from',
   'Seksjoner og relaterte sider': 'Sections and related pages',
   Forskuddsbetalinger: 'Prepayments',
-  Valutavurdering: 'Currency revaluation',
   'Henter leverandørfakturaer …': 'Loading supplier invoices …',
   'Ubetalt leverandørgjeld': 'Unpaid accounts payable',
   '0 åpne fakturaer': '0 open invoices',
@@ -1036,16 +989,9 @@ const EXACT: Record<string, string> = {
   'Ingen leverandører er registrert ennå. Bruk «Ny leverandør» under eller legg til under':
     'No suppliers are registered yet. Use "New supplier" below or add one under',
   Parter: 'Parties',
-  'Ny leverandør': 'New supplier',
   'Hentes automatisk fra Norges Bank': 'Fetched automatically from Norges Bank',
   'La valutakurs stå tom for å hente Norges Banks midkurs automatisk på fakturadatoen, eller oppgi kursen manuelt. Bilaget bokføres i NOK med valutainformasjon for SAF-T.':
     'Leave exchange rate blank to fetch Norges Bank\'s mid-rate automatically on the invoice date, or enter the rate manually. The voucher is posted in NOK with currency details for SAF-T.',
-  'Opprett leverandør': 'Create supplier',
-  'Adresse og land (valgfritt)': 'Address and country (optional)',
-  Leverandørnavn: 'Supplier name',
-  'Organisasjonsnummer (valgfritt)': 'Organisation number (optional)',
-  '9 siffer': '9 digits',
-  'Lagre leverandør': 'Save supplier',
   'Fylles automatisk fra fakturanummer og leverandør hvis den står tom':
     'Filled automatically from invoice number and supplier if left blank',
   Kostnadslinjer: 'Expense lines',
@@ -1121,19 +1067,6 @@ const EXACT: Record<string, string> = {
   'Vises nederst på fakturaen': 'Displayed at the bottom of the invoice',
   'Fakturalinjer som legges på hvert utkast': 'Invoice lines added to each draft',
   'Opprett fakturautkast for gruppen': 'Create invoice drafts for the group',
-  'Automatisk purreplan': 'Automatic reminder schedule',
-  'Planen følger norske frister i inkassoforskriften §§ 1-2 og 1-3 og inkassoloven § 9: purregebyr tidligst 14 dager etter forfall og minst 14 dager mellom formell purring og inkassovarsel.':
-    'The schedule follows Norwegian statutory deadlines under Debt Collection Regulation §§ 1-2 and 1-3 and Debt Collection Act § 9: reminder fees no earlier than 14 days after the due date, and at least 14 days between a formal reminder and a debt collection notice.',
-  'Aktiver planlagt purreløp': 'Enable scheduled reminders',
-  'Betalingspåminnelse (dager etter forfall)': 'Payment reminder (days after due date)',
-  'Formell purring med gebyr (minst 14 dager)': 'Formal reminder with fee (at least 14 days)',
-  'Inkassovarsel (minst 14 dager etter purring)':
-    'Debt collection notice (at least 14 days after reminder)',
-  'Beregn lovbestemt forsinkelsesrente automatisk':
-    'Calculate statutory late payment interest automatically',
-  'Send varsler på e-post via EØS-post når aktivert':
-    'Send notices by email via EEA email when enabled',
-  'Lagre purreplan': 'Save reminder schedule',
   'Forfalte fakturaer klare for neste varsel': 'Overdue invoices ready for next notice',
   'Forhåndsvisning av neste lovlige purresteg. Kjøring lagrer arkiv-PDF og bokfører eventuelt purregebyr og forsinkelsesrente på konto 1500 / 3900 / 8050.':
     'Preview of the next legally permitted reminder step. Running saves an archive PDF and posts any reminder fee and late payment interest to accounts 1500 / 3900 / 8050.',
@@ -1182,7 +1115,6 @@ const EXACT: Record<string, string> = {
   'E-postlogg for utsendte dokumenter': 'Email log for dispatched documents',
   'Ingen dokumenter er sendt via EØS-dokument-e-post ennå.':
     'No documents have been sent via EEA document email yet.',
-  Mottaker: 'Recipient',
 
   // =========================================================================
   // /parter/: Customers and suppliers (counterparties)
@@ -1233,6 +1165,17 @@ const EXACT: Record<string, string> = {
   'Søk i produkter': 'Search products',
   Dekning: 'Margin',
   'Mva / konto': 'VAT / account',
+  'Oversikt over varer og tjenester med salgspris, enhet og mva-kode som kan velges på tilbud og ordrebekreftelser.':
+    'Overview of goods and services with sales price, unit, and VAT code available for quotes and order confirmations.',
+  'Hold oversikt over kunder til faktura, tilbud og ordrebekreftelser.':
+    'Keep track of customers for invoices, quotes, and order confirmations.',
+  'Hold oversikt over kunder til tilbud og ordrebekreftelser.':
+    'Keep track of customers for quotes and order confirmations.',
+  'Kundenummer settes automatisk fra 10000 og oppover og kan ikke endres senere.':
+    'Customer numbers are assigned automatically from 10000 upwards and cannot be changed later.',
+  'Registrerte kunder': 'Registered customers',
+  'Ingen kunder registrert ennå. Den første kunden legges til i skjemaet.':
+    'No customers registered yet. Add your first customer in the form.',
   'Ingen produkter funnet. Legg til ditt første produkt i skjemaet til venstre.':
     'No products found. Add your first product in the form on the left.',
 
@@ -1243,6 +1186,8 @@ const EXACT: Record<string, string> = {
   'Tilbud og ordrebekreftelse': 'Quotes and order confirmations',
   'Skriv tilbud med svarfrist eller ordrebekreftelser med forventet leveringsdato. Tilbud og ordrebekreftelser bokføres ikke i regnskapet, og kan gjøres om til fakturautkast med ett klikk.':
     'Write quotes with a response deadline or order confirmations with an expected delivery date. Quotes and order confirmations are not posted to the accounts and can be converted into invoice drafts in one click.',
+  'Skriv tilbud med svarfrist eller ordrebekreftelser med forventet leveringsdato. Du kan laste ned PDF og følge status for hvert dokument.':
+    'Write quotes with a response deadline or order confirmations with an expected delivery date. You can download PDFs and track the status of each document.',
   'Åpne fakturautkast i Faktura →': 'Open invoice draft in Invoices →',
   'Henter tilbud og ordrer …': 'Loading quotes and orders …',
   'Rollen din lar deg lese og laste ned tilbud og ordrebekreftelser, men ikke opprette eller endre dem.':
@@ -1274,7 +1219,6 @@ const EXACT: Record<string, string> = {
   'Dato / frist': 'Date / deadline',
   'Ingen tilbud eller ordrebekreftelser ennå. Lag ditt første tilbud i skjemaet over.':
     'No quotes or order confirmations yet. Create your first quote in the form above.',
-  'Forhåndsvisning av PDF': 'PDF preview',
   'Forhåndsvisning av tilbud eller ordrebekreftelse': 'Preview of quote or order confirmation',
 
   // =========================================================================
@@ -1428,7 +1372,6 @@ const EXACT: Record<string, string> = {
   'Tilbakefører mva forholdsmessig på avgiftspliktige linjer (konto 2710). Purregebyr og renter føres uten mva.':
     'Reverses VAT proportionally on taxable lines (account 2710). Reminder fees and interest are posted without VAT.',
   'Totalt utestående': 'Total outstanding',
-  'Totalt å betale': 'Total to pay',
   'Utestående som tapsføres': 'Outstanding amount to write off',
   'Utbetalingen ble ikke registrert.': 'The payout was not recorded.',
   'Utbetalt i NOK': 'Paid out in NOK',
@@ -1639,7 +1582,6 @@ const EXACT: Record<string, string> = {
   'F.eks. Storgata 1': 'E.g. Storgata 1',
   'Standard fakturaspråk (valgfritt)': 'Default invoice language (optional)',
   'Standard (norsk bokmål)': 'Default (Norwegian Bokmål)',
-  'Norsk (bokmål)': 'Norwegian (Bokmål)',
   Engelsk: 'English',
   'Brukes som forvalg på faktura og tilbud til kunden.':
     'Used as the default language on invoices and quotes for this customer.',
@@ -1754,7 +1696,6 @@ const EXACT: Record<string, string> = {
     'The prepayment has been offset against the supplier invoice.',
   'Hver linje må ha både kostnadskategori og beløp.':
     'Each line must have both an expense category and an amount.',
-  'Ingen leverandører ennå': 'No suppliers yet',
   'Ingen urealisert kursdifferanse å bokføre per valgt dato.':
     'No unrealised currency difference to post as of the selected date.',
   'Ingen åpne fakturaer fra samme leverandør': 'No open invoices from the same supplier',
@@ -1770,7 +1711,6 @@ const EXACT: Record<string, string> = {
   'Velg en leverandør før du registrerer fakturaen.':
     'Select a supplier before recording the invoice.',
   'Velg faktura og oppgi både dato og beløp.': 'Select an invoice and enter both date and amount.',
-  'Velg leverandør': 'Select supplier',
   'Velg leverandør og oppgi både betalingsdato og beløp.':
     'Select a supplier and enter both payment date and amount.',
   'Vi fikk ikke bokført valutavurderingen.': 'Could not post the currency revaluation.',
@@ -1920,7 +1860,6 @@ const EXACT: Record<string, string> = {
   'Fikk ikke hentet e-fakturaen.': 'Could not load the e-invoice.',
   'Fikk ikke hentet e-postfakturaen.': 'Could not load the email invoice.',
   'Fikk ikke lagret godkjent avsender.': 'Could not save approved sender.',
-  '1 ubehandlet faktura i Innboks': '1 unprocessed invoice in Inbox',
   'Registrer kreditnota': 'Record credit note',
   'Legg ved bilag': 'Attach voucher',
   'Reverser avregning': 'Reverse offset',
@@ -1948,7 +1887,6 @@ const EXACT: Record<string, string> = {
     'Thank you! Your acceptance has been recorded with the sender.',
   'Svaret ditt om avslag er registrert hos avsender.':
     'Your decline response has been recorded with the sender.',
-  'QR-kode for tofaktorautentisering': 'QR code for two-factor authentication',
   'Intet valgt selskap': 'No company selected',
   'Endre forfallsdato': 'Change due date',
   'Endrer bare forfallsdatoen. Bokført bilag og sendt EHF berøres ikke.':
@@ -2073,10 +2011,9 @@ const EXACT: Record<string, string> = {
   'Betalt privat (eier eller ansatt)': 'Paid privately (owner or employee)',
   'Kredittkort (2385)': 'Credit card (2385)',
   'Betalt privat av': 'Paid privately by',
-  Eier: 'Owner',
-  Ansatt: 'Employee',
   'Navn (valgfritt)': 'Name (optional)',
   'F.eks. Ola Nordmann': 'E.g. Ola Nordmann',
+  'Last ned PDF med vedlegg': 'Download PDF with attachments',
 };
 
 const PATTERNS: readonly PatternRule[] = [
@@ -3021,10 +2958,6 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Åpne neste ubehandlede: (.+)$/,
     replace: 'Open next unprocessed: $1',
-  },
-  {
-    pattern: /^(\d+) ubehandlede fakturaer i Innboks$/,
-    replace: '$1 unprocessed invoices in Inbox',
   },
   {
     pattern: /^Fakturaen er i ([A-Z]{3})\. Skriv inn beløpet i norske kroner \(NOK\) slik det ble betalt fra banken\.$/,

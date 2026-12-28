@@ -4,15 +4,19 @@ from __future__ import annotations
 
 from collections import Counter
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Request, Response, status
 
 from myntos import ext
 from myntos.api.deps import (
     KEY_READ,
+    CurrentCaller,
     CurrentCompany,
     CurrentUser,
     DbSession,
+    Storage,
+    has_key_post_scope,
     key_write,
+    require_key_post_scope,
 )
 from myntos.api.v1.koblinger.schemas import (
     CommerceConnectionListResponse,
@@ -34,10 +38,10 @@ from myntos.core.config import get_settings
 from myntos.core.i18n import current_language
 from myntos.db.session import release_db_before_io
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.identity.models import AgentKeyScope
 from myntos.domain.koblinger import service as koblinger_service
 from myntos.domain.koblinger import sync as koblinger_sync
 from myntos.domain.koblinger.adapters import get_adapter, list_adapters
+from myntos.domain.koblinger.adapters.bank import BankConnectorAdapter
 from myntos.domain.koblinger.canonical import AuthMode
 from myntos.domain.koblinger.errors import InvalidConnectorConfigError
 from myntos.domain.ledger.test_company import require_non_test_company
@@ -58,12 +62,12 @@ async def get_connector_catalog(
     context: CurrentCompany,
     db: DbSession,
 ) -> ConnectorCatalogResponse:
-    """List every supported third-party webshop, payment-provider, and POS connector.
+    """List every supported third-party webshop, payment, POS, and bank connector.
 
     Returns each provider's localized description, category (``nettbutikk``,
-    ``betaling``, ``kassasystem``, ``webhook``), setup instructions, dynamic
-    credential/configuration field schemas, OAuth availability, and how many
-    connections of that provider the company currently holds. All connectors
+    ``betaling``, ``kassasystem``, ``bank``, ``webhook``), setup instructions,
+    dynamic credential/configuration field schemas, OAuth availability, and how
+    many connections of that provider the company currently holds. All connectors
     are included at 0 kr on every plan.
 
     Requires ``ledger:read``. Callable with a ``read`` agent key.
@@ -307,26 +311,39 @@ async def rotate_connection_webhook_secret(
 )
 async def sync_company_connection(
     connection_id: int,
+    request: Request,
+    caller: CurrentCaller,
     context: CurrentCompany,
+    user: CurrentUser,
     db: DbSession,
+    storage: Storage,
     payload: SyncConnectionRequest | None = None,
 ) -> SyncConnectionResponse:
-    """Pull new settlements or daily sales from a connected webshop, payment provider, or POS.
+    """Pull new settlements, daily sales, or bank transactions from a connected provider.
 
-    Translates provider records into canonical multi-VAT events in the staging
-    queue (deduplicated by ``external_event_id``). If the connection has opt-in
-    ``auto_post=true``, unambiguous balanced events are booked automatically while
-    any event with missing/conflicting VAT or period warnings stays in
-    ``needs_review`` for human confirmation.
+    For webshop, payment, and POS connectors, translates provider records into
+    canonical multi-VAT events in the staging queue (deduplicated by
+    ``external_event_id``). For bank connectors, imports booked
+    movements directly into ``BankStatement`` / ``BankStatementLine`` on
+    ``/bank/`` (deduplicated by the bank's transaction reference). If the
+    connection has opt-in ``auto_post=true``, unambiguous balanced commerce
+    events (or exact-KID NOK bank lines) are booked automatically while anything
+    requiring confirmation stays open for review.
 
-    Requires ``ledger:write``. Callable with a ``write`` agent key.
+    Requires ``ledger:write``. Callable with a ``write`` agent key for commerce,
+    payment, and POS connectors; bank connectors archive immutable bank
+    statements into the document archive and therefore require ``post`` scope
+    (direct or ask-first approval).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     require_non_test_company(context.company, feature="tredjepartstilkoblinger")
     conn = await koblinger_service.get_connection(db, context.company, connection_id)
+    adapter = get_adapter(conn.provider)
+    if isinstance(adapter, BankConnectorAdapter):
+        require_key_post_scope(caller, request)
     # A write-only agent key may stage synced events into the review queue, but
     # must never bypass the `post` scope gate by triggering irreversible auto_post.
-    allow_auto_post = context.agent_key is None or AgentKeyScope.POST in context.agent_key.scope_set
+    allow_auto_post = has_key_post_scope(caller, request)
     result = await koblinger_sync.sync_connection(
         db,
         company=context.company,
@@ -334,5 +351,7 @@ async def sync_company_connection(
         since=payload.since if payload else None,
         until=payload.until if payload else None,
         allow_auto_post=allow_auto_post,
+        storage=storage,
+        user_id=user.id,
     )
     return sync_response(context.company.id, conn.id, result)

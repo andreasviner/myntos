@@ -140,6 +140,7 @@ async def _resolve_dimension_value(
 
 async def _next_project_code(db: AsyncSession, company: Company) -> str:
     """Generate the next unused ``P-001`` style code within ``company``."""
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     existing = set(await db.scalars(select(Project.code).where(Project.company_id == company.id)))
     existing_lower = {code.casefold() for code in existing}
     seq = len(existing) + 1

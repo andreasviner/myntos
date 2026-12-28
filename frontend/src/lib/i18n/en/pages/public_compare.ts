@@ -48,8 +48,8 @@ const EXACT: Record<string, string> = {
     'Every Norwegian accounting program lets you export your books as SAF-T. Our guides show where the button is in each one.',
 
   // /sammenlign/fiken/
-  'Myntos eller Fiken? Pris og funksjoner sammenlignet | Myntos':
-    'Myntos or Fiken? Pricing and features compared | Myntos',
+  'Fiken priser (2027): 4 218 kr/år for AS mot 0 kr | Myntos':
+    'Fiken pricing (2027): NOK 4,218/yr for AS vs. NOK 0 | Myntos',
   'Fiken og Myntos er laget for de samme selskapene: små bedrifter som fører regnskapet selv. Her er forskjellene, med prisene fra Fikens egen prisside og en åpen oversikt over begrensninger, så du kan velge med åpne øyne.':
     "Fiken and Myntos are built for the same companies: small businesses that keep their own books. Here are the differences, with prices from Fiken's own pricing page and an open overview of limitations, so you can choose with open eyes.",
   'Hva det koster': 'What it costs',
@@ -307,8 +307,8 @@ const EXACT: Record<string, string> = {
   'PowerOffice: årsoppgjør': 'PowerOffice: year-end',
 
   // Visma eAccounting
-  'Myntos eller Visma eAccounting? Pris og funksjoner | Myntos':
-    'Myntos or Visma eAccounting? Pricing and features | Myntos',
+  'Visma eAccounting priser (2027): 159–279 kr/mnd mot 0 kr | Myntos':
+    'Visma eAccounting pricing (2027): NOK 159–279/mo vs. NOK 0 | Myntos',
   'Start 159 kr/mnd (250 bilag/år) eller Smart 279 kr/mnd, med 12 mnd bindingstid og tillegg for bank og årsoppgjør.':
     'Start NOK 159/mo (250 vouchers/yr) or Smart NOK 279/mo, with 12-month lock-in and add-ons for bank and year-end.',
   'Visma eAccounting (del av Visma/Spiris) er et av de mest utbredte systemene i Norden, med oppstartspakke for faktura og pakker med 12 måneders bindingstid. Her er tallene side om side med Myntos.':

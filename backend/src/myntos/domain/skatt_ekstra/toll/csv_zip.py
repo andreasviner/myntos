@@ -10,24 +10,23 @@ from pathlib import PurePosixPath
 
 from myntos.domain.skatt_ekstra._common import ZERO, parse_csv_rows, parse_decimal_text
 from myntos.domain.skatt_ekstra.errors import InvalidCustomsDeclarationError
+from myntos.domain.skatt_ekstra.toll.basis import ImportCosts, mixed_costs
+from myntos.domain.skatt_ekstra.toll.overview import is_overview, read_overview_declaration
+from myntos.domain.skatt_ekstra.toll.rows import finish_row
 from myntos.domain.skatt_ekstra.toll.types import (
     _CUSTOMS_DATA_EXTENSIONS,
-    _ORE,
     _ZIP_CHUNK_SIZE,
     _ZIP_JUNK_NAMES,
     _ZIP_MAGIC_PREFIXES,
-    CUSTOMS_RATES,
     MAX_CUSTOMS_ZIP_ENTRIES,
     MAX_CUSTOMS_ZIP_ENTRY_BYTES,
     MAX_CUSTOMS_ZIP_TOTAL_BYTES,
     ParsedCustomsRow,
     _SkippedCustomsRow,
-    compute_customs_vat,
 )
 from myntos.domain.skatt_ekstra.toll.xml_parser import (
     _is_export_declaration,
     _normalize_orgnr_value,
-    _parse_date_text,
     _parse_tolletaten_xml,
     _resolve_mva_code_hint,
 )
@@ -41,39 +40,76 @@ def _pick(row: dict[str, str], *keys: str) -> str:
     return ""
 
 
-def _extract_csv_freight_duty(row: dict[str, str]) -> Decimal | None:
-    summary_raw = _pick(
+def _extract_csv_costs(row: dict[str, str]) -> ImportCosts | None:
+    """Duty, excise and freight in one row; ``None`` when an amount cannot be read."""
+    charge_texts = [_pick(row, "sumavgift", "sum_avgift")]
+    if not charge_texts[0]:
+        charge_texts = [
+            _pick(row, "tollavgift", "tollbelop", "tollbeloep", "toll"),
+            _pick(row, "saeravgifter", "saeravgift", "saravgift", "saer_avgift"),
+        ]
+    charges: Decimal | None = None
+    for raw in filter(None, charge_texts):
+        amount = parse_decimal_text(raw, max_decimals=2)
+        if amount is None or amount < ZERO:
+            return None
+        charges = (charges or ZERO) + amount
+
+    mixed_raw = _pick(row, "frakt_toll_nok", "frakt_og_toll", "fraktogtoll", "freight_duty_nok")
+    if not mixed_raw:
+        return ImportCosts(total=charges or ZERO, charges=charges or ZERO)
+    total = parse_decimal_text(mixed_raw, max_decimals=2)
+    if total is None or total < ZERO:
+        return None
+    return mixed_costs(total, charges)
+
+
+def _extract_csv_amounts(
+    row: dict[str, str],
+) -> tuple[Decimal | None, ImportCosts | None, Decimal | None]:
+    """Return (value of the goods, duty and freight, complete VAT basis if the row has one)."""
+    costs = _extract_csv_costs(row)
+    given_raw = _pick(row, "mvagrunnlag", "mva_grunnlag", "avgiftsgrunnlag", "beregningsgrunnlag")
+    value_raw = _pick(
         row,
-        "frakt_toll_nok",
-        "frakt_og_toll",
-        "fraktogtoll",
-        "freight_duty_nok",
-        "sumavgift",
-        "sum_avgift",
+        "tollverdi_nok",
+        "tollverdi",
+        "customs_value_nok",
+        "customs_value",
+        "statistisk_verdi",
+        "statistiskverdi",
+        "vareverdi",
     )
-    if summary_raw:
-        parsed_summary = parse_decimal_text(summary_raw, max_decimals=2)
-        if parsed_summary is None or parsed_summary < ZERO:
-            return None
-        return parsed_summary
+    if given_raw:
+        given = parse_decimal_text(given_raw, max_decimals=2)
+        if given is None or given <= ZERO:
+            return None, costs, None
+        value = parse_decimal_text(value_raw, max_decimals=2) if value_raw else None
+        return value or given, costs, given
+    if not value_raw:
+        # «Grunnlag» alone does not say whether duty is included, so a duty amount is a question.
+        value_raw = _pick(row, "grunnlag")
+        if costs is not None and costs.total > ZERO:
+            costs = ImportCosts(total=costs.total, charges=None)
+    return parse_decimal_text(value_raw, max_decimals=2), costs, None
 
-    duty_raw = _pick(row, "tollavgift", "tollbelop", "tollbeloep", "toll")
-    excise_raw = _pick(row, "saeravgifter", "saeravgift", "saravgift", "saer_avgift")
-    if not duty_raw and not excise_raw:
-        return ZERO
 
-    total = ZERO
-    if duty_raw:
-        parsed_duty = parse_decimal_text(duty_raw, max_decimals=2)
-        if parsed_duty is None or parsed_duty < ZERO:
-            return None
-        total += parsed_duty
-    if excise_raw:
-        parsed_excise = parse_decimal_text(excise_raw, max_decimals=2)
-        if parsed_excise is None or parsed_excise < ZERO:
-            return None
-        total += parsed_excise
-    return total
+def _read_overview_row(
+    row: dict[str, str], row_number: int, default_mva_code: str, expected_orgnr: str | None
+) -> ParsedCustomsRow | _SkippedCustomsRow | str:
+    """One line of Tolletaten's XML opened in Excel and saved as CSV.
+
+    Excel repeats a declaration once per invoice reference. The importer keeps
+    the first line of each number, so the amounts are never added up twice.
+    """
+    named = {
+        orgnr
+        for key in ("organisasjonsnr", "kundenummer")
+        if (orgnr := _normalize_orgnr_value(row.get(key, ""))) is not None
+    }
+    if expected_orgnr is not None and named and expected_orgnr not in named:
+        return "deklarasjonen gjelder et annet organisasjonsnummer"
+    return read_overview_declaration(row, row_number=row_number, default_mva_code=default_mva_code)
 
 
 def _parse_tolletaten_csv(
@@ -87,7 +123,11 @@ def _parse_tolletaten_csv(
         raise InvalidCustomsDeclarationError("CSV-filen er tom eller mangler gyldig overskriftsrad")
 
     parsed: list[tuple[int, ParsedCustomsRow | _SkippedCustomsRow | str]] = []
+    overview_format = is_overview(headers)
     for idx, row in enumerate(rows, start=1):
+        if overview_format:
+            parsed.append((idx, _read_overview_row(row, idx, default_mva_code, expected_orgnr)))
+            continue
         decl_no = _pick(
             row,
             "deklarasjonsnummer",
@@ -171,81 +211,39 @@ def _parse_tolletaten_csv(
             "clearingdate",
             "dato",
         )
-        supplier = (
-            _pick(
-                row,
-                "leverandor",
-                "leverandoer",
-                "avsender",
-                "supplier_name",
-                "supplier",
-                "sender",
-                "eksportor",
-                "eksporter",
-                "speditoer",
-                "speditor",
-                "deklarant",
-                "declarant",
-                "navn",
-            )
-            or "Ukjent utenlandsk leverandør"
-        )
-        currency = _pick(row, "valuta", "valutakode", "currency") or "NOK"
-        raw_value = _pick(
+        supplier = _pick(
             row,
-            "mvagrunnlag",
-            "mva_grunnlag",
-            "avgiftsgrunnlag",
-            "beregningsgrunnlag",
-            "tollverdi_nok",
-            "tollverdi",
-            "customs_value_nok",
-            "customs_value",
-            "statistisk_verdi",
-            "statistiskverdi",
-            "vareverdi",
-            "grunnlag",
+            "leverandor",
+            "leverandoer",
+            "avsender",
+            "supplier_name",
+            "supplier",
+            "sender",
+            "eksportor",
+            "eksporter",
+            "speditoer",
+            "speditor",
+            "deklarant",
+            "declarant",
+            "navn",
         )
         raw_code = _pick(row, "mva_kode", "mvakode", "mva", "mva_code", "tax_code")
         raw_rate = _pick(row, "mva_sats", "sats", "vat_rate")
 
-        parsed_date = _parse_date_text(raw_date)
-        parsed_value = parse_decimal_text(raw_value, max_decimals=2)
-        parsed_freight = _extract_csv_freight_duty(row)
-        mva_code = _resolve_mva_code_hint(raw_code, raw_rate, default_mva_code)
-
-        if not decl_no:
-            parsed.append((idx, "mangler deklarasjonsnummer"))
-            continue
-        if parsed_date is None:
-            parsed.append((idx, f"ugyldig eller manglende dato for {decl_no}"))
-            continue
-        if parsed_value is None or parsed_value <= ZERO:
-            parsed.append((idx, f"ugyldig tollverdi for {decl_no}"))
-            continue
-        if parsed_freight is None or parsed_freight < ZERO:
-            parsed.append((idx, f"ugyldig frakt/toll-beløp for {decl_no}"))
-            continue
-        if mva_code not in CUSTOMS_RATES:
-            parsed.append((idx, f"ugyldig mva-kode {mva_code!r} for {decl_no}"))
-            continue
-        cur = currency.strip().upper()
-        if len(cur) != 3 or not cur.isalpha():
-            cur = "NOK"
-        vat_nok = compute_customs_vat(parsed_value, mva_code)
+        customs_value, costs, given_basis = _extract_csv_amounts(row)
         parsed.append(
             (
                 idx,
-                ParsedCustomsRow(
+                finish_row(
                     row_number=idx,
-                    declaration_number=decl_no[:64],
-                    declaration_date=parsed_date,
-                    supplier_name=supplier[:255],
-                    currency=cur,
-                    customs_value_nok=parsed_value.quantize(_ORE),
-                    mva_code=mva_code,
-                    vat_amount_nok=vat_nok,
-                    freight_duty_nok=parsed_freight.quantize(_ORE),
+                    declaration_number=decl_no,
+                    raw_date=raw_date,
+                    supplier_name=supplier,
+                    currency=_pick(row, "valuta", "valutakode", "currency"),
+                    customs_value=customs_value,
+                    costs=costs,
+                    given_basis=given_basis,
+                    mva_code=_resolve_mva_code_hint(raw_code, raw_rate, default_mva_code),
                 ),
             )
         )

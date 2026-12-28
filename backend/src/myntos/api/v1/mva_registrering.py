@@ -9,6 +9,8 @@ public API route under ``/api/v1/companies/{company_id}/mva/registrering/*``:
   candidates & posted claims, and a 4-step checklist.
 - ``PATCH .../mva/registrering/maal``: hide/show the homescreen goal card or
   switch between the standard 50 000 kr and charitable 140 000 kr threshold.
+- ``PUT .../mva/registrering/ekstern-omsetning``: record or clear self-attested
+  prior-system taxable turnover for mid-year movers (threshold tracking only).
 - ``POST .../mva/registrering/aktiver``: activate VAT registration on the
   company with its effective start date and termin length.
 - ``POST .../mva/registrering/etterfakturer/forhandsvis``: read-only preview of
@@ -48,6 +50,7 @@ from myntos.api.v1.mva_helpers import _snapshot_unit
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.mva import etterfakturering as etter_domain
 from myntos.domain.mva import registration as reg_domain
+from myntos.domain.mva import registration_diagnostics as reg_diag
 from myntos.domain.mva import tilbakegaaende as retro_domain
 
 router = APIRouter(tags=["mva"])
@@ -125,6 +128,19 @@ class ChecklistStepResponse(BaseModel):
     action_needed: bool
 
 
+class ExcludedIncomeBreakdownResponse(BaseModel):
+    reason_code: str
+    account_number: str
+    account_name: str
+    tax_code: str | None
+    journal_code: str
+    entry_count: int
+    amount: Decimal
+    voucher_ids: list[int]
+    voucher_numbers: list[str]
+    reclassify_hint: str
+
+
 class MvaRegistrationOverviewResponse(BaseModel):
     company_id: int
     as_of: date
@@ -139,7 +155,17 @@ class MvaRegistrationOverviewResponse(BaseModel):
     charitable_threshold: bool
     goal_hidden: bool
     rolling_12m_turnover: Decimal
+    booked_taxable_turnover_12m: Decimal
+    total_taxable_turnover_12m: Decimal
     excluded_income_12m: Decimal
+    excluded_income_breakdown: list[ExcludedIncomeBreakdownResponse]
+    external_prior_turnover_amount: Decimal | None
+    external_prior_turnover_as_of: date | None
+    external_prior_turnover_note: str | None
+    external_prior_turnover_applied: Decimal
+    includes_external_prior_turnover: bool
+    external_prior_turnover_expired: bool
+    external_prior_turnover_disclaimer: str | None
     remaining_amount: Decimal
     progress_percent: int
     crossed_on: date | None
@@ -168,6 +194,12 @@ class UpdateGoalSettingsRequest(BaseModel):
     charitable_threshold: bool | None = None
 
 
+class UpdateExternalPriorTurnoverRequest(BaseModel):
+    amount: Decimal | None = None
+    as_of: date | None = None
+    note: str | None = Field(default=None, max_length=255)
+
+
 class ActivateVatRegistrationRequest(BaseModel):
     vat_registered_from: date
     vat_period_type: str | None = Field(default=None, max_length=32)
@@ -177,7 +209,9 @@ class ActivateVatRegistrationRequest(BaseModel):
 class EtterfakturaRequest(BaseModel):
     document_id: int
     tax_code: str = Field(default="3", min_length=1, max_length=8)
-    line_tax_codes: dict[int, str] | None = None
+    line_tax_codes: dict[int, Annotated[str, Field(max_length=8)]] | None = Field(
+        default=None, max_length=500
+    )
     issue_date: date | None = None
     due_date: date | None = None
     note: str | None = Field(default=None, max_length=2000)
@@ -297,7 +331,31 @@ def _overview_response(
         charitable_threshold=snap.charitable_threshold,
         goal_hidden=snap.goal_hidden,
         rolling_12m_turnover=snap.rolling_12m_turnover,
+        booked_taxable_turnover_12m=snap.booked_taxable_turnover_12m,
+        total_taxable_turnover_12m=snap.total_taxable_turnover_12m,
         excluded_income_12m=snap.excluded_income_12m,
+        excluded_income_breakdown=[
+            ExcludedIncomeBreakdownResponse(
+                reason_code=b.reason_code.value,
+                account_number=b.account_number,
+                account_name=b.account_name,
+                tax_code=b.tax_code,
+                journal_code=b.journal_code,
+                entry_count=b.entry_count,
+                amount=b.amount,
+                voucher_ids=list(b.voucher_ids),
+                voucher_numbers=list(b.voucher_numbers),
+                reclassify_hint=b.reclassify_hint,
+            )
+            for b in snap.excluded_income_breakdown
+        ],
+        external_prior_turnover_amount=snap.external_prior_turnover_amount,
+        external_prior_turnover_as_of=snap.external_prior_turnover_as_of,
+        external_prior_turnover_note=snap.external_prior_turnover_note,
+        external_prior_turnover_applied=snap.external_prior_turnover_applied,
+        includes_external_prior_turnover=snap.includes_external_prior_turnover,
+        external_prior_turnover_expired=snap.external_prior_turnover_expired,
+        external_prior_turnover_disclaimer=snap.external_prior_turnover_disclaimer,
         remaining_amount=snap.remaining_amount,
         progress_percent=snap.progress_percent,
         crossed_on=snap.crossed_on,
@@ -385,11 +443,15 @@ async def get_mva_registration_overview(
 
     Computes rolling 12-month taxable turnover (mval § 2-1, standard 50 000 kr
     or charitable 140 000 kr) directly from posted sales vouchers (accounts
-    3000-3199 excluding code 6), identifies the exact crossing date and invoice,
-    projects open draft invoices, lists issued 0 % invoices ready for
-    ``etterfakturering av mva``, scans eligible pre-registration purchases from
-    the last 3 years for ``tilbakegående avgiftsoppgjør`` (mval § 8-6), and
-    returns a 4-step guided checklist.
+    3000-3199 excluding code 6) plus any active self-attested prior-system
+    turnover (kept separate as ``booked_taxable_turnover_12m`` vs
+    ``total_taxable_turnover_12m``), returns ``excluded_income_breakdown``
+    explaining why non-qualifying revenue (imported ``3200``-``3999``, SAF-T
+    code ``6``, or exempt accounts) was excluded, identifies the exact crossing
+    date and invoice, projects open draft invoices, lists issued 0 % invoices
+    ready for ``etterfakturering av mva``, scans eligible pre-registration
+    purchases from the last 3 years for ``tilbakegående avgiftsoppgjør``
+    (mval § 8-6), and returns a 4-step guided checklist.
 
     Optional query parameter ``dato`` (``YYYY-MM-DD``) evaluates the rolling
     12-month window as of that date (defaults to today in Oslo time).
@@ -432,6 +494,44 @@ async def update_mva_goal_settings(
         company=context.company,
         goal_hidden=payload.goal_hidden,
         charitable_threshold=payload.charitable_threshold,
+    )
+    unit = await _snapshot_unit(db, context.company)
+    overview = await reg_domain.get_registration_overview(
+        db, company=context.company, register_unit=unit
+    )
+    return _overview_response(context.company.id, overview)
+
+
+@router.put(
+    "/companies/{company_id}/mva/registrering/ekstern-omsetning",
+    openapi_extra=key_write("registrere ekstern omsetning før oppstart for mva-grense"),
+)
+async def update_mva_external_prior_turnover(
+    payload: UpdateExternalPriorTurnoverRequest,
+    context: CurrentCompany,
+    db: DbSession,
+) -> MvaRegistrationOverviewResponse:
+    """Record or clear self-attested prior-system taxable turnover for VAT threshold tracking.
+
+    For businesses migrating mid-year with only opening balances (no individual
+    prior sales vouchers in Myntos), records ``amount`` (decimal string ``>= 0``;
+    ``"0.00"`` or ``null`` clears the attestation), ``as_of`` (required when
+    ``amount > 0``, not in the future), and optional ``note`` (max 255 chars).
+    Included in ``total_taxable_turnover_12m`` only while ``as_of`` falls
+    within the rolling 12-month window and used solely for 50 000 kr /
+    140 000 kr threshold tracking (never MVA-melding or Skattemelding).
+
+    Refusals: 422 ``invalid_adjustment`` for negative amounts, >2 decimals,
+    missing or future ``as_of``, or private individuals without an orgnr.
+    Needs ``ledger:write``; a key needs ``write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await reg_diag.update_external_prior_turnover(
+        db,
+        company=context.company,
+        amount=payload.amount,
+        as_of=payload.as_of,
+        note=payload.note,
     )
     unit = await _snapshot_unit(db, context.company)
     overview = await reg_domain.get_registration_overview(
@@ -497,7 +597,7 @@ async def preview_etterfakturering(
 
     Call this before ``POST …/mva/registrering/etterfakturer`` and show the
     amounts and warnings to the user. Needs ``ledger:read``; a key needs
-    ``read`` (``KEY_PREVIEW``).
+    ``write`` (``KEY_PREVIEW``).
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     setup_required = await _peppol_setup_required(db, context.company)

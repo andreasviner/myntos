@@ -36,7 +36,7 @@ _MAX_TOKEN_LENGTH = 4096
 
 def _client() -> httpx.AsyncClient:
     """Seam for unit tests to substitute an ``httpx.MockTransport``."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, trust_env=False, follow_redirects=False)
 
 
 async def verify_turnstile(

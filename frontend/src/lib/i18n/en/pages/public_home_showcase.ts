@@ -24,7 +24,6 @@ const exact: Record<string, string> = {
   'Auto-demo på': 'Auto-demo on',
 
   // --- Scene 1: KI ---
-  'Myntos KI': 'Myntos AI',
   'Jeg har lest hele regnskapet ditt. Spør meg om hva som helst.':
     'I have read your entire books. Ask me anything.',
   'KI kan utføre oppgavene i regnskapet for deg og svare på alt fra tallene dine.':
@@ -38,8 +37,6 @@ const exact: Record<string, string> = {
   'Timearbeid snekker': 'Carpentry hours',
   '18 tim × 750,00 kr · 25 % mva': '18 hrs × NOK 750.00 · 25% VAT',
   'Sendes med': 'Sent via',
-  'Alle detaljer': 'All details',
-  Forhåndsvis: 'Preview',
   'Utsted og send som EHF': 'Issue and send as EHF',
   'Utsted uten å sende': 'Issue without sending',
   'Last ned PDF-utkast': 'Download PDF draft',
@@ -67,14 +64,11 @@ const exact: Record<string, string> = {
   'Spør om fakturaer, bilag, mva eller frister …':
     'Ask about invoices, vouchers, VAT, or deadlines …',
   'Melding til Myntos KI': 'Message to Myntos AI',
-  'Legg ved fil': 'Attach file',
-  'KI-nivå': 'AI level',
 
   // --- Scene 4: Faktura ---
   'Lim inn kundens e-post eller beskriv salget med egne ord.':
     "Paste the customer's email or describe the sale in your own words.",
   'EHF aktivert': 'EHF enabled',
-  'Fyll ut med KI': 'Fill in with AI',
   'Faktura til Bygg AS for 10 timer rådgivning levert 14. oktober, 1 500 kroner timen. Deres ref: Ola Nordmann':
     'Invoice Bygg AS for 10 hours of advisory delivered 14 October, NOK 1,500 per hour. Their ref: Ola Nordmann',
   'Beskriv salget for KI': 'Describe the sale for AI',
@@ -92,7 +86,6 @@ const exact: Record<string, string> = {
   'Deres ref.': 'Their ref.',
 
   // --- Scene 2: Kvitteringer ---
-  'Registrer betaling': 'Record payment',
   'Last opp bilag': 'Upload receipt',
   'Skriv hva som skjedde': 'Describe what happened',
   'Slipp kvittering eller faktura her': 'Drop a receipt or invoice here',
@@ -103,7 +96,6 @@ const exact: Record<string, string> = {
     'Reading receipt and suggesting account and VAT …',
   '14.10.2026 · Utbetaling (kjøp)': '14.10.2026 · Payment out (purchase)',
   '4000 Råvarer og materialer': '4000 Raw materials and supplies',
-  'Mva-kode': 'VAT code',
   '1: 25 % – Inngående (490,00 kr)': '1: 25% – Input VAT (NOK 490.00)',
   'Betalt fra': 'Paid from',
   '1920 Driftskonto': '1920 Operating bank account',
@@ -115,12 +107,8 @@ const exact: Record<string, string> = {
   // --- Scene 3: MVA-melding ---
   '5. termin 2026 (september–oktober)': 'Term 5, 2026 (September–October)',
   'Frist 10. desember 2026 · RF-0002': 'Due 10 December 2026 · RF-0002',
-  Grunnlag: 'Basis',
-  Sats: 'Rate',
   'Utgående merverdiavgift, høy sats': 'Output VAT, standard rate',
   'Fradragsberettiget inngående mva, høy sats': 'Deductible input VAT, standard rate',
-  'Utgående mva': 'Output VAT',
-  'Inngående mva': 'Input VAT',
   'Å betale': 'Amount due',
   'Avstemming mot hovedboken': 'General ledger reconciliation',
   'Ingen avvik funnet': 'No discrepancies found',
@@ -132,7 +120,6 @@ const exact: Record<string, string> = {
   // --- Scene 5: Skattemelding ---
   'Skattemelding og næringsspesifikasjon 2026': 'Tax return and business specification 2026',
   'Aksjeselskap (AS) · Frist 31. mai 2027': 'Limited company (AS) · Due 31 May 2027',
-  'Kontrollerer …': 'Validating …',
   Driftsinntekter: 'Operating revenue',
   Driftskostnader: 'Operating expenses',
   'Permanente forskjeller': 'Permanent differences',
@@ -155,7 +142,6 @@ const exact: Record<string, string> = {
   Skattetrekk: 'Tax withholding',
   'Bonus for Ingrid Solberg': 'Bonus for Ingrid Solberg',
   'Bonus for Jonas Bakke': 'Bonus for Jonas Bakke',
-  Bruttolønn: 'Gross salary',
   'Arbeidsgiveravgift (14,1 %)': "Employer's NIC (14.1%)",
   'Netto til utbetaling': 'Net payout',
   'Bokfør lønnskjøring': 'Book payroll run',

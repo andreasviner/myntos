@@ -69,7 +69,7 @@ def _safe_text(value: str | None) -> str:
     if not value:
         return ""
     cleaned = value.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
-    stripped = cleaned.lstrip(" \t\r\n")
+    stripped = cleaned.lstrip()
     if (cleaned and cleaned[0] in _FORMULA_PREFIXES) or (
         stripped and stripped[0] in _FORMULA_PREFIXES
     ):

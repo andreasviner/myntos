@@ -1,6 +1,6 @@
 ---
 title: Become VAT-registered (50 000 kr threshold, etterfakturering, and § 8-6)
-description: How a person tracks the 50 000 kr (or 140 000 kr) MVA registration threshold on the overview and uses the MVA-registrering wizard in Myntos for registration, supplemental VAT invoicing (etterfakturering), and retroactive input VAT deduction (tilbakegående avgiftsoppgjør, mval § 8-6). Use when someone asks about crossing 50 000 kr, becoming VAT-registered, etterfakturering av mva, or tilbakegående avgiftsoppgjør.
+description: How a person tracks the 50 000 kr (or 140 000 kr) MVA registration threshold on the overview and uses /mva-registrering/ in Myntos, including «Ikke-medregnet omsetning (siste 12 mnd.)» diagnostics, «Ekstern omsetning før oppstart» for mid-year movers, activating VAT registration, supplemental VAT invoicing (etterfakturering), and retroactive input VAT deduction (tilbakegående avgiftsoppgjør, mval § 8-6). Use when someone asks about crossing 50 000 kr, why imported revenue is not counted, adding prior-program turnover before moving to Myntos, becoming VAT-registered, etterfakturering av mva, or tilbakegående avgiftsoppgjør.
 pages: / /mva-registrering/ /mva/
 skill: myntos-mva-registrering
 ---
@@ -19,6 +19,7 @@ etterfakturering av mva, and tilbakegående avgiftsoppgjør (mval § 8-6) on
 - «Hvordan ser jeg hvor langt unna 50 000 kr-grensen for mva jeg er?»
 - «Hva gjør jeg når jeg passerer 50 000 kr i omsetning i Myntos?»
 - «Teller fakturaer importert fra et annet regnskapsprogram med i 50 000 kr-grensen for mva-registrering?»
+- «Hvorfor vises ikke deler av omsetningen i 50 000 kr-målet, og hvordan legger jeg inn ekstern omsetning før oppstart?»
 - «Hvordan etterfakturerer jeg mva i Myntos?»
 - «Hvordan fører jeg tilbakegående avgiftsoppgjør i Myntos?»
 - "How do I become VAT-registered and claim pre-registration VAT in Myntos?"
@@ -48,9 +49,23 @@ etterfakturering av mva, and tilbakegående avgiftsoppgjør (mval § 8-6) on
    the company is VAT-registered, the overview card hides automatically and the
    wizard stays available at `https://myntos.no/mva-registrering/`.
 2. Review rolling 12-month taxable turnover, open draft projections, and (once
-   crossed) the crossing date and invoice. Permanently VAT-exempt companies can
-   press «Skjul mål» to hide the card from the overview; charitable
-   organisations can enable the 140 000 kr threshold.
+   crossed) the crossing date and invoice:
+   - Check **«Ikke-medregnet omsetning (siste 12 mnd.)»** if any posted or
+     imported revenue was left out of the 50 000 kr bar. It breaks down
+     excluded amounts by account, VAT code, and journal (for example imported
+     sales on `3200`–`3999` or SAF-T code `6`) with voucher links and guidance
+     on reclassifying taxable sales to `3100` if needed.
+   - If the business moved to Myntos mid-year with **opening balances only**
+     (so prior-system sales vouchers are not in Myntos), open
+     **«Ekstern omsetning før oppstart»** and record the self-attested
+     prior-system taxable turnover amount, the date it applies as of, and an
+     optional note.
+     It is added to the rolling 12-month threshold total while the date sits
+     inside the 12-month window and is used solely for threshold tracking
+     (never for MVA-melding or Skattemelding).
+   - Permanently VAT-exempt companies can press «Skjul mål» to hide the card
+     from the overview; charitable organisations can enable the 140 000 kr
+     threshold.
 3. Submit the registration application via «Registrer hos Skatteetaten». Once
    approved, press «Hent fra Enhetsregisteret» or fill in «Registrert fra» and
    press «Aktiver mva-registrering».

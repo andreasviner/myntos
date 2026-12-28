@@ -71,14 +71,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <p class="forgot" id="forgot" hidden><a href="/glemt-passord/">Glemt passordet?</a></p>
       </div>
 
-      {/* Steg 2 for passordkontoer med tofaktorautentisering. Ingen økt-cookie
-          er utstedt før koden (eller en engangs gjenopprettingskode) er godkjent. */}
+      {/* Steg 2 for passordkontoer med tofaktorautentisering (app eller e-postkode).
+          Ingen økt-cookie er utstedt før koden er godkjent. */}
       <form id="totp-form" novalidate hidden>
-        <p class="totp-intro">
+        <p class="totp-intro" id="totp-intro">
           Skriv inn engangskoden fra autentiseringsappen din, eller en av gjenopprettingskodene.
         </p>
         <label class="field">
-          <span>Engangskode eller gjenopprettingskode</span>
+          <span id="totp-label">Engangskode eller gjenopprettingskode</span>
           <input
             type="text"
             name="code"
@@ -158,6 +158,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     login,
   } from '../lib/api';
   import { el, setStatus, show } from '../lib/dom';
+  import { t } from '../lib/i18n';
   import { performServerLogout } from '../lib/logout';
   // The backend never reflects a provider's own error text, since it would be
   // attacker-influenced content rendered in our page, so the callback sends a
@@ -167,12 +168,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // give it a second way in (bankid_account). The BankID button is above, so
   // the message only has to say which one to press.
   import { callbackErrorMessage, renderProviderButtons } from '../lib/providers';
-  import { clearClientSessionState, loadSession, rememberAuth, safeNext } from '../lib/session';
+  import {
+    clearClientSessionState,
+    loadSession,
+    rememberAuth,
+    safeLoginContinuePath,
+  } from '../lib/session';
 
   const params = new URLSearchParams(window.location.search);
-  const next = safeNext(params.get('neste'));
-  const continueHref =
-    next.startsWith('/logg-inn') || next.startsWith('/registrer') ? '/' : next;
+  const continueHref = safeLoginContinuePath(params.get('neste'));
   const status = el<HTMLParagraphElement>('#status');
   const alreadyCard = el<HTMLDivElement>('#already-signed-in');
   const alreadyUser = el<HTMLElement>('#already-signed-in-user');
@@ -183,15 +187,46 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const form = el<HTMLFormElement>('#login-form');
   const submit = el<HTMLButtonElement>('#submit');
   const totpForm = el<HTMLFormElement>('#totp-form');
+  const totpIntro = el<HTMLParagraphElement>('#totp-intro');
+  const totpLabel = el<HTMLSpanElement>('#totp-label');
   const totpCode = el<HTMLInputElement>('#totp-code');
   const totpSubmit = el<HTMLButtonElement>('#totp-submit');
   const totpBack = el<HTMLButtonElement>('#totp-back');
 
   // Holdes bare i minnet mellom steg 1 og steg 2.
   let challengeToken: string | null = null;
+  let challengeMethod: 'totp' | 'email' = 'totp';
+
+  function showChallengeStep(token: string, method: 'totp' | 'email' = 'totp'): void {
+    challengeToken = token;
+    challengeMethod = method;
+    if (method === 'email') {
+      totpIntro.textContent = t(
+        'Vi har sendt en 6-sifret engangskode til e-postadressen din. Koden er gyldig i 10 minutter (sjekk søppelpost hvis den ikke dukker opp).',
+        'We have sent a 6-digit one-time code to your email address. The code is valid for 10 minutes (check your spam folder if it does not arrive).',
+      );
+      totpLabel.textContent = t('Engangskode fra e-post', 'One-time code from email');
+      totpCode.inputMode = 'numeric';
+    } else {
+      totpIntro.textContent = t(
+        'Skriv inn engangskoden fra autentiseringsappen din, eller en av gjenopprettingskodene.',
+        'Enter the one-time code from your authenticator app, or one of your recovery codes.',
+      );
+      totpLabel.textContent = t(
+        'Engangskode eller gjenopprettingskode',
+        'One-time code or recovery code',
+      );
+      totpCode.inputMode = 'text';
+    }
+    show(loginStep, false);
+    show(totpForm, true);
+    totpSubmit.disabled = false;
+    totpCode.focus();
+  }
 
   function showPasswordStep(): void {
     challengeToken = null;
+    challengeMethod = 'totp';
     totpForm.reset();
     show(totpForm, false);
     show(loginStep, true);
@@ -214,12 +249,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const hasOauthTotpChallenge =
     oauthTotpChallenge !== null && oauthTotpChallenge.trim() !== '';
   if (hasOauthTotpChallenge) {
-    challengeToken = oauthTotpChallenge.trim();
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-    show(loginStep, false);
-    show(totpForm, true);
-    totpSubmit.disabled = false;
-    totpCode.focus();
+    showChallengeStep(oauthTotpChallenge.trim(), 'totp');
   }
 
   if (callbackError === null && !hasOauthTotpChallenge) {
@@ -252,7 +283,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
-  void renderProviderButtons(next);
+  void renderProviderButtons(continueHref);
 
   void getProviders()
     .then(({ email_delivery: mailed }) => {
@@ -283,17 +314,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     void login(email, password)
       .then((result) => {
         if (isTotpChallenge(result)) {
-          challengeToken = result.challenge_token;
           const passwordField = form.querySelector<HTMLInputElement>('input[name="password"]');
           if (passwordField !== null) passwordField.value = '';
-          show(loginStep, false);
-          show(totpForm, true);
-          totpSubmit.disabled = false;
-          totpCode.focus();
+          showChallengeStep(result.challenge_token, result.method ?? 'totp');
           return;
         }
         rememberAuth('inn');
-        window.location.href = next;
+        window.location.href = continueHref;
       })
       .catch((error: unknown) => {
         const message =
@@ -316,7 +343,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
     if (code === '') {
-      setStatus(status, 'Skriv inn engangskoden eller en gjenopprettingskode.');
+      setStatus(
+        status,
+        challengeMethod === 'email'
+          ? t(
+              'Skriv inn den 6-sifrede engangskoden fra e-posten.',
+              'Enter the 6-digit one-time code from the email.',
+            )
+          : t(
+              'Skriv inn engangskoden eller en gjenopprettingskode.',
+              'Enter the one-time code or a recovery code.',
+            ),
+      );
       return;
     }
 
@@ -326,7 +364,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then(() => {
         challengeToken = null;
         rememberAuth('inn');
-        window.location.href = next;
+        window.location.href = continueHref;
       })
       .catch((error: unknown) => {
         const message =

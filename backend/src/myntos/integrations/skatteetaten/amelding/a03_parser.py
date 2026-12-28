@@ -16,10 +16,11 @@ from urllib.parse import urlparse
 from myntos.integrations.altinn.dialogporten import DialogDetail, parse_dialog_uuid
 from myntos.integrations.skatteetaten._common import parse_iso_date as _parse_date
 
-from .types import A03Feedback, A03PaymentInfo
+from .types import A03Feedback, A03PaymentInfo, SkatteetatenAmeldingError
 
 _FORSENDELSE_PATH_RE = re.compile(r"/forsendelser/([0-9a-fA-F-]{36})(?:$|/)")
 _FEEDBACK_TX_TYPES = frozenset({"acceptance", "rejection", "decision", "information", "correction"})
+_MAX_AVVIK_DEPTH = 64
 
 
 def _clean_str(value: Any, *, max_len: int = 500) -> str | None:
@@ -33,11 +34,17 @@ def _collect_nested_avvik(
     node: Any,
     out: list[dict[str, str]],
     seen: set[tuple[str, str, str]],
+    *,
+    _depth: int = 0,
 ) -> None:
     """Recursively collect ``Avvik`` objects without copying recipient PII."""
+    if _depth > _MAX_AVVIK_DEPTH:
+        raise SkatteetatenAmeldingError(
+            "Tilbakemeldingen (A03) fra Skatteetaten er for dypt nøstet."
+        )
     if isinstance(node, list):
         for item in node:
-            _collect_nested_avvik(item, out, seen)
+            _collect_nested_avvik(item, out, seen, _depth=_depth + 1)
         return
     if not isinstance(node, dict):
         return
@@ -83,7 +90,7 @@ def _collect_nested_avvik(
         if key == "avvik":
             continue
         if isinstance(val, (dict, list)):
-            _collect_nested_avvik(val, out, seen)
+            _collect_nested_avvik(val, out, seen, _depth=_depth + 1)
 
 
 def _select_mottak(mottak_list: list[Any], *, meldings_id: str | None) -> dict[str, Any] | None:

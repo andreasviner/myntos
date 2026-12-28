@@ -38,7 +38,12 @@ from myntos.core.config import get_settings
 from myntos.core.mail import Delivery
 from myntos.core.security import is_portal_origin
 from myntos.domain.identity import service
-from myntos.domain.identity.access import Permission, require_can_grant_role, require_permission
+from myntos.domain.identity.access import (
+    Permission,
+    permissions_for,
+    require_can_grant_role,
+    require_permission,
+)
 from myntos.domain.identity.errors import PermissionDeniedError
 from myntos.domain.identity.invitation_mail import invitation_mail
 from myntos.domain.identity.models import (
@@ -61,6 +66,7 @@ class MemberResponse(BaseModel):
     email: str
     full_name: str
     role: str
+    permissions: list[str]
     is_self: bool
     # Whether this person has proved, through ID-porten, who they are: the
     # thing that turns "an account called Andreas Lindeman" into "Andreas
@@ -184,6 +190,7 @@ def _member_response(member: CompanyMembership, *, is_self: bool) -> MemberRespo
         email=member.user.email,
         full_name=member.user.full_name,
         role=member.role.value,
+        permissions=sorted(perm.value for perm in permissions_for(member.role)),
         is_self=is_self,
         government_linked=identity is not None,
         government_name=identity.full_name if identity is not None else None,
@@ -226,7 +233,9 @@ async def list_members(context: CurrentCompany, db: DbSession) -> list[MemberRes
 
 
 @router.get("/companies/{company_id}/invitations")
-async def list_invitations(context: CurrentCompany, db: DbSession) -> list[InvitationResponse]:
+async def list_invitations(
+    request: Request, context: CurrentCompany, db: DbSession
+) -> list[InvitationResponse]:
     """The invitations to these books nobody has accepted yet («Ventende invitasjoner»).
 
     Each names the address it went to, the role it grants, who sent it and
@@ -239,11 +248,14 @@ async def list_invitations(context: CurrentCompany, db: DbSession) -> list[Invit
 
     Owners and administrators only (``member:manage``); 403
     ``permission_denied`` for «Medlem» and «Leser». 404 ``company_not_found``
-    for a company the caller cannot open. No key may read it (403
-    ``not_for_agent_keys``): who is being let in is access management.
+    for a company the caller cannot open. Separated employee/timesheet portal
+    origins only see pending ``ansatt`` invitations (SEC-31). No key may read
+    it (403 ``not_for_agent_keys``): who is being let in is access management.
     """
     require_permission(context.membership.role, Permission.MEMBER_MANAGE)
     invitations = await service.list_invitations(db, context.company.id)
+    if is_portal_origin(request):
+        invitations = [inv for inv in invitations if inv.role is OrganizationRole.EMPLOYEE]
     return [_invitation_response(invitation) for invitation in invitations]
 
 

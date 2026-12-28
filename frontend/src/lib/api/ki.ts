@@ -1,17 +1,16 @@
 import type { ChatActionProposal } from '../api_autopost';
 import { reportClientError } from '../clienterrors';
 import { t } from '../i18n';
-import { activeCompanyId } from '../tenant';
 import {
   API_BASE_URL,
   ApiError,
+  assertActiveCompany,
   assertCompanyScope,
   companyInPath,
   json,
   messageFrom,
   request,
   withLanguageInit,
-  WrongCompanyError,
 } from './core';
 import type { FakturaDraft } from './faktura';
 import type { RecurringFakturaDraft } from './faktura_recurring';
@@ -423,6 +422,7 @@ export interface ReadKiFileResult {
   content_type?: string;
   page_count?: number | null;
   truncated?: boolean;
+  working_attachment_id?: string | null;
 }
 
 export interface KiChatAttachmentInput {
@@ -433,6 +433,8 @@ export interface KiChatAttachmentInput {
   truncated?: boolean;
   /** Ephemeral base64 image data URI sent directly to multimodal chat models on the active turn. */
   image_data_uri?: string | null;
+  /** Company-scoped temporary attachment token returned by `POST .../ki/les` for archive-on-confirm. */
+  working_attachment_id?: string | null;
 }
 
 export interface KiChatAttachmentSummary {
@@ -538,9 +540,15 @@ export interface KiStatusEvent {
   ferdigheter?: string[];
 }
 
+export interface KiRouteHistoryTurn {
+  question: string;
+  answer: string;
+}
+
 export interface KiRouteFollowupContext {
   previous_question: string;
   previous_answer: string;
+  history?: KiRouteHistoryTurn[];
 }
 
 export interface KiRouteDecision {
@@ -573,33 +581,6 @@ export interface KiRouteStreamHandlers {
 }
 
 /**
- * Answer a direct question inline on the signed-in front page, or classify a
- * plain-language request into a destination page and validated prefill payload.
- */
-export const routeKiIntent = (
-  companyId: number,
-  text: string,
-  level: KiLevel = 'free',
-  context?: KiRouteFollowupContext | null,
-  attachments?: KiChatAttachmentInput[],
-  activeInvoiceDraftId?: number | null,
-): Promise<KiRouteDecision> =>
-  json<KiRouteDecision>(`/api/v1/companies/${companyId}/ki/ruter`, 'POST', {
-    text,
-    level,
-    ...(context !== undefined && context !== null
-      ? {
-          previous_question: context.previous_question,
-          previous_answer: context.previous_answer,
-        }
-      : {}),
-    ...(activeInvoiceDraftId !== undefined && activeInvoiceDraftId !== null
-      ? { active_invoice_draft_id: activeInvoiceDraftId }
-      : {}),
-    ...(attachments !== undefined && attachments.length > 0 ? { attachments } : {}),
-  });
-
-/**
  * Stream a front-page KI intent decision over Server-Sent Events (`status`,
  * optional `tenker` thinking tokens, `delta` answer markdown, and final
  * `ferdig` `KiRouteDecision`).
@@ -616,16 +597,7 @@ export const streamRouteKiIntent = async (
 ): Promise<KiRouteDecision> => {
   const path = `/api/v1/companies/${companyId}/ki/ruter/strom`;
   const scope = companyInPath(path);
-  const active = activeCompanyId();
-  if (scope !== null && active !== null && scope !== active) {
-    const err = new WrongCompanyError(
-      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-      active,
-      scope,
-    );
-    reportClientError('wrong_company', err);
-    throw err;
-  }
+  if (scope !== null) assertActiveCompany(scope);
 
   let response: Response;
   try {
@@ -641,6 +613,9 @@ export const streamRouteKiIntent = async (
             ? {
                 previous_question: context.previous_question,
                 previous_answer: context.previous_answer,
+                ...(context.history !== undefined && context.history.length > 0
+                  ? { history: context.history }
+                  : {}),
               }
             : {}),
           ...(activeInvoiceDraftId !== undefined && activeInvoiceDraftId !== null

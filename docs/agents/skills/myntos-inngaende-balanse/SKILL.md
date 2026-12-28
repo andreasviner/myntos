@@ -1,6 +1,6 @@
 ---
 name: myntos-inngaende-balanse
-description: Enter, check, correct or withdraw the opening balance (inngående balanse) of a Norwegian company in Myntos, by hand, from the SAF-T file of the accounting system it used before, or from its saldobalanse CSV. Use when the person has moved their books to Myntos from Tripletex, Fiken, Visma, PowerOffice or anywhere else, hands you a SAF-T file, wants the bank, customers, suppliers and equity to start at the right figures, or says the opening balance is wrong.
+description: Enter, check, correct or withdraw the opening balance (inngående balanse) of a Norwegian company in Myntos, by hand, from the SAF-T file of the accounting system it used before, from its saldobalanse CSV, or by previewing a digital prior-year saldobalanse or årsregnskap PDF. Use when the person has moved their books to Myntos from Tripletex, Fiken, DNB Regnskap, SpareBank 1 Regnskap (Unimicro), Visma, PowerOffice or anywhere else, hands you a SAF-T, CSV, or PDF trial balance, wants the bank, customers, suppliers and equity to start at the right figures, or says the opening balance is wrong.
 ---
 
 # Inngående balanse: the opening balance
@@ -43,7 +43,8 @@ You have an access token and the `company_id` (see
 repeat a key or token to the person.
 
 - Reading the state needs `read`.
-- The check and the two file readers (SAF-T and saldobalanse) need `write`.
+- The check and the three file readers (SAF-T, saldobalanse CSV, and prior-year
+  saldobalanse/årsregnskap PDF preview) need `write`.
   They store nothing, so they run at once even when the key's writes wait for
   the person's approval.
 - Adding the accounts a SAF-T file needs is a write to the kontoplan, and the
@@ -80,7 +81,23 @@ never floats, in requests and in answers.
 
    - **From the old program's SAF-T file** (best): see "From a SAF-T file"
      below. It brings the customers and suppliers with open items too.
-   - **From the old system's saldobalanse (preview first)**:
+   - **From a prior-year saldobalanse or årsregnskap PDF (preview first, `KEY_PREVIEW`)**:
+     `POST /api/v1/companies/{company_id}/inngaende-balanse/pdf/forhandsvis` as
+     `multipart/form-data` with the digital PDF in the field `file` (valid
+     `%PDF-`, max 15 MB, up to 40 pages). Extracts 4-digit NS 4102 accounts
+     (`1000`–`8999`) deterministically first (with optional KI structured
+     fallback when `company.ki_enabled` is `true` and deterministic parsing
+     finds zero balance-sheet rows or an imbalance). Returns balance-sheet
+     accounts (`1000`–`2999`) in `lines` checked with the same rules as
+     `/kontroll`, separates income-statement accounts (`3000`–`8999`) into
+     `income_statement_lines` with finding `resultatkontoer_utelatt`, computes
+     exact `Decimal` `total_debit`, `total_credit`, `difference`, and
+     `balanced`, and stores nothing. Review `lines`, `warnings`, and `findings`
+     with the person, then pass the confirmed lines (with
+     `source_kind: "saldobalanse"`, `source_filename`, `source_sha256`, and
+     `archive_saldobalanse: true`) to `/kontroll` and
+     `POST /api/v1/companies/{company_id}/inngaende-balanse`.
+   - **From the old system's saldobalanse CSV (preview first)**:
      `POST /api/v1/companies/{company_id}/inngaende-balanse/saldobalanse` as
      `multipart/form-data` with the file in the field `file`. It reads the
      file into lines, returns `source_filename` and `source_sha256`, and checks
@@ -103,8 +120,11 @@ never floats, in requests and in answers.
      either in one column named «Utgående saldo», «UB» or «Saldo» (positive is
      debit, negative is credit) or in a pair named «Debet» and «Kredit».
      Norwegian numbers (`1 234,56`) are fine. Sum lines, headings and accounts
-     at zero are skipped. A PDF or Excel file is not read: ask the person to
-     export the saldobalanse as CSV.
+     at zero are skipped. Digital PDF saldobalanse or årsregnskap reports are
+     previewed with `POST /api/v1/companies/{company_id}/inngaende-balanse/pdf/forhandsvis`
+     (above) rather than `/saldobalanse` or `/csv`; for an Excel workbook
+     (`.xlsx`), ask the person to upload it on `/inngaende-balanse/` or export
+     the sheet as CSV first.
    - **By hand**, from what the person tells you. Ask for the date the figures
      are from; it must be the end of the last year kept elsewhere.
 
@@ -252,7 +272,7 @@ From a SAF-T file only:
 | Status and code | Means | Do |
 | --- | --- | --- |
 | 422 `invalid_opening_balance` | The lines have a `feil`; `findings` lists them all | Fix them as above, check again, ask again |
-| 422 `invalid_saldobalanse` | The file could not be read; `detail` says why and on which line | Tell the person what it says; usually the CSV needs a «Konto» heading or a balance column |
+| 422 `invalid_saldobalanse` | The CSV or PDF file could not be read; `detail` says why and on which line (for PDF: scanned image with no text layer, password-protected, >15 MB, >40 pages, or no NS 4102 rows) | Tell the person what it says; for CSV ensure a «Konto» heading and balance column, or for scanned/protected PDF ask for a digital PDF, CSV, or SAF-T export |
 | 422 `saft_wrong_company` | The SAF-T file is another company's (its organisasjonsnummer) | Check the company with the person; never post another company's balances |
 | 422 `saft_wrong_year` | The SAF-T file is for a year that says nothing about this opening balance; `detail` names the file to export | Ask the person for the file for that year, or the whole year before |
 | 422 `invalid_saft_file` | Not a SAF-T file that can be read (not XML, a DTD, several files in the ZIP, no organisasjonsnummer) | Tell the person what `detail` says; usually downloading the export again fixes it |

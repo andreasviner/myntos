@@ -128,8 +128,11 @@ export function renderFavoritesBar(): void {
   if (bar === null || list === null) return;
 
   const isPortal = document.documentElement.dataset.portalOnly === 'true';
+  const isSalesOnly = document.documentElement.dataset.salesOnly === 'true';
+  const isQuotesOnly = document.documentElement.dataset.quotesOnly === 'true';
   const noBooks = document.documentElement.dataset.books === 'nei';
-  const items = isPortal || noBooks ? [] : visibleFavoriteItems(favorites);
+  const items =
+    isPortal || isSalesOnly || isQuotesOnly || noBooks ? [] : visibleFavoriteItems(favorites);
 
   if (items.length === 0) {
     bar.hidden = true;

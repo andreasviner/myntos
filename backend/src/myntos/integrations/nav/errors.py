@@ -30,10 +30,10 @@ from typing import Any
 import httpx
 
 from myntos import __version__
+from myntos.integrations._http_safety import parse_iso_datetime as parse_iso_datetime
 
 logger = logging.getLogger(__name__)
 
-_HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 _ELEVEN_DIGITS_RE = re.compile(r"\b\d{11}\b")
 
 
@@ -240,23 +240,6 @@ def parse_iso_date(value: Any) -> date | None:
         return None
 
 
-def parse_iso_datetime(value: Any) -> datetime | None:
-    """Parse an ISO 8601 timestamp returned by NAV."""
-    if isinstance(value, datetime):
-        return value
-    if not isinstance(value, str):
-        return None
-    raw = value.strip()
-    if not raw:
-        return None
-    if raw.endswith("Z"):
-        raw = raw[:-1] + "+00:00"
-    try:
-        return datetime.fromisoformat(raw)
-    except ValueError:
-        return None
-
-
 def clean_str(value: Any, *, max_len: int = 240) -> str | None:
     """Normalise an untrusted upstream string to bounded single-line text."""
     if not isinstance(value, str):
@@ -417,3 +400,14 @@ def raise_for_nav_error(
         code=code,
         correlation_id=correlation_id,
     )
+
+
+def extract_int(value: Any) -> int | None:
+    """Safely parse an integer field from NAV JSON payloads (ignoring booleans)."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None

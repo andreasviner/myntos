@@ -1,111 +1,107 @@
 ---
-title: Run a deep KI analysis of a period
-description: How a person starts a «Dyp KI-analyse» under «Gå dypere» on the «Analyse» page in Myntos, chooses the KI level («Lite», «Medium» or «Smart»), watches progress or cancels it, and opens or re-runs finished reports under «Tidligere analyser». Use when someone asks how to get a deeper AI summary of their income and costs, how it counts against the weekly KI quota, why an old report says «Laget før … nye bilag», or why the button is missing.
+title: Run a deep analysis of a period
+description: How a person starts «Dyp analyse» under «Dyp analyse og KI-revisor» on the «Analyse» page in Myntos, chooses «Periode» (including «All tid») and «KI-nivå», follows or cancels the run, and opens or renews reports under «Ferdige rapporter». Use when someone asks for a written KI report on their income and costs, how it counts against the weekly KI quota, why an old report says «Laget før … nye bilag», or why the start button is missing.
 pages: /analyse/
 skill: myntos-analyse
 ---
 
-# Run a deep KI analysis of a period
+# Run a deep analysis of a period
 
-Under the standard figures and charts on «Analyse» (`https://myntos.no/analyse/`),
-the **«Gå dypere»** card lets a person ask Myntos's built-in KI (Løynd in
-Norway/France, or Google Cloud Vertex AI in the EU for «Ultra» on KI
-Pro/Ekspert; or an opt-in custom backend under `/utvikler/`) to look
-closer at the chosen period: patterns, recurring costs, major changes and
-suggestions worth following up. Every chart inside the report is drawn live
-from the books, and every number the model writes in the text is checked
-against the company's figures before the report is shown. Nothing is posted or
-changed in the books.
+«Dyp analyse» on «Analyse» (`https://myntos.no/analyse/`) has Myntos's KI look
+for patterns, recurring costs and changes in a period, and write a report with
+what may be worth following up. Myntos works out every figure first. The KI
+explains them, every number it writes is checked against the figures before
+the report is shown, and the charts are drawn straight from the books.
+Nothing is posted or changed.
+
+For a single question or custom chart, the box «Lag grafer og spør KI om
+regnskapet» at the top of the page answers directly above the input
+([See income and costs, and ask what you spent](https://myntos.no/llms/help/analysis/see-income-and-costs.md)).
 
 ## They might ask
 
-- «Hvordan kjører jeg en dyp KI-analyse?»
-- «Hva gjør knappen «Dyp KI-analyse» på Analyse?»
-- «Teller dyp KI-analyse mot ukekvoten i KI-planen?»
+- «Hvordan kjører jeg en dyp analyse?»
+- «Teller dyp analyse mot ukekvoten i KI-planen?»
 - «Kan jeg lukke siden mens analysen kjører?»
-- «Hvor finner jeg tidligere analyser?»
+- «Hvor lang tid tar det? Den står stille.»
+- «Hvor finner jeg rapportene fra før?»
 - «Det står «Laget før 3 nye bilag» på rapporten. Hva betyr det?»
 
 ## Before they start
 
-- The company has KI switched on ([Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md)).
-- The company has at least one posted income or cost voucher in the chosen
-  period.
-- To start or cancel a run: a role that may write in the books («Eier»,
-  «Administrator» or «Medlem»). A person with «Leser» cannot start a new
-  analysis, but can open and read finished reports under «Tidligere analyser».
-- For «Medium» or «Smart»: an active KI plan with weekly quota left
-  ([Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)).
-  «Lite» works for every company with KI on, with no plan needed.
+- KI is on for the company ([Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md)).
+- To start or cancel: a role that may write in the books («Eier»,
+  «Administrator» or «Medlem»). «Leser» can read finished reports.
+- «Lite» is free and needs no plan. «Medium», «Smart» and «Ultra» need a KI
+  plan ([Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)).
 
 ## Steps
 
-1. Open «Analyse» in the top menu (`https://myntos.no/analyse/`) and pick the
-   period at the top («I år», «Siste 12 måneder», «I fjor» or an older year
-   under «Eldre år»).
-2. Scroll to the **«Gå dypere»** card.
-3. Under «KI-nivå», choose «Lite», «Medium» or «Smart» (when the company
-   has a KI plan, the line underneath shows the remaining weekly percentage).
-   The choice is shared with the other KI boxes in the same browser.
-4. Press **«Dyp KI-analyse»**.
-   - If the books have not changed since an analysis of the same period at that
-     level (or a higher level) was made, the stored report opens right away
-     without asking the model again and without using any quota.
-   - Otherwise a progress bar appears, stepping through «Leser bilagene» (only
-     for unread vouchers, always at «Lite» so it counts against no quota),
-     «Regner ut tallene», «Spør KI-en (… )» and «Sjekker svaret».
-   - The line underneath says **«Du kan lukke siden. Analysen blir liggende
-     her.»** They can leave the page and come back later; the report stays
-     under «Tidligere analyser».
-   - To stop a run that is still going, press **«Avbryt»**. Any vouchers
-     already read stay saved so a later run will not read them again.
-5. When the run finishes, the report opens in place under **«Tidligere
-   analyser»**:
-   - The heading and stamp, such as «Laget 26. nov. med Smart», with the
-     period dates beside it.
-   - A short summary, followed by sections with text and live charts (each
-     chart has «Vis tallene» for exact figures to the øre).
-   - At the bottom, «Forslag å se nærmere på» with follow-up points, if any.
-   - Press **«Lukk»** (or click the report row again) to close the report.
-6. To open an older report, click its row in **«Tidligere analyser»** (newest
-   first). If new income or cost vouchers in that period were booked after the
-   report was made, the row shows a mark such as **«Laget før 3 nye bilag»**,
-   and the open report offers **«Lag ny»** to run a fresh analysis for that
-   same period.
+1. Open «Analyse» and go to «Dyp analyse og KI-revisor» right under the KI box.
+   Find the card «Dyp analyse».
+2. Choose «Periode» (including «Hittil i år», «I fjor», «Siste 12 måneder», «All tid»,
+   or earlier years). It starts at the period «Nøkkeltall» shows.
+3. Choose «KI-nivå». It starts at «Lite». When a paid level is chosen, the line
+   under it says what it uses of the KI plan.
+4. Press «Start dyp analyse». The card shows how far it has come
+   (see «While it works» below). «Du kan lukke siden. Rapporten blir
+   liggende her.» «Avbryt» stops it. «KI-revisor» can run at the same time.
+5. When it says «Ferdig. Rapporten ligger under.», press «Gå til rapporten».
+   The report opens with a summary, followed by «Gå gjennom punkt for punkt»
+   (with «Forrige» and «Neste punkt» to step through each section and its
+   chart), and «Full oversikt» with all parts and «Verdt å se nærmere på» at
+   the end. «Lukk» closes it.
+6. Earlier reports are under «Ferdige rapporter». Press a row to open one.
+   «Laget før … nye bilag» means that vouchers in that period were booked
+   after the report was made. «Lag ny» makes a fresh one for the same period.
+
+## While it works
+
+The card shows a percent for the whole job, what is being done at that moment
+(«Leser bilag 13 av 48», «Skriver avsnitt 2»), «Del … av 4», and about how long is left
+once that is known. Under the bar are the four parts, with a tick on each one
+that is finished: «Lese nye bilag»,
+«Regne ut tallene», «Skrive analysen» and «Sjekke tallene i teksten».
+
+The first part takes the longest the first time, because every new voucher is
+read. The next time it is quick.
+
+**When the bar stands still**, the card says «Venter på …», «har ventet i …», and
+why: «Lite er gratis og deles av alle, og er i bruk akkurat nå.» or how many
+jobs are ahead in the queue. Nothing is wrong and nobody has to do anything:
+«Vi fortsetter av oss selv, også om du lukker siden.» With a KI plan they can
+press «Avbryt» and start again at another level. What has been read is kept.
 
 ## If something stops them
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «KI er slått av for dette selskapet.» inside «Gå dypere», and no button | KI is switched off for this company | An administrator or owner can switch it on under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`). No earlier reports are shown while KI is off |
-| No «Gå dypere» card, only «Tidligere analyser» | Their role is «Leser», which can read reports but not start new runs | Read the existing reports, or ask a colleague with write access to start one |
-| «Medium» and «Smart» are greyed out | The company has no active KI plan or this week's quota is spent | Run with «Lite», or have the owner activate or upgrade a plan via «Se KI-planene» (`https://myntos.no/planer/`) |
-| A notice with «Se KI-planene» saying the analysis answered at «Lite» | The plan expired, this week's quota ran out, or the larger model was busy just then | The report is still made at «Lite» and counts against no quota. Wait for Monday's weekly reset, switch plan, or try again later |
-| «Løynd svarte ikke akkurat nå. Prøv igjen om litt.» | Løynd did not answer | Wait a moment and press «Dyp KI-analyse» again; any vouchers already read are reused |
-| «KI ble slått av underveis, så analysen ble stoppet.» | Someone switched KI off for the company while the run was going | Switch KI back on if wanted, then start again |
+| «KI er av for dette selskapet. Søk, tall og kontroller virker som vanlig.» | KI is switched off, and the reports are hidden while it is | An owner or administrator presses «Slå på KI» |
+| «Bare de som kan føre bilag, kan starte en ny gjennomgang.» | Their role is «Leser» | Read the finished reports, or ask a colleague |
+| «Medium», «Smart» or «Ultra» cannot be chosen | No KI plan that covers it, or this week's quota is spent | Use «Lite», or press «Se KI-planene» |
+| A line saying the report was made at another level than chosen, with «Se KI-planene» | The plan ended, the quota ran out, or the larger model was busy | The report is still complete. Try again later for the higher level |
+| A message that this is only available from «Medium» and up | «Lite» is on its reserve model just then, which cannot do long reports | Try again later, or choose «Medium» or higher with a KI plan |
+| «KI-en svarte ikke akkurat nå. Prøv igjen om litt.» | The model did not answer | Start again in a moment. What has been read is reused |
+| «KI ble slått av underveis, så arbeidet stoppet.» | Someone switched KI off | Switch it on again and start over |
 
 ## Good to know
 
-- Only the analysis step itself counts against a KI plan at «Medium»,
-  «Smart», or «Ultra». Reading unread vouchers first always runs at «Lite» on
-  Løynd's own machines in Norway and counts against no quota.
-- Pressing «Dyp KI-analyse» again for the same unchanged period and level (or a
-  lower level) returns the stored report without using any quota. Choosing a
-  higher level for the same period runs at that higher level.
-- What is sent to the chosen KI model is a compiled summary of the period's figures, splits,
-  top counterparties, recurring costs and summaries of the largest vouchers
-  (never the PDF or image files). See «Slik bruker Myntos KI»
-  (`https://myntos.no/ki/about/#analyse`).
-- Finished reports are stored in Myntos's database in the EEA for the company's
-  own use only, are not data sharing, and are deleted with the company.
+- Only the report itself counts against the KI plan. Vouchers that are not
+  read yet are read first, always at «Lite» and at no cost.
+- Starting again for a period where nothing has changed opens the report that
+  is there, at the same level or a lower one, and uses no quota.
+- The KI gets a summary of the period: figures, splits, the largest customers
+  and suppliers, recurring costs, projects, the company's topics and the
+  largest vouchers in a few words. It never gets the PDF or image files for
+  the report. See «Slik bruker Myntos KI» (`https://myntos.no/ki/about/#analyse`).
+- Reports are stored in Myntos's database in the EEA for the company's own
+  use, and are deleted with the company or with «Slett KI-analysene».
 
 ## Related
 
 - [Run the KI-revisor review of a period](https://myntos.no/llms/help/analysis/run-the-ki-revisor.md)
-- [Dismiss a finding from KI-revisor](https://myntos.no/llms/help/analysis/dismiss-a-finding.md)
-- [See how the business is going, month by month](https://myntos.no/llms/help/analysis/see-income-and-costs.md)
+- [See income and costs, and ask what you spent](https://myntos.no/llms/help/analysis/see-income-and-costs.md)
+- [Delete stored KI analysis data](https://myntos.no/llms/help/analysis/delete-ki-analysis-data.md)
 - [Choose the KI level, and add a picture to a KI box](https://myntos.no/llms/help/ai/choose-a-ki-level.md)
-- [What Myntos's own KI does](https://myntos.no/llms/help/ai/what-myntos-ki-does.md)
-- [Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)
-- An agent with a key can start, watch and read deep analyses through the API:
+- An agent with a key can start and read deep analyses through the API:
   [myntos-analyse](https://myntos.no/llms/skills/myntos-analyse.md)

@@ -144,6 +144,7 @@ async def build_reconciliation(
         company,
         year=year,
         as_of=cutoff,
+        today=now_date,
         tax_balances=tax_balances,
         include_skatteetaten=include_skatteetaten,
     )

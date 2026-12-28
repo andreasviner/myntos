@@ -27,6 +27,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.brand import brand_name
 from myntos.domain.bank.errors import BankMatchMismatchError
 from myntos.domain.ledger import cashflow, kontoplan, landbruk, vatstatus
 from myntos.domain.ledger.cashflow import CashFlowDirection
@@ -80,7 +81,7 @@ async def ensure_eligible_account(
     """Validate ``account_number`` for direct booking, auto-seeding eligible NS 4102 seeds."""
     if account_number in kontoplan.LOCKED_ACCOUNTS:
         raise InvalidAccountNumberError(
-            f"konto {account_number} brukes av Myntos selv og kan ikke velges for et bilag"
+            f"konto {account_number} brukes av {brand_name()} selv og kan ikke velges for et bilag"
         )
     account = await db.scalar(
         select(Account).where(

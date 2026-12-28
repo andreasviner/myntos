@@ -86,13 +86,10 @@ export const EN_EXACT: TranslationDict = {
   'Regnskap ↗': 'Accounting ↗',
   'Velg selskap': 'Select company',
   'Min konto og tilgang': 'My account and access',
-  'Bytt lyst/mørkt tema': 'Toggle light/dark theme',
   'Bytt tema': 'Switch theme',
   'Logg ut': 'Sign out',
   'Du byttet selskap i en annen fane.': 'You switched company in another tab.',
   'Last siden på nytt': 'Reload page',
-  'Myntos Ansattportal · kun dine egne opplysninger, helt adskilt fra regnskapet · © 2026 Lindeman Technologies AS (org.nr. 938 193 045)':
-    'Myntos Employee Portal · strictly your own data, completely separate from accounting · © 2026 Lindeman Technologies AS (org. no. 938 193 045)',
   'Myntos Ansattportal · kun dine egne opplysninger, helt adskilt fra regnskapet · © 2026–2027 Lindeman Technologies AS (org.nr. 938 193 045)':
     'Myntos Employee Portal · strictly your own data, completely separate from accounting · © 2026–2027 Lindeman Technologies AS (org. no. 938 193 045)',
   'Gi tilbakemelding': 'Send feedback',
@@ -244,7 +241,6 @@ export const EN_EXACT: TranslationDict = {
   'Mine vaktbytte-forespørsler': 'My shift swap requests',
   'Ingen publiserte vakter i denne perioden.': 'No published shifts in this period.',
   'Be om bytte': 'Request swap',
-  'Begrunnelse for ønsket vaktbytte (valgfri):': 'Reason for requested shift swap (optional):',
   'Forespørsel om vaktbytte er sendt til leder.': 'Shift swap request sent to your manager.',
   'Kunne ikke be om bytte.': 'Could not request shift swap.',
   'Ingen ledige vakter akkurat nå.': 'No open shifts right now.',
@@ -316,8 +312,6 @@ export const EN_EXACT: TranslationDict = {
   'Kvittering vedlagt!': 'Receipt attached!',
   'Kunne ikke laste opp vedlegg.': 'Could not upload attachment.',
   'Leser kvittering med KI …': 'Scanning receipt with AI …',
-  'Fant ingen tekst på bildet.': 'No text found in the image.',
-  'Kvittering lest:': 'Receipt scanned:',
   'Kunne ikke lese kvitteringen.': 'Could not scan the receipt.',
   'Oppgi gyldig beløp.': 'Enter a valid amount.',
   'Oppgi antall kilometer.': 'Enter number of kilometres.',
@@ -392,7 +386,6 @@ export const EN_EXACT: TranslationDict = {
   'Bekreft og registrer timer': 'Confirm and log hours',
   'Registrerer …': 'Logging …',
   'Kunne ikke registrere timene.': 'Could not log hours.',
-  'Tenker …': 'Thinking …',
   'Noe gikk galt under svaret.': 'Something went wrong while generating the reply.',
 
   // --- konto.astro (Account & access) ---
@@ -446,8 +439,6 @@ export const EN_EXACT: TranslationDict = {
   'Tilbake til innlogging': 'Back to sign in',
   'Fjern vedlegg': 'Remove attachment',
   'Logg inn': 'Sign in',
-  'Skriv inn 6-sifret kode fra autentiseringsappen din.':
-    'Enter the 6-digit code from your authenticator app.',
   Engangskode: 'One-time code',
   'Bekreft kode': 'Verify code',
   'Innlogging feilet.': 'Sign in failed.',
@@ -496,7 +487,7 @@ export const EN_EXACT: TranslationDict = {
   'Godta invitasjonen': 'Accept invitation',
   'Opprett konto og godta': 'Create account and accept',
   'Fullt navn': 'Full name',
-  'Velg passord (minst 12 tegn)': 'Choose a password (at least 12 characters)',
+  'Velg passord': 'Choose a password',
   'Opprett konto og bli med': 'Create account and join',
   'Jeg har allerede en Myntos-konto. Logg inn': 'I already have a Myntos account. Sign in',
   'Invitasjonslenken mangler kode.': 'The invitation link is missing a token.',
@@ -518,11 +509,16 @@ export const EN_EXACT: TranslationDict = {
   'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.':
     'We blocked a request for a different company than the one you are viewing. Please reload the page.',
   'Fikk ikke kontakt med serveren.': 'Could not reach the server.',
+  'Uventet filtype fra serveren.': 'Unexpected file type from server.',
   'KI svarte ikke akkurat nå.': 'AI did not respond right now.',
 
   // --- Shared layout, accessibility, dialogs & auth actions ---
   'Bytt til mørkt tema': 'Switch to dark theme',
-  'Bytt til lyst tema': 'Switch to light theme',
+  'Kopier nøkkel': 'Copy key',
+  'Skjul nøkkel': 'Hide key',
+  'Tilkoblingsnøkkelen er kopiert til utklippstavlen.': 'Connection key copied to clipboard.',
+  'Kunne ikke kopiere automatisk. Merk nøkkelen og kopier den manuelt.':
+    'Could not copy automatically. Select the key and copy it manually.',
   'Åpne meny': 'Open menu',
   'Laster oversikten': 'Loading overview',
   'Laster lønnsdata': 'Loading payroll data',
@@ -669,6 +665,10 @@ export const EN_PATTERNS: readonly PatternRule[] = [
     },
   },
   // logg-inn.astro & invitasjon.astro dynamic strings
+  {
+    pattern: /^Velg passord \(minst (\d+) tegn\)$/,
+    replace: 'Choose a password (at least $1 characters)',
+  },
   {
     pattern: /^Fortsett med (.+)$/,
     replace: 'Continue with $1',

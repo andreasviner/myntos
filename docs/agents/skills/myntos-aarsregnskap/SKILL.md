@@ -158,7 +158,9 @@ and confirm `blocked` is false.
     Altinn's portal). Always returns 202 `approval_pending`.
   - `GET /api/v1/companies/{company_id}/aarsregnskap/innsendinger/{aarsregnskap_filing_id}/dokument`:
     download an archived file (`?type=hovedskjema`, `underskjema`,
-    `vedlegg_pdf`, `kvittering_pdf`, or `signatur_json`).
+    `vedlegg_pdf`, or `kvittering_pdf`). Note: `?type=signatur_json` carries
+    unmasked board-member `fødselsnummer` and is human-only (`ledger:write`;
+    returns `403 not_for_agent_keys` for API keys).
 
 ## Refusals, and what to do about each
 

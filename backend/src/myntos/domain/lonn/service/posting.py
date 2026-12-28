@@ -643,6 +643,9 @@ async def reverse_payroll_run(
         raise InvalidPayrollDataError(
             "reversering av en bokført lønnskjøring krever en skriftlig begrunnelse (minst 5 tegn)"
         )
+    # Match post_payroll_run lock order:
+    # Company -> PayrollRun -> TravelClaim (ASC) -> EmployeeDeduction (ASC) -> Journal(LONN).
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     await db.execute(
         select(PayrollRun.id)
         .where(PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id)
@@ -658,6 +661,43 @@ async def reverse_payroll_run(
     financial_year = await ledger_service.ensure_financial_year(
         db, company, original.financial_year, on=original.gl_posting_date
     )
+
+    # Lock linked TravelClaim and EmployeeDeduction rows in ascending ID order
+    # BEFORE acquiring Journal(LONN) via _next_voucher_number.
+    linked_claims = list(
+        await db.scalars(
+            select(TravelClaim)
+            .where(
+                TravelClaim.company_id == company.id,
+                TravelClaim.payroll_run_id == run.id,
+            )
+            .order_by(TravelClaim.id.asc())
+            .with_for_update()
+        )
+    )
+    rev_ded_ids = sorted(
+        {
+            dl.deduction_id
+            for ln in run.lines
+            for dl in ln.deduction_lines
+            if dl.deduction_id is not None and dl.amount > ZERO
+        }
+    )
+    rev_ded_by_id: dict[int, EmployeeDeduction] = {}
+    if rev_ded_ids:
+        rev_ded_rows = list(
+            await db.scalars(
+                select(EmployeeDeduction)
+                .where(
+                    EmployeeDeduction.company_id == company.id,
+                    EmployeeDeduction.id.in_(rev_ded_ids),
+                )
+                .order_by(EmployeeDeduction.id.asc())
+                .with_for_update()
+            )
+        )
+        rev_ded_by_id = {d.id: d for d in rev_ded_rows}
+
     now = utc_now()
     tx_number = await ledger_service._next_voucher_number(
         db, original.journal_id, financial_year.year
@@ -690,14 +730,6 @@ async def reverse_payroll_run(
     run.reversed_by_user_id = user_id
 
     # Unlink any travel claims so they can be re-included in a corrected payroll run.
-    linked_claims = list(
-        await db.scalars(
-            select(TravelClaim).where(
-                TravelClaim.company_id == company.id,
-                TravelClaim.payroll_run_id == run.id,
-            )
-        )
-    )
     for claim in linked_claims:
         claim.payroll_run_id = None
         claim.status = (
@@ -725,27 +757,7 @@ async def reverse_payroll_run(
     )
 
     # Restore deducted_so_far on any EmployeeDeduction rows touched by this run.
-    rev_ded_ids = sorted(
-        {
-            dl.deduction_id
-            for ln in run.lines
-            for dl in ln.deduction_lines
-            if dl.deduction_id is not None and dl.amount > ZERO
-        }
-    )
-    if rev_ded_ids:
-        rev_ded_rows = list(
-            await db.scalars(
-                select(EmployeeDeduction)
-                .where(
-                    EmployeeDeduction.company_id == company.id,
-                    EmployeeDeduction.id.in_(rev_ded_ids),
-                )
-                .order_by(EmployeeDeduction.id.asc())
-                .with_for_update()
-            )
-        )
-        rev_ded_by_id = {d.id: d for d in rev_ded_rows}
+    if rev_ded_by_id:
         for ln in run.lines:
             for dl in ln.deduction_lines:
                 if dl.deduction_id is None or dl.amount <= ZERO:

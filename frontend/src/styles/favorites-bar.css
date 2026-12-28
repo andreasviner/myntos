@@ -7,6 +7,8 @@
 
 html[data-auth='ut'] .favorites-bar,
 html[data-portal-only='true'] .favorites-bar,
+html[data-sales-only='true'] .favorites-bar,
+html[data-quotes-only='true'] .favorites-bar,
 html[data-books='nei'] .favorites-bar,
 html[data-home-view='public'] .favorites-bar,
 html[data-app-view='1'] .favorites-bar {
@@ -37,10 +39,16 @@ html[data-app-view='1'] .favorites-bar {
   align-items: center;
   gap: 0.35rem;
   overflow-x: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: none;
   min-width: 0;
   flex: 1;
+  padding-inline-end: 1.25rem;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
+}
+
+.favorites-bar-list::-webkit-scrollbar {
+  display: none;
 }
 
 .favorites-chip {
@@ -275,6 +283,10 @@ html[data-app-view='1'] .favorites-bar {
 }
 
 @media (pointer: coarse), (max-width: 48rem) {
+  .favorites-bar-inner {
+    padding-block: 0.38rem;
+  }
+
   .nav-mer-star {
     width: 2.25rem;
     height: 2.25rem;
@@ -282,12 +294,13 @@ html[data-app-view='1'] .favorites-bar {
   }
 
   .favorites-chip-link {
-    padding-block: 0.36rem;
+    min-height: 2.5rem;
+    padding: 0.45rem 0.5rem 0.45rem 0.78rem;
   }
 
   .favorites-chip-remove {
-    width: 1.85rem;
-    height: 1.85rem;
+    width: 2.25rem;
+    height: 2.25rem;
     opacity: 0.85;
   }
 }

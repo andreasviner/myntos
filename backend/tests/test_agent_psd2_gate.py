@@ -736,7 +736,8 @@ def test_psd2_gate_hardening_numeric_path_mutation_fee_and_fx_preflight(
     assert fee_body["billing_email"] is None
     assert fee_body["recent_entries"] == []
 
-    # M-1: POST /betalinger/bankkobling/valuta/valider rejects connected_account_id without PSD2.
+    # M-1 / Wave 2 item 8(a): POST /betalinger/bankkobling/valuta/valider is key_send(psd2=True),
+    # so an agent key always holds with 202 approval_pending (is_psd2=True) before contacting ZTL.
     fx_res = client.post(
         f"/api/v1/companies/{cid}/betalinger/bankkobling/valuta/valider",
         json={
@@ -754,5 +755,9 @@ def test_psd2_gate_hardening_numeric_path_mutation_fee_and_fx_preflight(
         },
         headers=headers,
     )
-    assert fx_res.status_code == 403, fx_res.text
-    assert fx_res.json()["code"] == "permission_denied"
+    assert fx_res.status_code == 202, fx_res.text
+    assert fx_res.json()["code"] == "approval_pending"
+    fx_card = client.get(
+        f"/api/v1/companies/{cid}/godkjenninger/{fx_res.json()['approval_id']}"
+    ).json()
+    assert fx_card["is_psd2"] is True

@@ -27,6 +27,7 @@ from myntos.domain.faktura.models import (
     SUPPORTED_CURRENCIES,
     SUPPORTED_LANGUAGES,
     SUPPORTED_PDF_STYLES,
+    DocumentSeries,
     PdfStyle,
     SalesDocument,
     SalesDocumentLine,
@@ -104,7 +105,18 @@ async def _generate_unique_kid(
     collide.
     """
     if config.kid_format != "unik":
-        return kid.for_document_number(document_number, issue_date=issue_date, config=config)
+        series_prefix = (
+            await db.scalar(
+                select(DocumentSeries.prefix).where(DocumentSeries.company_id == company.id)
+            )
+            or ""
+        )
+        return kid.for_document_number(
+            document_number,
+            issue_date=issue_date,
+            config=config,
+            prefix=series_prefix,
+        )
 
     candidate = kid.generate_opaque(length=config.kid_length, modulus=config.modulus)
     for _ in range(32):
@@ -184,14 +196,20 @@ def _snapshot_buyer(document: SalesDocument, party: Party) -> None:
     document.buyer_country = party.country
 
 
-def _check_decimal(value: Decimal, *, field: str, min_exponent: int) -> Decimal:
+def _check_decimal(
+    value: Decimal,
+    *,
+    field: str,
+    min_exponent: int,
+    error_cls: type[Exception] = InvalidLineError,
+) -> Decimal:
     if not isinstance(value, Decimal):  # pragma: no cover - pydantic coerces first
-        raise InvalidLineError(f"{field} må være et tall")
+        raise error_cls(f"{field} må være et tall")
     exponent = value.as_tuple().exponent
     if not isinstance(exponent, int):
-        raise InvalidLineError(f"{field} er ikke et gyldig tall")
+        raise error_cls(f"{field} er ikke et gyldig tall")
     if exponent < min_exponent:
-        raise InvalidLineError(f"{field} har for mange desimaler")
+        raise error_cls(f"{field} har for mange desimaler")
     return value
 
 

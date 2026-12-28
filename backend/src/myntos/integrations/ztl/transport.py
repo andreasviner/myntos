@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import httpx
 
@@ -27,6 +28,7 @@ from myntos.domain.bank.errors import (
     OpenBankingRateLimitedError,
     OpenBankingRemoteError,
 )
+from myntos.integrations._http_safety import strip_content_encoding_headers
 
 from .errors import (
     _friendly_ztl_error_message,
@@ -56,6 +58,22 @@ from .types import (
     ZtlSupportedCompanyType,
     logger,
 )
+
+MAX_PROGRESS_PDF_BYTES = 25 * 1024 * 1024  # 25 MiB cap for cross-border payment PDFs.
+_MAX_ERROR_BODY_BYTES = 1024 * 1024
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"unsupported JSON numeric constant: {token}")
+
+
+def _parse_json_decimal(content: bytes) -> Any:
+    """Decode JSON with IEEE-754 floats parsed directly into :class:`Decimal`."""
+    return json.loads(
+        content.decode("utf-8"),
+        parse_float=Decimal,
+        parse_constant=_reject_json_constant,
+    )
 
 
 def _env_or_setting(env_name: str, setting_val: str | None) -> str:
@@ -310,12 +328,22 @@ class _ZtlTransportBase:
     def __init__(self) -> None:
         self._token: str | None = None
         self._token_expires_at: float = 0.0
-        self._token_cache_key: tuple[str, str, str] | None = None
-        self._token_lock = asyncio.Lock()
+        self._token_cache_key: tuple[str, str, str, str] | None = None
+        self._token_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+            WeakKeyDictionary()
+        )
         self._banks_cache: dict[tuple[str, str], tuple[float, tuple[ZtlSupportedBank, ...]]] = {}
         self._company_types_cache: dict[
             tuple[str, str], tuple[float, tuple[ZtlSupportedCompanyType, ...]]
         ] = {}
+
+    def _get_token_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lock = self._token_locks.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._token_locks[loop] = lock
+        return lock
 
     def clear_caches(self) -> None:
         """Reset cached OAuth token, supported banks, and supported company types."""
@@ -346,13 +374,18 @@ class _ZtlTransportBase:
         return creds
 
     def _oidc_client(self, base_url: str) -> httpx.AsyncClient:
-        return httpx.AsyncClient(base_url=base_url, timeout=_HTTP_TIMEOUT)
+        return httpx.AsyncClient(
+            base_url=base_url, timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False
+        )
 
     def _api_client(self, base_url: str) -> httpx.AsyncClient:
-        return httpx.AsyncClient(base_url=base_url, timeout=_HTTP_TIMEOUT)
+        return httpx.AsyncClient(
+            base_url=base_url, timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False
+        )
 
     async def _get_access_token(self, creds: ZtlCredentials, *, force_refresh: bool = False) -> str:
-        cache_key = (creds.oidc_base_url, creds.client_id, creds.oauth_scope)
+        secret_digest = hashlib.sha256(creds.client_secret.encode("utf-8")).hexdigest()[:16]
+        cache_key = (creds.oidc_base_url, creds.client_id, creds.oauth_scope, secret_digest)
         now = time.monotonic()
         if (
             not force_refresh
@@ -362,7 +395,7 @@ class _ZtlTransportBase:
         ):
             return self._token
 
-        async with self._token_lock:
+        async with self._get_token_lock():
             now = time.monotonic()
             if (
                 not force_refresh
@@ -428,6 +461,7 @@ class _ZtlTransportBase:
         extra_headers: dict[str, str] | None = None,
         psu: PsuContext | None = None,
         expect_bytes: bool = False,
+        max_bytes: int | None = None,
     ) -> tuple[httpx.Response, str | None, ZtlCredentials]:
         """Send an authenticated ZTL V2 HTTP request with single 401 refresh retry."""
         creds = self._require_credentials()
@@ -450,13 +484,47 @@ class _ZtlTransportBase:
             )
             try:
                 async with self._api_client(target_base) as client:
-                    response = await client.request(
-                        method,
-                        path,
-                        params=params,
-                        json=json_body,
-                        headers=headers,
-                    )
+                    if max_bytes is not None:
+                        async with client.stream(
+                            method,
+                            path,
+                            params=params,
+                            json=json_body,
+                            headers=headers,
+                        ) as stream_resp:
+                            limit = (
+                                max_bytes
+                                if 200 <= stream_resp.status_code < 300
+                                else _MAX_ERROR_BODY_BYTES
+                            )
+                            buf = bytearray()
+                            async for chunk in stream_resp.aiter_bytes():
+                                buf.extend(chunk)
+                                if len(buf) > limit:
+                                    logger.error(
+                                        "ZTL API %s %s response exceeded %d bytes (%s)",
+                                        method,
+                                        _redact_log_path(path),
+                                        limit,
+                                        creds.environment,
+                                    )
+                                    raise OpenBankingRemoteError(
+                                        f"Svaret fra ZTL Payment ved {action_nb} var for stort."
+                                    )
+                            response = httpx.Response(
+                                stream_resp.status_code,
+                                headers=strip_content_encoding_headers(stream_resp.headers.raw),
+                                content=bytes(buf),
+                                request=stream_resp.request,
+                            )
+                    else:
+                        response = await client.request(
+                            method,
+                            path,
+                            params=params,
+                            json=json_body,
+                            headers=headers,
+                        )
             except httpx.HTTPError as error:
                 logger.error(
                     "ZTL API %s %s network failure (%s): %s",
@@ -493,6 +561,7 @@ class _ZtlTransportBase:
         psu: PsuContext | None = None,
         expect_no_content: bool = False,
         expect_bytes: bool = False,
+        max_bytes: int | None = None,
     ) -> tuple[Any, str | None]:
         """Execute an authenticated ZTL V2 API request with single 401 refresh retry."""
         response, ztl_req_id, creds = await self._send_request(
@@ -504,6 +573,7 @@ class _ZtlTransportBase:
             extra_headers=extra_headers,
             psu=psu,
             expect_bytes=expect_bytes,
+            max_bytes=max_bytes,
         )
 
         if 200 <= response.status_code < 300:
@@ -512,8 +582,10 @@ class _ZtlTransportBase:
             if expect_bytes:
                 return response.content, ztl_req_id
             try:
-                return response.json(), ztl_req_id
-            except ValueError as error:
+                # Parse numbers directly to Decimal so bank balances, entries,
+                # and FX rates never pass through binary IEEE-754 floats.
+                return _parse_json_decimal(response.content), ztl_req_id
+            except (UnicodeDecodeError, ValueError, RecursionError) as error:
                 logger.error(
                     "ZTL API %s %s returned non-JSON response (ztl-request-id=%s)",
                     method,

@@ -634,6 +634,14 @@ def _validate_input(company: Company, year: int, data: FarmTaxCardInput) -> None
         _require_finite(
             data.jordbruksfradrag_grunnlag_overstyrt, "jordbruksfradrag_grunnlag_overstyrt"
         )
+    if data.jordbruk_sats is not None:
+        jk_sats = _require_finite(data.jordbruk_sats, "jordbruk_sats")
+        if jk_sats < ZERO or jk_sats > _HUNDRED:
+            raise InvalidFarmTaxCardError("Sats for jordbrukskonto må være mellom 0 % og 100 %.")
+    if data.toemmer_sats is not None:
+        tk_sats = _require_finite(data.toemmer_sats, "toemmer_sats")
+        if tk_sats < ZERO or tk_sats > _HUNDRED:
+            raise InvalidFarmTaxCardError("Sats for tømmerkonto må være mellom 0 % og 100 %.")
 
     if data.jordbrukskonto_aktiv:
         if year < JORDBRUKSKONTO_FIRST_YEAR:

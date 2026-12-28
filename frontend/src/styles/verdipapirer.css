@@ -71,11 +71,6 @@
   gap: 0.75rem 1rem;
   margin-bottom: 0.6rem;
 }
-.verd-page .section-head-meta {
-  font-size: 0.85rem;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
 .verd-page .broker-tip {
   margin: 0.85rem 0 0;
   padding: 0.75rem 0.95rem;
@@ -137,7 +132,7 @@
   border-radius: var(--radius-small);
   background: var(--surface-2);
   color: var(--fg-strong);
-  font-family: var(--mono, ui-monospace, monospace);
+  font-family: var(--font-numeric);
   font-size: 0.82rem;
   font-weight: 650;
   text-decoration: none;
@@ -184,7 +179,7 @@
   border: 1px solid var(--gold-line);
 }
 .verd-page .voucher-link {
-  font-family: var(--mono, ui-monospace, monospace);
+  font-family: var(--font-numeric);
   font-size: 0.84rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -225,9 +220,7 @@ dialog.verd-dialog {
   background: var(--surface);
   color: var(--fg);
   overflow-y: auto;
-  box-shadow:
-    0 4px 12px rgb(10 26 22 / 8%),
-    0 24px 48px -20px rgb(10 26 22 / 24%);
+  box-shadow: var(--shadow-lifted);
 }
 dialog.verd-dialog::backdrop {
   background: rgb(6 19 16 / 0.45);
@@ -311,4 +304,129 @@ dialog.verd-dialog::backdrop {
   dialog.verd-dialog {
     padding: 1.1rem;
   }
+}
+
+/* --- Megler-CSV import --------------------------------------------------- */
+.verd-page .verd-csv-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 0.65rem;
+}
+.verd-page .verd-csv-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.75rem;
+}
+.verd-page .verd-csv-trigger {
+  position: relative;
+  cursor: pointer;
+}
+.verd-page .verd-csv-filename {
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+.verd-page .verd-csv-preview:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+.verd-page .verd-csv-preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+.verd-page .verd-csv-summary {
+  margin: 0.15rem 0 0;
+  font-size: 0.85rem;
+}
+.verd-page .verd-csv-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.verd-page .verd-csv-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.55rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.76rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.verd-page .verd-csv-pill[data-status='ready'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+.verd-page .verd-csv-pill[data-status='needs_review'] {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--fg-strong);
+}
+.verd-page .verd-csv-warnings:not([hidden]) {
+  margin: 0;
+  padding: 0.6rem 0.8rem 0.6rem 1.4rem;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-small);
+  background: var(--gold-soft);
+  font-size: 0.86rem;
+}
+.verd-page .verd-csv-new-sec:not([hidden]) {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-small);
+  background: var(--gold-soft);
+}
+.verd-page .verd-csv-subhead {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+.verd-page .verd-csv-new-sec-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  font-size: 0.86rem;
+  display: grid;
+  gap: 0.35rem;
+}
+.verd-page .verd-csv-check {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.verd-page .verd-csv-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem 1rem;
+}
+.verd-page .verd-csv-table {
+  font-size: 0.86rem;
+}
+.verd-page .verd-csv-check-col {
+  width: 2rem;
+  text-align: center;
+}
+.verd-page .verd-csv-row-muted td {
+  color: var(--muted);
+}
+.verd-page .verd-csv-row-note {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-top: 0.12rem;
 }

@@ -37,9 +37,6 @@ from myntos.domain.mottak.ingest import (
     MAX_DIRECT_UPLOAD_FILES as MAX_DIRECT_UPLOAD_FILES,
 )
 from myntos.domain.mottak.ingest import (
-    IngestResult as IngestResult,
-)
-from myntos.domain.mottak.ingest import (
     annotate_duplicate_on_doc,
 )
 from myntos.domain.mottak.ingest import (
@@ -64,16 +61,10 @@ from myntos.domain.mottak.models import (
     SenderPolicy,
 )
 from myntos.domain.mottak.trust import (
-    SenderAssessment as SenderAssessment,
-)
-from myntos.domain.mottak.trust import (
     SenderTrust as SenderTrust,
 )
 from myntos.domain.mottak.trust import (
     evaluate_sender_trust as evaluate_sender_trust,
-)
-from myntos.domain.mottak.trust import (
-    has_positive_sender_auth as has_positive_sender_auth,
 )
 from myntos.domain.peppol.models import IncomingStatus, PeppolIncomingDocument
 from myntos.storage.base import DocumentStorage
@@ -368,6 +359,7 @@ async def book_mail_document(
     payment_reference: str | None = None,
     supplier_bank_account: str | None = None,
     is_credit_note: bool = False,
+    allow_duplicate: bool = False,
     extra_mail_ids: Sequence[int] = (),
     created_by_user_id: int | None = None,
     created_via_agent_key_id: int | None = None,
@@ -377,14 +369,26 @@ async def book_mail_document(
         raise MailDocumentInvalidError(
             "et bilag kan ikke føres både som ubetalt leverandørfaktura og som privat utlegg"
         )
-    doc = await db.scalar(
-        select(IncomingMailDocument)
-        .where(
-            IncomingMailDocument.id == mail_id,
-            IncomingMailDocument.company_id == company.id,
+    # Lock primary and any extra inbox documents together in ascending ID order
+    # so concurrent bookings with swapped (mail_id, extra_mail_ids) cannot deadlock.
+    extra_unique_ids = list(dict.fromkeys(eid for eid in extra_mail_ids if eid != mail_id))
+    if len(extra_unique_ids) > MAX_DIRECT_UPLOAD_FILES:
+        raise MailDocumentInvalidError(
+            f"du kan koble høyst {MAX_DIRECT_UPLOAD_FILES} dokumenter fra Innboks samtidig"
         )
-        .with_for_update()
+    lock_ids = sorted({mail_id, *extra_unique_ids})
+    locked_docs = list(
+        await db.scalars(
+            select(IncomingMailDocument)
+            .where(
+                IncomingMailDocument.company_id == company.id,
+                IncomingMailDocument.id.in_(lock_ids),
+            )
+            .order_by(IncomingMailDocument.id.asc())
+            .with_for_update()
+        )
     )
+    doc = next((row for row in locked_docs if row.id == mail_id), None)
     if doc is None:
         raise MailDocumentNotFoundError("finner ikke e-postfakturaen")
     if doc.status is MailDocumentStatus.BOKFORT:
@@ -470,6 +474,7 @@ async def book_mail_document(
                 supplier_bank_account=supplier_bank_account,
                 currency="NOK",
                 is_credit_note=is_credit_note,
+                allow_duplicate=allow_duplicate,
                 created_by_user_id=created_by_user_id,
             )
             voucher = supplier_invoice.transaction
@@ -534,6 +539,7 @@ async def book_mail_document(
                 supplier_bank_account=supplier_bank_account,
                 currency="NOK",
                 is_credit_note=is_credit_note,
+                allow_duplicate=allow_duplicate,
                 created_by_user_id=created_by_user_id,
             )
             voucher = supplier_invoice.transaction

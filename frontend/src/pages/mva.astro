@@ -661,7 +661,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     display: flex;
     flex-wrap: wrap;
     gap: 1rem 2rem;
-    align-items: center;
+    align-items: flex-start;
     margin-bottom: 1.5rem;
   }
   .setting {
@@ -669,6 +669,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     flex-direction: column;
     gap: 0.25rem;
   }
+  #category-text { min-height: 2.35rem; display: inline-flex; align-items: center; }
   #vat-from-controls,
   #vat-until-controls {
     display: inline-flex;
@@ -856,9 +857,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     background: var(--surface);
     color: var(--fg);
     overflow-y: auto;
-    box-shadow:
-      0 4px 12px rgb(10 26 22 / 8%),
-      0 24px 48px -20px rgb(10 26 22 / 24%);
+    box-shadow: var(--shadow-lifted);
   }
   dialog.mva-dialog::backdrop {
     background: rgb(6 19 16 / 0.45);

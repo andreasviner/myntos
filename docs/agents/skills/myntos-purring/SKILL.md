@@ -54,7 +54,9 @@ All paths are on `https://api.myntos.no`.
 ## Before you start
 
 - You have an access token and `company_id` ([myntos-connect](https://myntos.no/llms/skills/myntos-connect.md)).
-- Reading history, eligibility, previews, and PDFs needs `read`. Issuing a reminder or
+- Reading history, eligibility, and PDFs needs `read`. Previewing a reminder
+  (`POST .../purringer/forhandsvis`) uses `KEY_PREVIEW` (`write` scope, runs
+  immediately without approval because it stores nothing). Issuing a reminder or
   writing off an invoice needs `post` (both may answer **202 `approval_pending`**; see
   [myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)).
 - Send `Myntos-Note: <one sentence for the person>` (percent-encoded UTF-8) on every write.

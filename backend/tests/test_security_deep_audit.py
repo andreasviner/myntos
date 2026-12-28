@@ -290,12 +290,12 @@ def test_agent_key_idempotency_replay_blocked_by_require_2fa_all(
 
 def test_idempotency_forbidden_paths_normalize_trailing_slash_and_cover_idporten() -> None:
     """Trailing slashes cannot bypass secret-minting blocklist; ID-porten start is excluded."""
-    assert idempotency._is_forbidden_path("/api/v1/companies/1/webhooks/")
-    assert idempotency._is_forbidden_path("/api/v1/companies/1/agent-keys/")
-    assert idempotency._is_forbidden_path("/api/v1/idporten/mobile/start")
-    assert idempotency._is_forbidden_path("/api/v1/account/password")
-    assert idempotency._is_forbidden_path("/api/v1/account/switch-to-email")
-    assert not idempotency._is_forbidden_path("/api/v1/companies/1/parties")
+    assert idempotency.is_forbidden_path("/api/v1/companies/1/webhooks/")
+    assert idempotency.is_forbidden_path("/api/v1/companies/1/agent-keys/")
+    assert idempotency.is_forbidden_path("/api/v1/idporten/mobile/start")
+    assert idempotency.is_forbidden_path("/api/v1/account/password")
+    assert idempotency.is_forbidden_path("/api/v1/account/switch-to-email")
+    assert not idempotency.is_forbidden_path("/api/v1/companies/1/parties")
 
 
 # --- 5. OIDC future auth_time & nonce verification ---------------------------------

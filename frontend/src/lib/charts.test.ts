@@ -418,6 +418,54 @@ describe('linje', () => {
     const svg = byTag(draw(chart), 'svg')[0] as FakeElement;
     expect(byClass(svg, 'chart-dot')).toHaveLength(3);
   });
+
+  it('draws two active lines on one chart in distinct colours with area washes and vertices', () => {
+    const twoLines: Chart = {
+      id: 'inntekter_og_kostnader_per_maned',
+      view: 'linje',
+      title: 'Inntekter og kostnader per måned',
+      caption: null,
+      unit: 'kr',
+      x: { kind: 'maned', labels: ['2026-09', '2026-10', '2026-11', '2026-12'] },
+      series: [
+        { key: 'inntekter', label: 'Inntekter', role: 'serie', values: ['0.00', '60000.00', '220000.00', '0.00'] },
+        { key: 'kostnader', label: 'Kostnader', role: 'serie', values: ['8000.00', '31500.00', '18500.00', '0.00'] },
+      ],
+      slices: null,
+      total: null,
+      dataset: { name: 'inntekter_og_kostnader_per_maned', params: { fra: '2026-01-01', til: '2026-12-25' } },
+    };
+    const figure = draw(twoLines);
+    const svg = byTag(figure, 'svg')[0] as FakeElement;
+    const lines = byClass(svg, 'chart-line');
+    expect(lines).toHaveLength(2);
+    expect(lines.map((line) => line.classes[1])).toEqual(['chart-c1', 'chart-c2']);
+    expect(byClass(svg, 'chart-area')).toHaveLength(2);
+    expect(byClass(svg, 'chart-dot')).toHaveLength(2);
+    expect(byClass(svg, 'chart-vertex')).toHaveLength(6);
+    const key = byClass(figure, 'chart-key')[0] as FakeElement;
+    expect(key.children.map((item) => item.textContent)).toEqual(['Inntekter', 'Kostnader']);
+  });
+
+  it('keeps distinct colours even if two series both carry role hoved', () => {
+    const duplicateMain: Chart = {
+      id: 'custom-two-main',
+      view: 'linje',
+      title: 'To serier',
+      caption: null,
+      unit: 'kr',
+      x: { kind: 'maned', labels: ['2026-01', '2026-02'] },
+      series: [
+        { key: 'a', label: 'Serie A', role: 'hoved', values: ['1000.00', '2000.00'] },
+        { key: 'b', label: 'Serie B', role: 'hoved', values: ['500.00', '900.00'] },
+      ],
+      slices: null,
+      total: null,
+      dataset: { name: 'egendefinert', params: { tittel: 'To serier' } },
+    };
+    const svg = byTag(draw(duplicateMain), 'svg')[0] as FakeElement;
+    expect(byClass(svg, 'chart-line').map((line) => line.classes[1])).toEqual(['chart-c1', 'chart-c2']);
+  });
 });
 
 describe('smultring', () => {
@@ -600,6 +648,14 @@ describe('shares and figures as text', () => {
     expect(plain(valueText('kr', '999.50', true))).toBe('1 000 kr');
     expect(plain(valueText('kr', '-2750.50', true))).toBe('-2 751 kr');
     expect(plain(valueText('kr', '-0.40', true))).toBe('0 kr');
+  });
+
+  it('follows the language: figures, months and the sentence a screen reader gets', () => {
+    vi.stubGlobal('document', { documentElement: { dataset: { lang: 'en' } } });
+    expect(plain(valueText('kr', '-41230.00', true))).toBe('-NOK 41,230');
+    expect(plain(valueText('antall', '1200.5'))).toBe('1,200.5');
+    expect(percentTexts(['0.125', '0.875'])).toEqual(['12.5%', '87.5%']);
+    expect(plain(gist(alleNuller))).toBe('Kostnader per måned, January to June 2026. All are NOK 0.');
   });
 });
 

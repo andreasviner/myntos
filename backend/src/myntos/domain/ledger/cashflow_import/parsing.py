@@ -10,7 +10,7 @@ from datetime import date
 from decimal import Decimal
 
 from myntos.core.brand import brand_name
-from myntos.domain.ledger import kontoplan, vatstatus
+from myntos.domain.ledger import cashflow, kontoplan, vatstatus
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES, CashFlowDirection, CashFlowType
 from myntos.domain.ledger.chart import NO_VAT_CODE, TAX_CODES_BY_CODE
 from myntos.domain.ledger.errors import InvalidCashFlowImportError
@@ -180,6 +180,7 @@ def _resolve_category(
     all_segment_types: Sequence[CashFlowType],
     active_account_types: dict[str, AccountType],
     segments: frozenset[str],
+    organisation_form: str | None = None,
 ) -> tuple[CashFlowType | None, str | None, str | None]:
     """Resolve ``(entry_type, account_override, error_message)`` for one row."""
     by_code = {t.code: t for t in active_types}
@@ -188,6 +189,11 @@ def _resolve_category(
     def _check_entry(entry: CashFlowType) -> tuple[CashFlowType | None, str | None]:
         if entry.segment is not None and entry.segment not in segments:
             return None, f"kategorien «{entry.label}» krever tillegget «{entry.segment}»"
+        if (
+            entry.code == cashflow.PRIVATE_WITHDRAWAL_TYPE_CODE
+            and not cashflow.allows_private_withdrawal(organisation_form)
+        ):
+            return None, cashflow.private_withdrawal_refusal_message(organisation_form)
         if not registered and entry.code in vatstatus.REGISTERED_ONLY_TYPES:
             return (
                 None,

@@ -7,16 +7,12 @@
  * Decimal calculations down to the last øre.
  */
 
-import { normaliseAmount } from './amount';
+import { formatOreNumber, normaliseAmount } from './amount';
 import type {
   Company,
   SettlementRowKind,
   ZReportPaymentMethod,
 } from './api';
-import type {
-  ExtendedPaymentProvider,
-  ExtendedProviderChoice,
-} from './api_valuta_oppgjor';
 
 export interface TaxCodeOption {
   code: string;
@@ -63,25 +59,6 @@ export const SALES_TAX_CODE_OPTIONS: readonly TaxCodeOption[] = [
     requiresVatRegistration: false,
   },
 ];
-
-export const ALL_PROVIDER_CHOICE_LABELS: Record<ExtendedProviderChoice, string> = {
-  auto: 'Automatisk gjenkjenning (Vipps / Stripe / Klarna / Zettle / SumUp / Shopify)',
-  vipps: 'Vipps MobilePay',
-  stripe: 'Stripe',
-  klarna: 'Klarna',
-  zettle: 'Zettle (PayPal)',
-  sumup: 'SumUp',
-  shopify: 'Shopify Payments',
-};
-
-export const ALL_PROVIDER_LABELS: Record<ExtendedPaymentProvider, string> = {
-  vipps: 'Vipps MobilePay',
-  stripe: 'Stripe',
-  klarna: 'Klarna',
-  zettle: 'Zettle (PayPal)',
-  sumup: 'SumUp',
-  shopify: 'Shopify Payments',
-};
 
 export const ROW_KIND_LABELS: Record<SettlementRowKind, string> = {
   sale: 'Salg',
@@ -185,12 +162,7 @@ export function decimalToOre(raw: string): number | null {
 
 /** Format integer øre back to a canonical 2-decimal API string (`1234.50`). */
 export function oreToDecimal(ore: number): string {
-  const rounded = Math.trunc(ore);
-  const negative = rounded < 0;
-  const abs = Math.abs(rounded);
-  const whole = Math.floor(abs / 100);
-  const frac = String(abs % 100).padStart(2, '0');
-  return `${negative ? '-' : ''}${whole}.${frac}`;
+  return formatOreNumber(Math.trunc(ore));
 }
 
 export type ZReportBalanceStatus = 'empty' | 'balanced' | 'shortage' | 'overage' | 'invalid';

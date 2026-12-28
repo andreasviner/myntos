@@ -5,19 +5,20 @@ from __future__ import annotations
 import enum
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.core.clock import oslo_today
 from myntos.domain.ledger import dimensions
 from myntos.domain.ledger.chart import (
     FX_GAIN_ACCOUNT,
     FX_LOSS_ACCOUNT,
     PAYABLES_ACCOUNT,
+    SUPPLIER_CREDIT_NOTE_OFFSET_VOUCHER_TYPE,
     TAX_CODES_BY_CODE,
 )
 from myntos.domain.ledger.models import (
@@ -32,7 +33,7 @@ from myntos.domain.ledger.service import PAYMENT_ACCOUNTS
 from myntos.domain.leverandor.errors import SupplierInvoiceNotFoundError
 from myntos.domain.leverandor.models import SupplierInvoice
 
-_OSLO = ZoneInfo("Europe/Oslo")
+today_in_norway = oslo_today
 
 
 class SupplierPaymentState(enum.StrEnum):
@@ -108,10 +109,6 @@ class PayablesSummary:
     unpaid_count: int
     overdue_total: Decimal
     overdue_count: int
-
-
-def today_in_norway() -> date:
-    return datetime.now(_OSLO).date()
 
 
 def effective_nok_gross(invoice: SupplierInvoice) -> Decimal:
@@ -299,6 +296,7 @@ async def settlements(
                 Transaction.id,
                 Transaction.transaction_id,
                 Transaction.transaction_date,
+                Transaction.voucher_type,
                 Transaction.reverses_transaction_pk,
                 TransactionLine.debit,
                 TransactionLine.credit,
@@ -357,14 +355,23 @@ async def settlements(
             currency_amount=row.currency_amount,
         )
         detail = breakdowns.get(row.id)
+        is_cn_offset = row.voucher_type == SUPPLIER_CREDIT_NOTE_OFFSET_VOUCHER_TYPE
         listed.setdefault(inv.id, []).append(
             SupplierPayment(
                 voucher_id=row.id,
                 voucher_no=row.transaction_id,
                 paid_on=row.transaction_date,
                 amount=settled_doc,
-                payment_account=detail.payment_account if detail is not None else "",
-                paid_nok=detail.paid_nok if detail is not None else settled_nok,
+                payment_account=(
+                    PAYABLES_ACCOUNT
+                    if is_cn_offset
+                    else (detail.payment_account if detail is not None else "")
+                ),
+                paid_nok=(
+                    settled_nok
+                    if is_cn_offset
+                    else (detail.paid_nok if detail is not None else settled_nok)
+                ),
                 settled_nok=settled_nok,
                 fx_gain_loss=detail.fx_gain_loss if detail is not None else ZERO,
             )

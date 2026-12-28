@@ -1,0 +1,118 @@
+{/* PDF-kontoutskrift: opplasting, forhåndsvisning og import på /bank/.
+    Lever i en egen komponent slik at bank.astro holder seg under filstørrelsesgrensen
+    og PDF-forhåndsvisningen kan kalles både direkte og ved dra-og-slipp i hovedfeltet. */}
+
+<div class="pdf-import-section" id="pdf-import-section">
+  <div class="pdf-section-head">
+    <div>
+      <h3 class="pdf-section-title">Last opp PDF-kontoutskrift</h3>
+      <p class="field-hint">
+        Støtter digitale kontoutskrifter i PDF-format fra norske banker. Forhåndsvis og
+        kontroller linjene før du importerer.
+      </p>
+    </div>
+  </div>
+
+  <div class="pdf-picker-row">
+    <label class="btn btn-soft btn-small pdf-file-trigger" for="pdf-import-file">
+      <span>Velg PDF-fil</span>
+      <input type="file" id="pdf-import-file" accept=".pdf,application/pdf" class="visually-hidden" />
+    </label>
+    <span class="pdf-chosen-name muted" id="pdf-chosen-name">Ingen PDF-fil valgt</span>
+    <button type="button" class="btn-link chosen-file-clear" id="pdf-clear-file" hidden>
+      Fjern
+    </button>
+    <button type="button" class="btn btn-ghost btn-small" id="pdf-preview-btn" disabled>
+      Forhåndsvis PDF
+    </button>
+  </div>
+
+  <div class="csv-preview pdf-preview" id="pdf-preview-panel" hidden>
+    <div class="csv-preview-head">
+      <div>
+        <strong class="csv-preview-title" id="pdf-preview-title">
+          Forhåndsvisning av PDF
+        </strong>
+        <p class="muted csv-preview-summary" id="pdf-preview-summary"></p>
+      </div>
+      <span class="csv-balance-pill pdf-balance-pill" id="pdf-balance-pill" hidden></span>
+    </div>
+
+    <div class="pdf-balance-strip" id="pdf-balance-strip" hidden>
+      <div class="pdf-balance-item">
+        <span class="pdf-balance-label">Inngående saldo</span>
+        <span class="pdf-balance-val" id="pdf-opening-balance">–</span>
+      </div>
+      <div class="pdf-balance-item">
+        <span class="pdf-balance-label">Utgående saldo</span>
+        <span class="pdf-balance-val" id="pdf-closing-balance">–</span>
+      </div>
+      <div class="pdf-balance-item">
+        <span class="pdf-balance-label">Lesemetode</span>
+        <span class="pdf-balance-val" id="pdf-method-label">–</span>
+      </div>
+    </div>
+
+    <p class="pdf-ai-caution" id="pdf-ai-caution" hidden>
+      <strong>KI-assistert tolkning:</strong> PDF-oppsettet kunne ikke leses helt ut deterministisk
+      uten avvik. Kontroller datoer, fortegn og beløp i tabellen under før du importerer.
+    </p>
+
+    <div class="csv-account-row">
+      <label class="field csv-account-field" for="pdf-bank-account">
+        <span>Bankkonto i selskapet</span>
+        <select id="pdf-bank-account"></select>
+      </label>
+      <label class="field csv-fx-field" id="pdf-fx-wrap" for="pdf-exchange-rate" hidden>
+        <span>Valutakurs til NOK (valgfritt)</span>
+        <input
+          type="text"
+          id="pdf-exchange-rate"
+          inputmode="decimal"
+          placeholder="Hentes automatisk fra Norges Bank"
+        />
+      </label>
+    </div>
+
+    <p class="status" data-tone="error" id="pdf-no-accounts" hidden>
+      <span>Selskapet har ingen registrert bankkonto ennå. </span>
+      <a href="/organisasjon/#selskap">Legg til kontoen under Selskapet</a>
+      <span> før du importerer PDF-filen.</span>
+    </p>
+
+    <ul class="csv-warnings" id="pdf-preview-warnings" hidden></ul>
+
+    <label class="check-field csv-overlap-check" id="pdf-overlap-wrap" hidden>
+      <input type="checkbox" id="pdf-skip-existing" checked />
+      <span>Hopp over linjer som allerede finnes på kontoen (samme dato og beløp)</span>
+    </label>
+
+    <div class="table-scroll csv-sample-wrap" id="pdf-sample-wrap" hidden>
+      <table class="data csv-sample-table">
+        <thead>
+          <tr>
+            <th class="pdf-check-col"><span class="visually-hidden">Ta med</span></th>
+            <th>Dato</th>
+            <th>Beskrivelse og motpart</th>
+            <th class="num">Beløp</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="pdf-preview-tbody"></tbody>
+      </table>
+    </div>
+    <p class="muted csv-sample-note" id="pdf-sample-note" hidden></p>
+
+    <div class="pdf-import-actions">
+      <button type="button" class="btn btn-primary btn-small" id="pdf-import-submit" disabled>
+        Importer fra PDF
+      </button>
+    </div>
+  </div>
+
+  <p class="status" id="pdf-import-status" hidden></p>
+  <p class="status" data-tone="error" id="pdf-unknown-account" hidden>
+    <span id="pdf-unknown-account-text"></span>
+    <a href="/organisasjon/#selskap">Legg til kontoen under Selskapet</a>.
+  </p>
+</div>

@@ -215,9 +215,9 @@
   color: var(--muted);
 }
 .mva-reg-page .check-step[data-state='done'] .check-step-num {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--surface);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--accent-fill-fg);
 }
 .mva-reg-page .check-step[data-state='action'] .check-step-num {
   background: var(--gold);
@@ -422,4 +422,63 @@
   .mva-reg-page .progress-fill {
     transition: none;
   }
+}
+
+/* --- Ikke-medregnet omsetning og ekstern omsetning før oppstart ---------- */
+.mva-reg-page .excluded-breakdown:not([hidden]) {
+  margin: 0.75rem 0 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  padding: 0.65rem 0.9rem;
+}
+.mva-reg-page .excluded-breakdown-summary {
+  cursor: pointer;
+  font-weight: 620;
+  font-size: 0.92rem;
+  color: var(--fg-strong);
+}
+.mva-reg-page .excluded-breakdown-count {
+  font-weight: 400;
+  margin-left: 0.35rem;
+}
+.mva-reg-page .excluded-breakdown-body {
+  margin-top: 0.65rem;
+}
+.mva-reg-page .excluded-breakdown-table {
+  font-size: 0.86rem;
+}
+.mva-reg-page .excluded-vouchers {
+  font-family: var(--font-numeric);
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.mva-reg-page .excluded-hint {
+  font-size: 0.84rem;
+  margin: 0.15rem 0;
+}
+.mva-reg-page .ext-turnover-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.65rem 1.25rem;
+  margin: 0.75rem 0;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+.mva-reg-page .ext-turnover-metrics dt {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.mva-reg-page .ext-turnover-metrics dd {
+  margin: 0.15rem 0 0;
+  font-size: 0.98rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-strong);
+}
+.mva-reg-page .ext-turnover-form {
+  margin-top: 0.75rem;
 }

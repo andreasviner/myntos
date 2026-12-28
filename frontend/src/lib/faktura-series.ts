@@ -9,6 +9,7 @@
 import type { InvoiceNumberFormat, InvoiceNumberSeries, InvoiceYearSeparator } from './api';
 
 const MAX_SERIES_NUMBER = 999_999_999;
+const DOCUMENT_PREFIX_RE = /^[A-Z][A-Z0-9]{0,7}-?$/;
 
 export const YEAR_DIGIT_OPTIONS = [2, 3, 4, 5, 6] as const;
 export const SEQUENTIAL_DIGIT_OPTIONS = [1, 2, 3, 4, 5, 6] as const;
@@ -16,6 +17,34 @@ export const SEQUENTIAL_DIGIT_OPTIONS = [1, 2, 3, 4, 5, 6] as const;
 export interface SeriesFormatOptions {
   digits?: number;
   separator?: InvoiceYearSeparator;
+  prefix?: string;
+}
+
+/** Trim and uppercase an optional invoice prefix for display/preview. */
+export function normalizeDocumentPrefix(raw: string | undefined | null): string {
+  return (raw ?? '').trim().toUpperCase();
+}
+
+/** Validate an optional alphanumeric invoice prefix matching backend `normalize_document_prefix`. */
+export function validateSeriesPrefix(
+  raw: string,
+): { ok: true; value: string } | { ok: false; message: string } {
+  const cleaned = normalizeDocumentPrefix(raw);
+  if (cleaned === '') return { ok: true, value: '' };
+  if (!DOCUMENT_PREFIX_RE.test(cleaned)) {
+    return {
+      ok: false,
+      message:
+        'Prefiks må bestå av 1 til 8 bokstaver eller tall (A–Z, 0–9), starte med en bokstav, og kan valgfritt avsluttes med bindestrek (f.eks. «INV-» eller «FAK-»).',
+    };
+  }
+  if (cleaned === 'TEST' || cleaned === 'TEST-') {
+    return {
+      ok: false,
+      message: 'Prefikset «TEST-» er reservert for testregnskap.',
+    };
+  }
+  return { ok: true, value: cleaned };
 }
 
 export interface ModeSeriesBounds {
@@ -43,11 +72,14 @@ export function formatInvoicePreview(
 ): string {
   const safe = Number.isInteger(sequence) && sequence >= 1 ? sequence : 1;
   const digits = clampSeriesDigits(format, options.digits);
-  if (format === 'year_sequence') {
-    const sep: InvoiceYearSeparator = options.separator === '' ? '' : '-';
-    return `${year}${sep}${String(safe).padStart(digits, '0')}`;
-  }
-  return digits > 1 ? String(safe).padStart(digits, '0') : String(safe);
+  const prefix = normalizeDocumentPrefix(options.prefix);
+  const core =
+    format === 'year_sequence'
+      ? `${year}${options.separator === '' ? '' : '-'}${String(safe).padStart(digits, '0')}`
+      : digits > 1
+        ? String(safe).padStart(digits, '0')
+        : String(safe);
+  return `${prefix}${core}`;
 }
 
 /** Extract the active counter, digit preferences, and § 5-1-3 floor for ``format``. */

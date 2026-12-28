@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, BackgroundTasks, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
 
 from myntos.api.deps import (
     CurrentSession,
@@ -18,10 +18,11 @@ from myntos.core.config import get_settings
 from myntos.core.i18n import current_language, normalize_language
 from myntos.core.turnstile import verify_turnstile
 from myntos.domain.identity import biometric_service, email_tokens, service, totp_service
-from myntos.domain.identity.account_mail import security_event_mail
+from myntos.domain.identity.account_mail import login_code_mail, security_event_mail
 from myntos.domain.identity.errors import (
     AccountDisabledError,
     AccountLockedError,
+    EmailDeliveryUnavailableError,
     InvalidCredentialsError,
     InvalidTotpChallengeError,
     InvalidTotpCodeError,
@@ -127,7 +128,11 @@ async def register(
 
 @router.post("/login")
 async def login(
-    payload: LoginRequest, request: Request, response: Response, db: DbSession
+    payload: LoginRequest,
+    request: Request,
+    response: Response,
+    db: DbSession,
+    post: OutgoingMail,
 ) -> SessionResponse | TotpChallengeResponse:
     """Sign a person in with their e-mail address and password («Logg inn»).
 
@@ -139,20 +144,21 @@ async def login(
     route declares no key scope and reads no ``Authorization`` header at all:
     a key is never exchanged for a session (docs/agents-and-api.md rule 3).
 
-    For accounts **without** two-factor authentication, the session comes back
-    at once as the ``myntos_session`` cookie, httpOnly, so no script on the
-    page can read it. ``issue_bearer_token: true`` also returns the token in
-    the body as ``session_token``, for a script or a test that sends
-    ``Authorization: Bearer ...`` instead; a browser should never ask for it,
-    for the same reason. The rest of the body is what ``GET /api/v1/auth/me``
-    answers.
+    Two-factor authentication applies automatically to normal email+password
+    sign-ins whenever possible (never to Google, Microsoft, Apple, or Passkey
+    sign-ins):
 
-    For accounts **with confirmed TOTP two-factor authentication**, no session
-    cookie is issued yet. Instead this route returns
-    ``{"totp_required": true, "challenge_token": "...", "expires_at": "..."}``.
-    Complete sign-in within five minutes by sending ``challenge_token`` and a
-    6-digit authenticator code (or single-use recovery code) to
-    ``POST /api/v1/auth/login/totp``.
+    - For accounts **with confirmed TOTP**, returns
+      ``{"totp_required": true, "method": "totp", "challenge_token": "...", "expires_at": "..."}``.
+    - Otherwise, for accounts **with a verified email address** when outgoing
+      mail is configured and ``email_login_2fa_enabled`` is true (default),
+      emails a single-use 6-digit login code valid for 10 minutes and returns
+      ``{"totp_required": true, "method": "email", "challenge_token": "...", "expires_at": "..."}``.
+    - Complete step 2 by posting ``challenge_token`` and ``code`` to
+      ``POST /api/v1/auth/login/totp``.
+    - For unverified email accounts (for example a signup typo needing login to
+      correct their address on ``/konto/``) or deployments without outgoing
+      mail, the session is issued immediately as ``myntos_session`` (httpOnly).
 
     Refusals, and what to do about each:
 
@@ -165,17 +171,24 @@ async def login(
       (ten, for fifteen minutes, by default). The right password is refused too
       until the lock runs out, because the lock is on the account and not on
       the guess; a password reset lifts it at once.
-    - 429 ``auth_rate_limited``: too many login attempts from this client IP
-      address in a short window (stops password spraying across accounts).
+    - 429 ``auth_rate_limited``: too many login attempts or email code requests
+      in a short window.
     - 403 ``account_disabled``: the account is deactivated.
     - 409 ``bankid_account``: the account signs in with BankID and nothing
       else, so even the right password is not a way in. Sign in with BankID
       (the browser goes to ``/api/v1/auth/bankid/start``).
+    - 503 ``email_delivery_unavailable``: the 6-digit email login code could
+      not be sent; fails closed without issuing a session.
     """
     rate_limit.check_login_rate_limit(request)
+    settings = get_settings()
+    email_otp_enabled = settings.email_login_2fa_enabled and post.configured
     try:
         user = await service.authenticate_with_password(
-            db, email=payload.email, password=payload.password
+            db,
+            email=payload.email,
+            password=payload.password,
+            expect_email_otp=email_otp_enabled,
         )
     except (InvalidCredentialsError, AccountLockedError, AccountDisabledError):
         rate_limit.record_failed_login_attempt(request)
@@ -189,6 +202,40 @@ async def login(
             totp_required=True,
             challenge_token=challenge.token,
             expires_at=challenge.expires_at,
+            method="totp",
+        )
+    if (
+        email_otp_enabled
+        and user.email_verified
+        and not email_tokens.is_released_placeholder_email(user.email)
+    ):
+        rate_limit.check_email_otp_rate_limit(user.id)
+        email_challenge = await totp_service.issue_email_otp_challenge(
+            db, user, issue_bearer_token=payload.issue_bearer_token
+        )
+        mail_lang = normalize_language(user.preferred_language)
+        if current_language() == "en":
+            mail_lang = "en"
+        delivery = await post.send(
+            login_code_mail(
+                to=user.email,
+                full_name=user.full_name,
+                code=email_challenge.code,
+                minutes=settings.email_otp_lifetime_minutes,
+                language=mail_lang,
+            )
+        )
+        if not delivery.sent:
+            await db.rollback()
+            raise EmailDeliveryUnavailableError(
+                "vi fikk ikke sendt engangskoden på e-post. Prøv igjen om litt."
+            )
+        await db.commit()
+        return TotpChallengeResponse(
+            totp_required=True,
+            challenge_token=email_challenge.token,
+            expires_at=email_challenge.expires_at,
+            method="email",
         )
     return await _sign_in(
         db,
@@ -205,13 +252,18 @@ async def login(
 async def login_totp(
     payload: TotpLoginRequest, request: Request, response: Response, db: DbSession
 ) -> SessionResponse:
-    """Finish password sign-in with a 6-digit TOTP code or recovery code («Bekreft kode»).
+    """Finish password sign-in with a 2FA code («Bekreft kode»).
 
-    Called after ``POST /api/v1/auth/login`` answered ``totp_required: true``.
-    Accepts either a current 6-digit RFC 6238 authenticator code (allowing one
-    30-second step of clock skew on either side, and rejecting any code from
-    the same or an earlier step already accepted) or one of the account's
-    unused single-use recovery codes.
+    Called after ``POST /api/v1/auth/login`` answered ``totp_required: true``:
+
+    - For ``method: "totp"`` (5-minute lifetime), accepts either a current
+      6-digit RFC 6238 authenticator code (allowing one 30-second step of clock
+      skew on either side, and rejecting any code from the same or an earlier
+      step already accepted) or one of the account's unused single-use recovery
+      codes.
+    - For ``method: "email"`` (10-minute lifetime, default 2FA for verified
+      password accounts without TOTP), accepts the single-use 6-digit code
+      emailed to the account's verified address.
 
     On success, consumes the challenge and issues the real ``myntos_session``
     cookie (and ``session_token`` if requested). Not callable by agent keys.
@@ -222,9 +274,9 @@ async def login_totp(
       this 30-second window (replay protection), or the recovery code was
       already spent. Each failure counts toward both the 5-attempt challenge
       cap and the account's login lockout.
-    - 401 ``invalid_totp_challenge``: the challenge token is unknown, expired
-      (5-minute lifetime), already used, or exhausted after 5 failed attempts.
-      Sign in again from ``POST /api/v1/auth/login``.
+    - 401 ``invalid_totp_challenge``: the challenge token is unknown, expired,
+      already used, or exhausted after 5 failed attempts. Sign in again from
+      ``POST /api/v1/auth/login``.
     - 429 ``account_locked``: too many failed login or 2FA attempts; wait for
       the lockout window to pass.
     - 429 ``auth_rate_limited``: too many login attempts from this client IP
@@ -258,12 +310,15 @@ async def login_totp(
         response,
         verified.user,
         want_token=want_token,
-        auth_method="password_totp",
-        mfa_verified=True,
+        auth_method="password_email_otp" if verified.method == "email" else "password_totp",
+        mfa_verified=verified.method == "totp",
     )
 
 
-@router.post("/biometric/challenge")
+@router.post(
+    "/biometric/challenge",
+    dependencies=[Depends(rate_limit.check_login_rate_limit)],
+)
 async def biometric_challenge(
     payload: BiometricChallengeRequest, db: DbSession
 ) -> BiometricChallengeResponse:
@@ -288,7 +343,10 @@ async def biometric_challenge(
     )
 
 
-@router.post("/biometric/verify")
+@router.post(
+    "/biometric/verify",
+    dependencies=[Depends(rate_limit.check_login_rate_limit)],
+)
 async def biometric_verify(
     payload: BiometricVerifyRequest, request: Request, response: Response, db: DbSession
 ) -> SessionResponse:

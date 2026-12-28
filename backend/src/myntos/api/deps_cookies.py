@@ -99,7 +99,9 @@ def started_here(request: Request, state: str) -> bool:
     """Whether this browser is the one that started the flow with ``state``."""
     digest = hash_token(state)
     cookie = request.cookies.get(_flow_cookie(digest))
-    return cookie is not None and hmac.compare_digest(cookie, digest)
+    return cookie is not None and hmac.compare_digest(
+        cookie.encode("utf-8"), digest.encode("utf-8")
+    )
 
 
 def clear_flow(response: Response, state: str, *, cross_site_post: bool = False) -> None:

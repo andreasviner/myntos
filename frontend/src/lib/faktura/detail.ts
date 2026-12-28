@@ -33,6 +33,7 @@ import {
 } from '../format';
 import { t } from '../i18n';
 import { sendable } from '../peppol';
+import { triggerMergedFakturaPdfDownload } from './merged_pdf';
 import { canOfferWriteOff } from '../purring';
 import { appendDetailRow, appendTotalRow, button, cell } from './dom';
 import {
@@ -130,6 +131,17 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
   pdfDownload.textContent = t('Last ned PDF', 'Download PDF');
   actionsBar.append(pdfDownload);
 
+  if ((item.attachments?.length ?? 0) > 0) {
+    const mergedBtn = document.createElement('button');
+    mergedBtn.type = 'button';
+    mergedBtn.className = 'btn btn-soft btn-small';
+    mergedBtn.textContent = t('Last ned PDF med vedlegg', 'Download PDF with attachments');
+    mergedBtn.addEventListener('click', () => {
+      void triggerMergedFakturaPdfDownload(ctx.state.company.id, item, mergedBtn, ctx.dom.detailStatus);
+    });
+    actionsBar.append(mergedBtn);
+  }
+
   if (pdfInline) {
     const pdfToggle = document.createElement('button');
     pdfToggle.type = 'button';
@@ -150,7 +162,7 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
     actionsBar.append(ehfLink);
   }
 
-  const bilagHref = invoiceBilagHref(item);
+  const bilagHref = ctx.state.mayReadBooks ? invoiceBilagHref(item) : null;
   if (bilagHref !== null) {
     const bilagLink = document.createElement('a');
     bilagLink.className = 'btn btn-ghost btn-small';
@@ -181,9 +193,9 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
     const label = item.ehf_sending === null ? localizedSendLabel() : localizedSendAgainLabel();
     addActionBtn(label, (btn) => void sendFromDetail(ctx, item, btn));
   }
-  if (ctx.state.mayWrite && owing(item)) {
+  if (ctx.state.mayWriteBooks && owing(item)) {
     addActionBtn(t('Registrer innbetaling', 'Record payment'), () => ctx.actions.openPayment(item));
-  } else if (canMarkInvoiceUnpaid(item, ctx.state.mayWrite)) {
+  } else if (canMarkInvoiceUnpaid(item, ctx.state.mayWriteBooks)) {
     addActionBtn(
       t('Marker som ubetalt', 'Mark as unpaid'),
       (btn) => void ctx.actions.unpayInvoice(item, ctx.dom.detailStatus, btn),
@@ -217,12 +229,12 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
   ) {
     addActionBtn(t('Krediter', 'Credit'), () => ctx.actions.openCredit(item));
   }
-  if (ctx.state.mayWrite && canOfferWriteOff(item)) {
+  if (ctx.state.mayWriteBooks && canOfferWriteOff(item)) {
     addActionBtn(t('Tapsfør fordring', 'Write off receivable'), () => ctx.actions.openWriteOff(item));
   }
   if (item.status === 'utstedt' && isCredit) {
     const remRefund = Number(item.remaining_refundable ?? item.gross_total);
-    if (ctx.state.mayWrite && remRefund > 0) {
+    if (ctx.state.mayWriteBooks && remRefund > 0) {
       addActionBtn(t('Registrer utbetaling / refusjon', 'Record payout / refund'), () =>
         ctx.actions.openRefund(item),
       );
@@ -687,7 +699,7 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
         `${isoDate(entry.refunded_on)}, ${where}, voucher ${entry.voucher_no}${extraText}`,
       );
       li.append(amt, meta);
-      if (ctx.state.mayWrite) {
+      if (ctx.state.mayWriteBooks) {
         const revBtn = document.createElement('button');
         revBtn.type = 'button';
         revBtn.className = 'btn btn-ghost btn-small payment-reverse-btn';
@@ -711,7 +723,7 @@ export function renderDetail(ctx: FakturaContext, item: Faktura): void {
       meta.className = 'payment-entry-meta';
       meta.textContent = paymentEntrySummary(item, payment);
       li.append(amt, meta);
-      if (ctx.state.mayWrite && isReversiblePayment(payment)) {
+      if (ctx.state.mayWriteBooks && isReversiblePayment(payment)) {
         const revBtn = document.createElement('button');
         revBtn.type = 'button';
         revBtn.className = 'btn btn-ghost btn-small payment-reverse-btn';

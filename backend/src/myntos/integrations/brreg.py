@@ -29,6 +29,7 @@ import httpx
 
 from myntos.core.config import get_settings
 from myntos.domain.ledger.country import resolve_country_code
+from myntos.integrations._http_safety import safe_orgnr_segment
 
 logger = logging.getLogger(__name__)
 
@@ -287,12 +288,6 @@ def _business_address(payload: dict[str, Any]) -> _Address:
     return _Address()
 
 
-def _address(payload: dict[str, Any]) -> tuple[str | None, str | None, str | None]:
-    """The three address fields the rest of the system has always used."""
-    block = _business_address(payload)
-    return block.line, block.postal_code, block.city
-
-
 def _code_pair(value: Any) -> tuple[str | None, str | None]:
     """``{"kode": …, "beskrivelse": …}`` → the two of them, or two Nones."""
     if not isinstance(value, dict):
@@ -478,7 +473,7 @@ def _client() -> httpx.AsyncClient:
     Its own function so tests have a seam to replace with a stub transport, and
     so the timeout is decided in exactly one place.
     """
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 async def lookup_unit(orgnr: str) -> RegisteredUnit:
@@ -489,10 +484,8 @@ async def lookup_unit(orgnr: str) -> RegisteredUnit:
     round trip, and there is no point spending one on a number whose check digit
     proves it was never issued.
     """
-    from urllib.parse import quote
-
     base = get_settings().brreg_api_base_url.rstrip("/")
-    safe_orgnr = quote(orgnr, safe="")
+    safe_orgnr = safe_orgnr_segment(orgnr, error_cls=UnitNotFoundError)
     async with _client() as http:
         for collection in _COLLECTIONS:
             payload = await _fetch(http, f"{base}/{collection}/{safe_orgnr}")
@@ -626,10 +619,8 @@ async def fetch_roles(orgnr: str, *, parent_orgnr: str | None = None) -> list[Ro
     so is a 404, which is why that is not raised as "no such unit": the caller
     already has the unit, and what is absent is its role list.
     """
-    from urllib.parse import quote
-
     base = get_settings().brreg_api_base_url.rstrip("/")
-    target = quote(parent_orgnr or orgnr, safe="")
+    target = safe_orgnr_segment(parent_orgnr or orgnr, error_cls=UnitNotFoundError)
     async with _client() as http:
         payload = await _fetch(http, f"{base}/enheter/{target}/roller")
     if payload is None:
@@ -649,10 +640,8 @@ async def fetch_regnskap_history(orgnr: str) -> list[dict[str, Any]]:
     organisasjonsnummer) and raises :class:`RegisterUnavailableError` if
     Regnskapsregisteret cannot be reached or answers unexpectedly.
     """
-    from urllib.parse import quote
-
     base = get_settings().brreg_regnskap_api_base_url.rstrip("/")
-    safe_orgnr = quote(orgnr, safe="")
+    safe_orgnr = safe_orgnr_segment(orgnr, error_cls=UnitNotFoundError)
     url = f"{base}/{safe_orgnr}"
     async with _client() as http:
         try:

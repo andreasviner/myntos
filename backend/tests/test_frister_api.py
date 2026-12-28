@@ -25,11 +25,8 @@ from sqlalchemy import update
 from myntos.api.v1 import frister as frister_api
 from myntos.db.session import get_session
 from myntos.domain.frister import calendar_feed
-from myntos.domain.frister import rules as frister_rules
-from myntos.domain.frister import service as frister_service
 from myntos.domain.ledger.models import Company, CompanyRegisterSnapshot
 from myntos.domain.mva.models import MvaFiling
-from myntos.integrations.skatteetaten.frister import SkatteetatenFrist
 from tests.conftest import (
     PASSWORD,
     agent_header,
@@ -533,70 +530,6 @@ def test_later_delivered_mva_spans_years_and_keeps_split_naeringer_independent(
         farm_after["Mva-melding for Hele 2025, primærnæring (jord, skog, fiske)"]["is_overdue"]
         is True
     )
-
-
-def test_merge_skatteetaten_frister_omits_older_unfiled_mva_when_later_delivered() -> None:
-    """When Skatteetaten's Frister API reports a later MVA term as delivered, older
-    unfiled past-deadline MVA terms are omitted while upcoming terms remain."""
-    today = date(2026, 11, 6)
-    computed = [
-        frister_service.Frist(
-            kind=frister_rules.Kind.MVA_MELDING,
-            deadline=date(2026, 4, 10),
-            label="Mva-melding for 1. termin 2026 (januar-februar)",
-            year=2026,
-            recipient=frister_rules.Recipient.SKATTEETATEN,
-            files_from_myntos=True,
-            done=False,
-            termin=1,
-        ),
-        frister_service.Frist(
-            kind=frister_rules.Kind.MVA_MELDING,
-            deadline=date(2026, 6, 10),
-            label="Mva-melding for 2. termin 2026 (mars-april)",
-            year=2026,
-            recipient=frister_rules.Recipient.SKATTEETATEN,
-            files_from_myntos=True,
-            done=False,
-            termin=2,
-        ),
-        frister_service.Frist(
-            kind=frister_rules.Kind.MVA_MELDING,
-            deadline=date(2026, 12, 10),
-            label="Mva-melding for 5. termin 2026 (september-oktober)",
-            year=2026,
-            recipient=frister_rules.Recipient.SKATTEETATEN,
-            files_from_myntos=True,
-            done=False,
-            termin=5,
-        ),
-        frister_service.Frist(
-            kind=frister_rules.Kind.MVA_MELDING,
-            deadline=date(2027, 2, 10),
-            label="Mva-melding for 6. termin 2026 (november-desember)",
-            year=2026,
-            recipient=frister_rules.Recipient.SKATTEETATEN,
-            files_from_myntos=True,
-            done=False,
-            termin=6,
-        ),
-    ]
-    remote = [
-        SkatteetatenFrist(
-            fristtype="mva",
-            fristdato=date(2026, 12, 10),
-            aar=2026,
-            termin=5,
-            status="levert",
-        )
-    ]
-    merged = frister_service.merge_skatteetaten_frister(computed, remote, today)
-    by_termin = {f.termin: f for f in merged if f.kind is frister_rules.Kind.MVA_MELDING}
-    assert 1 not in by_termin
-    assert 2 not in by_termin
-    assert by_termin[5].done is True
-    assert by_termin[5].done_by == frister_service.DoneBy.SKATTEETATEN
-    assert by_termin[6].done is False
 
 
 def test_deregistered_company_keeps_closing_term_only(client: TestClient) -> None:

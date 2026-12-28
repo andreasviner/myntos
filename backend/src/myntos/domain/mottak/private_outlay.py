@@ -26,16 +26,12 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.ledger import cashflow, dimensions, kontoplan, landbruk, parties, posting
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
     EMPLOYEE_PAYABLES_ACCOUNT,
-    MANUAL_JOURNAL_DESCRIPTION,
-    MANUAL_JOURNAL_ID,
-    MANUAL_JOURNAL_TYPE,
     MANUAL_VOUCHER_TYPE,
     PRIVATE_ACCOUNT,
     SHORT_TERM_SHAREHOLDER_LOAN_ACCOUNT,
@@ -50,7 +46,6 @@ from myntos.domain.ledger.lookups import write_voucher_explanation
 from myntos.domain.ledger.models import (
     Account,
     Company,
-    Journal,
     Party,
     Transaction,
     TransactionLine,
@@ -66,6 +61,7 @@ from myntos.domain.ledger.service.allocation import (
 )
 from myntos.domain.ledger.service.financial_years import ensure_financial_year
 from myntos.domain.ledger.service.recording import CompositePart
+from myntos.domain.manuelt_bilag.service import _journal as _manual_journal
 from myntos.domain.mottak import account_booking as mottak_account_booking
 from myntos.domain.mottak.errors import MailDocumentInvalidError
 
@@ -85,24 +81,6 @@ def resolve_outlay_contra_account(
     if paid_by_role == "eier":
         return SHORT_TERM_SHAREHOLDER_LOAN_ACCOUNT, "eier"
     return EMPLOYEE_PAYABLES_ACCOUNT, "ansatt/eier"
-
-
-async def _manual_journal(db: AsyncSession, company: Company) -> Journal:
-    journal = await db.scalar(
-        select(Journal).where(
-            Journal.company_id == company.id, Journal.journal_id == MANUAL_JOURNAL_ID
-        )
-    )
-    if journal is None:
-        journal = Journal(
-            company_id=company.id,
-            journal_id=MANUAL_JOURNAL_ID,
-            description=MANUAL_JOURNAL_DESCRIPTION,
-            journal_type=MANUAL_JOURNAL_TYPE,
-        )
-        db.add(journal)
-        await db.flush()
-    return journal
 
 
 async def _ensure_contra_account(

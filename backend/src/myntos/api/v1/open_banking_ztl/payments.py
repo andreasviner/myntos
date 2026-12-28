@@ -13,6 +13,7 @@ from myntos.api.deps import (
     Storage,
     key_post,
     key_psd2_read,
+    key_write,
 )
 from myntos.api.files import file_response
 from myntos.core.error_messages_en import localize_list, localize_text
@@ -73,37 +74,57 @@ async def list_open_banking_payments(
 
 @router.get(
     "/companies/{company_id}/betalinger/bankkobling/betalinger/{instruction_id}",
-    summary="Poll and refresh live status for one PSD2 payment or payroll instruction",
+    summary="Read stored status for one PSD2 payment or payroll instruction",
     openapi_extra=key_psd2_read("se status for en PSD2-betaling"),
 )
 async def get_open_banking_payment_status(
     instruction_id: int,
-    request: Request,
-    background: BackgroundTasks,
     context: CurrentCompany,
     db: DbSession,
-    oppdater: Annotated[bool, Query()] = True,
 ) -> PaymentInstructionResponse:
-    """Fetch one persisted PSD2 payment or payroll instruction, polling ZTL live when
-    ``oppdater=true`` (default) so status changes made in the nettbank (such as cancellation,
-    four-eyes ``PartlySigned``, ``InsufficientFunds``, or ``Completed``) are reflected
-    immediately.
+    """Return one persisted PSD2 payment or payroll instruction strictly from the database
+    without polling ZTL or emitting webhooks. Use ``POST .../betalinger/{instruction_id}/oppdater``
+    to poll the bank live for updated status.
 
     Returns 404 ``open_banking_not_found`` for another company's instruction. Needs
     ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    row = (
-        await ztl_service.refresh_payment_instruction_status(
-            db,
-            company=context.company,
-            instruction_id=instruction_id,
-            psu=optional_psu(request),
-        )
-        if oppdater
-        else await ztl_service.get_payment_instruction(
-            db, company=context.company, instruction_id=instruction_id
-        )
+    row = await ztl_service.get_payment_instruction(
+        db, company=context.company, instruction_id=instruction_id
+    )
+    return instruction_response(row)
+
+
+@router.post(
+    "/companies/{company_id}/betalinger/bankkobling/betalinger/{instruction_id}/oppdater",
+    summary="Refresh live status for one PSD2 payment or payroll instruction from ZTL",
+    openapi_extra=key_write(
+        "oppdatere status for en PSD2-betaling fra banken",
+        psd2=True,
+    ),
+)
+async def refresh_open_banking_payment_status(
+    instruction_id: int,
+    request: Request,
+    background: BackgroundTasks,
+    context: CurrentCompany,
+    db: DbSession,
+) -> PaymentInstructionResponse:
+    """Poll ZTL live for one persisted PSD2 payment or payroll instruction so status
+    changes made in the nettbank (such as cancellation, four-eyes ``PartlySigned``,
+    ``InsufficientFunds``, or ``Completed``) are persisted immediately and any status-change
+    webhooks are dispatched.
+
+    Returns 404 ``open_banking_not_found`` for another company's instruction. Needs
+    ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    row = await ztl_service.refresh_payment_instruction_status(
+        db,
+        company=context.company,
+        instruction_id=instruction_id,
+        psu=optional_psu(request),
     )
     response = instruction_response(row)
     await _schedule_queued_bank_webhooks(db, request, background)

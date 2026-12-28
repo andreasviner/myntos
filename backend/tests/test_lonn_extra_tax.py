@@ -42,7 +42,14 @@ from myntos.domain.lonn import skattetrekk
 from myntos.domain.lonn.errors import InvalidPayrollDataError
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten import skattekort as ske_skattekort
-from tests.conftest import PASSWORD, insert_system_user, join_company, register, write
+from tests.conftest import (
+    PASSWORD,
+    insert_system_user,
+    join_company,
+    login_with_password,
+    register,
+    write,
+)
 from tests.test_cashflow_api import THIS_YEAR, create_company
 from tests.test_lonn import TENOR_FNR_1, TENOR_FNR_2
 
@@ -70,7 +77,7 @@ class _StubTokenProvider:
 
 
 def _login(client: TestClient, email: str) -> None:
-    resp = write(client, "POST", "/api/v1/auth/login", json={"email": email, "password": PASSWORD})
+    resp = login_with_password(client, email, PASSWORD)
     assert resp.status_code == 200, resp.text
 
 

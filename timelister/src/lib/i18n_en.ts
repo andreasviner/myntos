@@ -52,13 +52,10 @@ export const EN_EXACT: Record<string, string> = {
   'Regnskap ↗': 'Accounting ↗',
   'Velg selskap': 'Select company',
   'Min konto og tilgang': 'My account & access',
-  'Bytt lyst/mørkt tema': 'Toggle light/dark theme',
   'Bytt tema': 'Toggle theme',
   'Logg ut': 'Sign out',
   'Du byttet selskap i en annen fane.': 'You switched companies in another tab.',
   'Last siden på nytt': 'Reload page',
-  'Myntos Timelister · helt adskilt fra selskapets regnskap · © 2026 Lindeman Technologies AS (org.nr. 938 193 045)':
-    'Myntos Timesheets · completely separate from company accounting · © 2026 Lindeman Technologies AS (org. no. 938 193 045)',
   'Myntos Timelister · helt adskilt fra selskapets regnskap · © 2026–2027 Lindeman Technologies AS (org.nr. 938 193 045)':
     'Myntos Timesheets · completely separate from company accounting · © 2026–2027 Lindeman Technologies AS (org. no. 938 193 045)',
   'Gi tilbakemelding': 'Send feedback',
@@ -204,9 +201,6 @@ export const EN_EXACT: Record<string, string> = {
   ') og trykk Enter eller Tab for å lagre. Sett': ') and press Enter or Tab to save. Enter',
   'for å fjerne registreringen. Markerte dager (★) er norske helligdager.':
     'to remove the entry. Marked days (★) are Norwegian public holidays.',
-  'for å fjerne registreringen. Røde dager er norske helligdager.':
-    'to remove the entry. Highlighted days are Norwegian public holidays.',
-  'Detaljregistrering (desimal eller fra–til)': 'Detailed entry (decimal or from–to)',
   'Detaljregistrering (timer, TT:MM eller fra–til)': 'Detailed entry (hours, HH:MM or from–to)',
   'F.eks. Utvikling': 'E.g. Development',
   'Timer (eller bruk fra–til)': 'Hours (or use from–to)',
@@ -230,8 +224,6 @@ export const EN_EXACT: Record<string, string> = {
   'Låst (godkjent eller fakturert)': 'Locked (approved or invoiced)',
   'Flere registreringer denne dagen. Rediger i listen under':
     'Multiple entries on this day. Edit in the list below',
-  'Ugyldig timetall. Skriv et tall mellom 0 og 24 (f.eks. 7,5).':
-    'Invalid hours. Enter a number between 0 and 24 (e.g. 7.5).',
   'Kunne ikke lagre timer.': 'Could not save hours.',
   'Sum per dag': 'Daily total',
   'Ingen timer registrert i denne uken ennå.': 'No hours logged this week yet.',
@@ -249,7 +241,6 @@ export const EN_EXACT: Record<string, string> = {
   'Kunne ikke stoppe stempling.': 'Could not stop timer.',
   'Kunne ikke kopiere forrige uke.': 'Could not copy the previous week.',
   'Kunne ikke sende inn uken.': 'Could not submit the week.',
-  'Oppgi gyldig antall timer (0,01–24,00).': 'Enter a valid number of hours (0.01–24.00).',
   'Oppgi enten antall timer eller både fra- og til-klokkeslett.':
     'Enter either a number of hours or both start and end times.',
   'Timeregistrering lagret.': 'Time entry saved.',
@@ -290,7 +281,6 @@ export const EN_EXACT: Record<string, string> = {
   'Bekreft og registrer timer': 'Confirm and log hours',
   'Registrerer …': 'Logging …',
   'Kunne ikke registrere timene.': 'Could not log the hours.',
-  'Tenker …': 'Thinking …',
   'Noe gikk galt under svaret.': 'Something went wrong while generating the reply.',
 
   // --- godkjenning.astro (Godkjenning & team) ---
@@ -348,7 +338,6 @@ export const EN_EXACT: Record<string, string> = {
   Avvis: 'Reject',
   'Overfør til lønn': 'Transfer to payroll',
   'Timelisten ble godkjent.': 'The timesheet was approved.',
-  'Oppgi årsak til avvisning (minst 3 tegn):': 'Enter reason for rejection (at least 3 characters):',
   'Timelisten ble avvist.': 'The timesheet was rejected.',
   'Kunne ikke overføre til lønn.': 'Could not transfer to payroll.',
   'Ingen ventende invitasjoner.': 'No pending invitations.',
@@ -427,8 +416,6 @@ export const EN_EXACT: Record<string, string> = {
   'Logg inn på Timelister': 'Sign in to Timesheets',
   'Bruk din vanlige Myntos-konto. Som ansatt ser du kun dine egne timer og tildelte prosjekter.':
     'Use your regular Myntos account. As an employee, you only see your own hours and assigned projects.',
-  'Skriv inn 6-sifret kode fra autentiseringsappen din.':
-    'Enter the 6-digit code from your authenticator app.',
   'Skriv inn engangskoden fra autentiseringsappen din, eller en av gjenopprettingskodene.':
     'Enter the one-time code from your authenticator app, or one of your recovery codes.',
   'Engangskode eller gjenopprettingskode': 'One-time code or recovery code',
@@ -487,7 +474,7 @@ export const EN_EXACT: Record<string, string> = {
   'Godta invitasjonen': 'Accept invitation',
   'Opprett konto og godta': 'Create account and accept',
   'Fullt navn': 'Full name',
-  'Velg passord (minst 12 tegn)': 'Choose password (at least 12 characters)',
+  'Velg passord': 'Choose password',
   'Opprett konto og bli med': 'Create account and join',
   'Jeg har allerede en Myntos-konto. Logg inn': 'I already have a Myntos account. Sign in',
   'Invitasjonslenken mangler en kode. Be den som inviterte deg sende en ny lenke.':
@@ -509,7 +496,11 @@ export const EN_EXACT: Record<string, string> = {
 
   // --- Shared layout, accessibility, timer controls & dialogs ---
   'Bytt til mørkt tema': 'Switch to dark theme',
-  'Bytt til lyst tema': 'Switch to light theme',
+  'Kopier nøkkel': 'Copy key',
+  'Skjul nøkkel': 'Hide key',
+  'Tilkoblingsnøkkelen er kopiert til utklippstavlen.': 'Connection key copied to clipboard.',
+  'Kunne ikke kopiere automatisk. Merk nøkkelen og kopier den manuelt.':
+    'Could not copy automatically. Select the key and copy it manually.',
   'Åpne meny': 'Open menu',
   'Laster timelister': 'Loading timesheets',
   'Laster godkjenning': 'Loading approvals',
@@ -660,6 +651,10 @@ export const EN_PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Du er innlogget som (.+)\. Klikk under for å godta invitasjonen\.$/,
     replace: 'You are signed in as $1. Click below to accept the invitation.',
+  },
+  {
+    pattern: /^Velg passord \(minst (\d+) tegn\)$/,
+    replace: 'Choose password (at least $1 characters)',
   },
   // OAuth buttons
   {

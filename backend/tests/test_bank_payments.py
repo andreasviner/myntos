@@ -20,7 +20,6 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
-import httpx
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
@@ -872,8 +871,10 @@ def test_pain001_supplier_and_manual_workflow_two_person_approval_and_pain002(
     assert approved.json()["approved_by_user_id"] != owner_session["user"]["id"]
 
     # Export pain.001.001.03 XML -> transitions to eksportert.
-    xml_resp = payments_client.get(
-        f"/api/v1/companies/{cid}/betalinger/remittering/{batch_id}/pain001.xml"
+    xml_resp = write(
+        payments_client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/remittering/{batch_id}/eksporter-pain001",
     )
     assert xml_resp.status_code == 200, xml_resp.text
     assert "application/xml" in xml_resp.headers["content-type"]
@@ -1051,8 +1052,10 @@ def test_pain001_from_posted_payroll_run_with_skatteetaten_forskuddstrekk(
         )
         assert app_resp.status_code == 200, app_resp.text
 
-        xml_resp = payments_client.get(
-            f"/api/v1/companies/{cid}/betalinger/remittering/{batch['id']}/pain001.xml"
+        xml_resp = write(
+            payments_client,
+            "POST",
+            f"/api/v1/companies/{cid}/betalinger/remittering/{batch['id']}/eksporter-pain001",
         )
         assert xml_resp.status_code == 200, xml_resp.text
         text = xml_resp.text
@@ -1120,31 +1123,11 @@ def test_open_banking_configured_provider_consent_and_adapter(
     monkeypatch.setenv("ZTL_CLIENT_ID", "demo-client-id")
     monkeypatch.setenv("ZTL_CLIENT_SECRET", "demo-client-secret")
 
-    def fake_handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/v1/consents"
-        return httpx.Response(
-            200,
-            json={
-                "consentId": "ztl-consent-999",
-                "consentUrl": "https://auth.ztlpayment.com/consent/ztl-consent-999",
-                "expiresAt": (utc_now() + timedelta(days=180)).isoformat(),
-            },
-        )
-
-    ztl = open_banking.get_provider("ztl")
-    monkeypatch.setattr(
-        ztl,
-        "_client",
-        lambda: httpx.AsyncClient(
-            base_url="https://api.ztlpayment.com",
-            transport=httpx.MockTransport(fake_handler),
-        ),
-    )
-
     company, _ = _create_company(payments_client)
     cid = company["id"]
     ba_id = company["bank_accounts"][0]["id"]
 
+    # Configured ZTL refuses legacy /v1/consents fallback cleanly when BIC is omitted.
     resp = write(
         payments_client,
         "POST",
@@ -1156,11 +1139,8 @@ def test_open_banking_configured_provider_consent_and_adapter(
             "valid_days": 180,
         },
     )
-    assert resp.status_code == 201, resp.text
-    consent_body = resp.json()
-    assert consent_body["external_consent_id"] == "ztl-consent-999"
-    assert consent_body["valid_days"] == 180
-    assert consent_body["needs_renewal_reminder"] is False
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["code"] == "invalid_open_banking_request"
 
     # Consent expiry reminder tests (90/180-day RTS window).
     now = utc_now()

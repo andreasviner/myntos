@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from datetime import datetime, timedelta
+from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Request
 
 from myntos.api.deps import (
     CurrentCompany,
@@ -15,6 +16,7 @@ from myntos.api.deps import (
     key_psd2_read,
     key_write,
 )
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.error_messages_en import localize_text, translate_error_detail
 from myntos.core.i18n import current_language
 from myntos.domain.identity.access import Permission, require_permission
@@ -42,42 +44,101 @@ from .schemas import (
 
 router = APIRouter(tags=["betalinger"])
 
+# Per-account cooldown for live ZTL balance refreshes so repeated clicks or
+# agent retries never exhaust the bank's PSD2 AIS quota (4/24h unattended).
+_BALANCE_REFRESH_COOLDOWN = timedelta(seconds=60)
+# Per-(company, connected_account, transaction) cooldown for live ASPSP entry detail
+# refreshes so repeated clicks/agent retries never burn unattended PSD2 AIS quota.
+_ENTRY_DETAILS_REFRESH_COOLDOWN = timedelta(seconds=60)
+_ENTRY_DETAILS_CACHE_MAX = 2048
+_ENTRY_DETAILS_CACHE: dict[
+    tuple[int, int, str], tuple[datetime, ConnectedAccountEntryDetailsResponse]
+] = {}
+
+
+def reset_entry_details_cooldown() -> None:
+    """Clear the in-memory PSD2 entry-details cooldown cache (for tests)."""
+    _ENTRY_DETAILS_CACHE.clear()
+
+
+def _entry_details_response(
+    company_id: int, data: dict[str, Any]
+) -> ConnectedAccountEntryDetailsResponse:
+    return ConnectedAccountEntryDetailsResponse(
+        company_id=company_id,
+        connected_account_id=data["connected_account_id"],
+        transaction_id=data["transaction_id"],
+        status=data["status"],
+        type=data["type"],
+        amount=data["amount"],
+        currency=data["currency"],
+        booking_date=data["booking_date"],
+        value_date=data["value_date"],
+        purpose_text=data["purpose_text"],
+        remittance_reference=data["remittance_reference"],
+        remittance_unstructured=data["remittance_unstructured"],
+        creditor=data["creditor"],
+        debtor=data["debtor"],
+        end_to_end_id=data["end_to_end_id"],
+        details=data["details"],
+    )
+
 
 @router.get(
     "/companies/{company_id}/betalinger/bankkobling/samtykke/{consent_id}",
-    summary="Poll and refresh live PSD2 bank consent status and discover authorized accounts",
+    summary="Read stored PSD2 bank consent status and discovered accounts",
     openapi_extra=key_psd2_read("se status og kontoer for PSD2-banksamtykke"),
 )
 async def get_open_banking_consent(
     consent_id: int,
-    request: Request,
     context: CurrentCompany,
     db: DbSession,
-    oppdater: Annotated[bool, Query()] = True,
 ) -> ConsentDetailResponse:
-    """Return one PSD2 bank consent scoped to this company, optionally polling ZTL live
-    (default ``oppdater=true``). As soon as ZTL reports ``VALID``, Myntos automatically calls
-    ``GET /api/v2/accounts`` and persists the bank-assigned account IDs.
+    """Return one PSD2 bank consent scoped to this company strictly from the database
+    without polling ZTL live. Use ``POST .../samtykke/{consent_id}/oppdater`` to poll
+    the bank for updated status and discover authorized accounts.
 
     Returns 404 ``open_banking_not_found`` for a consent belonging to another company.
     Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    if oppdater:
-        consent, health, sca = await ztl_service.refresh_consent_status(
-            db,
-            company=context.company,
-            consent_id=consent_id,
-            psu=optional_psu(request),
-        )
-    else:
-        consent = await ztl_service.get_company_consent(
-            db, company=context.company, consent_id=consent_id
-        )
-        health = open_banking.evaluate_consent_health(
-            consent, has_connected_accounts=bool(consent.connected_accounts)
-        )
-        sca = None
+    consent = await ztl_service.get_company_consent(
+        db, company=context.company, consent_id=consent_id
+    )
+    health = open_banking.evaluate_consent_health(
+        consent, has_connected_accounts=bool(consent.connected_accounts)
+    )
+    return consent_detail_response(consent, health, sca=None)
+
+
+@router.post(
+    "/companies/{company_id}/betalinger/bankkobling/samtykke/{consent_id}/oppdater",
+    summary="Refresh live PSD2 bank consent status from ZTL and discover authorized accounts",
+    openapi_extra=key_write(
+        "oppdatere status og kontoer for PSD2-banksamtykke",
+        psd2=True,
+    ),
+)
+async def refresh_open_banking_consent(
+    consent_id: int,
+    request: Request,
+    context: CurrentCompany,
+    db: DbSession,
+) -> ConsentDetailResponse:
+    """Poll ZTL live for one PSD2 bank consent scoped to this company. As soon as ZTL
+    reports ``VALID``, Myntos automatically calls ``GET /api/v2/accounts`` and persists
+    the bank-assigned account IDs.
+
+    Returns 404 ``open_banking_not_found`` for a consent belonging to another company.
+    Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    consent, health, sca = await ztl_service.refresh_consent_status(
+        db,
+        company=context.company,
+        consent_id=consent_id,
+        psu=optional_psu(request),
+    )
     return consent_detail_response(consent, health, sca=sca)
 
 
@@ -148,39 +209,88 @@ async def revoke_open_banking_consent(
     openapi_extra=key_psd2_read("se tilkoblede bankkontoer og saldoer (PSD2)"),
 )
 async def list_open_banking_accounts(
-    request: Request,
     context: CurrentCompany,
     db: DbSession,
-    oppdater: Annotated[bool, Query()] = False,
 ) -> list[ConnectedAccountResponse]:
-    """List every bank-assigned AIS account discovered under this company's PSD2 consents.
-    Pass ``oppdater=true`` to refresh accounts live from ZTL across all active consents.
+    """List every bank-assigned AIS account stored under this company's PSD2 consents
+    strictly from the database. Use ``POST .../kontoer/oppdater`` to refresh accounts live
+    from ZTL across active consents.
 
     Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    if oppdater:
-        consents = await open_banking.list_company_consents(db, company=context.company)
-        psu = optional_psu(request)
-        for consent, _ in consents:
-            if (
-                consent.provider == "ztl"
-                and consent.status in ztl_service.ACTIVE_CONSENT_STATUSES
-                and consent.external_consent_id
-            ):
-                await ztl_service.refresh_consent_accounts(
-                    db, company=context.company, consent=consent, psu=psu
-                )
+    rows = await ztl_service.list_connected_accounts(db, company=context.company)
+    return [connected_account_response(r) for r in rows]
+
+
+@router.post(
+    "/companies/{company_id}/betalinger/bankkobling/kontoer/oppdater",
+    summary="Refresh authorized PSD2 bank accounts live from ZTL across active consents",
+    openapi_extra=key_write(
+        "oppdatere tilkoblede PSD2-bankkontoer fra banken",
+        psd2=True,
+    ),
+)
+async def refresh_open_banking_accounts(
+    request: Request,
+    context: CurrentCompany,
+    db: DbSession,
+) -> list[ConnectedAccountResponse]:
+    """Query ZTL live across every active PSD2 consent for this company to discover new
+    or updated bank-assigned AIS accounts, then return the persisted list.
+
+    Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    consents = await open_banking.list_company_consents(db, company=context.company)
+    psu = optional_psu(request)
+    for consent, _ in consents:
+        if (
+            consent.provider == "ztl"
+            and consent.status in ztl_service.ACTIVE_CONSENT_STATUSES
+            and consent.external_consent_id
+        ):
+            await ztl_service.refresh_consent_accounts(
+                db, company=context.company, consent=consent, psu=psu
+            )
     rows = await ztl_service.list_connected_accounts(db, company=context.company)
     return [connected_account_response(r) for r in rows]
 
 
 @router.get(
     "/companies/{company_id}/betalinger/bankkobling/kontoer/{connected_account_id}/saldo",
-    summary="Fetch real-time booked and available bank account balance from ZTL",
+    summary="Read stored booked and available balance for a connected PSD2 bank account",
     openapi_extra=key_psd2_read("hente sanntidssaldo fra banken (PSD2)"),
 )
 async def get_open_banking_account_balance(
+    connected_account_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+) -> ConnectedAccountResponse:
+    """Return the latest stored ``booked_balance``, ``available_balance``, and
+    ``balance_fetched_at`` snapshot for one connected PSD2 bank account without calling
+    the bank live. Use ``POST .../saldo/oppdater`` to fetch a fresh balance from ZTL.
+
+    Refusals: 404 ``open_banking_not_found``. Needs ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    row = await ztl_service.get_connected_account(
+        db,
+        company=context.company,
+        connected_account_id=connected_account_id,
+    )
+    return connected_account_response(row)
+
+
+@router.post(
+    "/companies/{company_id}/betalinger/bankkobling/kontoer/{connected_account_id}/saldo/oppdater",
+    summary="Fetch real-time booked and available bank account balance live from ZTL",
+    openapi_extra=key_write(
+        "hente fersk saldo fra banken (PSD2)",
+        psd2=True,
+    ),
+)
+async def refresh_open_banking_account_balance(
     connected_account_id: int,
     request: Request,
     context: CurrentCompany,
@@ -189,10 +299,22 @@ async def get_open_banking_account_balance(
     """Query the bank live via ZTL for the account's current ``booked_balance`` and
     ``available_balance`` (kept distinct per PSD2 rules) and store the latest snapshot.
 
+    Protected by a 60-second per-account cooldown via ``balance_fetched_at``: repeat calls
+    within 60 seconds return the fresh stored snapshot without burning PSD2 AIS quota.
     Refusals: 404 ``open_banking_not_found``; 409 ``open_banking_consent_required``;
-    502 ``open_banking_remote``. Needs ``ledger:read``.
+    502 ``open_banking_remote``. Needs ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    existing = await ztl_service.get_connected_account(
+        db,
+        company=context.company,
+        connected_account_id=connected_account_id,
+    )
+    if (
+        existing.balance_fetched_at is not None
+        and (utc_now() - as_utc(existing.balance_fetched_at)) < _BALANCE_REFRESH_COOLDOWN
+    ):
+        return connected_account_response(existing)
     row = await ztl_service.fetch_connected_account_balance(
         db,
         company=context.company,
@@ -255,10 +377,45 @@ async def register_connected_bank_account(
 
 @router.get(
     "/companies/{company_id}/betalinger/bankkobling/kontoer/{connected_account_id}/transaksjoner/{transaction_id}/detaljer",
-    summary="Fetch extended live ASPSP details for one bank transaction on a connected account",
+    summary="Read stored details for one bank transaction on a connected account",
     openapi_extra=key_psd2_read("se detaljer om en banktransaksjon (PSD2)"),
 )
 async def get_open_banking_entry_details(
+    connected_account_id: int,
+    transaction_id: str,
+    context: CurrentCompany,
+    db: DbSession,
+    storage: Storage,
+) -> ConnectedAccountEntryDetailsResponse:
+    """Return stored details for one bank transaction from Myntos's database and
+    archived PSD2 statement snapshot without calling ZTL live or writing to the database.
+
+    Use ``POST .../transaksjoner/{transaction_id}/detaljer/oppdater`` to query the bank
+    live for extended ASPSP entry details.
+
+    Refusals: 404 ``open_banking_not_found``; 422 ``invalid_open_banking_request``.
+    Needs ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    data = await ztl_service.get_stored_connected_account_entry_details(
+        db,
+        company=context.company,
+        connected_account_id=connected_account_id,
+        transaction_id=transaction_id,
+        storage=storage,
+    )
+    return _entry_details_response(context.company.id, data)
+
+
+@router.post(
+    "/companies/{company_id}/betalinger/bankkobling/kontoer/{connected_account_id}/transaksjoner/{transaction_id}/detaljer/oppdater",
+    summary="Refresh extended live ASPSP details for one bank transaction from the bank",
+    openapi_extra=key_write(
+        "hente utvidede detaljer om en banktransaksjon fra banken (PSD2)",
+        psd2=True,
+    ),
+)
+async def refresh_open_banking_entry_details(
     connected_account_id: int,
     transaction_id: str,
     request: Request,
@@ -268,10 +425,22 @@ async def get_open_banking_entry_details(
 ) -> ConnectedAccountEntryDetailsResponse:
     """Query ZTL ``GET /api/v2/accounts/{accountId}/entries/{transactionId}/details`` live.
 
+    Applies a 60-second per-``(company, connected_account, transaction_id)`` cooldown so
+    repeated clicks or agent retries never exhaust the bank's unattended PSD2 AIS quota
+    (4 requests / 24h per account).
+
     Refusals: 404 ``open_banking_not_found``; 409 ``open_banking_consent_required``;
-    422 ``invalid_open_banking_request``; 502 ``open_banking_remote``. Needs ``ledger:read``.
+    422 ``invalid_open_banking_request``; 502 ``open_banking_remote``. Needs ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await ztl_service.get_connected_account(
+        db, company=context.company, connected_account_id=connected_account_id
+    )
+    cache_key = (context.company.id, connected_account_id, transaction_id.strip())
+    now = utc_now()
+    cached = _ENTRY_DETAILS_CACHE.get(cache_key)
+    if cached is not None and (now - cached[0]) < _ENTRY_DETAILS_REFRESH_COOLDOWN:
+        return cached[1]
     data = await ztl_service.fetch_connected_account_entry_details(
         db,
         company=context.company,
@@ -280,24 +449,16 @@ async def get_open_banking_entry_details(
         psu=optional_psu(request),
         storage=storage,
     )
-    return ConnectedAccountEntryDetailsResponse(
-        company_id=context.company.id,
-        connected_account_id=data["connected_account_id"],
-        transaction_id=data["transaction_id"],
-        status=data["status"],
-        type=data["type"],
-        amount=data["amount"],
-        currency=data["currency"],
-        booking_date=data["booking_date"],
-        value_date=data["value_date"],
-        purpose_text=data["purpose_text"],
-        remittance_reference=data["remittance_reference"],
-        remittance_unstructured=data["remittance_unstructured"],
-        creditor=data["creditor"],
-        debtor=data["debtor"],
-        end_to_end_id=data["end_to_end_id"],
-        details=data["details"],
-    )
+    response = _entry_details_response(context.company.id, data)
+    if len(_ENTRY_DETAILS_CACHE) >= _ENTRY_DETAILS_CACHE_MAX:
+        cutoff = now - _ENTRY_DETAILS_REFRESH_COOLDOWN
+        stale = [k for k, (ts, _) in _ENTRY_DETAILS_CACHE.items() if ts < cutoff]
+        for k in stale:
+            _ENTRY_DETAILS_CACHE.pop(k, None)
+        if len(_ENTRY_DETAILS_CACHE) >= _ENTRY_DETAILS_CACHE_MAX:
+            _ENTRY_DETAILS_CACHE.pop(next(iter(_ENTRY_DETAILS_CACHE)), None)
+    _ENTRY_DETAILS_CACHE[cache_key] = (utc_now(), response)
+    return response
 
 
 @router.post(

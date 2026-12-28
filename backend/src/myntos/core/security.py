@@ -259,28 +259,50 @@ async def _too_large(send: Send, limit: int, *, scope: Scope | None = None) -> N
 # allowed to call with credentialed CORS / CSRF Origin headers. Accounting,
 # banking, tax, payroll-run, account-security, PSD2-grant, and operator routes
 # stay reachable ONLY from the primary accounting origin (myntos.no).
+#
+# Credential/identity-binding auth routes (password change, email-change
+# confirmation, BankID email switch/release, and OIDC/BankID linking) remain
+# primary-origin only even under ``/api/v1/auth/``.
+_PORTAL_AUTH_BLOCKED_RE = re.compile(
+    r"^/api/v1/auth/(?:"
+    r"password"
+    r"|email-change/confirm"
+    r"|switch-to-email/confirm"
+    r"|email/release"
+    r"|bankid/link"
+    r"|[^/]+/link"
+    r")$"
+)
 _PORTAL_COMMON_PATH_RE = re.compile(
     r"^/api/v1/(?:"
-    r"health"
+    r"health$"
     r"|auth(?:/|$)"
     r"|account/preferences$"
-    r"|companies$"
-    r"|companies/logos$"
     r"|klientfeil$"
     r"|tilbakemeldinger(?:/|$)"
     r"|companies/\d+/(?:agent-keys(?:/\d+)?$|ansatt/ki(?:/|$))"
     r")"
 )
+# Read-only endpoints exposed to separated portals: GET/HEAD only so a portal
+# compromise cannot create companies (POST /companies).
+_PORTAL_COMMON_READ_ONLY_RE = re.compile(r"^/api/v1/(?:companies$|companies/logos$)")
 _ANSATT_PORTAL_PATH_RE = re.compile(r"^/api/v1/companies/\d+/(?:ansatt(?:/|$)|min-lonn(?:/|$))")
+# Timelister portal write/read routes, narrowed to the exact subpaths used by
+# timelister/src/lib/api.ts (blocking project creation/editing, invoicing,
+# profitability, and employee creation).
 _TIMELISTER_PORTAL_PATH_RE = re.compile(
     r"^/api/v1/companies/\d+/(?:"
     r"timelister(?:/|$)"
-    r"|timer(?:/|$)"
-    r"|members$"
+    r"|timer/timelister/(?:team$|perioder(?:/(?:\d+/(?:godkjenn|avvis|overfor-lonn)|godkjenn-flere))?$)"
+    r"|timer/prosjekter/\d+/medlemmer$"
+    r"|timer/aktiviteter(?:/\d+)?$"
     r"|invitations(?:/|$)"
-    r"|lonn/ansatte$"
     r")"
 )
+_TIMELISTER_PORTAL_READ_ONLY_RE = re.compile(
+    r"^/api/v1/companies/\d+/(?:timer/prosjekter$|members$|lonn/ansatte$)"
+)
+_SAFE_READ_METHODS = frozenset({"GET", "HEAD"})
 
 
 def _portal_origin_flags(origin: str | None, settings: Settings | None = None) -> tuple[bool, bool]:
@@ -314,15 +336,21 @@ def is_portal_origin(request: Request, settings: Settings | None = None) -> bool
 
 
 def origin_allowed_for_path(
-    origin: str | None, path: str, settings: Settings | None = None
+    origin: str | None,
+    path: str,
+    settings: Settings | None = None,
+    *,
+    method: str | None = None,
 ) -> bool:
-    """Whether ``origin`` is trusted for ``path`` (SEC-31).
+    """Whether ``origin`` is trusted for ``path`` (and HTTP ``method``) (SEC-31).
 
     Primary frontend origins in ``cors_origins`` may call any API path.
     Separated employee/timesheets portal origins (``ansatt_base_url`` and
     ``timelister_base_url``, when distinct from ``frontend_base_url``) are
-    confined to their portal, auth, preferences, and feedback endpoints so a
-    compromise on a portal subdomain cannot drive accounting or payment APIs.
+    confined to their portal, auth (excluding password change and identity
+    linking), preferences, and feedback endpoints, with read-only endpoints
+    restricted to ``GET``/``HEAD`` so a compromise on a portal subdomain cannot
+    drive accounting, company creation, payroll creation, or payment APIs.
     """
     if not origin:
         return False
@@ -335,11 +363,22 @@ def origin_allowed_for_path(
     is_ansatt_only, is_timelister_only = _portal_origin_flags(origin, cfg)
     if not is_ansatt_only and not is_timelister_only:
         return True
-    if _PORTAL_COMMON_PATH_RE.match(path):
+    normalized_path = re.sub(r"/+", "/", path).rstrip("/")
+    if _PORTAL_AUTH_BLOCKED_RE.match(normalized_path):
+        return False
+    is_read_method = method is None or method.strip().upper() in _SAFE_READ_METHODS
+    if _PORTAL_COMMON_PATH_RE.match(normalized_path):
         return True
-    if is_ansatt_only and _ANSATT_PORTAL_PATH_RE.match(path):
+    if is_read_method and _PORTAL_COMMON_READ_ONLY_RE.match(normalized_path):
         return True
-    return bool(is_timelister_only and _TIMELISTER_PORTAL_PATH_RE.match(path))
+    if is_ansatt_only and _ANSATT_PORTAL_PATH_RE.match(normalized_path):
+        return True
+    if is_timelister_only:
+        if _TIMELISTER_PORTAL_PATH_RE.match(normalized_path):
+            return True
+        if is_read_method and _TIMELISTER_PORTAL_READ_ONLY_RE.match(normalized_path):
+            return True
+    return False
 
 
 # --- Production CORS origin sanitization -----------------------------------------
@@ -506,13 +545,23 @@ class PortalScopedCorsMiddleware:
             await self.app(scope, receive, send)
             return
         origin = _header(scope, b"origin")
-        if origin is None or origin_allowed_for_path(origin, scope["path"]):
+        is_preflight = scope.get("method") == "OPTIONS" and bool(
+            _header(scope, b"access-control-request-method")
+        )
+        effective_method = (
+            _header(scope, b"access-control-request-method")
+            if is_preflight
+            else scope.get("method")
+        )
+        if origin is None or origin_allowed_for_path(
+            origin, scope["path"], method=effective_method
+        ):
             await self.app(scope, receive, send)
             return
 
         # Disallowed origin-for-path: refuse preflights directly and strip any
         # Access-Control-* headers emitted by inner CORSMiddleware on actual responses.
-        if scope.get("method") == "OPTIONS" and _header(scope, b"access-control-request-method"):
+        if is_preflight:
             body = b"Disallowed CORS origin for path"
             await send(
                 {

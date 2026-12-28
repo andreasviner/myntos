@@ -36,11 +36,13 @@ def test_roles_are_strictly_nested() -> None:
         OrganizationRole.REVISOR,
         OrganizationRole.VIEWER,
         OrganizationRole.MEMBER,
+        OrganizationRole.REGNSKAPSFORER,
         OrganizationRole.ADMIN,
         OrganizationRole.OWNER,
     ]
     for lower, higher in pairwise(ladder):
         assert ROLE_PERMISSIONS[lower] < ROLE_PERMISSIONS[higher]
+    assert ROLE_PERMISSIONS[OrganizationRole.TILBUD] < ROLE_PERMISSIONS[OrganizationRole.FAKTURA]
 
 
 def test_revisor_is_read_only_and_cannot_create_agent_keys() -> None:
@@ -62,6 +64,10 @@ def test_posting_does_not_include_changing_the_kontoplan() -> None:
     """A bookkeeper who posts is not thereby the one who regroups the accounts."""
     assert has_permission(OrganizationRole.MEMBER, Permission.LEDGER_WRITE)
     assert not has_permission(OrganizationRole.MEMBER, Permission.LEDGER_CHART)
+    assert has_permission(OrganizationRole.REGNSKAPSFORER, Permission.LEDGER_CHART)
+    assert has_permission(OrganizationRole.REGNSKAPSFORER, Permission.LEDGER_CLOSE)
+    assert not has_permission(OrganizationRole.REGNSKAPSFORER, Permission.ORGANIZATION_MANAGE)
+    assert not has_permission(OrganizationRole.REGNSKAPSFORER, Permission.MEMBER_MANAGE)
     assert has_permission(OrganizationRole.ADMIN, Permission.LEDGER_CHART)
     assert has_permission(OrganizationRole.OWNER, Permission.LEDGER_CHART)
 
@@ -100,9 +106,13 @@ def test_admin_cannot_touch_an_owner() -> None:
 def test_admin_can_grant_ordinary_roles() -> None:
     for role in (
         OrganizationRole.ADMIN,
+        OrganizationRole.REGNSKAPSFORER,
         OrganizationRole.MEMBER,
         OrganizationRole.VIEWER,
         OrganizationRole.REVISOR,
+        OrganizationRole.FAKTURA,
+        OrganizationRole.TILBUD,
+        OrganizationRole.EMPLOYEE,
     ):
         require_can_grant_role(OrganizationRole.ADMIN, role)
 

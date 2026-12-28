@@ -346,15 +346,16 @@ const description = isKronel
      retyped in another program's UI, not as prose. */
   .steps p.vei {
     display: inline-block;
+    max-width: 100%;
     margin-top: 0.6rem;
-    padding: 0.35rem 0.7rem;
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--accent);
+    padding: 0.35rem 0.72rem;
+    border: 1px solid var(--accent-line);
     border-radius: var(--radius-small);
-    background: var(--surface-2);
+    background: var(--accent-soft);
     font-family: var(--font-numeric);
     font-size: 0.84rem;
-    color: var(--fg);
+    color: var(--fg-strong);
+    overflow-wrap: anywhere;
   }
 
   .notes {

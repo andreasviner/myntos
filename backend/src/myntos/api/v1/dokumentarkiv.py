@@ -28,10 +28,10 @@ from myntos.api.deps import (
     Storage,
     key_write,
 )
-from myntos.api.files import file_response
+from myntos.api.files import file_response, read_upload_capped
 from myntos.domain.dokumentarkiv import service
 from myntos.domain.dokumentarkiv.errors import InvalidArchiveDocumentError
-from myntos.domain.dokumentarkiv.models import TITLE_MAX_LENGTH
+from myntos.domain.dokumentarkiv.models import MAX_DOCUMENT_BYTES, TITLE_MAX_LENGTH
 from myntos.domain.identity.access import Permission, require_permission
 
 router = APIRouter(prefix="/companies/{company_id}/dokumentarkiv", tags=["dokumentarkiv"])
@@ -170,7 +170,7 @@ async def upload_archive_document(
     ``contract_not_found``). Needs the role Medlem or above.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    content = await file.read()
+    content = await read_upload_capped(file, max_bytes=MAX_DOCUMENT_BYTES)
     document = await service.upload_document(
         db,
         storage,

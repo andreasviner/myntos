@@ -12,7 +12,6 @@ import {
   isZeroAmount,
   mergeGroupsInDraft,
   nextFreeBankNumber,
-  otherCollisionCandidates,
   splitBankCandidates,
   splitGroupsInDraft,
   validateMappingChoice,
@@ -79,7 +78,6 @@ describe('bank and non-bank collision detection', () => {
       }),
     ];
     expect(splitBankCandidates(accounts)).toEqual([]);
-    expect(otherCollisionCandidates(accounts)).toEqual([]);
   });
 
   it('detects colliding multi-bank accounts and separates non-bank collisions', () => {
@@ -135,7 +133,6 @@ describe('bank and non-bank collision detection', () => {
     ];
 
     expect(splitBankCandidates(accounts).map((a) => a.source_id)).toEqual(['1920:01', '1920:02']);
-    expect(otherCollisionCandidates(accounts).map((a) => a.source_id)).toEqual(['2220:01', '2220:02']);
   });
 });
 

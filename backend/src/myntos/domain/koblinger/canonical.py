@@ -31,6 +31,7 @@ class ConnectorCategory(enum.StrEnum):
     NETTBUTIKK = "nettbutikk"
     BETALING = "betaling"
     KASSASYSTEM = "kassasystem"
+    BANK = "bank"
     WEBHOOK = "webhook"
 
 

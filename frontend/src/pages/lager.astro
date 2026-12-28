@@ -1,7 +1,9 @@
 ---
+import LagerVaretelling from '../components/LagerVaretelling.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
+import '../styles/lager.css';
 ---
 
 <BaseLayout
@@ -356,272 +358,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <p class="muted" id="po-empty" hidden>Ingen innkjøpsordrer opprettet ennå.</p>
       </section>
 
-      {/* --- Varetelling og 1460/4300-bokføring ----------------------------- */}
-      <section class="card section-gap" id="varetelling">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">Varetelling og bokføring (1460 / 4300)</h2>
-            <p class="card-hint">
-              Registrer fysisk talt beholdning mot bokført lager. Avvik lagres som
-              varetellingsbevegelser og kan bokføres direkte som balansert bilag mellom 1460
-              Varelager og 4300 Varekostnad i journalen LAGER.
-            </p>
-          </div>
-        </div>
-
-        <form id="stocktake-form" hidden>
-          <p class="status" id="stocktake-status" role="status" aria-live="polite" hidden></p>
-          <div class="field-row-3">
-            <label class="field">
-              <span>Lagersted</span>
-              <select name="warehouse_id" id="st-warehouse" required></select>
-            </label>
-            <label class="field">
-              <span>Telledato</span>
-              <input type="date" name="counted_on" id="st-date" required />
-            </label>
-            <label class="field">
-              <span>Referanse</span>
-              <input type="text" name="reference" maxlength="120" placeholder="Varetelling 31.12" />
-            </label>
-          </div>
-          <div class="form-actions">
-            <button class="btn btn-ghost btn-small" type="button" id="st-prefill">
-              Fyll inn fra lagerbeholdning
-            </button>
-            <button class="btn btn-ghost btn-small" type="button" id="st-add-row">
-              Legg til produktlinje
-            </button>
-          </div>
-          <div id="st-lines" class="section-gap-sm"></div>
-          <label class="check-inline section-gap-sm">
-            <input type="checkbox" name="post_to_ledger" id="st-post-ledger" checked />
-            <span>Bokfør beholdningsendring i regnskapet (konto 1460 / 4300)</span>
-          </label>
-          <div class="form-actions">
-            <button class="btn btn-primary" type="submit">Fullfør varetelling</button>
-          </div>
-        </form>
-
-        <div class="subform section-gap-sm" id="stocktake-result" hidden>
-          <h3 id="st-result-heading">Resultat av varetelling</h3>
-          <p id="st-result-summary"></p>
-          <div class="table-scroll">
-            <table class="data" id="st-result-table">
-              <thead>
-                <tr>
-                  <th>Produkt</th>
-                  <th class="num">Bokført</th>
-                  <th class="num">Talt</th>
-                  <th class="num">Avvik antall</th>
-                  <th class="num">Avvik verdi (kr)</th>
-                </tr>
-              </thead>
-              <tbody id="st-result-body"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
+      <LagerVaretelling />
     </div>
   </div>
 </BaseLayout>
 
-<style>
-  .page-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 0.75rem;
-  }
-  .page-head h1 {
-    margin: 0;
-    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
-  }
-  .head-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-  .eyebrow {
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    font-size: 0.78rem;
-    font-weight: 700;
-    color: var(--muted);
-    margin: 0 0 0.35rem;
-  }
-  .kpi-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-    gap: 0.9rem;
-    margin: 1.25rem 0;
-  }
-  .kpi-card {
-    background: var(--surface);
-    border: 1px solid var(--card-border);
-    border-radius: var(--radius);
-    box-shadow: var(--shadow);
-    padding: 0.95rem 1.1rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-  .kpi-label {
-    font-size: 0.8rem;
-    color: var(--muted);
-  }
-  .kpi-value {
-    font-size: 1.35rem;
-    font-variant-numeric: tabular-nums;
-    color: var(--fg-strong);
-  }
-  .kpi-card.is-warn {
-    border-color: var(--gold);
-    background: var(--gold-soft);
-  }
-  .section-gap {
-    margin-top: 1.4rem;
-  }
-  .section-gap-sm {
-    margin-top: 0.9rem;
-  }
-  .card-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 0.85rem 1rem;
-    margin-bottom: 1rem;
-  }
-  .card-head > :first-child {
-    flex: 1 1 18rem;
-    min-width: 0;
-  }
-  .filter-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.65rem;
-    flex-shrink: 0;
-  }
-  #filter-warehouse {
-    width: auto;
-    min-width: 11rem;
-    max-width: 16rem;
-  }
-  .two-col {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
-    gap: 1.2rem;
-    margin-top: 1.2rem;
-  }
-  .split-narrow {
-    display: grid;
-    grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr);
-    gap: 1.25rem;
-    align-items: start;
-  }
-  @media (max-width: 60rem) {
-    .split-narrow {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  .subform {
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    padding: 1rem 1.1rem;
-  }
-  .subform h3 {
-    margin: 0 0 0.7rem;
-    font-size: 1.02rem;
-  }
-  .field-row-3 {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-    gap: 0.75rem;
-  }
-  .check-inline {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    font-size: 0.9rem;
-    cursor: pointer;
-  }
-  .form-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.55rem;
-    margin-top: 0.85rem;
-  }
-  .po-lines-wrap {
-    margin-top: 0.85rem;
-  }
-  .po-lines-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 0.5rem;
-  }
-  .receipt-panel {
-    margin-top: 1rem;
-    border-color: var(--accent-line);
-    background: var(--accent-soft);
-  }
-  .num {
-    text-align: right;
-    font-family: var(--font-numeric);
-  }
-
-  /* Dynamisk genererte rader og merkelapper må bruke :global i Astro. */
-  #stock-table :global(.badge-ok) {
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  #stock-table :global(.badge-warn) {
-    background: var(--gold-soft);
-    color: var(--gold);
-  }
-  #stock-table :global(.badge-danger) {
-    background: var(--danger-bg);
-    color: var(--danger);
-  }
-  #stock-table :global(.subtext),
-  #po-table :global(.subtext) {
-    display: block;
-    font-size: 0.82rem;
-    color: var(--muted);
-  }
-  #warehouses-table :global(.row-actions),
-  #po-table :global(.row-actions) {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    justify-content: flex-end;
-  }
-  #po-lines :global(.line-row),
-  #st-lines :global(.line-row),
-  #receipt-lines :global(.line-row) {
-    display: grid;
-    grid-template-columns: minmax(10rem, 1.2fr) minmax(10rem, 1.5fr) 6rem 7rem auto;
-    gap: 0.5rem;
-    align-items: end;
-    margin-bottom: 0.5rem;
-  }
-  #st-lines :global(.line-row) {
-    grid-template-columns: minmax(12rem, 2fr) minmax(7.5rem, 9rem) minmax(9.5rem, 11rem) auto;
-  }
-  @media (max-width: 44rem) {
-    #st-lines :global(.line-row) {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  #receipt-lines :global(.line-row) {
-    grid-template-columns: minmax(12rem, 2fr) 7rem 7rem 7rem;
-  }
-</style>
 
 <script>
   import {
@@ -643,7 +384,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listPurchaseOrders,
     listWarehouses,
     receivePurchaseOrder,
-    runStocktake,
     transferStock,
     updatePurchaseOrderStatus,
     updateWarehouse,
@@ -657,8 +397,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     parseReceiptLines,
     parseStockMovementForm,
     parseStockSettingsForm,
-    parseStocktakeItems,
   } from '../lib/lager_forms';
+  import { initStocktake } from '../lib/lager_varetelling';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { refreshAfterWrite, refreshSafely, refreshFailedNotice } from '../lib/async_guards';
   import { el, setStatus, show } from '../lib/dom';
@@ -696,9 +436,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const receiptForm = el<HTMLFormElement>('#receipt-form');
   const receiptStatus = el<HTMLParagraphElement>('#receipt-status');
   const receiptLinesHost = el<HTMLDivElement>('#receipt-lines');
-  const stocktakeForm = el<HTMLFormElement>('#stocktake-form');
-  const stocktakeStatus = el<HTMLParagraphElement>('#stocktake-status');
-  const stLinesHost = el<HTMLDivElement>('#st-lines');
 
   let company: Company;
   let warehouses: Warehouse[] = [];
@@ -1090,42 +827,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     poLinesHost.append(row);
   }
 
-  function addStocktakeRow(productId?: number, countedQty?: string, unitCost?: string): void {
-    const row = document.createElement('div');
-    row.className = 'line-row';
-
-    const prodSel = document.createElement('select');
-    prodSel.dataset.role = 'product';
-    fillSelect(
-      prodSel,
-      products.map((p) => ({ value: String(p.id), label: `${p.product_number} - ${p.name}` })),
-    );
-    if (productId !== undefined) prodSel.value = String(productId);
-
-    const qtyInput = document.createElement('input');
-    qtyInput.type = 'text';
-    qtyInput.inputMode = 'decimal';
-    qtyInput.placeholder = 'Talt antall';
-    qtyInput.dataset.role = 'qty';
-    qtyInput.value = countedQty !== undefined ? formatDecimalInput(countedQty) : '0';
-
-    const costInput = document.createElement('input');
-    costInput.type = 'text';
-    costInput.inputMode = 'decimal';
-    costInput.placeholder = 'Enhetskost (kr)';
-    costInput.dataset.role = 'cost';
-    if (unitCost !== undefined) costInput.value = formatPriceInput(unitCost);
-
-    const rmBtn = document.createElement('button');
-    rmBtn.type = 'button';
-    rmBtn.className = 'btn btn-ghost btn-small';
-    rmBtn.textContent = 'Fjern';
-    rmBtn.addEventListener('click', () => row.remove());
-
-    row.append(prodSel, qtyInput, costInput, rmBtn);
-    stLinesHost.append(row);
-  }
-
   async function refreshOverviewOnly(): Promise<void> {
     const whId = filterWarehouse.value ? Number(filterWarehouse.value) : undefined;
     overview = await getLagerOverview(company.id, {
@@ -1150,6 +851,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     await refreshOverviewOnly();
     renderWarehouses();
     renderPurchaseOrders();
+    await stocktake.loadCounts();
   }
 
   movKind.addEventListener('change', () => {
@@ -1315,77 +1017,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       );
   });
 
-  el('#st-add-row').addEventListener('click', () => addStocktakeRow());
-  el('#st-prefill').addEventListener('click', () => {
-    const whId = Number(el<HTMLSelectElement>('#st-warehouse').value);
-    stLinesHost.replaceChildren();
-    const matching = (overview?.rows ?? []).filter((r) => r.warehouse_id === whId);
-    if (matching.length === 0) {
-      addStocktakeRow();
-      return;
-    }
-    for (const row of matching) {
-      addStocktakeRow(row.product_id, row.on_hand_qty, row.unit_cost);
-    }
-  });
-
-  stocktakeForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    setStatus(stocktakeStatus, '');
-    const data = new FormData(stocktakeForm);
-    const rows = Array.from(stLinesHost.querySelectorAll<HTMLElement>('.line-row'));
-    const parsedItems = parseStocktakeItems(
-      rows.map((row) => ({
-        productId: Number(row.querySelector<HTMLSelectElement>('[data-role="product"]')?.value),
-        qtyRaw: row.querySelector<HTMLInputElement>('[data-role="qty"]')?.value ?? '0',
-        costRaw: row.querySelector<HTMLInputElement>('[data-role="cost"]')?.value ?? '',
-      })),
-    );
-    if (!parsedItems.ok) {
-      setStatus(stocktakeStatus, parsedItems.error);
-      return;
-    }
-
-    void runStocktake(company.id, {
-      warehouse_id: Number(data.get('warehouse_id')),
-      counted_on: String(data.get('counted_on') ?? todayIso()),
-      reference: String(data.get('reference') ?? '').trim() || null,
-      post_to_ledger: data.get('post_to_ledger') === 'on',
-      items: parsedItems.value,
-    })
-      .then(async (res) => {
-        const voucherNote = res.posted_to_ledger
-          ? ` Bokført i regnskapet som bilag ${res.journal_id ?? 'LAGER'} #${res.voucher_no ?? ''}.`
-          : ' Ingen regnskapsføring opprettet.';
-        el('#st-result-summary').textContent =
-          `Bokført verdi: ${kroner(res.total_book_value_nok)} | Talt verdi: ${kroner(res.total_counted_value_nok)} | Avvik: ${kroner(res.total_variance_value_nok)}.${voucherNote}`;
-        const tbody = el<HTMLTableSectionElement>('#st-result-body');
-        tbody.replaceChildren();
-        for (const ln of res.lines) {
-          const tr = document.createElement('tr');
-          const c1 = document.createElement('td');
-          c1.textContent = `${ln.product_number} - ${ln.product_name}`;
-          const c2 = document.createElement('td');
-          c2.className = 'num';
-          c2.textContent = formatStockQty(ln.book_qty);
-          const c3 = document.createElement('td');
-          c3.className = 'num';
-          c3.textContent = formatStockQty(ln.counted_qty);
-          const c4 = document.createElement('td');
-          c4.className = 'num';
-          c4.textContent = formatStockQty(ln.variance_qty);
-          const c5 = document.createElement('td');
-          c5.className = 'num';
-          c5.textContent = kroner(ln.variance_value_nok);
-          tr.append(c1, c2, c3, c4, c5);
-          tbody.append(tr);
-        }
-        show(el('#stocktake-result'), true);
-        await refreshAfterWrite(refreshOverviewOnly, stocktakeStatus, 'Varetellingen er fullført.');
-      })
-      .catch((err: unknown) =>
-        setStatus(stocktakeStatus, err instanceof ApiError ? err.message : 'Kunne ikke fullføre varetelling.'),
-      );
+  const stocktake = initStocktake({
+    company: () => company,
+    products: () => products,
+    overview: () => overview,
+    refreshStock: refreshOverviewOnly,
   });
 
   void loadSession().then(async (session) => {
@@ -1408,15 +1044,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(el('#stock-write-forms'), writable);
       show(warehouseForm, writable);
       show(poForm, writable);
-      show(stocktakeForm, writable);
+      show(el('#stocktake-form'), writable);
 
       el<HTMLInputElement>('#mov-date').value = todayIso();
       el<HTMLInputElement>('#po-date').value = todayIso();
-      el<HTMLInputElement>('#st-date').value = todayIso();
 
       await refreshAll();
       addPoLineRow();
-      addStocktakeRow();
+      stocktake.start();
 
       show(el('#loading'), false);
       show(el('#lager-content'), true);

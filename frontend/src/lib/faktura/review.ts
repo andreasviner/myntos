@@ -23,6 +23,7 @@ import {
   type Delivery,
 } from '../peppol';
 import { isTestCompany } from '../session';
+import { triggerMergedFakturaPdfDownload } from './merged_pdf';
 import {
   ISSUE_LABEL,
   formatMoney,
@@ -167,6 +168,12 @@ export function renderReview(
   renderCompactInvoiceCard(ctx, saved, options);
   const pdfHref = fakturaPdfUrl(ctx.state.company.id, saved.id);
   el<HTMLAnchorElement>('#review-pdf').href = pdfHref;
+  const reviewMergedBtn = el<HTMLButtonElement>('#review-pdf-merged');
+  const hasReviewAttachments = (saved.attachments?.length ?? 0) > 0;
+  show(reviewMergedBtn, hasReviewAttachments);
+  reviewMergedBtn.onclick = hasReviewAttachments
+    ? () => void triggerMergedFakturaPdfDownload(ctx.state.company.id, saved, reviewMergedBtn, el('#review-status'))
+    : null;
   ctx.dom.reviewDialogPdf.href = pdfHref;
   if (ctx.dom.reviewPdfDialog.open) {
     ctx.dom.reviewPdfDialog.close();
@@ -454,11 +461,32 @@ export function renderDone(ctx: FakturaContext, issued: Faktura, how: Delivery, 
   ctx.state.shownDelivery = how;
   renderDoneSending(ctx, issued);
   setStatus(el('#done-status'), '');
-  el<HTMLAnchorElement>('#done-pdf').href = fakturaPdfUrl(ctx.state.company.id, issued.id);
+  const donePdfLink = el<HTMLAnchorElement>('#done-pdf');
+  donePdfLink.href = fakturaPdfUrl(ctx.state.company.id, issued.id);
+  const doneAtts = issued.attachments ?? [];
+  let doneMergedBtn = document.getElementById('done-pdf-merged') as HTMLButtonElement | null;
+  if (doneMergedBtn === null) {
+    doneMergedBtn = document.createElement('button');
+    doneMergedBtn.type = 'button';
+    doneMergedBtn.id = 'done-pdf-merged';
+    doneMergedBtn.className = 'btn btn-soft';
+    doneMergedBtn.textContent = t('Last ned PDF med vedlegg', 'Download PDF with attachments');
+    donePdfLink.insertAdjacentElement('afterend', doneMergedBtn);
+  }
+  show(doneMergedBtn, doneAtts.length > 0);
+  doneMergedBtn.onclick =
+    doneAtts.length > 0
+      ? () =>
+          void triggerMergedFakturaPdfDownload(
+            ctx.state.company.id,
+            issued,
+            doneMergedBtn!,
+            el('#done-status'),
+          )
+      : null;
   const ehf = el<HTMLAnchorElement>('#done-ehf');
   ehf.href = fakturaEhfUrl(ctx.state.company.id, issued.id);
   show(ehf, issued.has_ehf);
-  const doneAtts = issued.attachments ?? [];
   ctx.actions.renderReadOnlyAttachmentList(el<HTMLUListElement>('#done-attachments-list'), issued, doneAtts);
   show(el('#done-attachments'), doneAtts.length > 0);
   // /bilag/ has no address for one voucher, but its search reads the line

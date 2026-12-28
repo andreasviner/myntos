@@ -62,6 +62,7 @@ from myntos.domain.identity.errors import (
     EmailAlreadyRegisteredError,
     EmailAlreadyVerifiedError,
     IdentityNotFoundError,
+    InvalidEmailError,
     InvalidEmailTokenError,
     ReleasedEmailMissingError,
 )
@@ -85,6 +86,10 @@ from myntos.domain.identity.service import (
 
 _RATE_WINDOW = timedelta(hours=1)
 
+# Cap email-change confirmation links at 24 hours so an unused change link does
+# not stay valid in a second inbox longer than necessary.
+EMAIL_CHANGE_LIFETIME_HOURS = 24
+
 # The reserved domain assigned when the real owner of an inbox releases an
 # unconfirmed address typed during a BankID signup. ``.invalid`` is reserved
 # (RFC 2606), so mail can never be delivered to it, and pydantic's EmailStr /
@@ -101,6 +106,7 @@ _ACTIVE_LINK_PURPOSES = (
     EmailTokenPurpose.RELEASE_UNCONFIRMED_EMAIL,
     EmailTokenPurpose.RESET_PASSWORD,
     EmailTokenPurpose.SWITCH_TO_PASSWORD,
+    EmailTokenPurpose.CHANGE_EMAIL,
 )
 
 
@@ -142,6 +148,16 @@ class BankidNotice:
     release_token: str | None = None
 
 
+@dataclass(frozen=True)
+class EmailChangeResult:
+    """Outcome of confirming a self-service email address change."""
+
+    user: User
+    old_email: str
+    new_email: str
+    old_email_verified: bool
+
+
 def _lifetime(purpose: EmailTokenPurpose) -> timedelta:
     settings = get_settings()
     # Password-setting and unconfirmed-email release links are all short-lived
@@ -152,6 +168,9 @@ def _lifetime(purpose: EmailTokenPurpose) -> timedelta:
         EmailTokenPurpose.RELEASE_UNCONFIRMED_EMAIL,
     ):
         return timedelta(minutes=settings.password_reset_lifetime_minutes)
+    if purpose == EmailTokenPurpose.CHANGE_EMAIL:
+        hours = min(settings.email_verification_lifetime_hours, EMAIL_CHANGE_LIFETIME_HOURS)
+        return timedelta(hours=hours)
     return timedelta(hours=settings.email_verification_lifetime_hours)
 
 
@@ -171,6 +190,10 @@ async def _recent_count(db: AsyncSession, user_id: int, purpose: EmailTokenPurpo
 
 async def _retire_live_links(db: AsyncSession, user_id: int, purpose: EmailTokenPurpose) -> None:
     """Stamp every unspent link of ``purpose`` for this account as spent."""
+    values: dict[str, object] = {"consumed_at": utc_now()}
+    if purpose == EmailTokenPurpose.CHANGE_EMAIL:
+        # Clear pending target email immediately on retirement for data minimization.
+        values["new_email"] = None
     await db.execute(
         update(UserEmailToken)
         .where(
@@ -178,8 +201,13 @@ async def _retire_live_links(db: AsyncSession, user_id: int, purpose: EmailToken
             UserEmailToken.purpose == purpose,
             UserEmailToken.consumed_at.is_(None),
         )
-        .values(consumed_at=utc_now())
+        .values(**values)
     )
+
+
+async def retire_pending_email_changes(db: AsyncSession, user_id: int) -> None:
+    """Cancel every pending ``change_email`` link for ``user_id`` and scrub ``new_email``."""
+    await _retire_live_links(db, user_id, EmailTokenPurpose.CHANGE_EMAIL)
 
 
 async def _retire_all_live_links(db: AsyncSession, user_id: int) -> None:
@@ -191,7 +219,7 @@ async def _retire_all_live_links(db: AsyncSession, user_id: int) -> None:
             UserEmailToken.purpose.in_(_ACTIVE_LINK_PURPOSES),
             UserEmailToken.consumed_at.is_(None),
         )
-        .values(consumed_at=utc_now())
+        .values(consumed_at=utc_now(), new_email=None)
     )
 
 
@@ -329,7 +357,7 @@ async def _redeem(db: AsyncSession, token: str, purpose: EmailTokenPurpose) -> U
     spent = await db.execute(
         update(UserEmailToken)
         .where(UserEmailToken.id == row.id, UserEmailToken.consumed_at.is_(None))
-        .values(consumed_at=now)
+        .values(consumed_at=now, new_email=None)
     )
     if getattr(spent, "rowcount", 0) != 1:
         raise refused
@@ -341,11 +369,11 @@ async def verify_email(db: AsyncSession, *, token: str) -> User:
     user = await _redeem(db, token, EmailTokenPurpose.VERIFY_EMAIL)
     if user.email_verified_at is None:
         user.email_verified_at = utc_now()
-    # Any other confirmation link or unconfirmed-email release link still
-    # sitting in the inbox now says nothing valid, and a live credential that
-    # says nothing is only a liability.
+    # Any other confirmation, unconfirmed-release, or pending email-change link
+    # minted before ownership of this inbox was confirmed is retired immediately.
     await _retire_live_links(db, user.id, EmailTokenPurpose.VERIFY_EMAIL)
     await _retire_live_links(db, user.id, EmailTokenPurpose.RELEASE_UNCONFIRMED_EMAIL)
+    await _retire_live_links(db, user.id, EmailTokenPurpose.CHANGE_EMAIL)
     return user
 
 
@@ -402,6 +430,9 @@ async def reset_password(db: AsyncSession, *, token: str, new_password: str) -> 
         .values(revoked_at=utc_now())
     )
     await _retire_live_links(db, user.id, EmailTokenPurpose.RESET_PASSWORD)
+    # Also cancel any pending email-change link so a squatter or breached
+    # session cannot hijack the account after a password reset or reclamation.
+    await _retire_live_links(db, user.id, EmailTokenPurpose.CHANGE_EMAIL)
     return user
 
 
@@ -463,12 +494,13 @@ async def complete_switch_to_email(db: AsyncSession, *, token: str, new_password
         user.email_verified_at = utc_now()
     user.failed_login_attempts = 0
     user.locked_until = None
-    for purpose in (
-        EmailTokenPurpose.SWITCH_TO_PASSWORD,
-        EmailTokenPurpose.RESET_PASSWORD,
-        EmailTokenPurpose.RELEASE_UNCONFIRMED_EMAIL,
-    ):
-        await _retire_live_links(db, user.id, purpose)
+    await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user.id))
+    await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user.id))
+    await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user.id))
+    await db.execute(
+        delete(BiometricLoginChallenge).where(BiometricLoginChallenge.user_id == user.id)
+    )
+    await _retire_all_live_links(db, user.id)
     await db.flush()
     return user
 
@@ -540,3 +572,166 @@ async def update_unconfirmed_bankid_email(db: AsyncSession, user: User, *, new_e
         ) from error
     await _retire_all_live_links(db, user.id)
     return user
+
+
+# --- Self-service verified email change ----------------------------------------
+#
+# Changing an account's email address is a two-step proof:
+# 1. Authenticated human caller proves identity (current password when the
+#    account has one, or recent login within 10 minutes on passwordless
+#    federated accounts, plus TOTP if enabled) and supplies ``new_email``.
+#    If ``new_email`` is already registered to another user, we record a spent
+#    rate-limit row without storing the stranger's address and return ``None``
+#    so no confirmation link reaches that stranger's inbox and callers cannot
+#    enumerate registered accounts.
+# 2. Whoever can read ``new_email`` redeems the single-use hashed token, which
+#    atomically moves ``user.email`` to ``new_email``, marks it verified,
+#    retires all other live email tokens, and clears in-flight login challenges.
+#    Revoking all active sessions and alerting the old address happens at the
+#    API layer beside the identical calls in password reset.
+
+
+def validate_email_change_target(user: User, new_email: str) -> str:
+    """Validate and normalise ``new_email``, refusing the user's current address."""
+    normalised = validate_email_address(new_email)
+    if normalised == user.email:
+        raise InvalidEmailError("den nye e-postadressen må være forskjellig fra den nåværende")
+    return normalised
+
+
+async def request_email_change(
+    db: AsyncSession, user: User, *, new_email: str
+) -> IssuedLink | None:
+    """Mint a single-use email-change token for ``user`` -> ``new_email``.
+
+    Returns ``None`` (without mailing ``new_email``) when another account
+    already owns ``new_email`` so authenticated users cannot enumerate which
+    addresses are registered. Both branches enforce ``account_mail_max_per_hour``
+    in the rolling hour window and retire any older unconsumed ``change_email``
+    tokens for ``user``.
+    """
+    if not user.is_active:
+        raise AccountDisabledError("kontoen er deaktivert")
+    normalised = validate_email_change_target(user, new_email)
+
+    settings = get_settings()
+    if (
+        await _recent_count(db, user.id, EmailTokenPurpose.CHANGE_EMAIL)
+        >= settings.account_mail_max_per_hour
+    ):
+        raise AccountMailRateLimitedError(
+            "du har bedt om for mange e-poster den siste timen, så vent litt og prøv igjen"
+        )
+
+    await _retire_live_links(db, user.id, EmailTokenPurpose.CHANGE_EMAIL)
+    now = utc_now()
+    expires_at = now + _lifetime(EmailTokenPurpose.CHANGE_EMAIL)
+
+    existing = await get_user_by_email(db, normalised)
+    if existing is not None:
+        # Record a pre-consumed sentinel row (with ``new_email=None`` so no
+        # stranger's address is persisted) to keep rate-limiting and DB write
+        # timing indistinguishable from an unclaimed target address.
+        sentinel = UserEmailToken(
+            user_id=user.id,
+            purpose=EmailTokenPurpose.CHANGE_EMAIL,
+            email=user.email,
+            new_email=None,
+            token_hash=hash_token(generate_token()),
+            created_at=now,
+            expires_at=expires_at,
+            consumed_at=now,
+        )
+        db.add(sentinel)
+        await db.flush()
+        return None
+
+    token = generate_token()
+    row = UserEmailToken(
+        user_id=user.id,
+        purpose=EmailTokenPurpose.CHANGE_EMAIL,
+        email=user.email,
+        new_email=normalised,
+        token_hash=hash_token(token),
+        created_at=now,
+        expires_at=expires_at,
+    )
+    db.add(row)
+    await db.flush()
+    return IssuedLink(user=user, token=token, row=row)
+
+
+async def confirm_email_change(db: AsyncSession, *, token: str) -> EmailChangeResult:
+    """Redeem a single-use ``change_email`` link and update ``user.email``.
+
+    Atomically claims the token via ``UPDATE ... WHERE consumed_at IS NULL``,
+    verifies ``new_email`` is still unclaimed (handling concurrent races cleanly
+    with :class:`EmailAlreadyRegisteredError`), updates ``user.email`` and
+    stamps ``user.email_verified_at``, retires all other live email tokens, and
+    clears in-flight login challenges while preserving memberships, linked OAuth
+    identities (matched by ``provider_subject``), 2FA factors, and audit history.
+    """
+    refused = InvalidEmailTokenError("lenken er ugyldig, allerede brukt eller utløpt")
+    row = await db.scalar(
+        select(UserEmailToken).where(
+            UserEmailToken.token_hash == hash_token(token),
+            UserEmailToken.purpose == EmailTokenPurpose.CHANGE_EMAIL,
+        )
+    )
+    now = utc_now()
+    if (
+        row is None
+        or row.consumed_at is not None
+        or as_utc(row.expires_at) <= now
+        or not row.new_email
+    ):
+        raise refused
+
+    try:
+        target_email = validate_email_address(row.new_email)
+    except InvalidEmailError as error:
+        raise refused from error
+
+    user = await db.get(User, row.user_id)
+    if user is None or not user.is_active or user.email != row.email or target_email == user.email:
+        raise refused
+
+    spent = await db.execute(
+        update(UserEmailToken)
+        .where(UserEmailToken.id == row.id, UserEmailToken.consumed_at.is_(None))
+        .values(consumed_at=now, new_email=None)
+    )
+    if getattr(spent, "rowcount", 0) != 1:
+        raise refused
+
+    existing = await get_user_by_email(db, target_email)
+    if existing is not None and existing.id != user.id:
+        raise EmailAlreadyRegisteredError("det finnes allerede en konto med denne e-postadressen.")
+
+    old_email = user.email
+    old_email_verified = user.email_verified
+    user.email = target_email
+    user.email_verified_at = now
+    try:
+        await db.flush()
+    except IntegrityError as error:
+        raise EmailAlreadyRegisteredError(
+            "det finnes allerede en konto med denne e-postadressen."
+        ) from error
+
+    # Retire any remaining live tokens minted for the old email address and
+    # clear ephemeral in-flight login handshakes while keeping 2FA, passkeys,
+    # OAuth identities, memberships, and accounting audit attribution intact.
+    await _retire_all_live_links(db, user.id)
+    await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user.id))
+    await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user.id))
+    await db.execute(
+        delete(BiometricLoginChallenge).where(BiometricLoginChallenge.user_id == user.id)
+    )
+    await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user.id))
+    return EmailChangeResult(
+        user=user,
+        old_email=old_email,
+        new_email=target_email,
+        old_email_verified=old_email_verified,
+    )

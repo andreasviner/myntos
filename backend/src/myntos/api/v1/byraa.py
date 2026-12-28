@@ -16,8 +16,6 @@ Exposes company-scoped endpoints under ``/api/v1/companies/{company_id}/byraa``:
 
 from __future__ import annotations
 
-import logging
-
 from fastapi import APIRouter, Query, Response, status
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
@@ -86,8 +84,6 @@ from myntos.domain.byraa.models import (
     EngagementLetter,
 )
 from myntos.domain.identity.access import Permission, require_permission
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/companies/{company_id}/byraa",

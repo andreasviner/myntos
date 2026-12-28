@@ -75,6 +75,69 @@ describe('myntos-inbound-email worker', () => {
     expect(msg.setReject).not.toHaveBeenCalled();
   });
 
+  it('rejects non-HTTPS or credential-bearing WEBHOOK_URL to prevent cleartext transmission', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    for (const badUrl of [
+      'http://api.myntos.no/api/v1/webhooks/inbound-email',
+      'https://user:pass@api.myntos.no/api/v1/webhooks/inbound-email',
+      'not-a-url',
+    ]) {
+      const msg = makeMessage({});
+      await expect(
+        worker.email(msg, { ...BASE_ENV, WEBHOOK_URL: badUrl }),
+      ).rejects.toThrow(/WEBHOOK_URL must use https/);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('trims trailing whitespace exposed by the 512-char envelope cap so HMAC matches Fetch headers', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('ok', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const msg = makeMessage({
+      from: `${'a'.repeat(510)}   tail@example.no`,
+      to: `${'b'.repeat(511)} tail@myntos.no`,
+    });
+
+    await worker.email(msg, BASE_ENV);
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(headers['X-Myntos-Envelope-From']).toBe('a'.repeat(510));
+    expect(headers['X-Myntos-Envelope-To']).toBe('b'.repeat(511));
+    const expectedSig = await expectedHmac(
+      BASE_ENV.INBOUND_EMAIL_WEBHOOK_SECRET,
+      headers['X-Myntos-Timestamp'],
+      headers['X-Myntos-Envelope-To'],
+      headers['X-Myntos-Envelope-From'],
+      msg.bytes,
+    );
+    expect(headers['X-Myntos-Signature']).toBe(expectedSig);
+  });
+
+  it('caps oversized envelope header values before signing and forwarding', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('ok', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const longFrom = `${'a'.repeat(700)}@example.no`;
+    const longTo = `${'b'.repeat(700)}@myntos.no`;
+    const msg = makeMessage({ from: longFrom, to: longTo });
+
+    await worker.email(msg, BASE_ENV);
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(headers['X-Myntos-Envelope-From'].length).toBe(512);
+    expect(headers['X-Myntos-Envelope-To'].length).toBe(512);
+    const expectedSig = await expectedHmac(
+      BASE_ENV.INBOUND_EMAIL_WEBHOOK_SECRET,
+      headers['X-Myntos-Timestamp'],
+      headers['X-Myntos-Envelope-To'],
+      headers['X-Myntos-Envelope-From'],
+      msg.bytes,
+    );
+    expect(headers['X-Myntos-Signature']).toBe(expectedSig);
+  });
+
   it('rejects messages whose declared rawSize exceeds 25 MiB without fetching', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);

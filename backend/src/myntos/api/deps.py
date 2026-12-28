@@ -57,9 +57,6 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.api.deps_cookies import (
-    _flow_cookie as _flow_cookie,
-)
-from myntos.api.deps_cookies import (
     bind_flow as bind_flow,
 )
 from myntos.api.deps_cookies import (
@@ -82,6 +79,9 @@ from myntos.api.deps_key_admission import (
 )
 from myntos.api.deps_key_admission import (
     refuse_key as refuse_key,
+)
+from myntos.api.deps_key_admission import (
+    resolve_dynamic_key_scope as _resolve_dynamic_key_scope,
 )
 from myntos.api.deps_key_admission import (
     resolve_effective_key_scope as _resolve_effective_key_scope,
@@ -141,12 +141,6 @@ from myntos.api.key_scopes import (
     NO_KEY_NEEDED as NO_KEY_NEEDED,
 )
 from myntos.api.key_scopes import (
-    approval_label_of as approval_label_of,
-)
-from myntos.api.key_scopes import (
-    integration_purpose_of as integration_purpose_of,
-)
-from myntos.api.key_scopes import (
     key_mottak_mail_read as key_mottak_mail_read,
 )
 from myntos.api.key_scopes import (
@@ -156,24 +150,16 @@ from myntos.api.key_scopes import (
     key_psd2_read as key_psd2_read,
 )
 from myntos.api.key_scopes import (
-    key_scope_of as key_scope_of,
-)
-from myntos.api.key_scopes import (
     key_send as key_send,
 )
 from myntos.api.key_scopes import (
     key_write as key_write,
 )
-from myntos.api.key_scopes import (
-    post_approval_label_of as post_approval_label_of,
-)
-from myntos.api.key_scopes import (
-    post_when_of as post_when_of,
-)
 from myntos.auth import agent_keys, approvals, idempotency, integration_keys
 from myntos.auth.agent_keys import KeyAccess
 from myntos.auth.operator import NotTheOperatorError, OperatorPageOffError, is_operator_key
 from myntos.auth.sessions import resolve_session
+from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.core.i18n import current_language, set_language_from_user
 from myntos.core.mail import Mailer, build_mailer
@@ -264,7 +250,7 @@ def _require_trusted_origin(request: Request) -> None:
     """
     settings = get_settings()
     origin = request.headers.get("Origin")
-    if not origin_allowed_for_path(origin, request.url.path, settings):
+    if not origin_allowed_for_path(origin, request.url.path, settings, method=request.method):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="forespørselen kom fra et ukjent opphav",
@@ -290,6 +276,9 @@ class Caller:
 
     session: UserSession | None
     key: KeyAccess | None
+    #: The session's account. Held here because the database session only keeps
+    #: what somebody still refers to, and would fetch it again for the route.
+    user: User | None = None
 
 
 async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Caller:
@@ -307,6 +296,10 @@ async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Cal
         # company-wall and role permission check still runs as for any key.
         route = request.scope.get("route")
         needed, _ = await _resolve_effective_key_scope(request, route)
+        if needed is AgentKeyScope.WRITE:
+            dynamic_scope = await _resolve_dynamic_key_scope(request, db, replay.company_id)
+            if dynamic_scope is not None:
+                needed, _ = dynamic_scope
         if needed is None:
             raise NotForAgentKeysError("dette kan ikke gjøres med en API-nøkkel")
         if (
@@ -334,14 +327,16 @@ async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Cal
 
     token = _bearer_token(request)
     if token is not None and integration_keys.is_integration_key(token):
-        access = await integration_keys.resolve_integration_key(db, token)
+        access = await integration_keys.resolve_integration_key(db, token, record_use=False)
         await _admit_integration_key(request, db, post, access)
+        agent_keys.note_use(access.key, None, utc_now())
         db.info[agent_keys.AGENT_KEY_INFO] = access.key.id
         return Caller(session=None, key=access)
 
     if token is not None and agent_keys.is_agent_credential(token):
-        access = await agent_keys.resolve_access_token(db, token)
+        access = await agent_keys.resolve_access_token(db, token, record_use=False)
         await _admit_key(request, db, post, access)
+        agent_keys.note_use(access.key, None, utc_now())
         # For the voucher stamp: see myntos.auth.agent_keys._stamp_vouchers.
         db.info[agent_keys.AGENT_KEY_INFO] = access.key.id
         return Caller(session=None, key=access)
@@ -407,31 +402,32 @@ async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Cal
     await idempotency.claim_or_replay(
         request, actor_key=f"user:{session.user_id}", company_scope=company_scope
     )
-    return Caller(session=session, key=None)
+    return Caller(session=session, key=None, user=user)
 
 
 CurrentCaller = Annotated[Caller, Depends(get_caller)]
+
+
+def has_key_post_scope(caller: Caller, request: Request) -> bool:
+    """Whether the caller may perform ``post``-level bookings (human, ``post`` key, or replay)."""
+    if caller.key is None:
+        return True
+    replay = request.scope.get(approvals.REPLAY_SCOPE)
+    if isinstance(replay, approvals.Replay):
+        return replay.scope == AgentKeyScope.POST.value
+    return AgentKeyScope.POST in caller.key.key.scope_set
 
 
 def require_key_post_scope(caller: Caller, request: Request) -> None:
     """Defense-in-depth check ensuring an agent key holds ``post`` (or a ``post`` approval).
 
     Called inside ``key_write`` routes whose optional flags (such as
-    ``book_settlement`` or ``reverse_settlement``) post an immutable ledger
-    voucher. ``admit_key`` already enforces this before the handler runs; this
-    guard ensures a malformed or edge-case payload can never bypass ``post``.
+    ``book_settlement`` or ``reverse_settlement``) or target adapter
+    capabilities post immutable vouchers or archive bank statements.
+    ``admit_key`` already enforces this before the handler runs; this guard
+    ensures a malformed or edge-case payload can never bypass ``post``.
     """
-    if caller.key is None:
-        return
-    replay = request.scope.get(approvals.REPLAY_SCOPE)
-    if isinstance(replay, approvals.Replay):
-        if replay.scope == AgentKeyScope.POST.value:
-            return
-        raise MissingScopeError(
-            "nøkkelen har ikke tilgangen «post». Personen kan lage en ny nøkkel "
-            "med mer tilgang under Innstillinger for selskapet → Tilgang i Myntos."
-        )
-    if AgentKeyScope.POST in caller.key.key.scope_set:
+    if has_key_post_scope(caller, request):
         return
     raise MissingScopeError(
         "nøkkelen har ikke tilgangen «post». Personen kan lage en ny nøkkel "
@@ -460,7 +456,7 @@ async def get_current_user(caller: CurrentCaller, db: DbSession) -> User:
         set_language_from_user(caller.key.user.preferred_language)
         return caller.key.user
     assert caller.session is not None  # noqa: S101 - Caller holds exactly one
-    user = await db.get(User, caller.session.user_id)
+    user = caller.user or await db.get(User, caller.session.user_id)
     if user is None or not user.is_active:
         raise _unauthenticated()
     set_language_from_user(user.preferred_language)

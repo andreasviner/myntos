@@ -50,7 +50,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <div class="komplett-rad">
         <a class="btn btn-primary" id="last-ned-komplett" href="#">Last ned alt (ZIP)</a>
       </div>
-      <p class="card-hint">
+      <p class="card-hint" id="saft-aar-hint">
         Vil du heller kontrollere og laste ned SAF-T-filen for hvert år enkeltvis, kan du åpne hvert
         regnskapsår her:
       </p>
@@ -258,7 +258,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type ClosurePlan,
     type Company,
   } from '../lib/api';
-  import { asksForSaft, dayInWords, loginIsRecent, readyToClose } from '../lib/closure';
+  import {
+    asksForSaft,
+    dayInWords,
+    loginIsRecent,
+    readyToClose,
+    saftExportableYears,
+  } from '../lib/closure';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel } from '../lib/format';
@@ -348,9 +354,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const kept = current.outcome === 'kept';
     const isTest = current.is_test === true || company.is_test === true;
     const saft = asksForSaft(current);
+    const saftYears = saftExportableYears(current);
     show(el('#saft'), saft);
     el<HTMLAnchorElement>('#last-ned-komplett').href = fullExportUrl(company.id);
-    el('#aar-liste').replaceChildren(...current.years.map(yearRow));
+    show(el('#saft-aar-hint'), saftYears.length > 0);
+    show(el('#aar-liste'), saftYears.length > 0);
+    el('#aar-liste').replaceChildren(...saftYears.map(yearRow));
     // Nummereringen følger med: uten SAF-T-steget er «Dette skjer» ikke steg 2.
     show(el('#skjer-nr'), saft);
     show(el('#skjer-beholdes'), kept);

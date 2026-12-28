@@ -57,10 +57,6 @@ class ParsedPain002Report:
     transactions: tuple[ParsedPain002TxStatus, ...]
 
 
-def _is_iban(account: str) -> bool:
-    return len(account) >= 15 and account[:2].isalpha()
-
-
 def validate_creditor_account(raw_account: str, *, country: str = "NO") -> tuple[str, bool]:
     """Validate and normalise a creditor account; returns ``(normalised, is_iban)``.
 

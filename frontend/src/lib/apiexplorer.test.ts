@@ -4,6 +4,7 @@ import {
   buildRequestUrl,
   describeSchemaType,
   filterOperations,
+  isSameOriginApiUrl,
   parseOpenApiDocument,
   scopeBadges,
   synthesizeExample,
@@ -182,6 +183,32 @@ describe('schema inspection, examples, and snippets', () => {
         { aar: '2026', sok: 'husleie', empty: '   ' },
       ),
     ).toBe('https://api.myntos.no/api/v1/companies/42/bilag?aar=2026&sok=husleie');
+  });
+
+  it('prevents dot-segment path traversal and verifies same-origin API URLs', () => {
+    const dotUrl = buildRequestUrl(
+      'https://api.myntos.no',
+      '/api/v1/companies/{company_id}/bilag',
+      { company_id: '..' },
+      {},
+    );
+    expect(dotUrl).toBe('https://api.myntos.no/api/v1/companies/1/bilag');
+    expect(new URL(dotUrl).pathname).toBe('/api/v1/companies/1/bilag');
+
+    const encodedDotUrl = buildRequestUrl(
+      'https://api.myntos.no',
+      '/api/v1/companies/{company_id}/bilag',
+      { company_id: '%2e%2e' },
+      {},
+    );
+    expect(new URL(encodedDotUrl).pathname).toBe('/api/v1/companies/1/bilag');
+
+    const normalized = buildRequestUrl('https://api.myntos.no', '//evil.example/x', {}, {});
+    expect(normalized).toBe('https://api.myntos.no/evil.example/x');
+
+    expect(isSameOriginApiUrl('https://api.myntos.no/api/v1/agent/me', 'https://api.myntos.no')).toBe(true);
+    expect(isSameOriginApiUrl('https://evil.example/api/v1/agent/me', 'https://api.myntos.no')).toBe(false);
+    expect(isSameOriginApiUrl('javascript:alert(1)', 'https://api.myntos.no')).toBe(false);
   });
 
   it('generates cURL, TypeScript, and Python snippets including auth and Idempotency-Key', () => {

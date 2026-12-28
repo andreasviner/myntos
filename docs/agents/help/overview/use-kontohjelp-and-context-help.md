@@ -68,7 +68,7 @@ can look up an account without leaving the form you are filling in.
    - When signed in with KI switched on, pick a «KI-nivå» («Lite», «Medium»
      or «Smart»), or attach/paste a screenshot with «Legg ved bilde», and
      press «Spør» (or `Enter`) to stream a live answer grounded in the active
-     company's books. Click «Åpne full KI-chat →» to continue on «KI», or
+     company's books. Click «Full KI-chat →» to continue on «KI», or
      «Tøm svar» to clear the reply.
    - Click one of the quick topic buttons right below the box (such as
      «Programvare utland», «Overtidsmat» or «Hjemmekontor») for instant

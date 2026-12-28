@@ -27,6 +27,7 @@ async def _export_filings(
     writer: _DumpWriter,
     *,
     company: Company,
+    include_unmasked_fnr_filings: bool = True,
 ) -> None:
     """Export MVA, skattemelding, RF-1086, årsregnskap, and a-melding filings and receipts."""
     filings_json: dict[str, list[dict[str, Any]]] = {
@@ -73,6 +74,7 @@ async def _export_filings(
             }
         )
 
+    is_enk_company = (company.organisation_form or "").strip().upper() == "ENK"
     skatt_filings = list(
         await db.scalars(
             select(SkattemeldingFiling)
@@ -81,25 +83,33 @@ async def _export_filings(
             .order_by(SkattemeldingFiling.year, SkattemeldingFiling.id)
         )
     )
+    has_enk_skatt = is_enk_company or any(
+        isinstance(sf.answers, dict) and "naeringstype" in sf.answers for sf in skatt_filings
+    )
     for sf in skatt_filings:
         prefix = f"innleveringer/skattemelding/{sf.year}-id{sf.id}"
+        is_enk_filing = is_enk_company or (
+            isinstance(sf.answers, dict) and "naeringstype" in sf.answers
+        )
+        omit_enk_skatt = is_enk_filing and not include_unmasked_fnr_filings
         skatt_xml: str | None = (
             writer.add_bytes(f"{prefix}/skattemelding.xml", sf.request_xml.encode("utf-8"))
-            if sf.request_xml
+            if sf.request_xml and not omit_enk_skatt
             else None
         )
         doc_arcs = []
-        for sdoc in sf.documents:
-            safe_s = f"{sanitise_filename(sdoc.data_type)}_{sanitise_filename(sdoc.filename)}"
-            t = f"{prefix}/{safe_s}"
-            c, miss = await _load_or_missing(
-                storage, sdoc.storage_key, label=f"skattemelding-dokument id {sdoc.id}"
-            )
-            if c is not None:
-                doc_arcs.append(writer.add_bytes(t, c))
-            elif miss is not None:
-                writer.add_bytes(f"{t}.mangler.txt", miss.encode("utf-8"))
-                writer.warnings.append(f"Mangler skattemelding-dokument id {sdoc.id}.")
+        if not omit_enk_skatt:
+            for sdoc in sf.documents:
+                safe_s = f"{sanitise_filename(sdoc.data_type)}_{sanitise_filename(sdoc.filename)}"
+                t = f"{prefix}/{safe_s}"
+                c, miss = await _load_or_missing(
+                    storage, sdoc.storage_key, label=f"skattemelding-dokument id {sdoc.id}"
+                )
+                if c is not None:
+                    doc_arcs.append(writer.add_bytes(t, c))
+                elif miss is not None:
+                    writer.add_bytes(f"{t}.mangler.txt", miss.encode("utf-8"))
+                    writer.warnings.append(f"Mangler skattemelding-dokument id {sdoc.id}.")
         filings_json["skattemelding"].append(
             {
                 "year": sf.year,
@@ -109,11 +119,15 @@ async def _export_filings(
             }
         )
 
-    skatt_atts = list(
-        await db.scalars(
-            select(SkattemeldingAttachment)
-            .where(SkattemeldingAttachment.company_id == company.id)
-            .order_by(SkattemeldingAttachment.year, SkattemeldingAttachment.id)
+    skatt_atts = (
+        []
+        if (has_enk_skatt and not include_unmasked_fnr_filings)
+        else list(
+            await db.scalars(
+                select(SkattemeldingAttachment)
+                .where(SkattemeldingAttachment.company_id == company.id)
+                .order_by(SkattemeldingAttachment.year, SkattemeldingAttachment.id)
+            )
         )
     )
     for satt in skatt_atts:
@@ -145,6 +159,12 @@ async def _export_filings(
             else None
         )
         for rdoc in rf.documents:
+            if not include_unmasked_fnr_filings and (
+                rdoc.document_type.lower().startswith("underskjema")
+                or rdoc.filename.lower().startswith("underskjema")
+            ):
+                # RF-1086-U underskjema XMLs contain unmasked shareholder fnr.
+                continue
             rtype = sanitise_filename(rdoc.document_type)
             rname = sanitise_filename(rdoc.filename)
             t = f"{prefix}/{rtype}_{rname}"
@@ -176,6 +196,11 @@ async def _export_filings(
         if af.underskjema_xml:
             writer.add_bytes(f"{prefix}/underskjema.xml", af.underskjema_xml.encode("utf-8"))
         for adoc in af.documents:
+            if not include_unmasked_fnr_filings and (
+                adoc.document_type.lower() == "signatur_json" or "signatur" in adoc.filename.lower()
+            ):
+                # Signature JSON holds unmasked 11-digit board personNumber.
+                continue
             atype = sanitise_filename(adoc.document_type)
             aname = sanitise_filename(adoc.filename)
             t = f"{prefix}/{atype}_{aname}"
@@ -200,7 +225,7 @@ async def _export_filings(
     )
     for am in amelding_subs:
         prefix = f"innleveringer/amelding/{am.period}-id{am.id}"
-        if am.a02_xml_storage_key:
+        if include_unmasked_fnr_filings and am.a02_xml_storage_key:
             c, miss = await _load_or_missing(
                 storage, am.a02_xml_storage_key, label=f"a-melding A02 id {am.id}"
             )
@@ -209,7 +234,7 @@ async def _export_filings(
             elif miss is not None:
                 writer.add_bytes(f"{prefix}/a02.xml.mangler.txt", miss.encode("utf-8"))
                 writer.warnings.append(f"Mangler A02 XML for a-melding id {am.id}.")
-        if am.a03_storage_key:
+        if include_unmasked_fnr_filings and am.a03_storage_key:
             c, miss = await _load_or_missing(
                 storage, am.a03_storage_key, label=f"a-melding A03 id {am.id}"
             )

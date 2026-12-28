@@ -402,16 +402,6 @@ FOREIGN_DIETT_BY_CODE: dict[str, ForeignDiettRate] = {
 }
 
 
-def foreign_rates_provisional(year: int) -> bool:
-    """Whether foreign travel per-diem rates for ``year`` fall back to an earlier year."""
-    if year < FIRST_RATE_YEAR:
-        raise UnsupportedRateYearError(
-            f"Myntos har bekreftede reise- og kjøregodtgjørelsessatser fra og med "
-            f"{FIRST_RATE_YEAR} (kan ikke beregne satser for {year})"
-        )
-    return year not in FOREIGN_DIETT_BY_YEAR
-
-
 def foreign_diett_rate(code: str, *, year: int | None = None) -> ForeignDiettRate:
     """Resolve one foreign per-diem destination code or raise ``InvalidTravelClaimError``."""
     cleaned = code.strip().upper()

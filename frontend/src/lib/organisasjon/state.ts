@@ -25,9 +25,12 @@ import { canInCompany } from '../session';
 
 export const ROLES: [string, string][] = [
   ['ansatt', 'Ansatt (kun timelister)'],
+  ['tilbud', 'Tilbud og ordre'],
+  ['faktura', 'Salg og faktura'],
   ['viewer', 'Leser'],
   ['revisor', 'Revisor'],
   ['member', 'Medlem'],
+  ['regnskapsforer', 'Regnskapsfører'],
   ['admin', 'Administrator'],
   ['owner', 'Eier'],
 ];

@@ -263,6 +263,9 @@ class BookIncomingMailRequest(BaseModel):
     payment_reference: str | None = Field(default=None, max_length=64)
     supplier_bank_account: str | None = Field(default=None, max_length=32)
     is_credit_note: bool = False
+    # Explicit duplicate confirmation when booking onto 2400 if the same
+    # (supplier, invoice_number) already exists as an active supplier invoice.
+    allow_duplicate: bool = False
 
     @model_validator(mode="after")
     def _require_type_or_account(self) -> BookIncomingMailRequest:

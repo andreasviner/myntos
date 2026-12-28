@@ -1,0 +1,46 @@
+---
+/** Overskriften for «Nøkkeltall», periodevelger (inkludert «All tid») og filtre. Drives av `lib/analyse_page/filterbar.ts`. */
+---
+
+<div class="an-filters" id="an-asked">
+  <div class="an-nokkeltall-head">
+    <div>
+      <h2 id="an-nokkeltall-title">Nøkkeltall</h2>
+      <p class="card-hint">Standardgrafer og hovedtall direkte fra bokførte bilag.</p>
+    </div>
+    <div class="an-segments" role="group" aria-label="Periode">
+      <button type="button" class="an-segment" data-period="i-ar" aria-pressed="false">Hittil i år</button>
+      <button type="button" class="an-segment" data-period="i-fjor" aria-pressed="false" hidden>I fjor</button>
+      <button type="button" class="an-segment" data-period="siste-12" aria-pressed="false">Siste 12 måneder</button>
+      <button type="button" class="an-segment" data-period="all-tid" aria-pressed="false">All tid</button>
+      <button type="button" class="an-segment" data-period="egne" aria-pressed="false" aria-expanded="false" aria-controls="an-own-dates">
+        Egne datoer
+      </button>
+    </div>
+  </div>
+  <form class="an-panel" id="an-own-dates" novalidate hidden>
+    <div class="an-own-dates">
+      <label class="field"><span>Fra</span><input type="date" id="an-from" /></label>
+      <label class="field"><span>Til</span><input type="date" id="an-to" /></label>
+      <button type="submit" class="btn btn-soft">Vis</button>
+    </div>
+    <p class="an-problem-text" id="an-dates-error" role="alert" hidden></p>
+    <div class="an-choices" id="an-older-years" role="group" aria-label="Hele år" hidden></div>
+  </form>
+  <div class="an-filter-strip">
+    <div class="an-choices" id="an-chips"></div>
+    <div class="an-choices" id="an-topics" hidden></div>
+  </div>
+  <details class="an-fold an-topic-fold" id="an-topic-manager" hidden>
+    <summary>Endre temaene</summary>
+    <ul class="an-topic-list" id="an-topic-list"></ul>
+    <p class="status" id="an-topic-status" hidden></p>
+  </details>
+  <div class="an-panel" id="an-filter-panel" hidden>
+    <label class="field">
+      <span>Finn leverandør, kunde, prosjekt, konto eller et ord</span>
+      <input type="search" id="an-filter-search" autocomplete="off" enterkeyhint="done" />
+    </label>
+    <div id="an-filter-options" aria-live="polite"></div>
+  </div>
+</div>

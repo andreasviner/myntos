@@ -10,6 +10,7 @@
  * a refund paid out in February «til gode» in October.
  */
 
+import { isZeroDecimal } from './amount';
 import type { ReportLine, ReportYear, Summary } from './api';
 
 export type Statement = 'resultat' | 'balanse';
@@ -109,8 +110,7 @@ export function defaultDateRange(
 
 /** Exact string check for zero decimal amounts, avoiding float parsing. */
 export function isZeroAmount(amount: string | null | undefined): boolean {
-  if (amount === undefined || amount === null || amount === '') return true;
-  return /^-?0+(?:\.0+)?$/.test(amount.trim());
+  return isZeroDecimal(amount, { emptyIsZero: true });
 }
 
 /** Bokmål display label for a ledger account type. */

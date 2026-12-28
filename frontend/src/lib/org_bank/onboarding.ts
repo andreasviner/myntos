@@ -14,7 +14,7 @@ import {
   type BankOnboarding,
 } from '../api_bank_payments';
 import { onboardingStatusBadge } from '../bank_payments';
-import { clearStatus, el, setStatus, show } from '../dom';
+import { clearStatus, el, maybe, setStatus, show } from '../dom';
 import { safeExternalHttpsUrl } from '../links';
 import { errorMessage, type OrgBankContext } from './state';
 
@@ -113,7 +113,8 @@ export function renderOnboardingDetails(
   const deactivateOpen = el<HTMLButtonElement>('#bank-sub-deactivate-open');
   const deactivateConfirm = el<HTMLElement>('#bank-sub-deactivate-confirm');
 
-  refreshBtn.disabled = !planAllowed;
+  refreshBtn.disabled = !planAllowed || !ctx.mayWrite();
+  show(refreshBtn, ctx.mayWrite() && planAllowed);
   cancelBtn.disabled = !planAllowed;
   intlBtn.disabled = !planAllowed;
 
@@ -171,7 +172,7 @@ export async function startOrResumeOnboarding(
     await ctx.actions.reload(true);
     if (ctx.state.consentFormOpen) {
       ctx.actions.syncBankUserIdHelp();
-      el<HTMLFormElement>('#bank-consent-form').scrollIntoView({
+      maybe<HTMLFormElement>('#bank-tilgang-form')?.scrollIntoView({
         behavior: 'smooth',
         block: 'nearest',
       });
@@ -199,7 +200,7 @@ export async function refreshMainStatus(
   statusNode: HTMLElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (company === null || !ctx.mayWrite()) return;
   clearStatus(statusNode);
   btn.disabled = true;
   try {

@@ -63,21 +63,6 @@ from myntos.domain.mva.melding import Melding
 from myntos.domain.mva.models import FilingStatus, MvaFiling
 from myntos.domain.mva.periods import Termin, terminer
 from myntos.domain.mva.reconciliation_deviations import (
-    SWING_MIN_AMOUNT as SWING_MIN_AMOUNT,
-)
-from myntos.domain.mva.reconciliation_deviations import (
-    SWING_MIN_NET_BASELINE as SWING_MIN_NET_BASELINE,
-)
-from myntos.domain.mva.reconciliation_deviations import (
-    SWING_MIN_PRIOR_TERMS as SWING_MIN_PRIOR_TERMS,
-)
-from myntos.domain.mva.reconciliation_deviations import (
-    SWING_MIN_RATIO as SWING_MIN_RATIO,
-)
-from myntos.domain.mva.reconciliation_deviations import (
-    SWING_MIN_SALES_BASELINE as SWING_MIN_SALES_BASELINE,
-)
-from myntos.domain.mva.reconciliation_deviations import (
     prior_deviation_findings,
 )
 from myntos.domain.peppol.models import IncomingStatus, PeppolIncomingDocument

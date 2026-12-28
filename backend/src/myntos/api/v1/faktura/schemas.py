@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from myntos.api.v1.peppol import TransmissionResponse
+from myntos.domain.bilag import context as bilag_context
 from myntos.domain.faktura import compliance
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import payments as faktura_payments
@@ -235,6 +236,8 @@ class FakturaResponse(BaseModel):
     # is the fact and this only records where it came from.
     payment_reference_auto: bool
     note: str | None
+    #: Strictly internal human note («Internt notat»); never printed on customer PDF or EHF.
+    internal_note: str | None = None
     reverse_charge: bool
     document_discount_percent: Decimal = Decimal("0")
     document_discount_amount: Decimal = Decimal("0.00")
@@ -337,12 +340,18 @@ class CreateFakturaRequest(BaseModel):
     # the form leaves alone until there is a second one to choose between.
     bank_account_id: int | None = None
     note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
+    # Strictly internal human note («Internt notat»); never shown on PDF or EHF.
+    internal_note: str | None = Field(
+        default=None, max_length=bilag_context.MAX_INTERNAL_NOTE_CHARS
+    )
+    # Optional structured internal provenance for downstream analysis and review.
+    booking_context: bilag_context.EntryContextInput | None = None
     reverse_charge: bool = False
     document_discount_percent: Decimal = Field(default=Decimal(0))
     document_discount_amount: Decimal = Field(default=Decimal(0))
     language: str | None = Field(default=None, max_length=8)
     pdf_style: PdfStyle | None = None
-    lines: list[LinePayload] = Field(default_factory=list)
+    lines: list[LinePayload] = Field(default_factory=list, max_length=500)
 
 
 class UpdateFakturaRequest(BaseModel):
@@ -378,12 +387,16 @@ class UpdateFakturaRequest(BaseModel):
     payment_reference_auto: bool | None = None
     bank_account_id: int | None = None
     note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
+    internal_note: str | None = Field(
+        default=None, max_length=bilag_context.MAX_INTERNAL_NOTE_CHARS
+    )
+    booking_context: bilag_context.EntryContextInput | None = None
     reverse_charge: bool | None = None
     document_discount_percent: Decimal | None = None
     document_discount_amount: Decimal | None = None
     language: str | None = Field(default=None, max_length=8)
     pdf_style: PdfStyle | None = None
-    lines: list[LinePayload] | None = None
+    lines: list[LinePayload] | None = Field(default=None, max_length=500)
 
 
 class IssueFakturaRequest(BaseModel):
@@ -396,7 +409,7 @@ class CreditNoteRequest(BaseModel):
     note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
     # Omit ``lines`` for a 1-click full credit note mirroring the invoice.
     # Supply ``lines`` to issue a partial credit note (bounded by remaining creditable gross).
-    lines: list[LinePayload] | None = None
+    lines: list[LinePayload] | None = Field(default=None, max_length=500)
     document_discount_percent: Decimal | None = None
     document_discount_amount: Decimal | None = None
 
@@ -605,9 +618,11 @@ class NextNumberResponse(BaseModel):
 
 
 class InvoiceSeriesResponse(BaseModel):
-    """The company's invoice numbering format, digit settings, preview, and § 5-1-3 bounds."""
+    """Invoice numbering format, prefix, digit settings, preview, and § 5-1-3 bounds."""
 
     number_format: DocumentNumberFormat
+    prefix: str = ""
+    can_change_prefix: bool = True
     sequence_digits: int
     year_digits: int
     year_separator: Literal["-", ""]
@@ -628,18 +643,24 @@ class InvoiceSeriesResponse(BaseModel):
 
 
 class UpdateInvoiceSeriesRequest(BaseModel):
-    """Change invoice numbering format, digit count, separator, and/or next sequence number.
+    """Change invoice numbering format, optional prefix, digit count, separator, and/or counter.
 
     Every field is optional so a caller can switch between ``year_sequence``
-    (e.g. ``2026-0001`` or ``20260001``) and ``sequential`` (e.g. ``1, 2, 3``
-    or zero-padded ``0001, 0002``), adjust ``sequence_digits`` (2-6 for
-    ``year_sequence``; 1-6 for ``sequential`` where 1 means unpadded) or
-    ``year_separator`` (``"-"`` or ``""``), or advance ``next_number`` inside
-    the active format. ``year`` only applies when ``number_format`` resolves to
-    ``year_sequence`` and defaults to the current Norwegian calendar year.
+    (e.g. ``2026-0001``, ``20260001``, or ``INV-2026-0001``) and ``sequential``
+    (e.g. ``1, 2, 3``, ``0001, 0002``, or ``FAK-1001``), configure an optional
+    alphanumeric ``prefix`` (1-8 ASCII letters/digits starting with a letter,
+    optionally ending with ``-``, such as ``"INV-"`` or ``"FAK-"``; pass ``""``
+    to clear), adjust ``sequence_digits`` (2-6 for ``year_sequence``; 1-6 for
+    ``sequential`` where 1 means unpadded) or ``year_separator`` (``"-"`` or
+    ``""``), or advance ``next_number`` inside the active format. ``year`` only
+    applies when ``number_format`` resolves to ``year_sequence`` and defaults to
+    the current Norwegian calendar year. Under bokføringsforskriften § 5-1-3,
+    ``prefix`` can only be changed before the company has issued its first
+    invoice or credit note.
     """
 
     number_format: DocumentNumberFormat | None = None
+    prefix: str | None = Field(default=None, max_length=64)
     next_number: int | None = Field(default=None, ge=1, le=999_999_999)
     year: int | None = Field(default=None, ge=1900, le=9999)
     sequence_digits: int | None = None

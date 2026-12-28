@@ -117,11 +117,16 @@ def test_folders_are_counted_inside_the_folder_that_wraps_them_all() -> None:
 def test_the_type_is_what_the_bytes_are_never_what_the_name_says() -> None:
     assert archive.content_type_of(b"%PDF-1.7") == "application/pdf"
     assert archive.content_type_of(b"\xff\xd8\xff\xe0") == "image/jpeg"
-    assert archive.content_type_of(b"\xef\xbb\xbf<?xml ?><Invoice/>") == "application/xml"
+    assert (
+        archive.content_type_of(b'\xef\xbb\xbf<?xml version="1.0"?><Invoice/>') == "application/xml"
+    )
     assert archive.content_type_of(b"PK\x03\x04") == "application/octet-stream"
-    # An HTML page named kvittering.pdf is never served as a page: at most as
-    # XML, which the download route hands over as an attachment.
-    assert archive.content_type_of(b"<html><script>") == "application/xml"
+    # Active HTML/SVG markup disguised as a bilag is never classified as XML or HTML.
+    assert archive.content_type_of(b"<html><script>") == "application/octet-stream"
+    assert (
+        archive.content_type_of(b'<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>')
+        == "application/octet-stream"
+    )
 
 
 def test_a_zip_with_only_its_saft_files_is_not_an_export() -> None:

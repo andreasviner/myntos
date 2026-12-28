@@ -26,6 +26,7 @@ export interface KidPreviewOptions {
   format?: OcrKidFormat;
   length?: number | null;
   modulus?: OcrKidModulus;
+  prefix?: string;
 }
 
 export interface OcrBankFormSpec {
@@ -223,6 +224,36 @@ function buildOpaqueKidPreview(
   return base + mod10CheckDigit(base);
 }
 
+const TEST_PREFIX_RE = /^\s*TEST-/;
+const PREFIX_BEFORE_YEAR = /^[A-Za-z][A-Za-z0-9]{0,7}?(?=(?:19|20)\d{2}-\d+$)/;
+const PREFIX_WITH_HYPHEN = /^[A-Za-z][A-Za-z0-9]{0,7}-/;
+const PREFIX_ALPHA = /^[A-Za-z]{1,8}(?=\d)/;
+
+/**
+ * Strip an optional leading `TEST-` and/or custom prefix like `INV-`, `INV`, or
+ * `B2B1` so digits inside an alphanumeric prefix never leak into numeric KID
+ * bases, while preserving 4-digit years in non-hyphen yearly numbers such as
+ * `INV2026-0001`. Mirrors backend `myntos.domain.faktura.kid._strip_alphanumeric_prefix`.
+ */
+export function stripAlphanumericPrefix(documentNumber: string, prefix = ''): string {
+  const core = documentNumber.replace(TEST_PREFIX_RE, '').trim();
+  const cleanPrefix = prefix.trim();
+  if (cleanPrefix && core.toUpperCase().startsWith(cleanPrefix.toUpperCase())) {
+    const candidate = core.slice(cleanPrefix.length);
+    if (/\d/.test(candidate)) return candidate;
+  }
+  if (core && !/^\d/.test(core)) {
+    for (const pattern of [PREFIX_BEFORE_YEAR, PREFIX_WITH_HYPHEN, PREFIX_ALPHA]) {
+      const match = pattern.exec(core);
+      if (match !== null) {
+        const candidate = core.slice(match[0].length);
+        if (/\d/.test(candidate)) return candidate;
+      }
+    }
+  }
+  return core || documentNumber;
+}
+
 /** Build a live preview KID matching backend `myntos.domain.faktura.kid.build()`. */
 export function buildKidPreview(documentNumber: string, opts: KidPreviewOptions = {}): string {
   const format = normalizeKidFormat(opts.format);
@@ -233,7 +264,6 @@ export function buildKidPreview(documentNumber: string, opts: KidPreviewOptions 
       ? Math.min(KID_MAX_LENGTH, Math.max(minLen, opts.length))
       : null;
 
-  const digitsOnly = documentNumber.replace(/\D+/g, '').replace(/^0+/, '') || '0';
   const todayIso = osloToday();
   const cleanDate = (opts.issueDate || todayIso).replace(/\D+/g, '');
   const fallbackDate = todayIso.replace(/-/g, '');
@@ -243,6 +273,9 @@ export function buildKidPreview(documentNumber: string, opts: KidPreviewOptions 
     const targetLen = effectiveKidLength('unik', length) ?? KID_DEFAULT_OPAQUE_LENGTH;
     return buildOpaqueKidPreview(documentNumber, datePrefix, targetLen, modulus);
   }
+
+  const coreNumber = stripAlphanumericPrefix(documentNumber, opts.prefix ?? '');
+  const digitsOnly = coreNumber.replace(/\D+/g, '').replace(/^0+/, '') || '0';
 
   let base: string;
   let prefixLen = 0;
@@ -258,9 +291,21 @@ export function buildKidPreview(documentNumber: string, opts: KidPreviewOptions 
     }
   } else if (format === 'aar_faktura') {
     const yearPrefix = datePrefix.slice(0, KID_YEAR_LENGTH);
-    const yearSepMatch = new RegExp(`^\\s*${yearPrefix}\\D+(\\d+)\\s*$`).exec(documentNumber);
-    const yearNumber =
-      yearSepMatch !== null ? yearSepMatch[1]!.replace(/^0+/, '') || '0' : digitsOnly;
+    const yearSepMatch = new RegExp(
+      `^\\s*(?:[A-Za-z][A-Za-z0-9]{0,7})?${yearPrefix}\\D+(\\d+)\\s*$`,
+    ).exec(coreNumber);
+    let yearNumber: string;
+    if (yearSepMatch !== null) {
+      yearNumber = yearSepMatch[1]!.replace(/^0+/, '') || '0';
+    } else if (
+      /^\d+$/.test(coreNumber) &&
+      coreNumber.length >= 6 &&
+      coreNumber.startsWith(yearPrefix)
+    ) {
+      yearNumber = coreNumber.slice(yearPrefix.length).replace(/^0+/, '') || '0';
+    } else {
+      yearNumber = digitsOnly;
+    }
     prefixLen = KID_YEAR_LENGTH;
     if (length === null) {
       const maxNumDigits = KID_MAX_LENGTH - 1 - KID_YEAR_LENGTH;

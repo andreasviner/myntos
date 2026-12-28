@@ -101,10 +101,10 @@ const surfaces = [
     icon: 'M4 19h16M7 16V10m5 6V5m5 11v-7',
   },
   {
-    title: 'Dyp KI-analyse',
+    title: 'Dyp analyse',
     text: 'Finner trender, faste kostnader og avvik mot fjoråret med tall rett fra bøkene.',
     href: '#analyse',
-    linkLabel: 'Om Dyp KI-analyse',
+    linkLabel: 'Om dyp analyse',
     icon: 'M11 4a7 7 0 1 0 4.9 12l4.1 4.1M11 8v6M8 11h6',
   },
   {
@@ -139,7 +139,7 @@ const levels = [
     modelType: 'Resonnerende modell · Norge & EU',
     requires: 'KI Start, Pluss, Pro eller Ekspert',
     description:
-      'Tenker gjennom regnskapsreglene før den svarer. Sterk på mva-tvil, «Dyp KI-analyse» og «KI-revisor».',
+      'Tenker gjennom regnskapsreglene før den svarer. Sterk på mva-tvil, «Dyp analyse» og «KI-revisor».',
   },
   {
     name: 'Ultra',
@@ -370,7 +370,7 @@ const schema = [
             <td><span class="table-tag">Medium &amp; Smart</span></td>
             <td>Større åpne modeller i Norge og EU (Løynd)</td>
             <td><a href="/planer/">KI-plan</a> (ukekvote i %)</td>
-            <td>Rotete bilag, dyp KI-analyse, KI-revisor og mva-tvil</td>
+            <td>Rotete bilag, dyp analyse, KI-revisor og mva-tvil</td>
           </tr>
           <tr>
             <td><UltraBadge label="Ultra" /></td>
@@ -422,6 +422,11 @@ const schema = [
               uten EXIF-stedsdata og skannede PDF-er leses direkte av valgt KI-nivå i Norge/EU).
             </li>
             <li>
+              <strong>Bare når du spør om det:</strong> krav, betalinger, tilgodebeløp og frister hos
+              Skatteetaten, hvis selskapet har godkjent tilgangen i Altinn. Bruker selskapet sin egen
+              KI-modell, hentes de ikke.
+            </li>
+            <li>
               <strong>Behandlingssted:</strong> «Lite», «Medium» og «Smart» hos Løynd i Norge/EU;
               «Ultra» hos Google Cloud Vertex AI i EU.
             </li>
@@ -455,8 +460,11 @@ const schema = [
               skriver. Beskrivelsen er samme felt som bokføres på bilaget.
             </li>
             <li>
-              <strong>Oppfølgingssvar:</strong> holdes i minnet i høyst ti minutter mens du svarer,
-              og lagres ikke. Navn, datoer og valuta godtas bare når de står i selve dokumentet.
+              <strong>Oppfølgingssvar og kontekst:</strong> midlertidige lesinger holdes i minnet i
+              høyst ti minutter hvis du avbryter. Når du lagrer bilaget eller fakturaen, lagres
+              internt notat, avklaringer og eventuelle manuelle overstyringer som intern kontekst på
+              bilaget for å hjelpe Analyse og KI-revisor senere. Navn, datoer og valuta godtas bare
+              når de står i selve dokumentet.
             </li>
           </ul>
         </div>
@@ -465,21 +473,22 @@ const schema = [
       <details id="analyse">
         <summary>
           <span class="ki-detail-head">
-            <span class="ki-detail-title">Analyse, Dyp KI-analyse og KI-revisor</span>
+            <span class="ki-detail-title">Analyse, Dyp analyse og KI-revisor</span>
             <span class="ki-detail-hint">Bakgrunnslesing på «Lite» i Norge, sammendrag og sletting av lagrede analyser</span>
           </span>
         </summary>
         <div class="ki-detail-body">
           <ul class="ticks">
             <li>
-              <strong>Bakgrunnslesing i Analyse:</strong> når KI er på, leses bilagsmetadata i valgt
-              periode (dato, beløp, konto, beskrivelse og motpartsnavn, aldri PDF/bilder) alltid på
-              «Lite» i Norge. Korte sammendrag og merker lagres i EØS så bilag bare leses en gang.
+              <strong>Bakgrunnslesing i Analyse:</strong> når KI er på, leses bilagene i valgt
+              periode på «Lite» i Norge: dato, beløp, konto, beskrivelse og motpart, og PDF-ene og
+              bildene på dem. Sammendrag, tekst og varelinjer lagres i EØS, så hvert dokument bare
+              leses en gang.
             </li>
             <li>
-              <strong>Dyp KI-analyse:</strong> startes manuelt av en med skrivetilgang og kjører på
+              <strong>Dyp analyse:</strong> startes manuelt av en med skrivetilgang og kjører på
               valgt KI-nivå med et sammenstilt tallsammendrag. Alle diagrammer fylles rett fra
-              bøkene, og rapporten mellomlagres i EØS til tallene endres.
+              bøkene, og rapporten lagres i EØS til dere sletter KI-analysene.
             </li>
             <li>
               <strong>KI-revisor:</strong> kjører først faste regelkontroller, og sender funn og
@@ -632,8 +641,9 @@ const schema = [
         <summary>Er «KI-revisor» det samme som revisjon etter revisorloven?</summary>
         <div class="faq-answer">
           <p>
-            Nei. «KI-revisor» kombinerer regelkontroller med en KI-gjennomgang for å hjelpe deg å
-            prioritere kontroller. Den kan ta feil og endrer aldri noe i regnskapet.
+            Nei. KI-revisor er et dataprogram, ikke en statsautorisert revisor. Den går gjennom
+            regnskapet med faste kontroller og KI, til eget bruk. Det er ikke revisjon eller
+            bekreftelse etter revisorloven. Den kan ta feil, og den endrer aldri noe i regnskapet.
           </p>
         </div>
       </details>

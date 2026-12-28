@@ -27,8 +27,8 @@ Any signed-in company member, including someone invited with the zero-books **«
 
 ## Before they start
 
-- They must be signed in as a member of the company (even «Leser» or «Medlem»
-  is enough).
+- They must be signed in as a member of the company (the zero-books «Ansatt»
+  role, «Leser», «Medlem», «Administrator», or «Eier» all work).
 - A payroll administrator («Medlem», «Administrator» or «Eier») must first link
   their user account to their employee card under «Lønn»
   (`https://myntos.no/lonn/`) → «Ansatte og skattekort» → «Koble bruker».
@@ -36,25 +36,22 @@ Any signed-in company member, including someone invited with the zero-books **«
 ## Steps
 
 1. Open «Min lønn» (`https://ansatt.myntos.no/lonn/`, or `https://myntos.no/min-lonn/` which redirects to the employee portal).
-2. Under «Min profil og skattekort», check your masked fødselsnummer,
-   «Ansattnummer», «Kontonummer for lønn», «Skattekort», and «Registrerte
-   arbeidsforhold».
-3. Under «Mine naturalytelser og faste trekk», review any «Aktive
-   naturalytelser» (for example EKOM or firmabil) and «Aktive faste trekk»
-   (utleggstrekk, bidragstrekk, or fagforening) including remaining debt
-   («Restgjeld»).
-4. Under «Mine lønnsslipper», find the payroll period and click «Last ned PDF»
-   to download your payslip.
-5. Under «Årlig sammenstillingsoppgave», click «Last ned sammenstillingsoppgave
-   {år} (PDF)» to download your annual summary for checking against your tax
-   return (skattemelding).
+2. Under «Min ansattprofil & skattekort», check your «Navn», «Fødselsnummer
+   (maskert)», «Kontonummer», and «Skattekort ({år})» (including any extra tax
+   withholding).
+3. Under «Årlig sammenstillingsoppgave (PDF)», click «Last ned {år} (PDF)» to
+   download your annual summary for checking against your tax return
+   (skattemelding).
+4. Under «Mine lønnsslipper», find the payroll period («Periode», «Utbetalt»,
+   «Brutto», «Forskuddstrekk», «Netto utbetalt») and click «Last ned PDF» to
+   download your payslip.
 
 ## If something stops them
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Brukerkontoen din er ikke koblet til en ansattprofil ennå» | Your Myntos user account is not linked to an employee card in this company | Ask a payroll administrator to open «Lønn» → «Ansatte og skattekort» → «Koble bruker» and select your user |
-| «Du har ingen bokførte lønnsslipper i dette selskapet ennå.» | No payroll runs containing your employee record have been posted yet | Draft («Utkast») runs appear here only after payroll is posted («Bokfør lønnskjøring») |
+| «Ikke koblet til ansattprofil ennå» | Your Myntos user account is not linked to an employee card in this company | Ask a payroll administrator to open «Lønn» → «Ansatte og skattekort» → «Koble bruker» and select your user |
+| «Ingen bokførte lønnsslipper ennå.» | No payroll runs containing your employee record have been posted yet | Draft («Utkast») runs appear here only after payroll is posted («Bokfør lønnskjøring») |
 
 ## Good to know
 

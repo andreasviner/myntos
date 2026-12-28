@@ -12,7 +12,8 @@ text: a picture button, the choice «KI-nivå» and the page's own button. There
 are three such boxes: the bilag on «Bokfør» (`https://myntos.no/kontantstrom/`)
 and both boxes on «Faktura» (`https://myntos.no/faktura/`). The same «KI-nivå»
 choice also sits where KI is used without a text box: on «Analyse»
-(`https://myntos.no/analyse/`) under «Gå dypere» for «Dyp KI-analyse», and on
+(`https://myntos.no/analyse/`) for «Dyp analyse» and «KI-revisor», where it
+starts at «Lite» until another is chosen, and on
 «Innboks» (`https://myntos.no/innkommende/`) under «Bokfør som bilag» for
 «Les vedlegg med KI».
 

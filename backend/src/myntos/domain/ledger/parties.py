@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.doc_mail import _validate_email_address
+from myntos.domain._sql import ilike_pattern
 from myntos.domain.faktura.errors import InvalidLanguageError
 from myntos.domain.faktura.models import SUPPORTED_LANGUAGES
 from myntos.domain.faktura.portal_errors import InvalidPortalRequestError
@@ -97,14 +98,14 @@ async def list_parties(
         digits = "".join(ch for ch in orgnr if ch.isdigit())
         query = query.where(Party.orgnr == digits)
     if search is not None and search.strip():
-        pattern = f"%{search.strip()}%"
+        pattern = ilike_pattern(search.strip())
         query = query.where(
             or_(
-                Party.name.ilike(pattern),
-                Party.party_id.ilike(pattern),
-                Party.orgnr.ilike(pattern),
-                Party.city.ilike(pattern),
-                Party.email.ilike(pattern),
+                Party.name.ilike(pattern, escape="\\"),
+                Party.party_id.ilike(pattern, escape="\\"),
+                Party.orgnr.ilike(pattern, escape="\\"),
+                Party.city.ilike(pattern, escape="\\"),
+                Party.email.ilike(pattern, escape="\\"),
             )
         )
     query = query.order_by(Party.party_type, Party.name, Party.id)

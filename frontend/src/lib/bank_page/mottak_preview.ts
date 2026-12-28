@@ -2,6 +2,14 @@ import { el, setStatus, show } from '../dom';
 import { t } from '../i18n';
 import { message, node } from './state';
 
+const SAFE_PREVIEW_IMAGE_TYPES: ReadonlySet<string> = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/heic',
+]);
+
 export interface MottakPreviewController {
   openBlobPreview(
     blobPromise: Promise<Blob | null>,
@@ -86,13 +94,14 @@ export function createMottakPreviewController(): MottakPreviewController {
       mottakPreviewDownload.download = filename;
       show(mottakPreviewDownload, true);
       show(mottakPreviewStage, true);
-      if (blob.type.startsWith('image/')) {
+      const normalizedType = blob.type.split(';', 1)[0].trim().toLowerCase();
+      if (SAFE_PREVIEW_IMAGE_TYPES.has(normalizedType)) {
         const img = node('img', undefined, 'mottak-preview-img');
         img.src = url;
         img.alt = title;
         mottakPreviewImgWrap.replaceChildren(img);
         show(mottakPreviewImgWrap, true);
-      } else if (blob.type === 'application/pdf' && navigator.pdfViewerEnabled !== false) {
+      } else if (normalizedType === 'application/pdf' && navigator.pdfViewerEnabled !== false) {
         mottakPreviewFrame.src = url;
         show(mottakPreviewFrame, true);
       } else {

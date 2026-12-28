@@ -217,4 +217,4 @@ def compute_signature(secret: str, timestamp: int, body: str | bytes) -> str:
 def verify_signature(secret: str, timestamp: int, body: str | bytes, signature: str) -> bool:
     """Constant-time verification of an ``X-Myntos-Signature`` header value."""
     expected = compute_signature(secret, timestamp, body)
-    return hmac.compare_digest(expected, signature)
+    return hmac.compare_digest(expected.encode("utf-8"), signature.encode("utf-8"))

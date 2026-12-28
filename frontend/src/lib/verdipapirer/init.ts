@@ -13,6 +13,7 @@ import { el, setStatus } from '../dom';
 import { companyOrgnrLabel } from '../format';
 import { t } from '../i18n';
 import { loadSession, redirectToLogin } from '../session';
+import { bindBrokerCsvImport } from './csv_import';
 import { bindSecurityDialogs } from './events_dialog';
 import {
   bindAccountsForms,
@@ -70,6 +71,7 @@ export function initVerdipapirerPage(): void {
       renderReconciliationSection(ctx);
       renderValuations(ctx);
       renderSummary(ctx);
+      brokerCsv.syncVisibility();
     },
     openSecurityDialog: () => {},
     openTransferReversalDialog: () => {},
@@ -80,6 +82,7 @@ export function initVerdipapirerPage(): void {
   ctx.openSecurityDialog = dialogs.openForSecurity;
   ctx.openTransferReversalDialog = dialogs.openForTransferReversal;
 
+  const brokerCsv = bindBrokerCsvImport(ctx);
   bindAccountsForms(ctx);
   bindSecurityForm(ctx);
   bindFormueForm(ctx);

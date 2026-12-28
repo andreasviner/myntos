@@ -8,6 +8,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core import doc_mail
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.domain.bank.payment_models import BankConsent
@@ -16,6 +17,7 @@ from myntos.domain.identity.models import CompanyMembership, User
 from myntos.domain.ledger.models import Company
 from myntos.domain.notifications.errors import InvalidPushDeviceError, PushCompanyNotFoundError
 from myntos.domain.notifications.models import (
+    DEFAULT_DEADLINE_EMAIL_STAGES_CSV,
     DEFAULT_DEADLINE_STAGES_CSV,
     DEFAULT_SUPPLIER_DUE_HOURS_CSV,
     DEFAULT_UNPAID_INVOICE_STAGES_CSV,
@@ -33,6 +35,7 @@ from ._common import (
     _NATIVE_TOKEN_RE,
     _UTC,
     PreferencesSnapshot,
+    parse_deadline_email_stages,
     parse_deadline_stages,
     parse_supplier_due_hours,
     parse_unpaid_invoice_stages,
@@ -164,6 +167,11 @@ async def get_preferences(
         unpaid_invoice_stages=parse_unpaid_invoice_stages(
             DEFAULT_UNPAID_INVOICE_STAGES_CSV if prefs is None else prefs.unpaid_invoice_stages
         ),
+        deadline_email_enabled=False if prefs is None else bool(prefs.deadline_email_enabled),
+        deadline_email_stages=parse_deadline_email_stages(
+            DEFAULT_DEADLINE_EMAIL_STAGES_CSV if prefs is None else prefs.deadline_email_stages
+        ),
+        deadline_email_configured=doc_mail.is_eea_doc_mail_configured(),
         muted_company_ids=muted_ids,
         psd2_company_ids=psd2_company_ids,
         has_active_psd2=bool(psd2_company_ids),
@@ -186,6 +194,8 @@ def _apply_preference_updates(
     serialized_due_hours: str | None,
     serialized_deadline_stages: str | None,
     serialized_unpaid_stages: str | None,
+    deadline_email_enabled: bool | None,
+    serialized_deadline_email_stages: str | None,
     now: datetime,
 ) -> None:
     if enabled is not None:
@@ -210,6 +220,10 @@ def _apply_preference_updates(
         prefs.deadline_stages = serialized_deadline_stages
     if serialized_unpaid_stages is not None:
         prefs.unpaid_invoice_stages = serialized_unpaid_stages
+    if deadline_email_enabled is not None:
+        prefs.deadline_email_enabled = deadline_email_enabled
+    if serialized_deadline_email_stages is not None:
+        prefs.deadline_email_stages = serialized_deadline_email_stages
     prefs.updated_at = now
 
 
@@ -297,6 +311,8 @@ async def update_preferences(
     supplier_due_hours: list[int] | None = None,
     deadline_stages: list[str] | None = None,
     unpaid_invoice_stages: list[str] | None = None,
+    deadline_email_enabled: bool | None = None,
+    deadline_email_stages: list[str] | None = None,
     muted_company_ids: list[int] | None = None,
     settings: Settings | None = None,
 ) -> PreferencesSnapshot:
@@ -311,6 +327,11 @@ async def update_preferences(
     serialized_unpaid_stages = (
         serialize_unpaid_invoice_stages(unpaid_invoice_stages)
         if unpaid_invoice_stages is not None
+        else None
+    )
+    serialized_deadline_email_stages = (
+        serialize_deadline_stages(deadline_email_stages)
+        if deadline_email_stages is not None
         else None
     )
     requested_mutes: set[int] | None = None
@@ -340,6 +361,8 @@ async def update_preferences(
             serialized_due_hours=serialized_due_hours,
             serialized_deadline_stages=serialized_deadline_stages,
             serialized_unpaid_stages=serialized_unpaid_stages,
+            deadline_email_enabled=deadline_email_enabled,
+            serialized_deadline_email_stages=serialized_deadline_email_stages,
             now=now,
         )
         try:
@@ -367,6 +390,8 @@ async def update_preferences(
                 serialized_due_hours=serialized_due_hours,
                 serialized_deadline_stages=serialized_deadline_stages,
                 serialized_unpaid_stages=serialized_unpaid_stages,
+                deadline_email_enabled=deadline_email_enabled,
+                serialized_deadline_email_stages=serialized_deadline_email_stages,
                 now=now,
             )
     else:
@@ -383,6 +408,8 @@ async def update_preferences(
             serialized_due_hours=serialized_due_hours,
             serialized_deadline_stages=serialized_deadline_stages,
             serialized_unpaid_stages=serialized_unpaid_stages,
+            deadline_email_enabled=deadline_email_enabled,
+            serialized_deadline_email_stages=serialized_deadline_email_stages,
             now=now,
         )
 

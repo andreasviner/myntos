@@ -17,9 +17,9 @@ import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
 
-from myntos.domain.lager import models as lager_models  # noqa: F401 (registers lager_* tables)
 from myntos.domain.lager import po_pdf
-from myntos.domain.lager.service import compute_stock_valuation
+from myntos.domain.lager.models import MovementKind, StockMovement
+from myntos.domain.lager.service import valuation_from_movements
 from tests.conftest import join_company, register, write
 from tests.test_cashflow_api import THIS_YEAR, create_company
 
@@ -73,18 +73,33 @@ def _create_product(
 def test_weighted_average_and_fifo_valuation_exact_decimal() -> None:
     # Receive 10 @ 100.00 (= 1000), receive 10 @ 200.00 (= 2000), sell 12 units -> 8 left.
     movs = [
-        (Decimal("10.000"), Decimal("100.00")),
-        (Decimal("10.000"), Decimal("200.00")),
-        (Decimal("-12.000"), Decimal("0.00")),
+        StockMovement(
+            movement_kind=MovementKind.MOTTAK.value,
+            moved_on=date(THIS_YEAR, 1, 10),
+            quantity_delta=Decimal("10.000"),
+            unit_cost=Decimal("100.00"),
+        ),
+        StockMovement(
+            movement_kind=MovementKind.MOTTAK.value,
+            moved_on=date(THIS_YEAR, 1, 15),
+            quantity_delta=Decimal("10.000"),
+            unit_cost=Decimal("200.00"),
+        ),
+        StockMovement(
+            movement_kind=MovementKind.UTTAK.value,
+            moved_on=date(THIS_YEAR, 1, 20),
+            quantity_delta=Decimal("-12.000"),
+            unit_cost=Decimal("0.00"),
+        ),
     ]
 
-    wavg = compute_stock_valuation(movs, method="vektet_snitt")
+    wavg = valuation_from_movements(movs, method="vektet_snitt")
     # Weighted avg unit cost = 3000 / 20 = 150.00 -> 8 * 150 = 1200.00
     assert wavg.on_hand_qty == Decimal("8.000")
     assert wavg.unit_cost == Decimal("150.00")
     assert wavg.inventory_value_nok == Decimal("1200.00")
 
-    fifo = compute_stock_valuation(movs, method="fifo")
+    fifo = valuation_from_movements(movs, method="fifo")
     # FIFO consumes all 10 @ 100 + 2 @ 200 -> 8 left @ 200.00 = 1600.00
     assert fifo.on_hand_qty == Decimal("8.000")
     assert fifo.unit_cost == Decimal("200.00")

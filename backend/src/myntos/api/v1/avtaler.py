@@ -166,7 +166,7 @@ class GenerateRentInvoicesRequest(BaseModel):
     year: int = Field(ge=2000, le=2100)
     month: int = Field(ge=1, le=12)
     due_date: date | None = None
-    lease_ids: list[int] | None = None
+    lease_ids: list[int] | None = Field(default=None, max_length=500)
 
 
 class RentInvoiceItemResponse(BaseModel):

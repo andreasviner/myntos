@@ -4,6 +4,7 @@ Every table is strictly company-scoped (``company_id NOT NULL`` with
 ``ON DELETE CASCADE``). Stock balances are derived strictly from
 :class:`StockMovement` rows so live inventory, weighted-average valuation,
 FIFO valuation, and stocktaking variances never drift from movement history.
+:class:`StockCount` is the count list itself, kept as it was on the day.
 
 Every ``app_user`` foreign key is nullable with ``ON DELETE SET NULL`` so GDPR
 account erasure never breaks historical purchase orders or inventory records.
@@ -14,8 +15,10 @@ from __future__ import annotations
 import enum
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     Date,
@@ -27,6 +30,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from myntos.core.clock import utc_now
@@ -278,3 +282,50 @@ class StockMovement(Base):
 
     warehouse: Mapped[Warehouse] = relationship()
     product: Mapped[Product] = relationship()
+
+
+class StockCount(Base):
+    """The list from one stocktake (varetelling), kept as it was counted.
+
+    Bokføringsforskriften § 6-1: stock is counted at year end, and the
+    documentation shows each item's kind, quantity with unit and value, the total,
+    and how the values were calculated. :class:`StockMovement` only has rows for
+    what differed, so a count where everything was right leaves no trace there.
+
+    Written once and never changed. ``lines`` holds the names, units and values of
+    that day, with amounts and quantities as decimal strings.
+    """
+
+    __tablename__ = "lager_stock_count"
+    __table_args__ = (Index("ix_lager_count_company_date", "company_id", "counted_on"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_lager_count_company"),
+        nullable=False,
+    )
+    # The list outlives the warehouse, so it carries the name as well.
+    warehouse_id: Mapped[int | None] = mapped_column(
+        ForeignKey("lager_warehouse.id", ondelete="SET NULL", name="fk_lager_count_warehouse"),
+        nullable=True,
+    )
+    warehouse_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    counted_on: Mapped[date] = mapped_column(Date, nullable=False)
+    reference: Mapped[str] = mapped_column(String(120), nullable=False)
+    lines: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), nullable=False
+    )
+    book_value_nok: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    counted_value_nok: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    # The 1460/4300 voucher, when the count was posted.
+    transaction_pk: Mapped[int | None] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="SET NULL", name="fk_lager_count_transaction"),
+        nullable=True,
+    )
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL", name="fk_lager_count_created_by"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )

@@ -37,9 +37,12 @@ and nothing else: not the other companies the inviter keeps.
    only for that address; a forwarded link does not let anyone else in.
 4. In «Rolle», choose one:
    - «Ansatt: kun timelister og ansattportal (intet innsyn i regnskap eller regnskaps-KI)»
+   - «Tilbud og ordre: kun lage og sende tilbud og ordrebekreftelser, kunder og produkter (intet innsyn i regnskap eller faktura)»
+   - «Salg og faktura: lage og sende fakturaer, kreditnotaer, purringer, faste fakturaer, tilbud, kunder og produkter (intet innsyn i regnskapet)»
    - «Leser: ser regnskapet, inkludert lønn og sykefravær, kan ikke føre»
    - «Revisor: kan lese regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og se hendelsesloggen»
    - «Medlem: kan føre bilag» (chosen unless changed)
+   - «Regnskapsfører: full regnskapstilgang inkl. kontoplan og årsavslutning (kan ikke styre selskap eller medlemmer)»
    - «Administrator: kan også styre selskaper og medlemmer»
    - «Eier: kan alt, inkludert abonnement»
 5. Press «Send invitasjon». The card says «Invitasjonen er sendt til …» and

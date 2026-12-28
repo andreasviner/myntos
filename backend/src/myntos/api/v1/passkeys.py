@@ -11,8 +11,6 @@
 from __future__ import annotations
 
 import logging
-import time
-from collections import OrderedDict, deque
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -29,7 +27,7 @@ from myntos.api.deps import (
     set_session_cookie,
 )
 from myntos.api.v1.account import notify_security_event
-from myntos.auth import idempotency, passkeys
+from myntos.auth import idempotency, passkeys, rate_limit
 from myntos.auth.sessions import issue_session
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.mail import Mailer
@@ -44,35 +42,28 @@ logger = logging.getLogger(__name__)
 _PASSKEY_LOGIN_RATE_LIMIT = 30
 _PASSKEY_LOGIN_WINDOW_SECONDS = 60.0
 _PASSKEY_LOGIN_MAX_KEYS = 2048
-_PASSKEY_LOGIN_HITS: OrderedDict[str, deque[float]] = OrderedDict()
+_PASSKEY_LOGIN_LIMITER = rate_limit.SlidingWindowLimiter(
+    window_seconds=_PASSKEY_LOGIN_WINDOW_SECONDS,
+    max_keys=_PASSKEY_LOGIN_MAX_KEYS,
+)
 
 
 def reset_passkey_login_rate_limits() -> None:
     """Clear in-memory passkey login rate-limit state (for tests)."""
-    _PASSKEY_LOGIN_HITS.clear()
+    _PASSKEY_LOGIN_LIMITER.reset()
 
 
 def _check_passkey_login_rate_limit(request: Request) -> None:
     """Per-IP rolling-minute rate limit on unauthenticated passkey login endpoints (SEC-21)."""
-    ip = request.client.host if request.client is not None else "unknown"
-    now = time.monotonic()
-    cutoff = now - _PASSKEY_LOGIN_WINDOW_SECONDS
-    bucket = _PASSKEY_LOGIN_HITS.get(ip)
-    if bucket is None:
-        while len(_PASSKEY_LOGIN_HITS) >= _PASSKEY_LOGIN_MAX_KEYS:
-            _PASSKEY_LOGIN_HITS.popitem(last=False)
-        bucket = deque()
-        _PASSKEY_LOGIN_HITS[ip] = bucket
-    else:
-        _PASSKEY_LOGIN_HITS.move_to_end(ip)
-    while bucket and bucket[0] <= cutoff:
-        bucket.popleft()
-    if len(bucket) >= _PASSKEY_LOGIN_RATE_LIMIT:
+    allowed, _retry = _PASSKEY_LOGIN_LIMITER.allow(
+        rate_limit.rate_limit_ip(request),
+        limit=_PASSKEY_LOGIN_RATE_LIMIT,
+    )
+    if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="for mange innloggingsforsøk med passnøkkel. Vent et øyeblikk og prøv igjen.",
         )
-    bucket.append(now)
 
 
 def _notify_passkey_event(

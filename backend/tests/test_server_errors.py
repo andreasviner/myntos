@@ -960,33 +960,53 @@ def test_client_error_route_preserves_root_page_inline_frame(
     assert row.frames == [{"file": "/", "line": 225, "function": "initDashboard", "code": None}]
 
 
-def test_client_error_route_drops_anonymous_document_line_one_injections(
+def test_client_error_route_drops_frameless_and_anonymous_line_one_injections(
     client: TestClient, database_url: str
 ) -> None:
-    """Single-frame <page>:1 <anonymous>/<global> unhandled_error reports drop server-side."""
+    """Frameless or single-frame <page>:1 <anonymous>/<global> web unhandled_error reports drop."""
     from myntos.api.v1 import client_errors
 
     client_errors.reset_rate_limit()
     RECORDER.take()
 
     headers = {"Origin": TEST_ORIGIN}
-    # WKWebView / extension line-1 document injections (including from cached pre-deploy tabs)
-    # return 204 and record zero rows.
-    for page, fn in (("/", "<anonymous>"), ("/", "<global>"), ("/priser/", "<anonymous>")):
+    # Frameless WKWebView / WKUserScript / extension unhandled_error reports (and line-1
+    # document injections, including from cached pre-deploy tabs) return 204 and record zero rows.
+    for page, frames in (
+        ("/", []),
+        ("/funksjoner/", []),
+        ("/", [{"file": "/", "line": 1, "function": "<anonymous>"}]),
+        ("/", [{"file": "/", "line": 1, "function": "<global>"}]),
+        ("/priser/", [{"file": "/priser/", "line": 1, "function": "<anonymous>"}]),
+    ):
         res = client.post(
             "/api/v1/klientfeil",
             headers=headers,
             json={
                 "app": "web",
                 "kind": "unhandled_error",
-                "exception": "ReferenceError",
+                "exception": "Error",
                 "page": page,
-                "frames": [{"file": page, "line": 1, "function": fn}],
+                "frames": frames,
             },
         )
         assert res.status_code == 204
     assert _store_pending(database_url) == 0
     assert _rows(database_url) == []
+
+    # Explicit first-party caught_error with empty frames is still recorded.
+    caught_res = client.post(
+        "/api/v1/klientfeil",
+        headers=headers,
+        json={
+            "app": "web",
+            "kind": "caught_error",
+            "exception": "Error",
+            "page": "/",
+            "frames": [],
+        },
+    )
+    assert caught_res.status_code == 204
 
     # Legitimate /_astro/ line-1 bundle error is still recorded.
     bundle_res = client.post(
@@ -1007,9 +1027,10 @@ def test_client_error_route_drops_anonymous_document_line_one_injections(
         },
     )
     assert bundle_res.status_code == 204
-    assert _store_pending(database_url) == 1
-    [row] = _rows(database_url)
-    assert row.frames == [
+    assert _store_pending(database_url) == 2
+    rows = _rows(database_url)
+    bundle_row = next(r for r in rows if r.exception == "ReferenceError")
+    assert bundle_row.frames == [
         {
             "file": "/_astro/BaseLayout.12345678.js",
             "line": 1,

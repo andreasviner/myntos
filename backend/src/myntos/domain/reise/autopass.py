@@ -27,9 +27,12 @@ from myntos.domain.reise.errors import InvalidTravelClaimError
 ZERO = Decimal("0.00")
 ORE = Decimal("0.01")
 MAX_AUTOPASS_CSV_BYTES = 5 * 1024 * 1024
+MAX_AUTOPASS_CSV_ROWS = 5_000
 
 _SPACE_CHARS = re.compile(r"[\s\u00a0\u2009\u202f]+")
-_CURRENCY_WRAP = re.compile(r"^(?:NOK|KR\.?)\s*|\s*(?:NOK|KR\.?)$", re.IGNORECASE)
+_MAX_AMOUNT_TEXT_LEN = 64
+_CURRENCY_PREFIX = re.compile(r"^(?:NOK|KR\.?)\s*", re.IGNORECASE)
+_CURRENCY_SUFFIX = re.compile(r"(?:NOK|KR\.?)$", re.IGNORECASE)
 _ISO_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$")
 _NO_DATE = re.compile(r"^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})(?:\s.*)?$")
 
@@ -224,10 +227,11 @@ def _parse_date(raw: str) -> date | None:
 
 def _parse_amount(raw: str) -> Decimal | None:
     text = raw.strip()
-    if not text or text in ("-", "--"):
+    if not text or len(text) > _MAX_AMOUNT_TEXT_LEN or text in ("-", "--"):
         return None
     text = text.replace("\u2212", "-").replace("\u2013", "-")
-    text = _CURRENCY_WRAP.sub("", text).strip()
+    text = _CURRENCY_PREFIX.sub("", text).strip()
+    text = _CURRENCY_SUFFIX.sub("", text).strip()
     text = _SPACE_CHARS.sub("", text)
     if not text:
         return None
@@ -295,10 +299,17 @@ def parse_autopass_csv(content: bytes) -> ParsedAutopassStatement:
     candidates: list[tuple[int, date, str, str | None, str | None, Decimal]] = []
     warnings: list[str] = []
     skipped = 0
+    non_empty_rows = 0
 
     for row_no, row in enumerate(raw_rows, start=2):
         if not row or not any(c.strip() for c in row):
             continue
+        non_empty_rows += 1
+        if non_empty_rows > MAX_AUTOPASS_CSV_ROWS:
+            raise InvalidTravelClaimError(
+                f"AutoPASS CSV-filen inneholder mer enn {MAX_AUTOPASS_CSV_ROWS} rader. "
+                "Del opp filen i mindre perioder før import"
+            )
         raw_date = _cell(row, date_idx)
         parsed_date = _parse_date(raw_date)
         if parsed_date is None:

@@ -62,6 +62,7 @@ from ._common import (
     is_line_matched_clause,
     reversed_vouchers,
 )
+from .sources import closing_balance_holds
 from .suggestions import connected_accounts_by_bank_account
 
 # --- Multi-bank-account GL mapping & balance comparison (#73) ---------------------
@@ -380,6 +381,47 @@ async def compare_all_bank_account_balances(
     return [gl_overrides[item.bank_account_id] for item in raw_results]
 
 
+async def _newest_statement_with_balance(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    bank_account_id: int,
+    until: date | None,
+    include_psd2: bool,
+) -> BankStatement | None:
+    """The newest statement whose closing balance can be compared with the ledger."""
+    query = (
+        select(
+            BankStatement,
+            BankStatementFile.camt_version,
+        )
+        .join(BankStatementFile, BankStatementFile.id == BankStatement.file_id)
+        .where(
+            BankStatement.company_id == company_id,
+            BankStatement.bank_account_id == bank_account_id,
+            BankStatement.has_verified_balance.is_(True),
+        )
+        .order_by(BankStatement.to_date.desc(), BankStatement.id.desc())
+    )
+    if not include_psd2:
+        from myntos.integrations import open_banking
+
+        query = query.where(
+            BankStatementFile.camt_version.notin_(open_banking.psd2_statement_formats())
+        )
+    if until is not None:
+        query = query.where(BankStatement.to_date <= until)
+    for statement, statement_format in (await db.execute(query)).tuples():
+        if closing_balance_holds(
+            statement_format=statement_format,
+            verified=True,
+            imported_at=statement.imported_at,
+            to_date=statement.to_date,
+        ):
+            return statement
+    return None
+
+
 async def _compare_single_account(
     db: AsyncSession,
     *,
@@ -389,19 +431,12 @@ async def _compare_single_account(
     connected_account: BankConnectedAccount | None = None,
     include_psd2: bool = True,
 ) -> BankAccountBalanceComparison:
-    stmt_query = select(BankStatement).where(
-        BankStatement.company_id == company.id,
-        BankStatement.bank_account_id == bank_account.id,
-        BankStatement.has_verified_balance.is_(True),
-    )
-    if not include_psd2:
-        stmt_query = stmt_query.join(
-            BankStatementFile, BankStatementFile.id == BankStatement.file_id
-        ).where(BankStatementFile.camt_version != "ztl-v2")
-    if as_of is not None:
-        stmt_query = stmt_query.where(BankStatement.to_date <= as_of)
-    latest_stmt = await db.scalar(
-        stmt_query.order_by(BankStatement.to_date.desc(), BankStatement.id.desc()).limit(1)
+    latest_stmt = await _newest_statement_with_balance(
+        db,
+        company_id=company.id,
+        bank_account_id=bank_account.id,
+        until=as_of,
+        include_psd2=include_psd2,
     )
 
     cutoff = as_of or (
@@ -426,10 +461,12 @@ async def _compare_single_account(
         ~is_line_matched_clause(),
     )
     if not include_psd2:
+        from myntos.integrations import open_banking
+
         unmatched_query = (
             unmatched_query.join(BankStatement, BankStatement.id == BankStatementLine.statement_id)
             .join(BankStatementFile, BankStatementFile.id == BankStatement.file_id)
-            .where(BankStatementFile.camt_version != "ztl-v2")
+            .where(BankStatementFile.camt_version.notin_(open_banking.psd2_statement_formats()))
         )
     unmatched_count_raw = await db.scalar(unmatched_query)
     unmatched_count = int(unmatched_count_raw or 0)
@@ -563,16 +600,28 @@ async def split_voucher_across_lines(
 
     # Check voucher is not already matched anywhere (1:1, 1:N, or N:1).
     already_single = await db.scalar(
-        select(BankStatementLine.id).where(BankStatementLine.transaction_pk == voucher.id)
+        select(BankStatementLine.id).where(
+            BankStatementLine.company_id == company.id,
+            BankStatementLine.transaction_pk == voucher.id,
+        )
     )
     already_multi = await db.scalar(
-        select(BankLineVoucherMatch.id).where(BankLineVoucherMatch.transaction_pk == voucher.id)
+        select(BankLineVoucherMatch.id).where(
+            BankLineVoucherMatch.company_id == company.id,
+            BankLineVoucherMatch.transaction_pk == voucher.id,
+        )
     )
     already_split = await db.scalar(
-        select(BankVoucherSplitLine.id).where(BankVoucherSplitLine.transaction_pk == voucher.id)
+        select(BankVoucherSplitLine.id).where(
+            BankVoucherSplitLine.company_id == company.id,
+            BankVoucherSplitLine.transaction_pk == voucher.id,
+        )
     )
     already_transfer = await db.scalar(
-        select(BankLineTransferPair.id).where(BankLineTransferPair.transaction_pk == voucher.id)
+        select(BankLineTransferPair.id).where(
+            BankLineTransferPair.company_id == company.id,
+            BankLineTransferPair.transaction_pk == voucher.id,
+        )
     )
     if (
         already_single is not None
@@ -588,7 +637,8 @@ async def split_voucher_across_lines(
     already_split_lines = set(
         await db.scalars(
             select(BankVoucherSplitLine.bank_line_id).where(
-                BankVoucherSplitLine.bank_line_id.in_(unique_line_pks)
+                BankVoucherSplitLine.company_id == company.id,
+                BankVoucherSplitLine.bank_line_id.in_(unique_line_pks),
             )
         )
     )

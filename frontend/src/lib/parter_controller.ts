@@ -68,6 +68,7 @@ export function mountParterPage(): void {
 
   let company: Company;
   let mayWrite = false;
+  let canReadBooks = false;
   let currentParties: Party[] = [];
   let editingParty: Party | null = null;
   const registerResults = new Map<number, RegisterCheckItem>();
@@ -225,23 +226,27 @@ export function mountParterPage(): void {
       }
 
       const regCell = document.createElement('td');
-      const checked = registerResults.get(party.id);
-      if (checked !== undefined) {
-        renderRegisterDetails(regCell, checked);
-      } else if (party.orgnr === null) {
-        const none = document.createElement('span');
-        none.className = 'reg-badge tone-muted';
-        none.textContent = t('Uten orgnr', 'No org. no.');
-        regCell.append(none);
-      } else {
-        regCell.textContent = t('Ikke sjekket', 'Not checked');
+      regCell.setAttribute('data-books-only', '');
+      regCell.hidden = !canReadBooks;
+      if (canReadBooks) {
+        const checked = registerResults.get(party.id);
+        if (checked !== undefined) {
+          renderRegisterDetails(regCell, checked);
+        } else if (party.orgnr === null) {
+          const none = document.createElement('span');
+          none.className = 'reg-badge tone-muted';
+          none.textContent = t('Uten orgnr', 'No org. no.');
+          regCell.append(none);
+        } else {
+          regCell.textContent = t('Ikke sjekket', 'Not checked');
+        }
       }
 
       const actions = document.createElement('td');
       const actionsWrap = document.createElement('div');
       actionsWrap.className = 'row-actions';
 
-      if (party.orgnr !== null) {
+      if (canReadBooks && party.orgnr !== null) {
         const checkBtn = document.createElement('button');
         checkBtn.type = 'button';
         checkBtn.className = 'btn-link';
@@ -287,7 +292,7 @@ export function mountParterPage(): void {
       reopenDocuments();
     }
     show(el('#parties-empty'), visible.length === 0);
-    batchCheckBtn.disabled = visible.length === 0;
+    batchCheckBtn.disabled = !canReadBooks || visible.length === 0;
   }
 
   el<HTMLInputElement>('#party-search').addEventListener('input', () => {
@@ -473,7 +478,7 @@ export function mountParterPage(): void {
   async function refresh(): Promise<void> {
     const [parties, archive] = await Promise.all([
       listParties(company.id),
-      listArchiveDocuments(company.id).catch(() => null),
+      canReadBooks ? listArchiveDocuments(company.id).catch(() => null) : Promise.resolve(null),
     ]);
     archiveDocs = archive;
     render(parties);
@@ -570,7 +575,7 @@ export function mountParterPage(): void {
 
     const data = new FormData(form);
     void createParty(company.id, {
-      party_type: data.get('party_type') === 'leverandor' ? 'leverandor' : 'kunde',
+      party_type: canReadBooks && data.get('party_type') === 'leverandor' ? 'leverandor' : 'kunde',
       name,
       orgnr,
       email,
@@ -627,7 +632,12 @@ export function mountParterPage(): void {
       company = current;
 
       el('#company-name').textContent = company.name;
-      mayWrite = canInCompany(company, 'ledger:write');
+      mayWrite = canInCompany(company, 'customers:write');
+      canReadBooks = canInCompany(company, 'ledger:read');
+      if (!canReadBooks) {
+        setTypeRadios('kunde', false);
+        el<HTMLSelectElement>('#party-type-filter').value = 'kunde';
+      }
       show(el('#form-card'), mayWrite);
       show(el('#readonly'), !mayWrite);
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import NoReturn
 
 from fastapi import Request
@@ -18,6 +19,7 @@ from myntos.api.key_scopes import (
     post_when_of,
 )
 from myntos.api.psd2_gate import dynamic_psd2_label as _dynamic_psd2_label
+from myntos.api.psd2_gate import parse_int_path_param
 from myntos.auth import agent_keys, approvals, idempotency, integration_keys
 from myntos.auth.agent_keys import KeyAccess
 from myntos.core.config import get_settings
@@ -81,6 +83,173 @@ async def refuse_key(
                 )
             )
     raise error
+
+
+_TILBUD_QUOTE_READ_RE = re.compile(r"^/tilbud(?:/\d+(?:/pdf)?)?$")
+_TILBUD_PARTY_RE = re.compile(r"^/parties(?:/\d+)?$")
+_TILBUD_PRODUCT_RE = re.compile(r"^/produkter(?:/\d+)?$")
+_TILBUD_PAKKSEDDEL_RE = re.compile(r"^/utsendelse/tilbud/\d+/pakkseddel\.pdf$")
+_TILBUD_SHARE_LINK_DELETE_RE = re.compile(r"^/utsendelse/delingslenker/\d+$")
+_FAKTURA_DOC_GET_RE = re.compile(
+    r"^/faktura/\d+(?:/(?:kontroll|ehf|pdf|pdf-med-vedlegg|forsendelse|purringer(?:/\d+/pdf)?))?$"
+)
+_FAKTURA_DOC_POST_RE = re.compile(
+    r"^/faktura/\d+/(?:kopier|utsted|kreditnota|endre-dato(?:/forhandsvis)?|send|forsendelse/oppdater|purringer(?:/forhandsvis)?)$"
+)
+_FAKTURA_DOC_PATCH_RE = re.compile(r"^/faktura/\d+(?:/forfallsdato)?$")
+_FAKTURA_DOC_ITEM_RE = re.compile(r"^/faktura/\d+$")
+_FAKTURA_PEPPOL_SETTLE_RE = re.compile(r"^/peppol/sendinger/\d+/avklar$")
+_FAKTURA_RECURRING_GET_RE = re.compile(
+    r"^/faste-fakturaer/\d+/(?:forhandsvis|forhandsvis-pdf|historikk)$"
+)
+_FAKTURA_RECURRING_POST_RE = re.compile(r"^/faste-fakturaer/\d+/(?:generer|kjor)$")
+_FAKTURA_RECURRING_ITEM_RE = re.compile(r"^/faste-fakturaer/\d+$")
+_FAKTURA_RECURRING_AUTO_RE = re.compile(r"^/faste-fakturaer/\d+/automatisering$")
+_FAKTURA_QUOTE_POST_RE = re.compile(r"^/tilbud/\d+/(?:status|til-faktura)$")
+_FAKTURA_PAKKSEDDEL_RE = re.compile(r"^/utsendelse/(?:faktura|tilbud)/\d+/pakkseddel\.pdf$")
+_FAKTURA_VEDLEGG_GET_RE = re.compile(r"^/utsendelse/faktura/\d+/vedlegg(?:/\d+)?$")
+_FAKTURA_VEDLEGG_POST_RE = re.compile(r"^/utsendelse/faktura/\d+/vedlegg$")
+_FAKTURA_VEDLEGG_DEL_RE = re.compile(r"^/utsendelse/faktura/\d+/vedlegg/\d+$")
+_FAKTURA_GROUP_GET_RE = re.compile(r"^/utsendelse/kundegrupper(?:/\d+)?$")
+_FAKTURA_GROUP_POST_RE = re.compile(r"^/utsendelse/kundegrupper/\d+/(?:medlemmer|massefakturer)$")
+_FAKTURA_GROUP_PATCH_RE = re.compile(r"^/utsendelse/kundegrupper/\d+$")
+_FAKTURA_GROUP_DEL_RE = re.compile(r"^/utsendelse/kundegrupper/\d+(?:/medlemmer/\d+)?$")
+
+
+def _is_allowed_faktura_path(method: str, subpath: str) -> bool:
+    """Whether ``OrganizationRole.FAKTURA`` (``faktura``) may access ``subpath``.
+
+    Structural fail-closed wall for the zero-books sales & invoicing role:
+    allows outgoing sales invoices, credit notes, reminders, recurring invoices,
+    quotes/orders (including quote-to-invoice conversion), customers, products,
+    and outbound delivery while blocking payment booking (``innbetalinger``,
+    ``utbetalinger``), bad-debt write-offs (``tapsfor``), incoming EHF/Peppol
+    registration, general ledger, bank/PSD2, suppliers, payroll, filings, and
+    company settings before any handler runs.
+    """
+    verb = method.upper()
+    if verb == "GET":
+        return (
+            subpath
+            in (
+                "",
+                "/sikkerhet/2fa-policy",
+                "/peppol",
+                "/peppol/mottaker",
+                "/faktura",
+                "/faktura/logo",
+                "/faktura/nummerserie",
+                "/faktura/neste-nummer",
+                "/faktura/valutakurs",
+                "/faktura/utseende/eksempel",
+                "/faktura/epost-utseende/eksempel",
+                "/faste-fakturaer",
+                "/faste-fakturaer/oppsett",
+                "/utsendelse/delingslenker",
+                "/utsendelse/epost/status",
+                "/utsendelse/epost/logg",
+                "/utsendelse/purreplan",
+                "/utsendelse/purreplan/forfalte",
+            )
+            or bool(_FAKTURA_DOC_GET_RE.match(subpath))
+            or bool(_FAKTURA_RECURRING_GET_RE.match(subpath))
+            or bool(_TILBUD_QUOTE_READ_RE.match(subpath))
+            or bool(_TILBUD_PARTY_RE.match(subpath))
+            or bool(_TILBUD_PRODUCT_RE.match(subpath))
+            or bool(_FAKTURA_PAKKSEDDEL_RE.match(subpath))
+            or bool(_FAKTURA_VEDLEGG_GET_RE.match(subpath))
+            or bool(_FAKTURA_GROUP_GET_RE.match(subpath))
+        )
+    if verb == "POST":
+        return (
+            subpath
+            in (
+                "/faktura",
+                "/faste-fakturaer",
+                "/faste-fakturaer/forhandsvis",
+                "/faste-fakturaer/forhandsvis-pdf",
+                "/faste-fakturaer/generer-forfalte",
+                "/tilbud",
+                "/parties",
+                "/produkter",
+                "/utsendelse/delingslenker",
+                "/utsendelse/epost/send",
+                "/utsendelse/kundegrupper",
+                "/utsendelse/purreplan/kjor",
+                "/utsendelse/inkasso/eksport",
+            )
+            or bool(_FAKTURA_DOC_POST_RE.match(subpath))
+            or bool(_FAKTURA_PEPPOL_SETTLE_RE.match(subpath))
+            or bool(_FAKTURA_RECURRING_POST_RE.match(subpath))
+            or bool(_FAKTURA_QUOTE_POST_RE.match(subpath))
+            or bool(_FAKTURA_VEDLEGG_POST_RE.match(subpath))
+            or bool(_FAKTURA_GROUP_POST_RE.match(subpath))
+        )
+    if verb == "PATCH":
+        return (
+            bool(_FAKTURA_DOC_PATCH_RE.match(subpath))
+            or bool(_FAKTURA_RECURRING_ITEM_RE.match(subpath))
+            or bool(re.match(r"^/tilbud/\d+$", subpath))
+            or bool(re.match(r"^/parties/\d+$", subpath))
+            or bool(re.match(r"^/produkter/\d+$", subpath))
+            or bool(_FAKTURA_GROUP_PATCH_RE.match(subpath))
+        )
+    if verb == "PUT":
+        return bool(_FAKTURA_RECURRING_AUTO_RE.match(subpath))
+    if verb == "DELETE":
+        return (
+            bool(_FAKTURA_DOC_ITEM_RE.match(subpath))
+            or bool(_FAKTURA_RECURRING_ITEM_RE.match(subpath))
+            or bool(re.match(r"^/tilbud/\d+$", subpath))
+            or bool(re.match(r"^/produkter/\d+$", subpath))
+            or bool(_TILBUD_SHARE_LINK_DELETE_RE.match(subpath))
+            or bool(_FAKTURA_VEDLEGG_DEL_RE.match(subpath))
+            or bool(_FAKTURA_GROUP_DEL_RE.match(subpath))
+        )
+    return False
+
+
+def _is_allowed_tilbud_path(method: str, subpath: str) -> bool:
+    """Whether ``OrganizationRole.TILBUD`` (``tilbud``) may access ``subpath``.
+
+    Structural fail-closed wall mirroring ``_is_allowed_employee_path``: every
+    company route outside quotes/order confirmations, customers, read-only
+    products, and quote delivery is denied before any handler runs. Invoice
+    conversion (``POST /tilbud/{id}/til-faktura``) is intentionally excluded.
+    """
+    verb = method.upper()
+    if verb == "GET":
+        return (
+            subpath
+            in (
+                "",
+                "/sikkerhet/2fa-policy",
+                "/faktura/logo",
+                "/utsendelse/delingslenker",
+                "/utsendelse/epost/status",
+                "/utsendelse/epost/logg",
+            )
+            or bool(_TILBUD_QUOTE_READ_RE.match(subpath))
+            or bool(_TILBUD_PARTY_RE.match(subpath))
+            or bool(_TILBUD_PRODUCT_RE.match(subpath))
+            or bool(_TILBUD_PAKKSEDDEL_RE.match(subpath))
+        )
+    if verb == "POST":
+        return subpath in (
+            "/tilbud",
+            "/parties",
+            "/utsendelse/delingslenker",
+            "/utsendelse/epost/send",
+        ) or bool(re.match(r"^/tilbud/\d+/status$", subpath))
+    if verb == "PATCH":
+        return bool(re.match(r"^/tilbud/\d+$", subpath)) or bool(
+            re.match(r"^/parties/\d+$", subpath)
+        )
+    if verb == "DELETE":
+        return bool(re.match(r"^/tilbud/\d+$", subpath)) or bool(
+            _TILBUD_SHARE_LINK_DELETE_RE.match(subpath)
+        )
+    return False
 
 
 def _is_allowed_employee_path(method: str, subpath: str) -> bool:
@@ -156,6 +325,36 @@ async def enforce_company_access_gates(
             if key_access is not None:
                 await refuse_key(db, post, key_access, refusal_err)
             raise refusal_err
+    elif membership.role is OrganizationRole.FAKTURA:
+        normalized_path = request.url.path.rstrip("/")
+        company_prefix = f"/api/v1/companies/{company.id}"
+        subpath = (
+            normalized_path.removeprefix(company_prefix)
+            if normalized_path.startswith(company_prefix)
+            else normalized_path
+        )
+        if not _is_allowed_faktura_path(request.method, subpath):
+            from myntos.domain.identity.errors import PermissionDeniedError
+
+            refusal_err = PermissionDeniedError("role 'faktura' lacks access to accounting routes")
+            if key_access is not None:
+                await refuse_key(db, post, key_access, refusal_err)
+            raise refusal_err
+    elif membership.role is OrganizationRole.TILBUD:
+        normalized_path = request.url.path.rstrip("/")
+        company_prefix = f"/api/v1/companies/{company.id}"
+        subpath = (
+            normalized_path.removeprefix(company_prefix)
+            if normalized_path.startswith(company_prefix)
+            else normalized_path
+        )
+        if not _is_allowed_tilbud_path(request.method, subpath):
+            from myntos.domain.identity.errors import PermissionDeniedError
+
+            refusal_err = PermissionDeniedError("role 'tilbud' lacks access to accounting routes")
+            if key_access is not None:
+                await refuse_key(db, post, key_access, refusal_err)
+            raise refusal_err
 
 
 _FALSY_FLAG_STRINGS = frozenset({"", "0", "false", "f", "n", "no", "off"})
@@ -212,12 +411,19 @@ async def resolve_effective_key_scope(
                     declared_ok = int(content_length.strip()) <= max_bytes
                 except ValueError:
                     declared_ok = False
-            if declared_ok:
+            if not declared_ok:
+                # Fail closed: if Content-Length is invalid or exceeds max_bytes,
+                # escalate to POST rather than letting a write-only key skip the
+                # post_when_body inspection.
+                escalate = True
+            else:
                 raw_body = await request.body()
-                if raw_body and len(raw_body) <= max_bytes:
+                if len(raw_body) > max_bytes:
+                    escalate = True
+                elif raw_body:
                     try:
                         parsed = json.loads(raw_body)
-                    except (ValueError, UnicodeDecodeError):
+                    except (ValueError, UnicodeDecodeError, RecursionError):
                         parsed = None
                     if isinstance(parsed, dict) and body_field in parsed:
                         escalate = _is_truthy_flag(parsed[body_field])
@@ -225,6 +431,52 @@ async def resolve_effective_key_scope(
     if escalate:
         return AgentKeyScope.POST, post_approval_label_of(route)
     return needed, None
+
+
+async def resolve_dynamic_key_scope(
+    request: Request, db: AsyncSession, company_id: int
+) -> tuple[AgentKeyScope, str] | None:
+    """Escalate ``key_write`` routes to ``AgentKeyScope.POST`` based on target capabilities.
+
+    For ``POST .../koblinger/{connection_id}/synkroniser``, direct bank
+    connectors (:class:`~myntos.domain.koblinger.base.BankConnectorAdapter`)
+    archive immutable bank statements into the bilag archive and therefore
+    require ``post`` scope (direct or ask-first approval), whereas commerce/POS
+    connectors only stage events and stay on ``write``.
+    """
+    if request.method.upper() != "POST":
+        return None
+    route = request.scope.get("route")
+    raw_path = getattr(route, "path", None)
+    if not isinstance(raw_path, str):
+        return None
+    normalized = raw_path.removeprefix("/api/v1")
+    if normalized != "/companies/{company_id}/koblinger/{connection_id}/synkroniser":
+        return None
+    conn_id = parse_int_path_param(request.path_params.get("connection_id"))
+    if conn_id is None or conn_id <= 0:
+        return None
+    from sqlalchemy import select
+
+    from myntos.domain.koblinger.adapters import get_adapter
+    from myntos.domain.koblinger.adapters.bank import BankConnectorAdapter
+    from myntos.domain.koblinger.models import CommerceConnection
+
+    provider = await db.scalar(
+        select(CommerceConnection.provider).where(
+            CommerceConnection.id == conn_id,
+            CommerceConnection.company_id == company_id,
+        )
+    )
+    if not provider:
+        return None
+    try:
+        adapter = get_adapter(provider)
+    except (KeyError, ValueError):
+        return None
+    if isinstance(adapter, BankConnectorAdapter):
+        return AgentKeyScope.POST, "synkronisere banktransaksjoner fra tilkoblet bank"
+    return None
 
 
 async def admit_key(request: Request, db: AsyncSession, post: Mailer, access: KeyAccess) -> None:
@@ -288,12 +540,24 @@ async def admit_key(request: Request, db: AsyncSession, post: Mailer, access: Ke
             user=access.user,
             key_access=access,
         )
+    if needed is AgentKeyScope.WRITE:
+        dynamic_scope = await resolve_dynamic_key_scope(request, db, key.company_id)
+        if dynamic_scope is not None:
+            needed, escalated_label = dynamic_scope
+            if needed not in key.scope_set and needed not in key.approval_scope_set:
+                await refuse_key(
+                    db,
+                    post,
+                    access,
+                    MissingScopeError(
+                        "nøkkelen mangler tilgangen «post» for å synkronisere "
+                        "banktransaksjoner inn i bilagsarkivet"
+                    ),
+                )
     is_preview = _key_scopes.is_preview_route(route)
     is_send = _key_scopes.is_send_route(route)
     can_read_books = has_permission(effective_role, Permission.LEDGER_READ)
-    if (not is_preview and not agent_keys.role_allows_scope(effective_role, needed)) or (
-        is_send and not can_read_books
-    ):
+    if not agent_keys.role_allows_scope(effective_role, needed) or (is_send and not can_read_books):
         from myntos.domain.identity.errors import PermissionDeniedError
 
         await refuse_key(
@@ -304,9 +568,6 @@ async def admit_key(request: Request, db: AsyncSession, post: Mailer, access: Ke
                 f"role '{effective_role.value}' lacks permission for scope '{needed.value}'"
             ),
         )
-    await idempotency.claim_or_replay(
-        request, actor_key=f"key:{key.id}", company_scope=key.company_id
-    )
     always_approve = _key_scopes.is_always_approve_route(route)
     is_psd2_route = _key_scopes.is_psd2_route(route)
     is_mottak_mail_route = _key_scopes.is_mottak_mail_route(route)
@@ -320,12 +581,19 @@ async def admit_key(request: Request, db: AsyncSession, post: Mailer, access: Ke
         if (not is_psd2_route and not key.psd2_read_allowed and can_read_books)
         else None
     )
-    if (
+    direct_allowed = (
         not psd2_hold_needed
         and not mottak_mail_hold_needed
         and dynamic_psd2_label is None
         and (is_preview or (needed in key.scope_set and not is_send and not always_approve_hold))
-    ):
+    )
+    await idempotency.claim_or_replay(
+        request,
+        actor_key=f"key:{key.id}",
+        company_scope=key.company_id,
+        require_approval_replay=not direct_allowed,
+    )
+    if direct_allowed:
         return
     label = dynamic_psd2_label or escalated_label or approval_label_of(route)
     if label is None:

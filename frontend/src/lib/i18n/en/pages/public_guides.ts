@@ -12,8 +12,8 @@ const EXACT: Record<string, string> = {
   // ===========================================================================
   // /bankpriser/: Business bank pricing
   // ===========================================================================
-  'Pris på bedriftskonto: bankpriser, integrasjon og KID/OCR | Myntos':
-    'Business bank account prices: online banking, integration and KID/OCR | Myntos',
+  'Billigste bedriftskonto (2027): bankpriser og KID/OCR | Myntos':
+    'Cheapest business bank account (2027): bank prices and KID/OCR | Myntos',
   Bankpriser: 'Bank pricing',
   'Hva koster det å drive bedriftskonto i Norge, koble kontoen til et regnskapsprogram og ta imot betalinger med KID og OCR? Tallene under er lest direkte fra bankenes egne prislister, med kilde og kontrolldato på hver rad.':
     'What does it cost to run a business bank account in Norway, connect it to an accounting program, and receive payments with KID and OCR? The figures below are read directly from each bank\'s own price list, with source and verification date on every row.',
@@ -1095,7 +1095,6 @@ const EXACT: Record<string, string> = {
   'Myntos på myntos.no er gratis for alltid (0 kr/mnd) med ferdig Altinn-, EHF- og KI-oppsett i Norge og EU/EØS, og du kan når som helst eksportere hele regnskapet som SAF-T eller portabel ZIP.':
     'Myntos on myntos.no is free forever (NOK 0/mo) with ready-to-use Altinn, EHF, and AI hosting in Norway and the EU/EEA, and you can export your entire books as SAF-T or portable ZIP at any time.',
   'Opprett gratis konto': 'Create a free account',
-  'Gå til oversikten': 'Go to overview',
   'Se alle funksjoner': 'See all features',
 
   // --- /ki/selvhosting/ ---
@@ -1137,8 +1136,8 @@ const EXACT: Record<string, string> = {
   'Qwen 2.5 14B, Mistral Small 24B, Gemma 3 12B/27B':
     'Qwen 2.5 14B, Mistral Small 24B, or Gemma 3 12B/27B',
   '12–24 GB VRAM (RTX 3090 / 4090 / Mac Studio)': '12–24 GB VRAM (RTX 3090, 4090, or Mac Studio)',
-  'Vanskelige bilag, «Dyp KI-analyse», «KI-revisor»':
-    'Complex receipts, "Deep AI analysis", "AI auditor"',
+  'Vanskelige bilag, «Dyp analyse», «KI-revisor»':
+    'Complex receipts, "Deep analysis", "AI auditor"',
   'Qwen 3 32B (tenkende), DeepSeek-R1 Distill 32B, GPT-OSS':
     'Qwen 3 32B (reasoning), DeepSeek-R1 Distill 32B, GPT-OSS',
   '24–48+ GB VRAM (eller leid EU-GPU)': '24–48+ GB VRAM (or a rented EU GPU)',

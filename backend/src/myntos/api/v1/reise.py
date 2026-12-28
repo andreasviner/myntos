@@ -16,7 +16,7 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
-from myntos.api.files import file_response
+from myntos.api.files import file_response, read_upload_capped
 from myntos.api.v1.reise_schemas import (
     AppendTripRequest,
     AutopassImportResponse,
@@ -42,8 +42,10 @@ from myntos.api.v1.reise_schemas import (
     build_claim_response as _claim_response,
 )
 from myntos.core.clock import oslo_today as _today
+from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.chart import REISE_JOURNAL_ID
+from myntos.domain.reise import autopass as reise_autopass
 from myntos.domain.reise import pdf as reise_pdf
 from myntos.domain.reise import rates as rate_rules
 from myntos.domain.reise import service
@@ -503,8 +505,8 @@ async def approve_travel_claim(
     that cumulative yearly driving stays strictly below 6 000 km per vehicle.
 
     Refusals: 404 ``travel_claim_not_found``, 409 ``claim_not_approvable``,
-    422 ``enk_km_cap_exceeded``. Requires role Medlem or above and scope
-    ``write``.
+    422 ``enk_km_cap_exceeded``. Requires role Medlem or above; human-only
+    (closed to API keys).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     await service.approve_claim(
@@ -720,7 +722,7 @@ async def attach_claim_receipt(
     Requires role Medlem or above and scope ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    content = await file.read()
+    content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
     attachment = await service.attach_receipt(
         db,
         storage,
@@ -762,7 +764,7 @@ async def import_claim_autopass_csv(
     ``invalid_travel_claim``. Requires role Medlem or above and scope ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    content = await file.read()
+    content = await read_upload_capped(file, max_bytes=reise_autopass.MAX_AUTOPASS_CSV_BYTES)
     res = await service.import_autopass_csv(
         db,
         company=context.company,

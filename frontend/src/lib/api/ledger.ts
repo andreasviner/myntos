@@ -98,6 +98,27 @@ export const readSaldobalanse = (companyId: number, file: File): Promise<Opening
   return request<OpeningReview>(`${openingPath(companyId)}/saldobalanse`, { method: 'POST', body: form });
 };
 
+export interface OpeningPdfPreview extends OpeningReview {
+  balanced: boolean;
+  income_statement_lines: OpeningLine[];
+  warnings: string[];
+  extraction_method: 'deterministic' | 'ki_fallback';
+  page_count: number;
+}
+
+/** Reads a saldobalanse or årsregnskap PDF into editable opening lines. Nothing is posted or kept. */
+export const previewOpeningBalancePdf = (
+  companyId: number,
+  file: File,
+): Promise<OpeningPdfPreview> => {
+  const form = new FormData();
+  form.append('file', file);
+  return request<OpeningPdfPreview>(`${openingPath(companyId)}/pdf/forhandsvis`, {
+    method: 'POST',
+    body: form,
+  });
+};
+
 /** An account a SAF-T file has a balance on that the kontoplan does not have yet. */
 export interface SaftAccountToAdd {
   number: string;

@@ -471,6 +471,12 @@ function updateLanguageSwitchers(lang: AppLanguage): void {
   )) {
     try {
       const url = new URL(link.href);
+      if (
+        (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+        (url.hostname !== 'timelister.myntos.no' && url.hostname !== 'ansatt.myntos.no')
+      ) {
+        continue;
+      }
       if (lang === 'en') url.searchParams.set('lang', 'en');
       else url.searchParams.delete('lang');
       link.href = url.toString();
@@ -485,12 +491,13 @@ function updateLanguageSwitchers(lang: AppLanguage): void {
       const attrHref = typeof link.getAttribute === 'function' ? link.getAttribute('href') : null;
       const rawHref = attrHref ?? link.href;
       if (!rawHref) continue;
-      const isRelative = rawHref.startsWith('/');
+      const isRelative = rawHref.startsWith('/') && !rawHref.startsWith('//');
       const base =
         typeof window !== 'undefined' && window.location?.origin
           ? window.location.origin
           : 'https://myntos.no';
       const url = isRelative ? new URL(rawHref, base) : new URL(link.href || rawHref);
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') continue;
       if (!API_LANG_LINK_PATH.test(url.pathname)) continue;
       url.searchParams.set('lang', lang);
       link.href = isRelative ? `${url.pathname}${url.search}${url.hash}` : url.toString();

@@ -23,6 +23,7 @@ import { parseNorwegianAmount } from '../number_parse';
 import { isVatActiveOn } from '../oppgjor';
 import { parseInvoiceLines, productToInvoiceLine, type RawInvoiceLine } from '../produkter';
 import { DOCUMENT_TEXT_ATTR, documentLanguage } from '../spellcheck';
+import { buildFakturaBookingContext } from './booking_context';
 import { blankBuyerField, getBuyerField } from './buyer_fields';
 import { blank, focusLineField, setField, value } from './dom';
 import {
@@ -613,54 +614,76 @@ export function buildPayload(ctx: FakturaContext) {
   const partyId = ctx.dom.partySelect.value === '' ? null : Number(ctx.dom.partySelect.value);
   const language = (value(ctx.dom.form, 'language') === 'en' ? 'en' : 'nb') as InvoiceLanguage;
   const pdfStyle = ctx.actions.selectedFormPdfStyle();
+  const internalNoteVal =
+    ctx.state.editing !== null
+      ? value(ctx.dom.form, 'internal_note')
+      : blank(ctx.dom, 'internal_note');
+  const baseBody = {
+    party_id: partyId,
+    // Only sent when no registered customer was chosen: the backend takes the
+    // party's own details in that case, and sending both would invite them to
+    // disagree. On an existing draft, send empty string when cleared so the
+    // backend updates all manual buyer fields rather than ignoring them.
+    buyer_name:
+      partyId === null
+        ? ctx.state.editing !== null
+          ? getBuyerField(ctx, 'buyer_name')
+          : blankBuyerField(ctx, 'buyer_name')
+        : null,
+    buyer_orgnr: partyId === null ? blankBuyerField(ctx, 'buyer_orgnr') : null,
+    buyer_address_line: partyId === null ? blankBuyerField(ctx, 'buyer_address_line') : null,
+    buyer_postal_code: partyId === null ? blankBuyerField(ctx, 'buyer_postal_code') : null,
+    buyer_city: partyId === null ? blankBuyerField(ctx, 'buyer_city') : null,
+    buyer_country: partyId === null ? (blankBuyerField(ctx, 'buyer_country') ?? 'NO') : null,
+    buyer_is_business:
+      ctx.dom.form.querySelector<HTMLInputElement>('[name="buyer_is_business"]')?.checked ?? true,
+    issue_date: blank(ctx.dom, 'issue_date'),
+    delivery_date: blank(ctx.dom, 'delivery_date'),
+    delivery_place:
+      ctx.state.editing !== null
+        ? value(ctx.dom.form, 'delivery_place')
+        : blank(ctx.dom, 'delivery_place'),
+    due_date: blank(ctx.dom, 'due_date'),
+    // Som fritekst: en tom streng fjerner referansen på et lagret utkast,
+    // der null betyr «la stå».
+    buyer_reference:
+      ctx.state.editing !== null
+        ? value(ctx.dom.form, 'buyer_reference')
+        : blank(ctx.dom, 'buyer_reference'),
+    order_reference:
+      ctx.state.editing !== null
+        ? value(ctx.dom.form, 'order_reference')
+        : blank(ctx.dom, 'order_reference'),
+    ...(() => {
+      const rawProj = value(ctx.dom.form, 'project_id').trim();
+      if (rawProj !== '') {
+        const parsed = Number(rawProj);
+        if (Number.isSafeInteger(parsed) && parsed > 0) return { project_id: parsed };
+      }
+      return ctx.state.editing !== null ? { project_id: null } : {};
+    })(),
+    ...ctx.actions.kontoPayload(),
+    ...ctx.actions.kidPayload(),
+    ...fx.value,
+    ...discount.value,
+    language,
+    pdf_style: pdfStyle,
+    note: ctx.state.editing !== null ? value(ctx.dom.form, 'note') : blank(ctx.dom, 'note'),
+    internal_note: internalNoteVal,
+    reverse_charge:
+      ctx.dom.form.querySelector<HTMLInputElement>('[name="reverse_charge"]')?.checked ?? false,
+    lines: parsedLines.lines,
+  };
+  const bookingContext = buildFakturaBookingContext({
+    internalNote: value(ctx.dom.form, 'internal_note'),
+    userPromptText: ctx.state.lastAiPromptText,
+    lastProposal: ctx.state.lastAiProposal,
+    choices: ctx.state.aiChoices,
+    finalBody: baseBody,
+  });
   return {
     ok: true as const,
-    body: {
-      party_id: partyId,
-      // Only sent when no registered customer was chosen: the backend takes the
-      // party's own details in that case, and sending both would invite them to
-      // disagree. On an existing draft, send empty string when cleared so the
-      // backend updates all manual buyer fields rather than ignoring them.
-      buyer_name:
-        partyId === null
-          ? ctx.state.editing !== null
-            ? getBuyerField(ctx, 'buyer_name')
-            : blankBuyerField(ctx, 'buyer_name')
-          : null,
-      buyer_orgnr: partyId === null ? blankBuyerField(ctx, 'buyer_orgnr') : null,
-      buyer_address_line: partyId === null ? blankBuyerField(ctx, 'buyer_address_line') : null,
-      buyer_postal_code: partyId === null ? blankBuyerField(ctx, 'buyer_postal_code') : null,
-      buyer_city: partyId === null ? blankBuyerField(ctx, 'buyer_city') : null,
-      buyer_country: partyId === null ? (blankBuyerField(ctx, 'buyer_country') ?? 'NO') : null,
-      buyer_is_business:
-        ctx.dom.form.querySelector<HTMLInputElement>('[name="buyer_is_business"]')?.checked ?? true,
-      issue_date: blank(ctx.dom, 'issue_date'),
-      delivery_date: blank(ctx.dom, 'delivery_date'),
-      delivery_place: ctx.state.editing !== null ? value(ctx.dom.form, 'delivery_place') : blank(ctx.dom, 'delivery_place'),
-      due_date: blank(ctx.dom, 'due_date'),
-      // Som fritekst: en tom streng fjerner referansen på et lagret utkast,
-      // der null betyr «la stå».
-      buyer_reference: ctx.state.editing !== null ? value(ctx.dom.form, 'buyer_reference') : blank(ctx.dom, 'buyer_reference'),
-      order_reference: ctx.state.editing !== null ? value(ctx.dom.form, 'order_reference') : blank(ctx.dom, 'order_reference'),
-      ...(() => {
-        const rawProj = value(ctx.dom.form, 'project_id').trim();
-        if (rawProj !== '') {
-          const parsed = Number(rawProj);
-          if (Number.isSafeInteger(parsed) && parsed > 0) return { project_id: parsed };
-        }
-        return ctx.state.editing !== null ? { project_id: null } : {};
-      })(),
-      ...ctx.actions.kontoPayload(),
-      ...ctx.actions.kidPayload(),
-      ...fx.value,
-      ...discount.value,
-      language,
-      pdf_style: pdfStyle,
-      note: ctx.state.editing !== null ? value(ctx.dom.form, 'note') : blank(ctx.dom, 'note'),
-      reverse_charge:
-        ctx.dom.form.querySelector<HTMLInputElement>('[name="reverse_charge"]')?.checked ?? false,
-      lines: parsedLines.lines,
-    },
+    body: bookingContext ? { ...baseBody, booking_context: bookingContext } : baseBody,
   };
 }
 

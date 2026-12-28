@@ -154,6 +154,7 @@ class MomskompensasjonResult:
 
 
 async def _next_member_number(db: AsyncSession, company: Company) -> str:
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     count = int(
         (
             await db.scalar(

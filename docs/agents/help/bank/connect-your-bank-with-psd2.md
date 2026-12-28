@@ -133,9 +133,9 @@ aggregator fee, while manual `camt.053` and `CSV` import, OCR/`camt.054`, and
   estimated cash after owed VAT, and a «Synkroniser» button. Pending BankID
   approvals, expiring consents, completed payments ready to book, and
   unmatched bank lines are surfaced in the adjacent «Trenger handling» queue.
-- **Likviditetsprognose (`/likviditet/`):** «Sanntidssaldo i banken (PSD2)»
+- **Likviditetsprognose (`/likviditet/`):** «Saldo fra banken»
   shows booked vs. available balance, ledger difference, and pending PSD2
-  payments. Tick «Start fra sanntidssaldo i banken (PSD2)» to base the cash
+  payments. Tick «Start fra saldoen i banken» to base the cash
   flow forecast on live bank balance instead of general-ledger balance.
 - **Avstemming (`/avstemming/`):** the bank area displays «Bankkobling (PSD2)»
   sync status and live balance comparison beside ledger account `1920`.

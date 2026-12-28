@@ -7,7 +7,7 @@ import type {
   CompanyCatalogue,
   Direction,
 } from '../api';
-import { normaliseAmount } from '../amount';
+import { formatOreNumber, normaliseAmount } from '../amount';
 import { show } from '../dom';
 import { kroner } from '../format';
 import { t } from '../i18n';
@@ -109,7 +109,7 @@ export function toOre(value: string | null | undefined): number {
 }
 
 export function oreToDecimalString(ore: number): string {
-  return (ore / 100).toFixed(2);
+  return formatOreNumber(ore);
 }
 
 export function draftFromOutcome(

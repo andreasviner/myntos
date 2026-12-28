@@ -1,34 +1,28 @@
 /** Safe DOM markdown rendering and help-article presentation helpers. */
 
+import { safeInternalPath } from '../links';
 import type { HelpArticleButtonItem, HelpArticleMeta } from './types';
 
 /**
  * Resolve a markdown link target to a safe site-relative or http(s) URL.
  * Rejects javascript:, data:, blob:, embedded credentials, control characters,
- * and protocol-relative or backslash-smuggled origins.
+ * backslashes, dot-segment collapses, and protocol-relative origins.
  */
 export function safeMarkdownHref(href: string): string | null {
   const trimmed = href.trim();
-  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed) || trimmed.includes('\\')) return null;
   if (trimmed.startsWith('/')) {
-    if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return null;
-    try {
-      const base = 'https://myntos.invalid';
-      const parsed = new URL(trimmed, base);
-      if (parsed.origin !== base) return null;
-      return parsed.pathname + parsed.search + parsed.hash;
-    } catch {
-      return null;
-    }
+    return safeInternalPath(trimmed);
   }
+  if (!/^https?:\/\//i.test(trimmed)) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
     if (!parsed.hostname || parsed.username !== '' || parsed.password !== '') return null;
     if (parsed.hostname.toLowerCase() === 'myntos.no' && !parsed.port) {
-      return parsed.pathname + parsed.search + parsed.hash;
+      return safeInternalPath(parsed.pathname + parsed.search + parsed.hash);
     }
-    return parsed.protocol + trimmed.slice(parsed.protocol.length);
+    return parsed.href;
   } catch {
     return null;
   }
@@ -250,21 +244,4 @@ export function mergeDrawerHelpArticles(
     merged.push({ url: article.url, title: article.title });
   }
   return merged;
-}
-
-/**
- * Strip agent-routing clauses («Use when someone asks …») from help-article
- * frontmatter descriptions and trim cleanly to a scannable card snippet so the
- * in-app help drawer stays concise instead of showing raw AI routing prompts.
- */
-export function formatArticleSummary(description: string, maxLength = 135): string {
-  const cleaned = description
-    .replace(/\s+(?:Use|Read|Consult)\s+when\b[\s\S]*$/i, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (cleaned.length <= maxLength) return cleaned;
-  const slice = cleaned.slice(0, maxLength - 1);
-  const boundary = slice.lastIndexOf(' ');
-  const cut = boundary > maxLength * 0.55 ? slice.slice(0, boundary) : slice;
-  return `${cut.replace(/[,;:\-–]+$/, '')} …`;
 }

@@ -31,10 +31,60 @@ DECIMAL_NOTE_AMOUNT_KEYS: frozenset[str] = frozenset(
         "laan_rentesats_daglig_leder",
     }
 )
+BOOL_NOTE_KEYS: frozenset[str] = frozenset(
+    {
+        "usikkerhet_fortsatt_drift",
+        "har_otp_plikt",
+    }
+)
+TEXT_NOTE_KEYS: frozenset[str] = frozenset(
+    {
+        "regnskapsprinsipper",
+        "usikkerhet_fortsatt_drift_tekst",
+        "otp_tekst",
+        "lonnskostnad_fritekst",
+        "aksjekapital_tekst",
+        "anleggsmidler_fritekst",
+        "gjeld_fritekst",
+        "laan_vilkaar_styret",
+        "laan_vilkaar_daglig_leder",
+        "laan_fritekst",
+        "skatt_tekst",
+        "ytterligere_opplysninger",
+    }
+)
+ALLOWED_NOTE_KEYS: frozenset[str] = (
+    INT_NOTE_AMOUNT_KEYS
+    | DECIMAL_NOTE_AMOUNT_KEYS
+    | BOOL_NOTE_KEYS
+    | TEXT_NOTE_KEYS
+    | {"egendefinerte_noter"}
+)
+_MAX_NOTE_TEXT_CHARS = 8000
+_MAX_CUSTOM_NOTES = 50
+_MAX_CUSTOM_NOTE_TITLE_CHARS = 120
+_MAX_CUSTOM_NOTE_TEXT_CHARS = 4000
+
+
+def _parse_strict_bool(raw_val: Any, key: str) -> bool:
+    if isinstance(raw_val, bool):
+        return raw_val
+    if isinstance(raw_val, str):
+        lowered = raw_val.strip().lower()
+        if lowered in {"true", "1", "ja", "yes"}:
+            return True
+        if lowered in {"false", "0", "nei", "no", ""}:
+            return False
+    if isinstance(raw_val, int) and raw_val in (0, 1):
+        return bool(raw_val)
+    raise ValueError(f"ugyldig boolsk verdi for {key}")
 
 
 def validate_aarsregnskap_note_amounts(notes: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize numeric fields in ``notes`` via the shared strict parser."""
+    """Validate and normalize allowed fields in ``notes`` (allowlisted keys, strict types, caps)."""
+    unknown = sorted(set(notes) - ALLOWED_NOTE_KEYS)
+    if unknown:
+        raise ValueError(f"ukjent notefelt: {unknown[0]}")
     normalized = dict(notes)
     for key in INT_NOTE_AMOUNT_KEYS:
         if key not in normalized:
@@ -57,6 +107,42 @@ def validate_aarsregnskap_note_amounts(notes: dict[str, Any]) -> dict[str, Any]:
         except ValueError as err:
             raise ValueError(f"ugyldig tall for {key}: {raw_val!r}") from err
         normalized[key] = str(parsed) if parsed is not None else None
+    for key in BOOL_NOTE_KEYS:
+        if key not in normalized or normalized[key] is None:
+            continue
+        normalized[key] = _parse_strict_bool(normalized[key], key)
+    for key in TEXT_NOTE_KEYS:
+        if key not in normalized or normalized[key] is None:
+            continue
+        raw_val = normalized[key]
+        if not isinstance(raw_val, str):
+            raise ValueError(f"{key} må være tekst")
+        if len(raw_val) > _MAX_NOTE_TEXT_CHARS:
+            raise ValueError(f"{key} kan være høyst {_MAX_NOTE_TEXT_CHARS} tegn")
+    if "egendefinerte_noter" in normalized and normalized["egendefinerte_noter"] is not None:
+        raw_custom = normalized["egendefinerte_noter"]
+        if not isinstance(raw_custom, list):
+            raise ValueError("egendefinerte_noter må være en liste")
+        if len(raw_custom) > _MAX_CUSTOM_NOTES:
+            raise ValueError(f"du kan ha høyst {_MAX_CUSTOM_NOTES} egendefinerte noter")
+        cleaned_custom: list[dict[str, str]] = []
+        for entry in raw_custom:
+            if not isinstance(entry, dict):
+                raise ValueError("hver egendefinert note må være et objekt")
+            title = str(entry.get("tittel") or "").strip()
+            text = str(entry.get("tekst") or "").strip()
+            if len(title) > _MAX_CUSTOM_NOTE_TITLE_CHARS:
+                raise ValueError(
+                    "tittel på egendefinert note kan være høyst "
+                    f"{_MAX_CUSTOM_NOTE_TITLE_CHARS} tegn"
+                )
+            if len(text) > _MAX_CUSTOM_NOTE_TEXT_CHARS:
+                raise ValueError(
+                    f"tekst i egendefinert note kan være høyst {_MAX_CUSTOM_NOTE_TEXT_CHARS} tegn"
+                )
+            if title or text:
+                cleaned_custom.append({"tittel": title, "tekst": text})
+        normalized["egendefinerte_noter"] = cleaned_custom
     return normalized
 
 
@@ -304,15 +390,15 @@ class SaveDraftPayload(BaseModel):
     contact_email: str | None = Field(default=None, max_length=70)
     board_meeting_date: date | None = None
     board_place: str | None = Field(default=None, max_length=120)
-    board_members: list[BoardMemberInput] | None = None
+    board_members: list[BoardMemberInput] | None = Field(default=None, max_length=25)
     general_meeting_date: date | None = None
     general_meeting_place: str | None = Field(default=None, max_length=120)
     general_meeting_chair: str | None = Field(default=None, max_length=120)
     general_meeting_cosigner: str | None = Field(default=None, max_length=120)
     dividend_proposed: Decimal | None = Field(default=None, ge=Decimal("0"))
-    prior_year_overrides: dict[str, int | None] | None = None
-    account_mapping: dict[str, str | None] | None = None
-    notes: dict[str, Any] | None = None
+    prior_year_overrides: dict[str, int | None] | None = Field(default=None, max_length=300)
+    account_mapping: dict[str, str | None] | None = Field(default=None, max_length=2000)
+    notes: dict[str, Any] | None = Field(default=None, max_length=len(ALLOWED_NOTE_KEYS))
 
     @field_validator("notes", mode="after")
     @classmethod

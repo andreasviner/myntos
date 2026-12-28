@@ -20,7 +20,6 @@
  */
 
 import {
-  TIMELISTER_BASE_URL,
   getIncomingCounts,
   listApprovals,
   listCompanies,
@@ -31,6 +30,21 @@ import { isWaiting, waitingBadge } from './approvals';
 import { closeMenus } from './chrome';
 import { reportUnexpectedError } from './clienterrors';
 import {
+  applyPortalOnlyChrome,
+  applyQuotesOnlyChrome,
+  applySalesOnlyChrome,
+  hasBooksAccess,
+  hasInvoicesAccess,
+  hasQuotesAccess,
+  isQuotesOnlyCompany,
+  isSalesOnlyCompany,
+  shouldRedirectEmployeeToTimelister,
+  shouldRedirectQuotesOnlyToTilbud,
+  shouldRedirectSalesOnlyToFaktura,
+  syncPortalReturnLinks,
+  timelisterPortalUrl,
+} from './company_access';
+import {
   ensureCompanyLogos,
   evictCachedCompanyLogo,
   readCachedCompanyLogo,
@@ -40,9 +54,7 @@ import {
 import { syncFavoritesForCompany } from './favorites';
 import { orgnummer } from './format';
 import { watchCompanyHeaderBadges } from './header_badges';
-import { PUBLIC_HOME_HREF, isPublicHomeRequest } from './homeview';
-import { LANG_EVENT, currentLanguage, t, type AppLanguage } from './i18n';
-import { isIndexable } from './indexing';
+import { LANG_EVENT, t } from './i18n';
 import { incomingBadge, incomingBadgeTitle } from './mottak';
 import {
   isTestCompany,
@@ -55,110 +67,21 @@ import {
 import { setupBadge, setupBadgeTitle, visiblePendingSetupSteps } from './setup';
 import { activeCompanyId } from './tenant';
 
-/** Routes on myntos.no an employee-only (`ansatt`) account is allowed to stay on. */
-const ALLOWED_WITHOUT_BOOKS = new Set([
-  '/konto/',
-  '/invitasjon/',
-  '/logg-inn/',
-  '/registrer/',
-  '/timelister/',
-  '/min-lonn/',
-  '/glemt-passord/',
-  '/nytt-passord/',
-  '/bekreft-epost/',
-  '/frigjor-epost/',
-  '/bytt-til-epost/',
-  '/oauth-godkjenn/',
-  '/vis-dokument/',
-  '/fullfor-registrering/',
-]);
-
-export function hasBooksAccess(company: Company | null | undefined): boolean {
-  return Boolean(
-    company && Array.isArray(company.permissions) && company.permissions.includes('ledger:read'),
-  );
-}
-
-/**
- * Build the Timelister portal entry URL, preserving `?lang=en` when English is
- * active. Returns an empty string when `PUBLIC_TIMELISTER_BASE_URL` is unset
- * (for example in self-hosted single-origin Docker builds without a separate
- * employee portal subdomain).
- */
-export function timelisterPortalUrl(
-  lang: AppLanguage = currentLanguage(),
-  baseUrl: string = TIMELISTER_BASE_URL,
-): string {
-  const trimmed = baseUrl.trim();
-  if (!trimmed) return '';
-  const base = trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
-  try {
-    const url = new URL(base);
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
-    if (lang === 'en') url.searchParams.set('lang', 'en');
-    return url.toString();
-  } catch {
-    return '';
-  }
-}
-
-export function shouldRedirectEmployeeToTimelister(
-  pathname: string,
-  search = '',
-  hash = '',
-  isNotFound = false,
-): boolean {
-  if (isNotFound) return false;
-  if (isPublicHomeRequest(pathname, search, hash)) return false;
-  const path = pathname.endsWith('/') ? pathname : `${pathname}/`;
-  if (path === '/') return true;
-  if (ALLOWED_WITHOUT_BOOKS.has(path)) return false;
-  return !isIndexable(path);
-}
-
-let portalLangBound = false;
-
-/** Sync any `[data-timelister-link]` anchor hrefs with the current UI language. */
-export function syncPortalReturnLinks(root: ParentNode = document): void {
-  const href = timelisterPortalUrl();
-  for (const link of root.querySelectorAll<HTMLAnchorElement>('[data-timelister-link]')) {
-    if (href) {
-      link.href = href;
-      link.hidden = false;
-    } else {
-      link.hidden = true;
-    }
-  }
-}
-
-/**
- * Adapt shared header/banner chrome for employee-only (`ansatt`) sessions
- * reading public pages or `/konto/` on myntos.no so no link bounces them into
- * a redirect loop back to `timelister.myntos.no`.
- */
-export function applyPortalOnlyChrome(isEmployeeOnly: boolean): void {
-  if (typeof document === 'undefined') return;
-  if (isEmployeeOnly) {
-    document.documentElement.dataset.portalOnly = 'true';
-    const brand = document.querySelector<HTMLAnchorElement>('a.brand');
-    if (brand !== null) brand.setAttribute('href', PUBLIC_HOME_HREF);
-    syncPortalReturnLinks();
-    if (!portalLangBound) {
-      portalLangBound = true;
-      document.addEventListener(LANG_EVENT, () => {
-        if (document.documentElement.dataset.portalOnly === 'true') {
-          syncPortalReturnLinks();
-        }
-      });
-    }
-  } else {
-    delete document.documentElement.dataset.portalOnly;
-    const brand = document.querySelector<HTMLAnchorElement>('a.brand');
-    if (brand !== null && brand.getAttribute('href') === PUBLIC_HOME_HREF) {
-      brand.setAttribute('href', '/');
-    }
-  }
-}
+export {
+  applyPortalOnlyChrome,
+  applyQuotesOnlyChrome,
+  applySalesOnlyChrome,
+  hasBooksAccess,
+  hasInvoicesAccess,
+  hasQuotesAccess,
+  isQuotesOnlyCompany,
+  isSalesOnlyCompany,
+  shouldRedirectEmployeeToTimelister,
+  shouldRedirectQuotesOnlyToTilbud,
+  shouldRedirectSalesOnlyToFaktura,
+  syncPortalReturnLinks,
+  timelisterPortalUrl,
+};
 
 let pending: Promise<Company[]> | null = null;
 
@@ -209,7 +132,11 @@ export function bootstrapHeaderCompany(): void {
     .then(async (session) => {
       if (session === null) return;
       const companies = await loadCompanies();
-      const isEmployeeOnly = companies.length > 0 && !companies.some(hasBooksAccess);
+      const isEmployeeOnly =
+        companies.length > 0 &&
+        !companies.some(hasBooksAccess) &&
+        !companies.some(hasInvoicesAccess) &&
+        !companies.some(hasQuotesAccess);
       const isNotFound = document.querySelector('[data-not-found]') !== null;
       if (
         isEmployeeOnly &&
@@ -230,6 +157,34 @@ export function bootstrapHeaderCompany(): void {
       // currentCompany fills the header name as a side effect; the answer is
       // needed here too, to mark the row the menu is already showing.
       const current = currentCompany(companies);
+      const isSalesOnly = !isEmployeeOnly && isSalesOnlyCompany(current);
+      const isQuotesOnly = !isEmployeeOnly && isQuotesOnlyCompany(current);
+      if (
+        isSalesOnly &&
+        shouldRedirectSalesOnlyToFaktura(
+          window.location.pathname,
+          window.location.search,
+          window.location.hash,
+          isNotFound,
+        )
+      ) {
+        window.location.replace('/faktura/');
+        return;
+      }
+      if (
+        isQuotesOnly &&
+        shouldRedirectQuotesOnlyToTilbud(
+          window.location.pathname,
+          window.location.search,
+          window.location.hash,
+          isNotFound,
+        )
+      ) {
+        window.location.replace('/tilbud/');
+        return;
+      }
+      applySalesOnlyChrome(isSalesOnly);
+      applyQuotesOnlyChrome(isQuotesOnly);
       // Now that the header is right, record what it says about the account.
       // The company half was already written by `currentCompany`, in one record
       // with its id; this is the person and the number of companies, which is
@@ -693,13 +648,30 @@ function companyRow(
   }
 
   row.addEventListener('click', () => {
-    // Written *before* the reload, and this is the whole fix for the switch
-    // flicker: the page that comes back paints its header from what is stored,
-    // and a record left naming the company being left behind is precisely what
-    // showed the old company for a third of a second. One call, so the id and
-    // the name cannot be left disagreeing.
     setActiveCompany(company);
     if (session !== null) rememberChrome(session, companyCount);
+    if (
+      isSalesOnlyCompany(company) &&
+      shouldRedirectSalesOnlyToFaktura(
+        window.location.pathname,
+        window.location.search,
+        window.location.hash,
+      )
+    ) {
+      window.location.href = '/faktura/';
+      return;
+    }
+    if (
+      isQuotesOnlyCompany(company) &&
+      shouldRedirectQuotesOnlyToTilbud(
+        window.location.pathname,
+        window.location.search,
+        window.location.hash,
+      )
+    ) {
+      window.location.href = '/tilbud/';
+      return;
+    }
     window.location.reload();
   });
   return row;
@@ -730,17 +702,21 @@ function tick(): SVGSVGElement {
  */
 export function currentCompany(companies: Company[]): Company | undefined {
   const remembered = activeCompanyId();
-  // Prefer companies with accounting access on myntos.no so an account that is
-  // both an employee elsewhere and a bookkeeper here lands on its books.
-  const booksCompanies = companies.filter(hasBooksAccess);
-  const pool = booksCompanies.length > 0 ? booksCompanies : companies;
-  const current = pool.find((company) => company.id === remembered) ?? pool[0];
-  // Every page settles on its company here, so this is the one place that knows
-  // what the header should say, including on pages that never touch the header
-  // themselves. Writing it back on every page load is what keeps the stored
-  // record honest through the two cases that outrun it: a company renamed or
-  // confirmed elsewhere, and a remembered one that no longer exists, where the
-  // fallback to the first company is the real answer.
+  // Honor a remembered company with books, invoicing, or quote access on myntos.no,
+  // and otherwise prefer books over sales/quote-only over pure employee companies.
+  const webCompanies = companies.filter(
+    (c) => hasBooksAccess(c) || hasInvoicesAccess(c) || hasQuotesAccess(c),
+  );
+  const booksCompanies = webCompanies.filter(hasBooksAccess);
+  const rememberedWeb = webCompanies.find((company) => company.id === remembered);
+  const fallbackPool =
+    booksCompanies.length > 0
+      ? booksCompanies
+      : webCompanies.length > 0
+        ? webCompanies
+        : companies;
+  const current =
+    rememberedWeb ?? fallbackPool.find((company) => company.id === remembered) ?? fallbackPool[0];
   if (current !== undefined) setActiveCompany(current);
   return current;
 }

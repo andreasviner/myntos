@@ -26,11 +26,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.auth import approval_targets
+from myntos.auth._approval_fingerprints_body import _json_safe, coerce_body_int
 from myntos.auth._approval_fingerprints_extra import (
     EXTRA_SNAPSHOTTERS,
     SnapshotTargetMissingError,
     compute_body_snapshots,
     snap_company_document,
+)
+from myntos.auth._approval_fingerprints_ops import (
+    snap_skattemelding_validation_job,
+    snap_skattemelding_year,
 )
 from myntos.domain.anlegg.register import get_asset
 from myntos.domain.attestering import service as attestering_service
@@ -56,6 +61,7 @@ from myntos.domain.reise import service as reise_service
 from myntos.domain.tilbud import service as tilbud_service
 from myntos.domain.timer import service as timer_service
 from myntos.integrations import ztl_service
+from myntos.saft.models import ImportPurpose, SaftAccountMapping, SaftImport
 
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
@@ -385,6 +391,11 @@ async def _snap_recurring_invoice(
         "party_id": tpl.party_id,
         "party_name": tpl.party.name if tpl.party is not None else None,
         "party_orgnr": tpl.party.orgnr if tpl.party is not None else None,
+        "party_email": tpl.party.email if tpl.party is not None else None,
+        "party_address_line": tpl.party.address_line if tpl.party is not None else None,
+        "party_postal_code": tpl.party.postal_code if tpl.party is not None else None,
+        "party_city": tpl.party.city if tpl.party is not None else None,
+        "party_country": tpl.party.country if tpl.party is not None else None,
         "interval": str(tpl.interval),
         "next_issue_date": _str(tpl.next_issue_date),
         "end_date": _str(tpl.end_date),
@@ -651,10 +662,76 @@ async def _snap_rebill_expense(
     }
 
 
+async def _snap_saft_import(
+    db: AsyncSession, company: Company, path: str, pk: int
+) -> dict[str, Any]:
+    stmt = select(SaftImport).where(
+        SaftImport.id == pk,
+        SaftImport.company_id == company.id,
+    )
+    if "/saft/vedlegg/" in path:
+        stmt = stmt.where(SaftImport.purpose == ImportPurpose.VEDLEGG.value)
+    job = await db.scalar(stmt)
+    if job is None:
+        raise SnapshotTargetMissingError("finner ikke innlesingen")
+
+    company_mappings: list[dict[str, Any]] | None = None
+    if job.account_mappings is None and job.purpose != ImportPurpose.VEDLEGG.value:
+        saved = list(
+            await db.scalars(
+                select(SaftAccountMapping)
+                .where(SaftAccountMapping.company_id == company.id)
+                .order_by(SaftAccountMapping.source_account_id)
+            )
+        )
+        company_mappings = [
+            {
+                "source_account_id": row.source_account_id,
+                "target_account_number": row.target_account_number,
+                "description": row.description,
+                "is_bank_account": bool(row.is_bank_account),
+            }
+            for row in saved
+        ]
+
+    return {
+        "kind": "saft_import",
+        "id": job.id,
+        "purpose": job.purpose,
+        "status": job.status,
+        "fra_aar": job.fra_aar,
+        "til": _str(job.til),
+        "account_mappings": _json_safe(job.account_mappings),
+        "company_account_mappings": company_mappings,
+        "review": _json_safe(job.review),
+        "files": [
+            {
+                "id": f.id,
+                "position": f.position,
+                "filename": f.filename,
+                "size": f.size,
+                "year": f.year,
+                "kind": f.kind,
+                "storage_key": f.storage_key,
+            }
+            for f in sorted(job.files, key=lambda item: (item.position, item.id))
+        ],
+    }
+
+
+async def _snap_job_id(db: AsyncSession, company: Company, path: str, pk: int) -> dict[str, Any]:
+    if "/skattemelding/" in path:
+        return await snap_skattemelding_validation_job(
+            db, company, str(pk), year=None, json_safe=_json_safe
+        )
+    return {"kind": "job", "job_id": str(pk)}
+
+
 _SNAPSHOTTERS: dict[str, SnapshotFn] = {
     "document_id": _snap_sales_document,
     "quote_id": _snap_quote,
     "supplier_invoice_id": _snap_supplier_invoice,
+    "credit_note_id": _snap_supplier_invoice,
     "payroll_run_id": _snap_payroll_run,
     "claim_id": _snap_claim,
     "voucher_id": _snap_voucher,
@@ -680,6 +757,9 @@ _SNAPSHOTTERS: dict[str, SnapshotFn] = {
     "reclassification_id": _snap_voucher,
     "retroactive_id": _snap_voucher,
     "transfer_id": _snap_voucher,
+    "import_id": _snap_saft_import,
+    "year": snap_skattemelding_year,
+    "job_id": _snap_job_id,
     **EXTRA_SNAPSHOTTERS,
 }
 
@@ -705,10 +785,18 @@ async def compute_target_fingerprint(
     # Local import breaks the myntos.auth.approvals <-> myntos.api.errors cycle.
     from myntos.api.errors import is_handled_error
 
+    raw_params = approval_targets.path_parameters(app, method, path)
     targets: list[tuple[str, int]] = []
-    for name, raw in approval_targets.path_parameters(app, method, path).items():
+    job_ids: list[str] = []
+    for name, raw in raw_params.items():
+        if name == "company_id":
+            continue
+        if name == "job_id" and "/skattemelding/" in path:
+            if raw.strip():
+                job_ids.append(raw.strip())
+            continue
         cleaned = raw.strip().removeprefix("+")
-        if name == "company_id" or not (cleaned.isascii() and cleaned.isdigit()):
+        if not (cleaned.isascii() and cleaned.isdigit()):
             continue
         targets.append((name, int(cleaned)))
 
@@ -727,6 +815,14 @@ async def compute_target_fingerprint(
         desc = await approval_targets.describe(db, app, company, method, path, body=body)
         snapshots.append({"param": name, "pk": pk, "described": desc})
 
+    for raw_job_id in job_ids:
+        year_val = coerce_body_int(raw_params.get("year") or raw_params.get("aar"))
+        snapshots.append(
+            await snap_skattemelding_validation_job(
+                db, company, raw_job_id, year=year_val, json_safe=_json_safe
+            )
+        )
+
     snapshots.extend(
         await compute_body_snapshots(
             db,
@@ -736,6 +832,10 @@ async def compute_target_fingerprint(
             snap_sales_document=_snap_sales_document,
             snap_quote=_snap_quote,
             snap_reminder=_snap_reminder,
+            snap_bank_line=_snap_bank_line,
+            snap_timesheet_period=EXTRA_SNAPSHOTTERS["period_id"],
+            snap_voucher=_snap_voucher,
+            snap_incoming_mail=_snap_incoming_mail,
             is_handled_error=is_handled_error,
         )
     )

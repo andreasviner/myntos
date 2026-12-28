@@ -23,7 +23,7 @@ from myntos.domain.skatt_ekstra.toll.csv_zip import (
     _parse_single_customs_file,
     extract_customs_files_from_zip,
 )
-from myntos.domain.skatt_ekstra.toll.imports import _apply_parsed_items
+from myntos.domain.skatt_ekstra.toll.imports import SeenAmounts, _apply_parsed_items
 from myntos.domain.skatt_ekstra.toll.types import (
     _PUBLISHED_ATTACHMENT_STATUSES,
     MAX_ALTINN_CORRESPONDENCES_PER_PULL,
@@ -320,7 +320,7 @@ async def pull_declarations_from_altinn(
             )
         )
     )
-    seen_in_pull: set[str] = set()
+    seen_in_pull: dict[str, SeenAmounts] = {}
 
     corr_summaries: list[AltinnCorrespondencePullSummary] = []
     all_rows: list[CustomsImportRowResult] = []
@@ -480,7 +480,7 @@ async def pull_declarations_from_altinn(
                 company=company,
                 parsed_items=parsed_for_att,
                 existing_numbers=existing_numbers,
-                seen_numbers=seen_in_pull,
+                seen=seen_in_pull,
                 dry_run=dry_run,
                 created_by_user_id=created_by_user_id,
                 row_offset=len(all_rows),

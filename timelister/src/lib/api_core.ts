@@ -19,6 +19,11 @@ export interface RequestOptions extends RequestInit {
   idempotencyKey?: string;
 }
 
+export interface BlobRequestOptions extends RequestInit {
+  /** Expected MIME type (e.g. `text/csv`); rejects mismatched 200 responses. */
+  expectedContentType?: string;
+}
+
 export const API_BASE_URL = (
   import.meta.env.PUBLIC_API_BASE_URL ?? 'http://localhost:8000'
 ).replace(/\/+$/, '');
@@ -90,11 +95,6 @@ export function messageFrom(status: number, body: unknown): string {
     );
   }
   return t(`Forespørselen feilet (${status}).`, `The request failed (${status}).`);
-}
-
-function withLanguageInit(init: RequestInit = {}): RequestInit {
-  const headers = applyLanguageHeader(init.headers);
-  return headers === init.headers ? init : { ...init, headers };
 }
 
 const COMPANY_SCOPED = /^\/api\/v1\/companies\/(\d+)(?:[/?]|$)/;
@@ -213,7 +213,29 @@ export function json<T>(
   });
 }
 
-export async function requestBlob(path: string, init: RequestInit = {}): Promise<Blob> {
+/**
+ * Non-scriptable binary and export MIME types safe to preserve on a `Blob`
+ * returned by `requestBlob()`. Active/scriptable content types (such as
+ * `text/html`, `image/svg+xml`, `text/xml`, or JavaScript) are coerced to
+ * `application/octet-stream` so a same-origin `blob:` URL can never execute
+ * scripts on this portal origin.
+ */
+const SAFE_DOWNLOAD_BLOB_TYPES: ReadonlySet<string> = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/heic',
+  'text/csv',
+  'text/plain',
+  'application/json',
+  'application/zip',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/octet-stream',
+]);
+
+export async function requestBlob(path: string, init: BlobRequestOptions = {}): Promise<Blob> {
   const scope = companyInPath(path);
   const active = activeCompanyId();
   if (scope !== null && active !== null && scope !== active) {
@@ -228,11 +250,14 @@ export async function requestBlob(path: string, init: RequestInit = {}): Promise
     reportClientError('wrong_company', err);
     throw err;
   }
+  const { expectedContentType, ...fetchInit } = init;
+  const headers = applyLanguageHeader(fetchInit.headers);
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       credentials: 'include',
-      ...withLanguageInit(init),
+      ...fetchInit,
+      headers,
     });
   } catch {
     throw new ApiError(
@@ -258,5 +283,20 @@ export async function requestBlob(path: string, init: RequestInit = {}): Promise
     }
     throw err;
   }
-  return response.blob();
+  const actualType = (response.headers.get('content-type') ?? '')
+    .toLowerCase()
+    .split(';', 1)[0]
+    .trim();
+  if (expectedContentType !== undefined && actualType !== expectedContentType.toLowerCase()) {
+    void response.body?.cancel();
+    throw new ApiError(
+      response.status,
+      t('Uventet filtype fra serveren.', 'Unexpected file type from server.'),
+      'invalid_content_type',
+    );
+  }
+  const safeType = SAFE_DOWNLOAD_BLOB_TYPES.has(actualType)
+    ? actualType
+    : 'application/octet-stream';
+  return new Blob([await response.arrayBuffer()], { type: safeType });
 }

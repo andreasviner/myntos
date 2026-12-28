@@ -60,7 +60,8 @@ or reversed.
    kredittkortregning» button in the overview).
 9. Optional: write what it was for in «Beskrivelse» under the upload box.
    Left empty, the payment is filed under the name of the type, such as
-   «Bank- og kortgebyr».
+   «Bank- og kortgebyr». To keep extra context for analysis and KI-revisor
+   without changing the ledger description, expand «Internt notat».
 10. Press «Registrer betaling» (for «Penger ut») or «Registrer inntekt» (for
     «Penger inn»). A green confirmation card appears at the top of the form
     («Betaling registrert · Bilag 2026-0015» or «Inntekt registrert · Bilag

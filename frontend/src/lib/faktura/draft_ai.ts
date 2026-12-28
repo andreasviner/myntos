@@ -58,9 +58,17 @@ export function resetFormFieldsVisibility(ctx: FakturaContext): void {
   }
 }
 
+function escapeAttrSelector(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value);
+  }
+  return value.replace(/[^A-Za-z0-9_-]/g, '\\$&');
+}
+
 export function markKi(ctx: FakturaContext, name: string): void {
+  const escaped = escapeAttrSelector(name);
   const field = ctx.dom.form
-    .querySelector(`[name="${name}"], [data-buyer-field="${name}"]`)
+    .querySelector(`[name="${escaped}"], [data-buyer-field="${escaped}"]`)
     ?.closest<HTMLElement>('.field');
   if (field !== null && field !== undefined) field.dataset.source = 'ki';
   if (name === 'note') ctx.dom.noteDetails.dataset.source = 'ki';
@@ -182,6 +190,13 @@ export function showPendingBuyerSuggestion(
     stepIndex: answeredCount,
     stepTotal: totalSteps,
     onOption: (opt) => {
+      ctx.state.aiChoices.push({
+        key: current.key,
+        question: current.question,
+        answer: opt.label,
+        action: opt.id,
+        kind: 'option',
+      });
       if (opt.reply_text && !opt.patch) {
         const fillText = el<HTMLTextAreaElement>('#fill-text');
         const combined = buildClarificationFollowUpPrompt(fillText.value, current, opt.reply_text);
@@ -207,6 +222,13 @@ export function showPendingBuyerSuggestion(
       });
     },
     onFreeText: (reply) => {
+      ctx.state.aiChoices.push({
+        key: current.key,
+        question: current.question,
+        answer: reply,
+        action: null,
+        kind: 'free_text',
+      });
       const fillText = el<HTMLTextAreaElement>('#fill-text');
       const combined = buildClarificationFollowUpPrompt(fillText.value, current, reply);
       fillText.value = combined;
@@ -216,6 +238,13 @@ export function showPendingBuyerSuggestion(
     onSkipToManual:
       current.kind === 'input'
         ? () => {
+            ctx.state.aiChoices.push({
+              key: current.key,
+              question: current.question,
+              answer: null,
+              action: 'skip',
+              kind: 'skipped',
+            });
             clearPendingBuyerSuggestion(ctx);
             completeProposalFill(ctx, { ...proposal, clarifications: [] });
           }
@@ -247,6 +276,7 @@ export function completeProposalFill(
   proposal: FakturaDraft,
   confirmedSuggestion?: RegisterBuyerSuggestion | null,
 ): void {
+  ctx.state.lastAiProposal = proposal;
   const status = el('#fill-status');
   const formWasCollapsed = ctx.dom.fakturaFields.hidden;
   const plan = planFill(proposal, formState(ctx), ctx.state.parties);
@@ -361,6 +391,7 @@ export async function requestProposal(
     );
     return;
   }
+  ctx.state.lastAiPromptText = text;
   button.disabled = true;
   ctx.widgets.ki.setAttachmentsDisabled('faktura-fyll', true);
   const level = explicitLevel ?? ctx.widgets.ki.level('faktura-fyll');

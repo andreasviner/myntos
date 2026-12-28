@@ -25,6 +25,7 @@ from myntos.domain.ledger.models import Company
 PRIVILEGED_2FA_ROLES: Final[frozenset[OrganizationRole]] = frozenset(
     {
         OrganizationRole.REVISOR,
+        OrganizationRole.REGNSKAPSFORER,
         OrganizationRole.ADMIN,
         OrganizationRole.OWNER,
     }

@@ -129,17 +129,17 @@ account with no company yet sees «Ingen regnskap ennå» instead:
    regnskapet fra et annet program», «Inngående balanse», «Årsavslutning»,
    «Skattemelding», «Frister» and «KI i Myntos», among others:
    [Find the pages that are not in the menu](https://myntos.no/llms/help/overview/find-the-pages-not-in-the-menu.md).
-   It also links «Analyse», which is in the top menu too: income and costs
-   month by month, from the books rather than the bank, so its figures differ
+   It also links «Analyse», which is in the top menu too: income and
+   costs from the books rather than the bank, so its figures differ
    from «Inn i år» and «Ut i år» here:
-   [See how the business is going, month by month](https://myntos.no/llms/help/analysis/see-income-and-costs.md).
+   [See income and costs, and ask what you spent](https://myntos.no/llms/help/analysis/see-income-and-costs.md).
 
 ## If something stops them
 
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «ubekreftet» next to the company's name | Nobody has yet proved through Altinn that they may act for the company. The books work as before | Click it; it leads to the company page, where an administrator confirms the company with ID-porten |
-| «Bekreft e-postadressen din.» | The account's email address is not confirmed | Click the link in the email, or «Send lenken på nytt»: [Confirm your email address](https://myntos.no/llms/help/getting-started/confirm-your-email-address.md) |
+| «Bekreft e-postadressen din.» | The account's email address is not confirmed | Click the link in the email, or «Send lenken på nytt» (if there is a typo, change it under «Din konto»): [Confirm your email address](https://myntos.no/llms/help/getting-started/confirm-your-email-address.md) |
 | «Ingen betalinger registrert i Myntos ennå.» | No payment registered in Myntos this year; vouchers from another program are on «Bilag» | [Record a payment from a receipt](https://myntos.no/llms/help/payments/record-a-payment-from-a-receipt.md), or [See every voucher in the books](https://myntos.no/llms/help/vouchers/see-every-voucher.md) |
 | The wrong company's figures | Another company is selected | [Switch to another company](https://myntos.no/llms/help/overview/switch-company.md) |
 | «Ingenting er ført i … ennå» (or «Regnskapet er ført til …») above the cards | Nothing has been posted since a VAT deadline passed, typically after importing only last year from the old program. It does not appear just because a new year began: last year's final term counts until its deadline (10 February for two-monthly terms) | «Se regnskapet år for år» shows the years that are there. To catch up, «Hent fra det gamle programmet» imports the rest, or register the payments and import the bank statements under «Bankavstemming» |

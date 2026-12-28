@@ -1,14 +1,13 @@
 import { reportClientError } from '../clienterrors';
 import { currentLanguage, t } from '../i18n';
-import { activeCompanyId } from '../tenant';
 import {
   API_BASE_URL,
   ApiError,
+  assertActiveCompany,
   assertCompanyScope,
   json,
   messageFrom,
   request,
-  WrongCompanyError,
 } from './core';
 import type { SaftAccountToAdd, SaftPartyToAdd, YearFinding } from './ledger';
 import type { PartyType } from './parties_quotes';
@@ -440,15 +439,10 @@ function uploadWithProgress<T>(
   form: FormData,
   onProgress: (sent: number, total: number) => void,
 ): Promise<T> {
-  const active = activeCompanyId();
-  if (active !== null && active !== companyId) {
-    return Promise.reject(
-      new WrongCompanyError(
-        'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-        active,
-        companyId,
-      ),
-    );
+  try {
+    assertActiveCompany(companyId);
+  } catch (err) {
+    return Promise.reject(err);
   }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();

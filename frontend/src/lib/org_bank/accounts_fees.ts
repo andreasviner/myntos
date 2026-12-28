@@ -114,7 +114,7 @@ export async function handleFetchBalance(
   btn: HTMLButtonElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (company === null || !ctx.mayWrite()) return;
   const statusNode = el<HTMLElement>('#bank-accounts-status');
   clearStatus(statusNode);
   btn.disabled = true;
@@ -260,7 +260,8 @@ export function renderConnectedAccounts(
   }
 
   const refreshAcctsBtn = el<HTMLButtonElement>('#bank-accounts-refresh');
-  refreshAcctsBtn.disabled = !planAllowed;
+  refreshAcctsBtn.disabled = !planAllowed || !ctx.mayWrite();
+  show(refreshAcctsBtn, ctx.mayWrite() && planAllowed);
 
   for (const acct of accounts) {
     const item = document.createElement('article');
@@ -309,7 +310,7 @@ export function renderConnectedAccounts(
       actions.append(regBtn);
     }
 
-    if (planAllowed) {
+    if (planAllowed && ctx.mayWrite()) {
       const balBtn = document.createElement('button');
       balBtn.type = 'button';
       balBtn.className = 'btn btn-ghost btn-small';
@@ -317,14 +318,12 @@ export function renderConnectedAccounts(
       balBtn.addEventListener('click', () => void handleFetchBalance(ctx, acct.id, balBtn));
       actions.append(balBtn);
 
-      if (ctx.mayWrite()) {
-        const syncBtn = document.createElement('button');
-        syncBtn.type = 'button';
-        syncBtn.className = 'btn btn-primary btn-small';
-        syncBtn.textContent = 'Synkroniser til bankavstemming';
-        syncBtn.addEventListener('click', () => void handleSyncTransactions(ctx, acct.id, syncBtn));
-        actions.append(syncBtn);
-      }
+      const syncBtn = document.createElement('button');
+      syncBtn.type = 'button';
+      syncBtn.className = 'btn btn-primary btn-small';
+      syncBtn.textContent = 'Synkroniser til bankavstemming';
+      syncBtn.addEventListener('click', () => void handleSyncTransactions(ctx, acct.id, syncBtn));
+      actions.append(syncBtn);
     }
 
     head.append(left);
@@ -535,7 +534,7 @@ export function bindAccountAndFeeEvents(ctx: OrgBankContext): void {
 
   el<HTMLButtonElement>('#bank-accounts-refresh').addEventListener('click', async () => {
     const company = ctx.currentCompany();
-    if (company === null) return;
+    if (company === null || !ctx.mayWrite()) return;
     const statusNode = el<HTMLElement>('#bank-accounts-status');
     const btn = el<HTMLButtonElement>('#bank-accounts-refresh');
     clearStatus(statusNode);

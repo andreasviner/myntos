@@ -34,6 +34,7 @@ from dataclasses import dataclass
 import httpx
 
 from myntos.core.config import Settings, get_settings
+from myntos.integrations._http_safety import scrub_fnr_text
 from myntos.integrations.altinn.attachments import MVA_ATTACHMENT_RULES
 from myntos.integrations.altinn.instances import (
     AppInstanceClient,
@@ -84,7 +85,7 @@ def _client() -> httpx.AsyncClient:
     Its own function so tests have a seam to replace with a stub transport, and
     so the timeout is decided in exactly one place.
     """
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 class MvaError(Exception):
@@ -155,7 +156,7 @@ class MvaMeldingClient:
         if response.is_error:
             raise MvaError(
                 f"the MVA validation API refused the melding "
-                f"({response.status_code}): {response.text[:400]}"
+                f"({response.status_code}): {scrub_fnr_text(response.text)}"
             )
         return MvaValidation(
             content=response.content,

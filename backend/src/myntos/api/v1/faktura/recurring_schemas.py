@@ -81,7 +81,6 @@ class CreateRecurringInvoiceRequest(BaseModel):
     title: str = Field(max_length=255)
     interval: RecurringInterval
     next_issue_date: date
-    anchor_day: int | None = None
     end_date: date | None = None
     payment_terms_days: int = DEFAULT_PAYMENT_TERM_DAYS
     language: str | None = Field(default=None, max_length=8)
@@ -100,7 +99,7 @@ class CreateRecurringInvoiceRequest(BaseModel):
     note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
     document_discount_percent: Decimal = Field(default=Decimal(0))
     document_discount_amount: Decimal = Field(default=Decimal(0))
-    lines: list[LinePayload] = Field(default_factory=list)
+    lines: list[LinePayload] = Field(default_factory=list, max_length=500)
     automation_mode: RecurringAutomationMode = RecurringAutomationMode.MANUELL
     delivery_channel: RecurringDeliveryChannel = RecurringDeliveryChannel.AUTO
     recipient_email: str | None = Field(default=None, max_length=255)
@@ -134,7 +133,7 @@ class UpdateRecurringInvoiceRequest(BaseModel):
     note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
     document_discount_percent: Decimal | None = None
     document_discount_amount: Decimal | None = None
-    lines: list[LinePayload] | None = None
+    lines: list[LinePayload] | None = Field(default=None, max_length=500)
     automation_mode: RecurringAutomationMode | None = None
     delivery_channel: RecurringDeliveryChannel | None = None
     recipient_email: str | None = Field(default=None, max_length=255)
@@ -181,7 +180,7 @@ class RecurringPreviewRequest(BaseModel):
     note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
     document_discount_percent: Decimal = Field(default=Decimal(0))
     document_discount_amount: Decimal = Field(default=Decimal(0))
-    lines: list[LinePayload] = Field(default_factory=list)
+    lines: list[LinePayload] = Field(default_factory=list, max_length=500)
     automation_mode: RecurringAutomationMode = RecurringAutomationMode.MANUELL
     delivery_channel: RecurringDeliveryChannel = RecurringDeliveryChannel.AUTO
     recipient_email: str | None = Field(default=None, max_length=255)

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import timedelta
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Path, status
 from fastapi.responses import JSONResponse
 
-from myntos.api.deps import CurrentCompany, CurrentUser, DbSession, key_send
+from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_send
 from myntos.auth.maskinporten.client import MaskinportenError
 from myntos.domain.arsoppgjor.findings import Severity
 from myntos.domain.identity.access import Permission, require_permission
@@ -600,6 +601,37 @@ async def validate_year(
 
 @router.get(
     "/companies/{company_id}/skattemelding/{year}/validering-jobb/{job_id}",
+    openapi_extra=KEY_READ,
+)
+async def get_validation_job(
+    year: Annotated[int, Path(ge=2000, le=2100)],
+    job_id: Annotated[str, Path(min_length=1, max_length=128)],
+    context: CurrentCompany,
+    db: DbSession,
+) -> AsyncValidationJobResponse:
+    """Read the stored status of an asynchronous Skatteetaten validation job.
+
+    Strictly read-only against Myntos's database: makes zero external calls to
+    Skatteetaten and writes nothing. To fetch fresh status from Skatteetaten
+    while a job is still pending, call
+    ``POST /companies/{company_id}/skattemelding/{year}/validering-jobb/{job_id}/oppdater``.
+
+    Refusals: 404 ``skattemelding_validation_job_not_found``. Needs ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    company = context.company
+    er_enk = service.is_enk(company)
+    job = await service.get_validation_job(db, company=company, year=year, job_id=job_id)
+    filing = (
+        await service.get_filing(db, company, job.filing_id)
+        if job.status == "completed" and job.filing_id is not None
+        else None
+    )
+    return _async_job_response(job, filing=filing, is_enk=er_enk)
+
+
+@router.post(
+    "/companies/{company_id}/skattemelding/{year}/validering-jobb/{job_id}/oppdater",
     openapi_extra=key_send(
         "sjekke status på asynkron kontroll av skattemeldingen",
         id_porten=True,
@@ -607,20 +639,23 @@ async def validate_year(
     ),
 )
 async def poll_validation_job(
-    year: int,
-    job_id: str,
+    year: Annotated[int, Path(ge=2000, le=2100)],
+    job_id: Annotated[str, Path(min_length=1, max_length=128)],
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
 ) -> AsyncValidationJobResponse:
-    """Poll an asynchronous Skatteetaten validation job (>10 MB skattemelding envelope).
+    """Poll Skatteetaten for an asynchronous validation job (>10 MB skattemelding envelope).
 
     When ``POST /companies/{company_id}/skattemelding/kontroll`` builds an
     envelope larger than Skatteetaten's synchronous limit (default 10 MB), it
     starts an asynchronous validation job and returns HTTP 202 with ``job_id``
-    and ``poll_url``. Poll this route until ``status`` is ``completed`` (with
-    ``filing`` populated as a standard validated or rejected filing) or
-    ``failed``. Needs ``ledger:write`` and either an active ID-porten login
+    and ``poll_url``. Call this ``POST`` route to query Skatteetaten and
+    persist the updated job status or completed ``filing``. To read the last
+    stored status without calling Skatteetaten, use
+    ``GET /companies/{company_id}/skattemelding/{year}/validering-jobb/{job_id}``.
+
+    Needs ``ledger:write`` and either an active ID-porten login
     (``purpose="skattemelding"``) or, for AS companies, an approved Altinn 3
     systembruker covering ``app_skd_formueinntekt-skattemelding-v2``.
 

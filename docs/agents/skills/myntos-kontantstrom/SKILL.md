@@ -232,6 +232,8 @@ few screenshots.
    | `payment_account_number` | Optional bank/broker GL account | Only when `payment_method` is `bank` and the movement belongs on another active account marked as a bank account in the chart of accounts, such as a `1960` brokerage or foreign account (e.g. `"1960"` for Nordnet). Omit to post to default `1920` |
    | `account_number` | «Konto» | Only if the person wants another account of the same type, from `accounts` in step 1 |
    | `dimension_value_ids` | One select per dimension, labelled with its name («Avdeling», «Prosjekt», «Driftsgren») | Only when the company has dimensions: the value `id`s from `GET /api/v1/companies/{company_id}/dimensjoner`, at most one per dimension, active ones only (myntos-avdelinger). Leave it out when the person does not say; an entry on no avdeling is valid |
+   | `internal_note` | «Internt notat» | Optional internal human note (up to 2 000 characters) stored separately from the ledger description for analysis and review; never satisfies missing-receipt checks |
+   | `booking_context` | Captured automatically on the page | Optional structured internal provenance (`human_note`, `user_prompt`, `ki_note`, `choices`, `was_manually_edited`, `edited_fields`, `ki_overrides`) for analysis and review |
 
    Needs `post`. Answers 201 with the entry: its `id`, `voucher_no`, and the
    `net_amount` and `vat_amount` Myntos worked out. May answer 202

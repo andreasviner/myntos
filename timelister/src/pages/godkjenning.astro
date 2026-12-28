@@ -1,11 +1,12 @@
 ---
 import PortalLayout from '../layouts/PortalLayout.astro';
+import '../styles/godkjenning.css';
 ---
 
 <PortalLayout title="Godkjenning & team | Myntos Timelister">
   <header class="page-head">
     <div>
-      <p id="mgr-company" class="page-eyebrow"></p>
+      <p id="mgr-company" class="page-eyebrow" data-no-translate></p>
       <h1>Godkjenning &amp; team</h1>
     </div>
     <a id="link-billing" class="btn btn-ghost btn-sm" href="https://myntos.no/timer/" target="_blank" rel="noopener noreferrer" hidden>
@@ -50,16 +51,16 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         <h2>Teamets ukeoversikt</h2>
         <div class="row-actions">
           <button id="tm-prev" class="btn btn-ghost btn-sm" type="button">← Forrige</button>
-          <strong id="tm-heading" class="num">Laster …</strong>
+          <strong id="tm-heading" class="team-week-heading">Laster …</strong>
           <button id="tm-next" class="btn btn-ghost btn-sm" type="button">Neste →</button>
         </div>
       </div>
 
-      <div class="kpi-grid">
-        <div class="kpi"><div class="kpi-label">Totalt ført i teamet</div><div id="tm-kpi-hours" class="kpi-value num">0 t 00 min</div></div>
-        <div class="kpi"><div class="kpi-label">Til godkjenning</div><div id="tm-kpi-sub" class="kpi-value num">0</div></div>
-        <div class="kpi"><div class="kpi-label">Godkjent</div><div id="tm-kpi-app" class="kpi-value num">0</div></div>
-        <div class="kpi"><div class="kpi-label">Ikke sendt inn</div><div id="tm-kpi-miss" class="kpi-value num">0</div></div>
+      <div class="team-stat-grid">
+        <div class="team-stat"><div class="kpi-label">Totalt ført i teamet</div><div id="tm-kpi-hours" class="kpi-value">0 t 00 min</div></div>
+        <div class="team-stat"><div class="kpi-label">Til godkjenning</div><div id="tm-kpi-sub" class="kpi-value">0</div></div>
+        <div class="team-stat"><div class="kpi-label">Godkjent</div><div id="tm-kpi-app" class="kpi-value">0</div></div>
+        <div class="team-stat"><div class="kpi-label">Ikke sendt inn</div><div id="tm-kpi-miss" class="kpi-value">0</div></div>
       </div>
 
       <div class="table-wrap">
@@ -152,8 +153,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
       <div id="invite-link-box" class="notice notice-ok invite-link-box" hidden>
         <div class="invite-link-title"><strong>Invitasjon opprettet!</strong> Del denne lenken direkte hvis mottaker ikke bruker e-post:</div>
-        <div class="row-actions">
-          <input id="invite-link-input" class="input" type="text" readonly aria-label="Invitasjonslenke" style="flex:1;" />
+        <div class="invite-link-row">
+          <input id="invite-link-input" class="input" type="text" readonly aria-label="Invitasjonslenke" />
           <button id="btn-copy-invite" class="btn btn-primary btn-sm" type="button">Kopier lenke</button>
         </div>
       </div>
@@ -195,9 +196,9 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         <p class="muted-sm no-top-margin">
           Vises som klikkbare brikker i timelisten og stoppeklokken.
         </p>
-        <form id="preset-form" class="row-actions spaced-field" novalidate>
-          <input id="preset-name" class="input" type="text" placeholder="F.eks. Utvikling, Kundemøte" aria-label="Navn på aktivitetsmal" required maxlength="80" style="flex:1;" />
-          <select id="preset-project" class="input" aria-label="Prosjekt for aktivitetsmal" style="max-width:170px;">
+        <form id="preset-form" class="preset-form spaced-field" novalidate>
+          <input id="preset-name" class="input preset-name-input" type="text" placeholder="F.eks. Utvikling, Kundemøte" aria-label="Navn på aktivitetsmal" required maxlength="80" />
+          <select id="preset-project" class="input preset-project-select" aria-label="Prosjekt for aktivitetsmal">
             <option value="">Alle prosjekter</option>
           </select>
           <button id="btn-add-preset" class="btn btn-primary btn-sm" type="submit">Legg til</button>
@@ -253,9 +254,15 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   import { refreshAfterWrite } from '../lib/async_guards';
   import { reportUnexpectedError } from '../lib/clienterrors';
   import {
-    addDaysIso, escapeHtml, fmtDateNo, fmtDurationOrHours, fmtHoursUnit, fmtShortDateNo,
-    isoDate, periodStatusLabel, roleLabel,
+    addDaysIso, fmtDateNo, fmtHoursUnit, isoDate,
   } from '../lib/format';
+  import {
+    copyInviteLink,
+    renderInvitationsPanel,
+    renderPresetsPanel,
+    renderProjectAccessPanel,
+    renderTeamWeekPanel,
+  } from '../lib/godkjenning_panels';
   import { LANG_EVENT, t, withLangParam } from '../lib/i18n';
   import { canInCompany, requirePortalContext } from '../lib/session';
 
@@ -301,25 +308,15 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
   function renderTeamWeek() {
     if (!cachedTeamWeek) return;
-    const ov = cachedTeamWeek;
-    $('tm-heading').textContent = `${t('Uke', 'Week')} ${ov.iso_week} (${fmtShortDateNo(ov.week_start)}–${fmtDateNo(ov.week_end)})`;
-    $('tm-kpi-hours').textContent = fmtDurationOrHours(ov.total_duration_seconds, ov.total_hours);
-    $('tm-kpi-sub').textContent = String(ov.submitted_count);
-    $('tm-kpi-app').textContent = String(ov.approved_count);
-    $('tm-kpi-miss').textContent = String(ov.missing_count);
-
-    $('tm-body').innerHTML = ov.members
-      .map(
-        (m) => `
-        <tr>
-          <td data-no-translate><strong>${escapeHtml(m.full_name)}</strong><div class="muted-sm">${escapeHtml(m.email ?? '')}</div></td>
-          <td>${escapeHtml(m.role ? roleLabel(m.role) : t('Ansatt (lønn)', 'Employee (payroll)'))}</td>
-          <td class="num">${escapeHtml(fmtDurationOrHours(m.total_worked_duration_seconds, m.total_worked_hours))}</td>
-          <td class="num">${fmtHoursUnit(m.overtime_hours)}</td>
-          <td><span class="badge ${m.period_status === 'godkjent' || m.period_status === 'overfort_lonn' ? 'badge-ok' : m.period_status === 'innsendt' ? 'badge-warn' : ''}">${escapeHtml(periodStatusLabel(m.period_status))}</span></td>
-        </tr>`,
-      )
-      .join('');
+    renderTeamWeekPanel({
+      overview: cachedTeamWeek,
+      headingEl: $('tm-heading'),
+      hoursEl: $('tm-kpi-hours'),
+      subEl: $('tm-kpi-sub'),
+      appEl: $('tm-kpi-app'),
+      missEl: $('tm-kpi-miss'),
+      bodyEl: $('tm-body'),
+    });
   }
 
   async function loadTeamWeek() {
@@ -377,95 +374,14 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
   function renderInvitations() {
     if (!company || cachedInvitations === null) return;
-    const cid = company.id;
-    const invs = cachedInvitations;
-    const box = $('invitations-list');
-    if (invs.length === 0) {
-      box.textContent = t('Ingen ventende invitasjoner.', 'No pending invitations.');
-      return;
-    }
-    box.innerHTML = `<table class="data-table"><thead><tr><th>${escapeHtml(t('E-post', 'Email'))}</th><th>${escapeHtml(t('Rolle', 'Role'))}</th><th>Portal</th><th>${escapeHtml(t('Utløper', 'Expires'))}</th><th></th></tr></thead><tbody>${invs
-      .map(
-        (i) =>
-          `<tr>
-            <td data-no-translate>${escapeHtml(i.email)}${i.full_name ? ` (${escapeHtml(i.full_name)})` : ''}</td>
-            <td>${escapeHtml(roleLabel(i.role))}</td>
-            <td>${escapeHtml(i.portal ?? t('standard', 'default'))}</td>
-            <td class="mono-cell">${fmtDateNo(i.expires_at)}</td>
-            <td class="actions-col">
-              <div class="row-actions">
-                ${
-                  i.role === 'ansatt'
-                    ? `<button class="btn btn-ghost btn-sm" type="button" data-resend="${i.id}">${escapeHtml(t('Ny lenke', 'New link'))}</button><button class="btn btn-ghost btn-sm" type="button" data-revoke="${i.id}">${escapeHtml(t('Trekk tilbake', 'Revoke'))}</button>`
-                    : `<a class="btn btn-ghost btn-sm" href="${escapeHtml(withLangParam(`${MYNTOS_BASE_URL}/organisasjon/#tilgang`))}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('Administrer i Myntos ↗', 'Manage in Myntos ↗'))}</a>`
-                }
-              </div>
-            </td>
-          </tr>`,
-      )
-      .join('')}</tbody></table>`;
-
-    box.querySelectorAll<HTMLButtonElement>('[data-resend]').forEach((btn) => {
-      btn.onclick = async () => {
-        const idle = btn.textContent ?? '';
-        btn.disabled = true;
-        btn.textContent = t('Genererer …', 'Generating …');
-        try {
-          const res = await api.resendInvitation(cid, Number(btn.dataset.resend));
-          if (res.invite_url) {
-            $<HTMLInputElement>('invite-link-input').value = res.invite_url;
-            $('invite-link-box').hidden = false;
-          }
-          showBanner(t('Ny invitasjonslenke generert.', 'New invitation link generated.'));
-        } catch (err) {
-          showBanner(
-            err instanceof Error
-              ? err.message
-              : t('Kunne ikke generere ny lenke.', 'Could not generate new link.'),
-            'err',
-          );
-        } finally {
-          btn.disabled = false;
-          btn.textContent = idle;
-        }
-      };
-    });
-    box.querySelectorAll<HTMLButtonElement>('[data-revoke]').forEach((btn) => {
-      btn.onclick = async () => {
-        if (btn.dataset.armed !== 'true') {
-          btn.dataset.armed = 'true';
-          btn.className = 'btn btn-danger btn-sm';
-          btn.textContent = t('Bekreft', 'Confirm');
-          window.setTimeout(() => {
-            if (btn.isConnected && btn.dataset.armed === 'true') {
-              delete btn.dataset.armed;
-              btn.className = 'btn btn-ghost btn-sm';
-              btn.textContent = t('Trekk tilbake', 'Revoke');
-            }
-          }, 5000);
-          return;
-        }
-        btn.disabled = true;
-        btn.textContent = t('Trekker tilbake …', 'Revoking …');
-        try {
-          await api.revokeInvitation(cid, Number(btn.dataset.revoke));
-        } catch (err) {
-          showBanner(
-            err instanceof Error
-              ? err.message
-              : t('Kunne ikke trekke tilbake invitasjonen.', 'Could not revoke invitation.'),
-            'err',
-          );
-          btn.disabled = false;
-          delete btn.dataset.armed;
-          btn.className = 'btn btn-ghost btn-sm';
-          btn.textContent = t('Trekk tilbake', 'Revoke');
-          return;
-        }
-        const okMsg = t('Invitasjonen ble trukket tilbake.', 'The invitation was revoked.');
-        showBanner(okMsg);
-        await refreshAfterWrite(loadInvitations, showBanner, okMsg);
-      };
+    renderInvitationsPanel({
+      companyId: company.id,
+      invitations: cachedInvitations,
+      boxEl: $('invitations-list'),
+      inviteLinkInputEl: $<HTMLInputElement>('invite-link-input'),
+      inviteLinkBoxEl: $('invite-link-box'),
+      onShowBanner: showBanner,
+      onReloadInvitations: loadInvitations,
     });
   }
 
@@ -480,19 +396,12 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
   function renderProjectAccess() {
     if (!cachedProjectAccess) return;
-    const pa = cachedProjectAccess;
-    $<HTMLInputElement>('pa-restrict').checked = pa.restrict_members;
-    const allowed = new Set(pa.members.map((m) => m.user_id));
-    const box = $('pa-members-box');
-    box.innerHTML = members
-      .map(
-        (m) => `
-        <label class="checkbox-inline" style="display:flex; padding:0.2rem 0;">
-          <input type="checkbox" class="pa-user-chk" value="${m.user_id}" ${allowed.has(m.user_id) ? 'checked' : ''} />
-          <span><span data-no-translate>${escapeHtml(m.full_name)}</span> <span class="muted-sm">(${escapeHtml(roleLabel(m.role))})</span></span>
-        </label>`,
-      )
-      .join('');
+    renderProjectAccessPanel({
+      access: cachedProjectAccess,
+      members,
+      restrictCheckboxEl: $<HTMLInputElement>('pa-restrict'),
+      membersBoxEl: $('pa-members-box'),
+    });
   }
 
   async function loadProjectAccess(projectId: number) {
@@ -521,52 +430,12 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
   function renderPresets() {
     if (!company || cachedPresets === null) return;
-    const cid = company.id;
-    const list = cachedPresets;
-    const box = $('presets-list');
-    if (list.length === 0) {
-      box.textContent = t(
-        'Ingen aktivitetsmaler opprettet ennå.',
-        'No activity presets created yet.',
-      );
-      return;
-    }
-    box.innerHTML = `<div class="chip-row">${list
-      .map(
-        (p) =>
-          `<span class="badge preset-pill"><span data-no-translate>${escapeHtml(p.name)}</span> <button type="button" class="preset-del-btn" data-del-preset="${p.id}" aria-label="${escapeHtml(t(`Slett aktivitetsmal ${p.name}`, `Delete preset ${p.name}`))}" title="${escapeHtml(t('Slett', 'Delete'))}">×</button></span>`,
-      )
-      .join('')}</div>`;
-    box.querySelectorAll<HTMLButtonElement>('[data-del-preset]').forEach((btn) => {
-      btn.onclick = async () => {
-        if (btn.dataset.armed !== 'true') {
-          btn.dataset.armed = 'true';
-          btn.textContent = '?';
-          btn.title = t('Trykk en gang til for å slette', 'Press again to delete');
-          window.setTimeout(() => {
-            if (btn.isConnected && btn.dataset.armed === 'true') {
-              delete btn.dataset.armed;
-              btn.textContent = '×';
-              btn.title = t('Slett', 'Delete');
-            }
-          }, 4000);
-          return;
-        }
-        btn.disabled = true;
-        try {
-          await api.deleteActivityPreset(cid, Number(btn.dataset.delPreset));
-        } catch (err) {
-          showBanner(
-            err instanceof Error
-              ? err.message
-              : t('Kunne ikke slette aktiviteten.', 'Could not delete activity.'),
-            'err',
-          );
-          btn.disabled = false;
-          return;
-        }
-        await refreshAfterWrite(loadPresets, showBanner, t('Aktiviteten ble slettet.', 'Activity deleted.'));
-      };
+    renderPresetsPanel({
+      companyId: company.id,
+      presets: cachedPresets,
+      boxEl: $('presets-list'),
+      onShowBanner: showBanner,
+      onReloadPresets: loadPresets,
     });
   }
 
@@ -842,35 +711,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       await refreshAfterWrite(loadInvitations, showBanner, inviteOk);
     };
 
-    $('btn-copy-invite').onclick = async () => {
-      const val = $<HTMLInputElement>('invite-link-input').value;
-      if (!navigator.clipboard?.writeText) {
-        showBanner(
-          t(
-            'Kunne ikke kopiere automatisk. Merk lenken og kopier den manuelt.',
-            'Could not copy automatically. Select the link and copy it manually.',
-          ),
-          'warn',
-        );
-        return;
-      }
-      try {
-        await navigator.clipboard.writeText(val);
-        showBanner(
-          t(
-            'Invitasjonslenke kopiert til utklippstavlen.',
-            'Invitation link copied to clipboard.',
-          ),
-        );
-      } catch {
-        showBanner(
-          t(
-            'Kunne ikke kopiere automatisk. Merk lenken og kopier den manuelt.',
-            'Could not copy automatically. Select the link and copy it manually.',
-          ),
-          'warn',
-        );
-      }
+    $('btn-copy-invite').onclick = () => {
+      void copyInviteLink($<HTMLInputElement>('invite-link-input').value, showBanner);
     };
 
     $('btn-save-pa').onclick = async () => {
@@ -939,113 +781,3 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   init();
 </script>
 
-<style>
-  .tab-bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin-bottom: 1.15rem;
-    padding-bottom: 0.75rem;
-    border-bottom: 1px solid var(--border);
-  }
-  .tab-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    padding: 0.48rem 0.9rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    color: var(--muted);
-    font: inherit;
-    font-size: 0.9rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
-  }
-  .tab-btn:hover {
-    background: var(--surface-2);
-    color: var(--fg-strong);
-  }
-  .tab-btn[aria-selected='true'] {
-    background: var(--accent-soft);
-    border-color: var(--accent-line);
-    color: var(--accent);
-  }
-  .no-top-margin { margin-top: 0; }
-  .invite-link-box { margin-top: 0.85rem; }
-  .invite-link-title { margin-bottom: 0.4rem; }
-  .sub-heading { margin: 1.15rem 0 0.5rem; font-size: 0.96rem; }
-  .spaced-field { margin-bottom: 0.75rem; }
-  .spaced-check { margin-bottom: 0.65rem; }
-  .spaced-btn { margin-top: 0.75rem; }
-  .queue-pagination {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.6rem;
-    margin-top: 0.85rem;
-    padding-top: 0.75rem;
-    border-top: 1px solid var(--border);
-  }
-  .row-actions,
-  #queue-body :global(.row-actions),
-  #invitations-list :global(.row-actions) {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-    align-items: center;
-    justify-content: flex-end;
-  }
-  #presets-list :global(.preset-pill) {
-    gap: 0.25rem;
-    padding-right: 0.35rem;
-  }
-  #presets-list :global(.preset-del-btn) {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 1.5rem;
-    min-height: 1.5rem;
-    border: none;
-    border-radius: 999px;
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
-    font-size: 0.95rem;
-    line-height: 1;
-  }
-  #presets-list :global(.preset-del-btn:hover) {
-    background: var(--surface-3);
-    color: var(--fg-strong);
-  }
-  .invite-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 0.75rem;
-  }
-  .two-col {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-    gap: 1rem;
-    margin-top: 1rem;
-  }
-  .two-col .card + .card {
-    margin-top: 0;
-  }
-  .member-checks {
-    max-height: 220px;
-    overflow-y: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    padding: 0.5rem 0.7rem;
-  }
-  .checkbox-inline,
-  .member-checks :global(.checkbox-inline) {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    font-size: 0.88rem;
-  }
-</style>

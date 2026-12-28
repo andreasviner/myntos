@@ -65,7 +65,7 @@ async def get_faste_fakturaer_oppsett(context: CurrentCompany) -> RecurringSetup
     administrators), and ``missing_requirements``. Registered before
     ``/faste-fakturaer/{recurring_id}``. Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     return _recurring_setup_response(
         context.company,
         can_complete=has_permission(context.membership.role, Permission.ORGANIZATION_MANAGE),

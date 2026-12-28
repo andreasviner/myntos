@@ -110,9 +110,6 @@ from ._payloads import (
     _normalise_payment_account as _normalise_payment_account,
 )
 from ._payloads import (
-    _split_street_and_building as _split_street_and_building,
-)
-from ._payloads import (
     _validate_line_basic as _validate_line_basic,
 )
 from .consents import get_connected_account
@@ -346,6 +343,18 @@ async def initiate_payments(
     today = local.date()
     warnings: list[str] = []
     item_meta: list[tuple[PaymentLineInput, bool, bool]] = []
+
+    # Canonical lock order: PaymentBatch -> SupplierInvoice (ASC) -> MvaFiling (ASC) ->
+    # PayrollRun (ASC), matching initiate_payments_from_batch and approve_payment_batch.
+    if payment_batch_id is not None:
+        await db.execute(
+            select(PaymentBatch.id)
+            .where(
+                PaymentBatch.id == payment_batch_id,
+                PaymentBatch.company_id == company.id,
+            )
+            .with_for_update()
+        )
 
     # Validate all lines up front for past due dates, account format, and weekend closures
     # (Tests #19, #20, #21, #32, #33), plus company ownership of any linked records.

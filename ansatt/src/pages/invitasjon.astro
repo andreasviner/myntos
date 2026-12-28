@@ -49,8 +49,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           <input id="su-name" class="input" type="text" required maxlength="200" />
         </div>
         <div class="field">
-          <label for="su-password">Velg passord (minst 12 tegn)</label>
-          <input id="su-password" class="input" type="password" required minlength="12" autocomplete="new-password" />
+          <label id="su-password-label" for="su-password">Velg passord</label>
+          <input id="su-password" class="input" type="password" required autocomplete="new-password" />
         </div>
         <button id="btn-signup-submit" class="btn btn-primary" type="submit">Opprett konto og bli med</button>
       </form>
@@ -66,7 +66,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 <script>
   import { ApiError, api, type InvitationLookup } from '../lib/api';
   import { ROLE_LABELS, fmtDateNo } from '../lib/format';
-  import { syncLanguageFromSession, t } from '../lib/i18n';
+  import { LANG_EVENT, syncLanguageFromSession, t } from '../lib/i18n';
   import { performPortalLogout } from '../lib/logout';
   import { clearPortalSessionState } from '../lib/session';
 
@@ -201,8 +201,24 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       };
     } catch {
       $('inv-auth-box').hidden = false;
+      let passwordMinLength: number | null = null;
+      const syncPasswordHint = () => {
+        const label = $('su-password-label');
+        if (passwordMinLength !== null) {
+          label.textContent = t(
+            `Velg passord (minst ${passwordMinLength} tegn)`,
+            `Choose a password (at least ${passwordMinLength} characters)`,
+          );
+        }
+      };
+      document.addEventListener(LANG_EVENT, syncPasswordHint);
       try {
         const prov = await api.providers();
+        if (typeof prov.password_min_length === 'number' && prov.password_min_length > 0) {
+          passwordMinLength = prov.password_min_length;
+          $<HTMLInputElement>('su-password').minLength = passwordMinLength;
+          syncPasswordHint();
+        }
         const box = $('inv-oauth');
         const returnUrl = `${window.location.origin}${backHere}`;
         for (const p of prov.providers) {
@@ -253,8 +269,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 </script>
 
 <style>
-  .meta-dl { display: grid; grid-template-columns: auto 1fr; gap: 0.35rem 1rem; margin: 0; font-size: 0.9rem; }
+  .meta-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.35rem 1rem; margin: 0; font-size: 0.9rem; }
   .meta-dl dt { color: var(--muted); font-weight: 600; }
-  .meta-dl dd { margin: 0; color: var(--fg-strong); }
+  .meta-dl dd { margin: 0; color: var(--fg-strong); min-width: 0; overflow-wrap: anywhere; }
   .stack { display: flex; flex-direction: column; gap: 0.65rem; }
 </style>

@@ -73,6 +73,7 @@ import {
   registerBuyer,
   updateAdvancedSummary,
   updateBuyerContext,
+  updateInternalNoteSummary,
   updateNoteSummary,
 } from './customer';
 import {
@@ -271,6 +272,7 @@ export function initFakturaPage(): void {
     updateBuyerContext: (...args) => updateBuyerContext(ctx, ...args),
     updateCopyPrevious: (...args) => updateCopyPrevious(ctx, ...args),
     updateEfakturaNote: (...args) => updateEfakturaNote(ctx, ...args),
+    updateInternalNoteSummary: (...args) => updateInternalNoteSummary(ctx, ...args),
     updateNoteSummary: (...args) => updateNoteSummary(ctx, ...args),
   } satisfies FakturaActions);
 
@@ -384,7 +386,9 @@ export function initFakturaPage(): void {
       // person per selskap, så en kollega invitert til bare dette selskapet har
       // ingen rolle i kontoen, og fikk «Du har lesetilgang» som «Eier»
       // (2026-10-23).
-      ctx.state.mayWrite = canInCompany(ctx.state.company, 'ledger:write');
+      ctx.state.mayWrite = canInCompany(ctx.state.company, 'invoices:write');
+      ctx.state.mayReadBooks = canInCompany(ctx.state.company, 'ledger:read');
+      ctx.state.mayWriteBooks = canInCompany(ctx.state.company, 'ledger:write');
       ctx.state.mayRegister = canInCompany(ctx.state.company, 'organization:manage');
       show(el('#readonly'), !ctx.state.mayWrite);
 
@@ -393,7 +397,9 @@ export function initFakturaPage(): void {
         listParties(ctx.state.company.id),
         getPeppol(ctx.state.company.id).catch(() => null),
         listProducts(ctx.state.company.id, { activeOnly: true }).catch(() => []),
-        listTimeProjects(ctx.state.company.id, { activeOnly: true }).catch(() => []),
+        ctx.state.mayReadBooks
+          ? listTimeProjects(ctx.state.company.id, { activeOnly: true }).catch(() => [])
+          : Promise.resolve([]),
       ]);
       ctx.state.catalogue = catalogue;
       ctx.state.parties = allParties.filter((p) => p.party_type === 'kunde');
@@ -550,7 +556,8 @@ export function initFakturaPage(): void {
       // The model is offered only where it can be used at all: a deployment
       // without a key has opted out, a company that turned KI off on /ki has
       // opted out for this set of books, and a viewer has nothing to draft.
-      ctx.state.kiOffered = ctx.state.mayWrite && ctx.state.catalogue.ai_available && ctx.state.company.ki_enabled;
+      ctx.state.kiOffered =
+        ctx.state.mayWriteBooks && ctx.state.catalogue.ai_available && ctx.state.company.ki_enabled;
       show(el('#fill-card'), ctx.state.kiOffered);
       const recurringFillCard = document.querySelector<HTMLDetailsElement>('#recurring-fill-card');
       if (recurringFillCard) show(recurringFillCard, ctx.state.kiOffered);
@@ -565,16 +572,16 @@ export function initFakturaPage(): void {
       ctx.widgets.settingsPdfStylePicker.sync({
         companyId: ctx.state.company.id,
         style: ctx.state.company.invoice_pdf_style,
-        writable: ctx.state.mayWrite,
+        writable: ctx.state.mayWriteBooks,
       });
       ctx.widgets.settingsEmailStylePicker.sync({
         companyId: ctx.state.company.id,
         style: ctx.state.company.invoice_email_style ?? ctx.state.company.invoice_pdf_style,
         logoLayout: ctx.state.company.email_logo_layout ?? ctx.state.company.logo_layout,
-        writable: ctx.state.mayWrite,
+        writable: ctx.state.mayWriteBooks,
       });
       ctx.widgets.advancedStylePreview.syncVisibility(true);
-      if (ctx.state.mayWrite) {
+      if (ctx.state.mayWriteBooks) {
         const targetCompanyId = ctx.state.company.id;
         void getOpenBankingOverview(targetCompanyId)
           .then((overview) => {

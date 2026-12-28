@@ -549,16 +549,47 @@ export function synthesizeExample(
 }
 
 /** Substitute `{param}` placeholders and append non-empty query parameters safely. */
+function encodeSafePathSegment(raw: string, fallback: string): string {
+  const value = raw.trim() || fallback;
+  let decoded = value;
+  try {
+    decoded = decodeURIComponent(value);
+  } catch {
+    decoded = value;
+  }
+  // WHATWG URL parsing collapses `.`, `..`, `%2e`, and `%2e%2e` segments, so
+  // fall back to the safe default instead of allowing path traversal.
+  if (value === '.' || value === '..' || decoded === '.' || decoded === '..') {
+    return encodeURIComponent(fallback);
+  }
+  return encodeURIComponent(value);
+}
+
+/** True when `targetUrl` stays on the exact same origin as `baseUrl`. */
+export function isSameOriginApiUrl(targetUrl: string, baseUrl: string): boolean {
+  try {
+    const base = new URL(baseUrl);
+    const target = new URL(targetUrl);
+    return (
+      (target.protocol === 'https:' || target.protocol === 'http:') &&
+      target.origin === base.origin
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function buildRequestUrl(
   baseUrl: string,
   pathTemplate: string,
   pathParams: Readonly<Record<string, string>>,
   queryParams: Readonly<Record<string, string>>,
 ): string {
-  const resolvedPath = pathTemplate.replace(/\{([^}]+)\}/g, (_match, rawName: string) => {
+  const normalizedPath = `/${pathTemplate.trim().replace(/^\/+/, '')}`;
+  const resolvedPath = normalizedPath.replace(/\{([^}]+)\}/g, (_match, rawName: string) => {
     const supplied = (pathParams[rawName] ?? '').trim();
     const fallback = rawName.includes('year') || rawName === 'aar' ? '2026' : '1';
-    return encodeURIComponent(supplied || fallback);
+    return encodeSafePathSegment(supplied, fallback);
   });
   const search = new URLSearchParams();
   for (const [k, v] of Object.entries(queryParams)) {

@@ -17,7 +17,7 @@ from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.domain.webhooks import service as webhook_service
 from myntos.domain.webhooks.errors import InvalidWebhookUrlError
-from myntos.domain.webhooks.ssrf import validate_webhook_url, verify_host_addresses
+from myntos.domain.webhooks.ssrf import validate_webhook_url, verify_host_addresses_async
 from tests.conftest import agent_header, register, write
 
 THIS_YEAR = utc_now().year
@@ -113,19 +113,23 @@ def test_ssrf_guard_accepts_public_https_urls(good_url: str) -> None:
     assert validate_webhook_url(good_url) == good_url
 
 
-def test_ssrf_dns_rebinding_check_blocks_private_resolution() -> None:
+async def test_ssrf_dns_rebinding_check_blocks_private_resolution() -> None:
     def fake_private_resolver(host: str, port: int) -> list[Any]:
         del host, port
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 443))]
 
     with pytest.raises(InvalidWebhookUrlError):
-        verify_host_addresses("https://rebind.example.com/hook", resolver=fake_private_resolver)
+        await verify_host_addresses_async(
+            "https://rebind.example.com/hook", resolver=fake_private_resolver
+        )
 
     def fake_public_resolver(host: str, port: int) -> list[Any]:
         del host, port
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
 
-    verify_host_addresses("https://hooks.example.com/hook", resolver=fake_public_resolver)
+    await verify_host_addresses_async(
+        "https://hooks.example.com/hook", resolver=fake_public_resolver
+    )
 
 
 # --- API tests: encryption, CRUD, HMAC test-ping, rotation, permissions --------------

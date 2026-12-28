@@ -43,6 +43,7 @@ from tests.conftest import (
     PASSWORD,
     agent_header,
     join_company,
+    login_with_password,
     register,
     verify_latest_email,
     write,
@@ -102,12 +103,7 @@ def _create_company(
 
 
 def _sign_in_password(client: TestClient, email: str, password: str = PASSWORD) -> None:
-    resp = write(
-        client,
-        "POST",
-        "/api/v1/auth/login",
-        json={"email": email, "password": password},
-    )
+    resp = login_with_password(client, email, password)
     assert resp.status_code == 200, resp.text
 
 

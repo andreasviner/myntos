@@ -100,6 +100,7 @@ function makeEvent(overrides: Partial<CommerceEventSummary>): CommerceEventSumma
 describe('koblinger helpers', () => {
   it('filters catalog providers by category and search query', () => {
     const providers = [
+      makeProvider({ slug: 'folio', name: 'Folio', category: 'bank' }),
       makeProvider({ slug: 'shopify', name: 'Shopify', category: 'nettbutikk' }),
       makeProvider({
         slug: 'stripe',
@@ -112,11 +113,15 @@ describe('koblinger helpers', () => {
     ];
 
     expect(filterCatalogProviders(providers, 'alle', '').map((p) => p.slug)).toEqual([
+      'folio',
       'shopify',
       'stripe',
       'zettle',
       'generic_webhook',
     ]);
+    expect(filterCatalogProviders(providers, 'bank', '').map((p) => p.slug)).toEqual(['folio']);
+    expect(categoryLabel('bank')).toBe('Bank');
+    expect(categoryIconShapes('bank').length).toBeGreaterThan(0);
     expect(filterCatalogProviders(providers, 'kassasystem', '').map((p) => p.slug)).toEqual([
       'zettle',
     ]);

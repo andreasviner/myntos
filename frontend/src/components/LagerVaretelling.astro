@@ -1,0 +1,88 @@
+---
+/**
+ * Varetelling på `/lager/`: skjemaet, resultatet og listene fra tidligere tellinger.
+ * Skriptet ligger i `lib/lager_varetelling.ts`, stilen i `styles/lager.css`.
+ */
+---
+
+<section class="card section-gap" id="varetelling">
+  <div class="card-head">
+    <div>
+      <h2 class="card-title">Varetelling</h2>
+      <p class="card-hint">
+        Tell varene og skriv inn antallet. Myntos lagrer hele tellelisten, også når alt stemmer,
+        og kan bokføre endringen mellom 1460 Varelager og 4300 Innkjøp av varer.
+      </p>
+    </div>
+  </div>
+
+  <form id="stocktake-form" hidden>
+    <p class="status" id="stocktake-status" role="status" aria-live="polite" hidden></p>
+    <div class="field-row-3">
+      <label class="field">
+        <span>Lagersted</span>
+        <select name="warehouse_id" id="st-warehouse" required></select>
+      </label>
+      <label class="field">
+        <span>Telledato</span>
+        <input type="date" name="counted_on" id="st-date" required />
+      </label>
+      <label class="field">
+        <span>Referanse</span>
+        <input type="text" name="reference" maxlength="120" placeholder="Varetelling 31.12" />
+      </label>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-ghost btn-small" type="button" id="st-prefill">
+        Fyll inn fra lagerbeholdning
+      </button>
+      <button class="btn btn-ghost btn-small" type="button" id="st-add-row">
+        Legg til produktlinje
+      </button>
+    </div>
+    <div id="st-lines" class="section-gap-sm"></div>
+    <label class="check-inline section-gap-sm">
+      <input type="checkbox" name="post_to_ledger" id="st-post-ledger" checked />
+      <span>Bokfør beholdningsendring i regnskapet (konto 1460 / 4300)</span>
+    </label>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit" id="st-submit">Fullfør varetelling</button>
+    </div>
+    <div class="subform section-gap-sm" id="st-confirm" role="alert" hidden>
+      <h3>Konto 1460 stemmer ikke med lageret</h3>
+      <p id="st-confirm-text"></p>
+      <div class="form-actions">
+        <button class="btn btn-soft btn-small" type="button" id="st-save-only">
+          Lagre tellingen uten å bokføre
+        </button>
+        <button class="btn btn-ghost btn-small" type="button" id="st-adjust">
+          Juster konto 1460 til lagerverdien
+        </button>
+      </div>
+    </div>
+  </form>
+
+  <div class="subform section-gap-sm" id="stocktake-result" hidden>
+    <h3 id="st-result-heading">Resultat av varetelling</h3>
+    <p id="st-result-summary"></p>
+    <div class="table-scroll">
+      <table class="data" id="st-result-table">
+        <thead>
+          <tr>
+            <th>Produkt</th>
+            <th class="num">Bokført</th>
+            <th class="num">Talt</th>
+            <th class="num">Avvik antall</th>
+            <th class="num">Avvik verdi (kr)</th>
+          </tr>
+        </thead>
+        <tbody id="st-result-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="section-gap" id="st-counts" hidden>
+    <h3 class="st-counts-title">Tidligere tellinger</h3>
+    <div id="st-counts-list"></div>
+  </div>
+</section>

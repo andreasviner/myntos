@@ -31,11 +31,19 @@ class DuplicateCustomsDeclarationError(SkattEkstraError, AlreadyReversedError):
 
 
 class CustomsDeclarationStateError(SkattEkstraError, AlreadyReversedError):
-    """The customs declaration cannot be booked in its current status."""
+    """The customs declaration cannot be booked, changed or reversed in its current status."""
+
+
+class CustomsBasisUnclearError(SkattEkstraError, AlreadyReversedError):
+    """The VAT basis is unknown until someone says how much of a mixed amount is duty."""
 
 
 class InvalidCustomsDeclarationError(SkattEkstraError, InvalidAmountError):
     """Customs declaration data or Tolletaten XML/CSV input is invalid."""
+
+
+class CustomsSupplierRequiredError(SkattEkstraError, InvalidAmountError):
+    """Duty or freight was to be booked on the supplier ledger without saying who is owed."""
 
 
 class CustomsAltinnRemoteError(SkattEkstraError, DialogportenRemoteError):

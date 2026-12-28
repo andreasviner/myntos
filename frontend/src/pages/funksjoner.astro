@@ -17,6 +17,7 @@ interface FeatureSection {
   points: string[];
   note?: string;
   link?: { href: string; text: string };
+  extraLink?: { href: string; text: string };
 }
 
 const sections: FeatureSection[] = [
@@ -90,6 +91,7 @@ const sections: FeatureSection[] = [
       'Kan også lastes ned som XML; alle beløp i eksakte desimaler',
     ],
     link: { href: '/voec-og-importmva/', text: 'Les guiden om VOEC og import-mva' },
+    extraLink: { href: '/kalkulator/mva/', text: 'Prøv gratis MVA-kalkulator' },
   },
   {
     id: 'lonn',
@@ -101,6 +103,7 @@ const sections: FeatureSection[] = [
       'Reiseregninger, utlegg og ENK-kjørebok med norske 2026-satser',
       'Ferie, fravær, personalmapper, HMS og egen ansattportal',
     ],
+    link: { href: '/kalkulator/arbeidsgiveravgift/', text: 'Beregn arbeidsgiveravgift og lønnskostnad' },
   },
   {
     id: 'skattemelding',
@@ -162,7 +165,7 @@ const sections: FeatureSection[] = [
     id: 'analyse',
     kicker: 'Analyse og KI',
     title: 'Inntekter, kostnader og KI-revisor',
-    body: 'Følg inntekter, kostnader og resultat måned for måned mot fjoråret. Med KI på fordeles bilag etter hva utgiften gjaldt, og du kan kjøre «Dyp KI-analyse» eller «KI-revisor».',
+    body: 'Følg inntekter, kostnader og resultat måned for måned mot fjoråret. Med KI på fordeles bilag etter hva utgiften gjaldt, og du kan kjøre «Dyp analyse» eller «KI-revisor».',
     points: [
       'Alle tall og grafer kommer rett fra bøkene, og virker også med KI av',
       'KI-revisor kombinerer faste regnskapskontroller med prioritert gjennomgang',
@@ -271,7 +274,7 @@ const schema = [
   description="Hva Myntos gjør til 0 kr: bilag med KI, faktura og EHF, nettbutikk- og kassekoblinger, lønn, mva, skattemelding (AS/ENK), PSD2-bank, SAF-T og åpent API."
   width="wide"
   schema={schema}
-  dateModified="2026-12-18"
+  dateModified="2026-12-26"
 >
   <header class="page-banner head">
     <div class="page-banner-copy">
@@ -322,14 +325,24 @@ const schema = [
                   ))}
                 </ul>
                 {section.note && <p class="feature-note">{section.note}</p>}
-                {section.link && (
+                {(section.link || section.extraLink) && (
                   <p class="feature-link">
-                    <a
-                      href={section.link.href}
-                      rel={section.link.href.startsWith('http') ? 'noopener' : undefined}
-                    >
-                      {section.link.text} →
-                    </a>
+                    {section.link && (
+                      <a
+                        href={section.link.href}
+                        rel={section.link.href.startsWith('http') ? 'noopener' : undefined}
+                      >
+                        {section.link.text} →
+                      </a>
+                    )}
+                    {section.extraLink && (
+                      <a
+                        href={section.extraLink.href}
+                        rel={section.extraLink.href.startsWith('http') ? 'noopener' : undefined}
+                      >
+                        {section.extraLink.text} →
+                      </a>
+                    )}
                   </p>
                 )}
               </article>
@@ -370,7 +383,7 @@ const schema = [
 
   .category-bar {
     position: sticky;
-    top: 3.55rem;
+    top: 4.9rem;
     z-index: 20;
     margin: 0 0 2.25rem;
     padding: 0.45rem 0.6rem;
@@ -379,6 +392,12 @@ const schema = [
     background: color-mix(in srgb, var(--surface) 92%, transparent);
     backdrop-filter: blur(12px);
     box-shadow: var(--shadow);
+  }
+
+  @media (width < 62rem) {
+    .category-bar {
+      top: 4.45rem;
+    }
   }
 
   .category-bar-links {
@@ -403,7 +422,9 @@ const schema = [
 
   .category-bar a {
     flex: none;
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.35rem;
     padding: 0.36rem 0.76rem;
     border: 1px solid transparent;
     border-radius: var(--radius-pill);
@@ -432,7 +453,7 @@ const schema = [
   }
 
   .category-group {
-    scroll-margin-top: 8.25rem;
+    scroll-margin-top: 9.25rem;
   }
 
   .category-head {
@@ -553,6 +574,9 @@ const schema = [
   }
 
   .feature-link {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem 1.25rem;
     margin: 0.85rem 0 0;
     padding-top: 0.7rem;
     border-top: 1px solid var(--border);
@@ -599,7 +623,7 @@ const schema = [
   @media (width < 46rem) {
     .feature-grid,
     .feature-grid-three {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

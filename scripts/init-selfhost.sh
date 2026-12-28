@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${ROOT_DIR}/.env"
 
-if [[ -f "${ENV_FILE}" ]]; then
+if [[ -e "${ENV_FILE}" || -L "${ENV_FILE}" ]]; then
   echo "ERROR: ${ENV_FILE} already exists. Refusing to overwrite it." >&2
   echo "Delete or move .env first if you want to regenerate a fresh config." >&2
   exit 1
@@ -17,7 +17,7 @@ gen_hex() {
   if command -v openssl >/dev/null 2>&1; then
     openssl rand -hex "${bytes}"
   elif command -v python3 >/dev/null 2>&1; then
-    python3 -c "import secrets; print(secrets.token_hex(${bytes}))"
+    python3 -c 'import secrets, sys; print(secrets.token_hex(int(sys.argv[1])))' "${bytes}"
   else
     echo "ERROR: openssl or python3 is required to generate random secrets." >&2
     exit 1
@@ -38,7 +38,7 @@ gen_fernet() {
 SITE_URL="${1:-http://localhost:8080}"
 SITE_URL="${SITE_URL%/}"
 
-if [[ ! "${SITE_URL}" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
+if [[ ! "${SITE_URL}" =~ ^https?://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]+)?$ ]] || [[ "${SITE_URL}" == *".."* ]]; then
   echo "ERROR: SITE_URL must be a bare http:// or https:// origin without a path (e.g. https://regnskap.example.no)." >&2
   exit 1
 fi
@@ -73,6 +73,7 @@ if [[ "${HOST_GID}" -lt 1000 ]]; then
 fi
 
 umask 077
+set -o noclobber
 mkdir -p "${ROOT_DIR}/data/bilag" "${ROOT_DIR}/data/working" "${ROOT_DIR}/secrets"
 if [[ "$(id -u)" -eq 0 ]]; then
   chown -R "${HOST_UID}:${HOST_GID}" "${ROOT_DIR}/data" "${ROOT_DIR}/secrets"

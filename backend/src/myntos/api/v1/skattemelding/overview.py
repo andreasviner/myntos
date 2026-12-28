@@ -14,6 +14,7 @@ from myntos.api.deps import (
     key_send,
     key_write,
 )
+from myntos.api.files import read_upload_capped
 from myntos.auth.maskinporten.client import MaskinportenError
 from myntos.core.config import get_settings
 from myntos.domain.identity.access import Permission, require_permission
@@ -23,6 +24,7 @@ from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.integrations.skatteetaten import client as skattemelding_integration
 from myntos.skattemelding import codes, naeringsspesifikasjon, prior_import, service
+from myntos.skattemelding.errors import InvalidSkattemeldingImportError
 from myntos.skattemelding.models import SkattemeldingStatus
 
 from .helpers import (
@@ -35,6 +37,7 @@ from .helpers import (
     _filing_response,
     _finding,
     _personinntekt_response,
+    _redact_text,
     _require_pid,
     _resolve_read_or_validate_auth,
     _submission_configured,
@@ -456,9 +459,20 @@ async def import_prior_year_skattemelding(
     year = aar if aar is not None else _default_year(company, _call_today())
     service.require_supported(year, company=company)
 
+    if len(files) > prior_import._MAX_UPLOAD_FILES:
+        raise InvalidSkattemeldingImportError(
+            f"du kan laste opp høyst {prior_import._MAX_UPLOAD_FILES} filer om gangen"
+        )
     uploads: list[tuple[str, bytes]] = []
+    total_bytes = 0
     for upload in files:
-        data = await upload.read()
+        remaining = prior_import._MAX_UNPACKED_BYTES - total_bytes
+        if remaining <= 0:
+            raise InvalidSkattemeldingImportError(
+                "opplastede filer overstiger maksgrensen på 25 MB samlet"
+            )
+        data = await read_upload_capped(upload, max_bytes=remaining)
+        total_bytes += len(data)
         uploads.append((upload.filename or "skattemelding.xml", data))
 
     imported = prior_import.parse_prior_year_documents(
@@ -580,7 +594,9 @@ async def fetch_prior_year_from_skatteetaten(
     except (skattemelding_integration.SkatteetatenError, MaskinportenError) as err:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Klarte ikke å hente skattemelding for {prior_year} fra Skatteetaten: {err}",
+            detail=_redact_text(
+                f"Klarte ikke å hente skattemelding for {prior_year} fra Skatteetaten: {err}"
+            ),
         ) from None
 
     # Also include prior-year næringsspesifikasjon from Myntos's own filing history if present.

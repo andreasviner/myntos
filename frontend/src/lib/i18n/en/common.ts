@@ -358,14 +358,6 @@ const PATTERNS: readonly PatternRule[] = [
   },
   // Shared chart accessibility summaries (`lib/charts.ts`)
   {
-    pattern: /^Alle er (.+)\.$/,
-    replace: 'All are $1.',
-  },
-  {
-    pattern: /^Høyest (.+?): (.+)\.$/,
-    replace: 'Highest $1: $2.',
-  },
-  {
     pattern: /^(.+?)\. Størst: (.+?)(?:, og (\d+) til)?\.$/,
     replace: (_m, title, top, more) =>
       `${title}. Largest: ${top}${more ? `, and ${more} more` : ''}.`,
@@ -650,7 +642,14 @@ const EXACT: Record<string, string> = {
   Oppgjør: 'Settlements',
   'Oppgjør og Z-rapport': 'Settlements & Z-reports',
   'Salg, lager og timer': 'Sales, inventory & time',
+  'Salg og faktura': 'Sales & invoicing',
+  Regnskapsfører: 'External accountant',
+  'Tilbake til faktura →': 'Back to invoices →',
+  Massefakturering: 'Mass invoicing',
   'Tilbud og ordre': 'Quotes & orders',
+  'Til tilbud og ordre': 'Go to quotes & orders',
+  'Tilbake til tilbud og ordre →': 'Back to quotes & orders →',
+  Produkter: 'Products',
   'Utsendelse og purreplan': 'Dispatch & reminders',
   'CRM og salgspipeline': 'CRM & sales pipeline',
   'Kunder og leverandører': 'Customers & suppliers',
@@ -833,6 +832,7 @@ const EXACT: Record<string, string> = {
   Ultra: 'Ultra',
   'Velg KI-nivå': 'Select AI level',
   'Bekreft e-postadressen din': 'Confirm your email address',
+  'Endre e-postadresse': 'Change email address',
   'Send ny bekreftelseslenke': 'Resend confirmation link',
   'Er du sikker på at du vil fortsette?': 'Are you sure you want to continue?',
   'Selskapet er allerede registrert': 'Company is already registered',
@@ -1073,6 +1073,18 @@ const EXACT: Record<string, string> = {
   Kontaktpersoner: 'Contacts',
   Leverandør: 'Supplier',
   Leverandører: 'Suppliers',
+  // Choosing a supplier, or adding one in place (QuickSupplierPanel)
+  'Velg leverandør': 'Select supplier',
+  'Ingen leverandører ennå': 'No suppliers yet',
+  'Ny leverandør': 'New supplier',
+  'Opprett leverandør': 'Create supplier',
+  Leverandørnavn: 'Supplier name',
+  'Organisasjonsnummer (valgfritt)': 'Organisation number (optional)',
+  '9 siffer': '9 digits',
+  'Hent fra Brreg': 'Look up in Brreg',
+  'Treff i Enhetsregisteret': 'Matches in Brønnøysundregistrene',
+  'Adresse og land (valgfritt)': 'Address and country (optional)',
+  'Lagre leverandør': 'Save supplier',
   Motpart: 'Counterparty',
   Prosjekt: 'Project',
   Avdeling: 'Department',
@@ -1172,7 +1184,7 @@ const EXACT: Record<string, string> = {
   Differanse: 'Difference',
   Dimensjon: 'Dimension',
   'Du har lesetilgang': 'You have read-only access',
-  'Dyp KI-analyse': 'Deep AI analysis',
+  'Dyp analyse': 'Deep analysis',
   'E-post (valgfritt)': 'Email (optional)',
   'Egen KI-backend': 'Custom AI backend',
   'Egendefinert (OpenAI-kompatibel)': 'Custom (OpenAI-compatible)',
@@ -1224,6 +1236,7 @@ const EXACT: Record<string, string> = {
   Kilde: 'Source',
   Klient: 'Client',
   'Klient:': 'Client:',
+  'Internt notat': 'Internal note',
   Kode: 'Code',
   'Kopier lenke': 'Copy link',
   Kostnadskonto: 'Expense account',
@@ -1550,8 +1563,8 @@ const EXACT: Record<string, string> = {
   Disponibelt: 'Available',
   'Synkroniser bank': 'Sync bank',
   'Synkroniserer …': 'Syncing …',
-  'Ingen sanntidssaldo i NOK fra bankkobling (PSD2) er tilgjengelig ennå. Prognosen starter fra bokført saldo i hovedboken.':
-    'No real-time NOK balance from bank connection (PSD2) is available yet. The forecast starts from the posted general ledger balance.',
+  'Ingen saldo i NOK fra en tilkoblet bank er tilgjengelig ennå. Prognosen starter fra bokført saldo i hovedboken.':
+    'No NOK balance from a connected bank is available yet. The forecast starts from the posted general ledger balance.',
 
   // --- External AI data-training warning (shared across /organisasjon/, /godkjenning/, /oauth-godkjenn/) ---
   'Viktig om personvern for eksterne KI-modeller':
@@ -1837,6 +1850,25 @@ const EXACT: Record<string, string> = {
   'Fest i hurtigmenyen': 'Pin to quick bar',
   'Flere spesialverktøy': 'More specialty tools',
   'Prosjekt (valgfritt)': 'Project (optional)',
+  ', og hver e-post har avmelding med ett klikk.': ', and every email includes one-click unsubscribe.',
+  '1–8 bokstaver eller tall, valgfritt bindestrek til slutt (f.eks. INV- eller FAK-).':
+    '1–8 letters or digits, optional trailing hyphen (e.g. INV- or FAK-).',
+  '6 timer før': '6 hours before',
+  '7 dager før': '7 days before',
+  'Forhåndsvisning av PDF': 'PDF preview',
+  'Fristpåminnelser på e-post': 'Deadline email reminders',
+  'Få påminnelser før lovpålagte frister for selskaper du har tilgang til. Sendes bare for oppgaver som ikke er levert ennå, via EØS-tjenesten':
+    'Receive reminders ahead of statutory deadlines for companies you have access to. Sent only for filings not yet submitted, via the EEA service',
+  'INV-': 'INV-',
+  'Inngående saldo': 'Opening balance',
+  'Kvelden før': 'The evening before',
+  'Når oppgaven kan leveres': 'When the filing opens',
+  'Når vil du bli påminnet?': 'When would you like to be reminded?',
+  'Prefiks (valgfritt)': 'Prefix (optional)',
+  'Send fristpåminnelser på e-post': 'Send deadline reminders by email',
+  'Utgående saldo': 'Closing balance',
+  'Utsending av fristpåminnelser på e-post er ikke satt opp på denne installasjonen ennå. Valgene dine lagres likevel til tjenesten blir aktivert.':
+    'Deadline email delivery is not configured on this installation yet. Your preferences are still saved until the service is enabled.',
 };
 
 export const EN_COMMON: TranslationBundle = {

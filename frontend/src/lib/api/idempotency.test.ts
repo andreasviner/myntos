@@ -126,6 +126,11 @@ describe('Idempotency-Key in frontend request()', () => {
     await request('/api/v1/companies/12/bilag/1/dokumenter', { method: 'POST', body: fd });
     await json('/api/v1/auth/login', 'POST', { email: 'a@b.no', password: 'pw' });
     await json('/api/v1/companies/12/agent-keys', 'POST', { name: 'Bot' });
+    await json('/api/v1/account/erasure', 'POST', { password: 'pw', totp_code: null });
+    await json('/api/v1/companies/12/sletting', 'POST', {
+      company_name: 'Test AS',
+      password: null,
+    });
     await request('/api/v1/tilbakemeldinger', {
       method: 'POST',
       credentials: 'omit',
@@ -140,14 +145,35 @@ describe('Idempotency-Key in frontend request()', () => {
     expect(seen[4]?.key).toBeNull();
     expect(seen[5]?.key).toBeNull();
     expect(seen[6]?.key).toBeNull();
+    expect(seen[7]?.key).toBeNull();
+    expect(seen[8]?.key).toBeNull();
   });
 
   it('matches backend forbidden path list', () => {
     expect(isIdempotencyForbiddenPath('/api/v1/auth/login')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/account/erasure')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/account/email-change/request')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/klienter/api-nokler/opprett')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/klienter/api-nokler/stopp')).toBe(true);
     expect(isIdempotencyForbiddenPath('/api/v1/companies/5/agent-keys')).toBe(true);
     expect(isIdempotencyForbiddenPath('/api/v1/companies/5/invitations')).toBe(true);
     expect(isIdempotencyForbiddenPath('/api/v1/companies/5/ki/backend')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/companies/5/sletting')).toBe(true);
     expect(isIdempotencyForbiddenPath('/api/v1/companies/5/koblinger/oauth/start')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/companies/5/godkjenninger/42/godkjenn')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/companies/5/godkjenninger/42/avvis')).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/companies/5/betalinger/bankkobling/onboarding')).toBe(
+      true,
+    );
+    expect(
+      isIdempotencyForbiddenPath('/api/v1/companies/5/betalinger/bankkobling/onboarding/avbryt'),
+    ).toBe(true);
+    expect(isIdempotencyForbiddenPath('/api/v1/companies/5/betalinger/bankkobling/samtykke')).toBe(
+      true,
+    );
+    expect(
+      isIdempotencyForbiddenPath('/api/v1/companies/5/betalinger/bankkobling/betalinger/godkjenn'),
+    ).toBe(true);
     expect(isIdempotencyForbiddenPath('/api/v1/companies/5/faktura')).toBe(false);
     expect(isIdempotencyForbiddenPath('/api/v1/companies/5/leverandorfaktura')).toBe(false);
   });

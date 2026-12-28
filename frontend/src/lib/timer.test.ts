@@ -3,7 +3,6 @@ import type { TimeEntry, TimeProject } from './api';
 import {
   budgetProgress,
   computeRebillPreview,
-  computeTimerKpis,
   filterProjects,
   filterTimeEntries,
   formatDuration,
@@ -242,7 +241,7 @@ describe('filterProjects and filterTimeEntries', () => {
   });
 });
 
-describe('summarizePortfolio / computeTimerKpis', () => {
+describe('summarizePortfolio', () => {
   it('aggregates exact totals and exact duration seconds across multiple projects', () => {
     const totals = summarizePortfolio([
       sampleProject({ id: 1, active: true }),
@@ -276,7 +275,6 @@ describe('summarizePortfolio / computeTimerKpis', () => {
     });
     expect(formatDuration(totals.unbilledDurationSeconds, 'nb')).toBe('7 t 45 min');
     expect(formatDuration(totals.billedDurationSeconds, 'nb')).toBe('4 t 15 min');
-    expect(computeTimerKpis).toBe(summarizePortfolio);
   });
 
   it('accumulates three 1:20 entries to exactly 4 t 00 min', () => {
@@ -299,7 +297,7 @@ describe('summarizePortfolio / computeTimerKpis', () => {
         billed_duration_seconds: 0,
       },
     });
-    const kpis = computeTimerKpis([proj]);
+    const kpis = summarizePortfolio([proj]);
     expect(formatDuration(kpis.unbilledDurationSeconds, 'nb')).toBe('4 t 00 min');
   });
 });

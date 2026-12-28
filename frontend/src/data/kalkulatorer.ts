@@ -41,9 +41,9 @@ export const kalkulatorer: readonly KalkulatorDef[] = [
     slug: 'mva',
     navn: 'MVA-kalkulator',
     kortTittel: 'MVA-kalkulator (25 %, 15 %, 12 %)',
-    tittel: 'MVA-kalkulator 2026–2027: legg til eller trekk ut mva | Myntos',
+    tittel: 'MVA-kalkulator (25 %, 15 %, 12 %): regn ut mva | Myntos',
     beskrivelse:
-      'Gratis norsk MVA-kalkulator for 25 %, 15 % og 12 %. Regn ut beløp eks. mva, selve merverdiavgiften og beløp inkl. mva på et sekund.',
+      'Gratis MVA-kalkulator for Norge (25 %, 15 % og 12 %): legg til eller trekk ut moms på et sekund, og se beløp eks. mva, selve avgiften og totalsum inkl. mva.',
     ingress:
       'Regn raskt ut merverdiavgift begge veier med norske 2026- og 2027-satser: 25 % alminnelig sats, 15 % næringsmidler og 12 % persontransport, overnatting og kultur.',
     kortTekst: 'Legg til eller trekk ut norsk mva (25 %, 15 % eller 12 %) på et sekund.',

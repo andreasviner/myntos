@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 from typing import Any
-from urllib.parse import quote
 
 import httpx
 
 from myntos.core.config import Settings
 from myntos.domain.ledger.posting import ZERO
+from myntos.integrations._http_safety import safe_orgnr_segment, safe_path_segment
 
 from .a03_parser import parse_a03_feedback
 from .a07_parser import _parse_a07_report, parse_a07_detailed_json
@@ -41,10 +41,9 @@ async def submit_amelding(
     settings: Settings | None = None,
 ) -> AmeldingSubmitReceipt:
     """POST ``/v1/innsending/{periode}/{opplysningspliktig}`` with OpenAPI 3.0.3 JSON."""
-    url = (
-        f"{innrapportering_base_url(settings)}/innsending/"
-        f"{quote(periode, safe='')}/{quote(opplysningspliktig, safe='')}"
-    )
+    safe_periode = safe_path_segment(periode, label="periode", error_cls=SkatteetatenAmeldingError)
+    safe_orgnr = safe_orgnr_segment(opplysningspliktig, error_cls=SkatteetatenAmeldingError)
+    url = f"{innrapportering_base_url(settings)}/innsending/{safe_periode}/{safe_orgnr}"
     headers = {
         "Authorization": f"Bearer {token}",
         "idempotencyKey": idempotency_key,
@@ -110,7 +109,10 @@ async def fetch_a03_feedback(
     settings: Settings | None = None,
 ) -> A03Feedback:
     """GET ``/v1/forsendelser/{forsendelseId}`` on Skatteetaten's Tilbakemelding API."""
-    url = f"{tilbakemelding_base_url(settings)}/forsendelser/{quote(forsendelses_id, safe='')}"
+    safe_id = safe_path_segment(
+        forsendelses_id, label="forsendelses_id", error_cls=SkatteetatenAmeldingError
+    )
+    url = f"{tilbakemelding_base_url(settings)}/forsendelser/{safe_id}"
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
@@ -193,24 +195,21 @@ def _parse_a07_order_response(response: httpx.Response) -> tuple[str, str]:
     return order_id, order_status
 
 
-async def fetch_a07_reconciliation(
+async def _order_and_fetch_a07(
     token: str,
     *,
     opplysningspliktig: str,
     year: int,
     month_from: int,
     month_to: int,
+    uten_inntektsmottakere: bool,
+    log_kind: str,
     settings: Settings | None = None,
-) -> A07Report:
-    """Order, poll, and fetch official A07 avstemmingsrapport via Skatteetaten's v1 API.
+) -> tuple[str, dict[str, Any] | None]:
+    """Order, poll, and download one A07 report JSON from ``avstemmingsrapport-amelding-api``.
 
-    Follows ``skatteetaten/avstemmingsrapport-amelding-api`` v1.0.2:
-    1. ``POST /bestillinger`` with ``utenInntektsmottakere=True`` (data minimization:
-       reconciliation only requires company totals, never per-employee national IDs).
-    2. Poll ``GET /bestillinger/{id}`` while ``status == "OPPRETTES"``.
-    3. Return zero totals on ``INGEN_DATA`` (or HTTP 204 from ``/rapporter/{id}``),
-       so reconciliation accurately compares ``0.00`` reported against ``LONN``.
-    4. Fetch ``GET /rapporter/{id}`` and parse ``A07AOrdningenAvstemmingsinformasjon``.
+    Returns ``(order_id, None)`` when Skatteetaten reports ``INGEN_DATA`` or
+    answers HTTP 204, or ``(order_id, body_dict)`` once ``status == "KLAR"``.
     """
     root = avstemming_base_url(settings)
     headers = {
@@ -222,7 +221,7 @@ async def fetch_a07_reconciliation(
         "oensketInntektsaar": year,
         "oensketPeriodeFra": month_from,
         "oensketPeriodeTil": month_to,
-        "utenInntektsmottakere": True,
+        "utenInntektsmottakere": uten_inntektsmottakere,
     }
     try:
         async with _pkg_client() as client:
@@ -244,13 +243,16 @@ async def fetch_a07_reconciliation(
                 raise _parse_error(order_resp, method="POST", endpoint_template="/bestillinger")
 
             order_id, order_status = _parse_a07_order_response(order_resp)
+            safe_order_id = safe_path_segment(
+                order_id, label="order_id", error_cls=SkatteetatenAmeldingError
+            )
 
             for delay in _A07_POLL_DELAYS:
                 if order_status != "OPPRETTES":
                     break
                 await _pkg_sleep(delay)
                 poll_resp = await client.get(
-                    f"{root}/bestillinger/{quote(order_id, safe='')}",
+                    f"{root}/bestillinger/{safe_order_id}",
                     headers=headers,
                 )
                 if poll_resp.status_code >= 400:
@@ -261,7 +263,8 @@ async def fetch_a07_reconciliation(
 
             if order_status == "OPPRETTES":
                 logger.warning(
-                    "Skatteetaten A07 reconciliation still pending after %d polls",
+                    "Skatteetaten A07 %s still pending after %d polls",
+                    log_kind,
                     len(_A07_POLL_DELAYS),
                 )
                 raise SkatteetatenAmeldingError(
@@ -271,9 +274,9 @@ async def fetch_a07_reconciliation(
                     code="A07_TIMEOUT",
                 )
             if order_status == "INGEN_DATA":
-                return _empty_a07_report(reference=order_id, status="INGEN_DATA")
+                return order_id, None
             if order_status == "FEILET":
-                logger.warning("Skatteetaten A07 reconciliation order returned status=FEILET")
+                logger.warning("Skatteetaten A07 %s order returned status=FEILET", log_kind)
                 raise SkatteetatenAmeldingError(
                     "Skatteetaten klarte ikke å generere avstemmingsrapport (A07) for "
                     "valgt periode.",
@@ -282,7 +285,8 @@ async def fetch_a07_reconciliation(
                 )
             if order_status != "KLAR":
                 logger.warning(
-                    "Skatteetaten A07 reconciliation returned unexpected status=%s",
+                    "Skatteetaten A07 %s order returned unexpected status=%s",
+                    log_kind,
                     order_status,
                 )
                 raise SkatteetatenAmeldingError(
@@ -292,12 +296,13 @@ async def fetch_a07_reconciliation(
                 )
 
             report_resp = await client.get(
-                f"{root}/rapporter/{quote(order_id, safe='')}",
+                f"{root}/rapporter/{safe_order_id}",
                 headers=headers,
             )
     except httpx.HTTPError as err:
         logger.warning(
-            "Skatteetaten A07 reconciliation transport error: %s",
+            "Skatteetaten A07 %s transport error: %s",
+            log_kind,
             type(err).__name__,
         )
         raise SkatteetatenAmeldingError(
@@ -305,13 +310,13 @@ async def fetch_a07_reconciliation(
         ) from err
 
     if report_resp.status_code == 204:
-        return _empty_a07_report(reference=order_id, status="INGEN_DATA")
+        return order_id, None
     if report_resp.status_code >= 400:
         raise _parse_error(report_resp, method="GET", endpoint_template="/rapporter/{id}")
 
     try:
         body: Any = _parse_json_decimal(report_resp)
-    except ValueError as err:
+    except (ValueError, RecursionError) as err:
         raise SkatteetatenAmeldingError(
             "Uventet svar fra Skatteetaten ved henting av avstemmingsrapport (A07).",
             status_code=report_resp.status_code,
@@ -322,7 +327,40 @@ async def fetch_a07_reconciliation(
             "Uventet svarformat for avstemmingsrapport (A07).",
             status_code=report_resp.status_code,
         )
+    return order_id, body
 
+
+async def fetch_a07_reconciliation(
+    token: str,
+    *,
+    opplysningspliktig: str,
+    year: int,
+    month_from: int,
+    month_to: int,
+    settings: Settings | None = None,
+) -> A07Report:
+    """Order, poll, and fetch official A07 avstemmingsrapport via Skatteetaten's v1 API.
+
+    Follows ``skatteetaten/avstemmingsrapport-amelding-api`` v1.0.2:
+    1. ``POST /bestillinger`` with ``utenInntektsmottakere=True`` (data minimization:
+       reconciliation only requires company totals, never per-employee national IDs).
+    2. Poll ``GET /bestillinger/{id}`` while ``status == "OPPRETTES"``.
+    3. Return zero totals on ``INGEN_DATA`` (or HTTP 204 from ``/rapporter/{id}``),
+       so reconciliation accurately compares ``0.00`` reported against ``LONN``.
+    4. Fetch ``GET /rapporter/{id}`` and parse ``A07AOrdningenAvstemmingsinformasjon``.
+    """
+    order_id, body = await _order_and_fetch_a07(
+        token,
+        opplysningspliktig=opplysningspliktig,
+        year=year,
+        month_from=month_from,
+        month_to=month_to,
+        uten_inntektsmottakere=True,
+        log_kind="reconciliation",
+        settings=settings,
+    )
+    if body is None:
+        return _empty_a07_report(reference=order_id, status="INGEN_DATA")
     return _parse_a07_report(body, reference=order_id)
 
 
@@ -373,106 +411,17 @@ async def fetch_a07_detailed(
     so Skatteetaten includes employee identifiers, employments (``arbeidsforhold``),
     incomes, and withholding tax. Employee ``fnr`` and names are NEVER logged.
     """
-    root = avstemming_base_url(settings)
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/json",
-    }
-    order_payload = {
-        "opplysningspliktig": opplysningspliktig,
-        "oensketInntektsaar": year,
-        "oensketPeriodeFra": month_from,
-        "oensketPeriodeTil": month_to,
-        "utenInntektsmottakere": False,
-    }
-    try:
-        async with _pkg_client() as client:
-            order_resp = await client.post(
-                f"{root}/bestillinger",
-                json=order_payload,
-                headers=headers,
-            )
-            if order_resp.status_code == 429:
-                err = _parse_error(order_resp, method="POST", endpoint_template="/bestillinger")
-                raise SkatteetatenAmeldingError(
-                    "For mange samtidige bestillinger av avstemmingsrapport (A07) hos "
-                    "Skatteetaten. Vent et øyeblikk og prøv igjen.",
-                    status_code=429,
-                    code=err.code or "RATE_LIMITED",
-                    correlation_id=err.correlation_id,
-                )
-            if order_resp.status_code >= 400:
-                raise _parse_error(order_resp, method="POST", endpoint_template="/bestillinger")
-
-            order_id, order_status = _parse_a07_order_response(order_resp)
-
-            for delay in _A07_POLL_DELAYS:
-                if order_status != "OPPRETTES":
-                    break
-                await _pkg_sleep(delay)
-                poll_resp = await client.get(
-                    f"{root}/bestillinger/{quote(order_id, safe='')}",
-                    headers=headers,
-                )
-                if poll_resp.status_code >= 400:
-                    raise _parse_error(
-                        poll_resp, method="GET", endpoint_template="/bestillinger/{id}"
-                    )
-                _, order_status = _parse_a07_order_response(poll_resp)
-
-            if order_status == "OPPRETTES":
-                logger.warning(
-                    "Skatteetaten A07 detailed fetch still pending after %d polls",
-                    len(_A07_POLL_DELAYS),
-                )
-                raise SkatteetatenAmeldingError(
-                    "Avstemmingsrapporten (A07) er fortsatt under utarbeidelse hos "
-                    "Skatteetaten. Prøv igjen om et øyeblikk.",
-                    status_code=504,
-                    code="A07_TIMEOUT",
-                )
-            if order_status == "INGEN_DATA":
-                return _empty_a07_detailed_report(
-                    reference=order_id,
-                    opplysningspliktig=opplysningspliktig,
-                    year=year,
-                    month_from=month_from,
-                    month_to=month_to,
-                    status="INGEN_DATA",
-                )
-            if order_status == "FEILET":
-                logger.warning("Skatteetaten A07 detailed order returned status=FEILET")
-                raise SkatteetatenAmeldingError(
-                    "Skatteetaten klarte ikke å generere avstemmingsrapport (A07) for "
-                    "valgt periode.",
-                    status_code=502,
-                    code="A07_FEILET",
-                )
-            if order_status != "KLAR":
-                logger.warning(
-                    "Skatteetaten A07 detailed order returned unexpected status=%s",
-                    order_status,
-                )
-                raise SkatteetatenAmeldingError(
-                    f"Uventet bestillingsstatus for avstemmingsrapport (A07): {order_status}.",
-                    status_code=502,
-                    code=order_status,
-                )
-
-            report_resp = await client.get(
-                f"{root}/rapporter/{quote(order_id, safe='')}",
-                headers=headers,
-            )
-    except httpx.HTTPError as err:
-        logger.warning(
-            "Skatteetaten A07 detailed transport error: %s",
-            type(err).__name__,
-        )
-        raise SkatteetatenAmeldingError(
-            "Klarte ikke å hente avstemmingsrapport (A07) fra Skatteetaten."
-        ) from err
-
-    if report_resp.status_code == 204:
+    order_id, body = await _order_and_fetch_a07(
+        token,
+        opplysningspliktig=opplysningspliktig,
+        year=year,
+        month_from=month_from,
+        month_to=month_to,
+        uten_inntektsmottakere=False,
+        log_kind="detailed",
+        settings=settings,
+    )
+    if body is None:
         return _empty_a07_detailed_report(
             reference=order_id,
             opplysningspliktig=opplysningspliktig,
@@ -480,22 +429,6 @@ async def fetch_a07_detailed(
             month_from=month_from,
             month_to=month_to,
             status="INGEN_DATA",
-        )
-    if report_resp.status_code >= 400:
-        raise _parse_error(report_resp, method="GET", endpoint_template="/rapporter/{id}")
-
-    try:
-        body: Any = _parse_json_decimal(report_resp)
-    except ValueError as err:
-        raise SkatteetatenAmeldingError(
-            "Uventet svar fra Skatteetaten ved henting av avstemmingsrapport (A07).",
-            status_code=report_resp.status_code,
-        ) from err
-
-    if not isinstance(body, dict):
-        raise SkatteetatenAmeldingError(
-            "Uventet svarformat for avstemmingsrapport (A07).",
-            status_code=report_resp.status_code,
         )
 
     parsed = parse_a07_detailed_json(body, reference=order_id)

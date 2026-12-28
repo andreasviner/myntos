@@ -1,0 +1,274 @@
+/* Analyse: hva KI holder på med, hvor langt den er kommet, og plassen det
+   ventes på. Bygges av `lib/analyse_page/progress_bar.ts`. */
+
+.an-progress-body {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.55rem;
+}
+
+.an-progress-body p {
+  max-width: 46rem;
+  margin: 0;
+}
+
+.an-progress-head {
+  display: grid;
+  grid-template:
+    'text percent'
+    'bar bar'
+    'place place' / minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.55rem 1rem;
+}
+
+.an-progress-text {
+  grid-area: text;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+
+.an-progress-percent {
+  grid-area: percent;
+  min-width: 3.2ch;
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Plassen holdes også før noen vet hvor lang tid som er igjen. */
+.an-progress-place {
+  grid-area: place;
+  min-height: 1lh;
+  font-size: 0.95rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* På telefon får teksten to hele linjer, og prosenten står under streken. */
+@container (max-width: 26rem) {
+  .an-progress-head {
+    grid-template:
+      'text text'
+      'bar bar'
+      'place percent' / minmax(0, 1fr) auto;
+  }
+
+  .an-progress-text {
+    min-height: 2lh;
+    align-content: end;
+  }
+
+  .an-progress-place {
+    align-self: start;
+    min-height: 2lh;
+  }
+
+  .an-progress-percent {
+    align-self: start;
+  }
+}
+
+/* Beskjeden om å vente ligger oppå den vanlige, så ingenting flytter seg når den kommer. */
+.an-progress-notes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.an-progress-notes > * {
+  grid-area: 1 / 1;
+}
+
+.an-progress-notes > [aria-hidden='true'] {
+  visibility: hidden;
+}
+
+/* Med Mynt ved siden av, der ingenting annet på siden rører seg. */
+.an-progress-mynt {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1rem;
+}
+
+.an-reading {
+  max-width: 46rem;
+  margin-top: 1.1rem;
+}
+
+/* --- Streken -------------------------------------------------------------- */
+
+.an-bar {
+  grid-area: bar;
+  width: 100%;
+  height: 0.6rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.an-bar span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-fill);
+  transition:
+    width 1.1s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 300ms ease;
+}
+
+[data-waiting] .an-bar span {
+  opacity: 0.55;
+}
+
+/* De første sekundene, før serveren har talt noe: da glir streken fram og tilbake. */
+.an-bar[data-indeterminate] span {
+  width: 30%;
+  animation: an-bar-glir 1.8s ease-in-out infinite alternate;
+}
+
+@keyframes an-bar-glir {
+  to {
+    transform: translateX(233%);
+  }
+}
+
+/* --- Delene ---------------------------------------------------------------- */
+
+.an-parts {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0.35rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.an-parts li {
+  display: grid;
+  grid-template-columns: 1.15rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 1.5rem;
+  margin: 0;
+  color: var(--muted);
+}
+
+.an-parts li > .skeleton {
+  grid-column: 1 / -1;
+  width: 11rem;
+  height: 0.8rem;
+}
+
+.an-parts [data-part='na'] {
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.an-parts [data-part='ferdig'] {
+  color: var(--fg);
+}
+
+.an-part-mark {
+  position: relative;
+  width: 1.15rem;
+  height: 1.15rem;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+}
+
+.an-part-mark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+[data-part='ferdig'] .an-part-mark {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--accent-fill-fg);
+}
+
+[data-part='na'] .an-part-mark {
+  border-color: var(--accent);
+}
+
+[data-part='na'] .an-part-mark::before {
+  content: '';
+  position: absolute;
+  inset: 0.2rem;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: an-part-puster 1.8s ease-in-out infinite alternate;
+}
+
+/* Står stille mens det ventes. */
+[data-waiting] [data-part='na'] .an-part-mark::before {
+  opacity: 0.4;
+  animation: none;
+}
+
+@keyframes an-part-puster {
+  to {
+    opacity: 0.35;
+    transform: scale(0.72);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .an-bar span {
+    transition: none;
+  }
+
+  .an-bar[data-indeterminate] span {
+    width: 100%;
+    opacity: 0.45;
+    animation: none !important;
+  }
+
+  .an-part-mark::before {
+    animation: none !important;
+  }
+}
+
+/* --- Mens noe hentes ------------------------------------------------------- */
+
+.an-attention-list {
+  transition: opacity 150ms ease;
+}
+
+/* Det gamle står dempet til det nye er her, så siden ikke hopper. */
+.an-attention-list[aria-busy='true']:not([data-first]) {
+  opacity: 0.5;
+}
+
+.an-attention-placeholder .skeleton {
+  display: block;
+}
+
+.an-attention-placeholder .skeleton + .skeleton {
+  margin-top: 0.7rem;
+}
+
+.an-chart-placeholder {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.6rem;
+  height: 15rem;
+}
+
+.an-chart-placeholder .skeleton {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.an-document[aria-busy='true'] {
+  min-height: 12rem;
+}

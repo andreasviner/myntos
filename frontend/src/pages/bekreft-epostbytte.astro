@@ -1,0 +1,116 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+{/* Bekreft e-postbytte: steg 2 av selvbetjent bytte av e-postadresse.
+    Leser engangstokenet fra URL-fragmentet (#token=...), fjerner fragmentet
+    med replaceState og bekrefter mot POST /api/v1/auth/email-change/confirm.
+    Alle aktive økter avsluttes ved bytte, så brukeren sendes til /logg-inn/. */}
+
+<BaseLayout
+  title="Bekreft ny e-postadresse | Myntos"
+  description="Bekreft bytte av e-postadresse for Myntos-kontoen din."
+>
+  <div class="auth-page">
+    <div class="loading-box" id="laster">
+      <Loader variant="screen" label="Bekrefter ny e-postadresse …" />
+    </div>
+
+    <div id="bekreftet" class="card empty-box" hidden>
+      <Mascot pose="levert" width={128} />
+      <h1>E-postadressen er endret</h1>
+      <p class="lead">
+        Kontoen din bruker nå <strong id="ny-epost" data-no-translate></strong>. Av
+        sikkerhetshensyn er alle aktive innlogginger avsluttet, slik at du kan logge inn på nytt med
+        den nye adressen.
+      </p>
+      <div class="empty-box-actions">
+        <a class="btn btn-primary" href="/logg-inn/">Logg inn</a>
+      </div>
+    </div>
+
+    <div id="opptatt" class="card empty-box" hidden>
+      <Mascot pose="feil" width={124} />
+      <h1>E-postadressen er allerede i bruk</h1>
+      <p class="lead">
+        En annen konto tok i bruk denne e-postadressen før lenken ble bekreftet. Din gamle
+        e-postadresse er uendret.
+      </p>
+      <div class="empty-box-actions">
+        <a class="btn btn-ghost" href="/konto/">Til Din konto</a>
+      </div>
+    </div>
+
+    <div id="ugyldig" class="card empty-box" hidden>
+      <Mascot pose="feil" width={124} />
+      <h1>Denne lenken virker ikke lenger</h1>
+      <p class="lead">
+        Den kan være brukt allerede, utløpt etter 24 timer, eller erstattet av en nyere forespørsel.
+        Start et nytt e-postbytte under «Din konto» hvis du fortsatt vil endre adressen.
+      </p>
+      <div class="empty-box-actions">
+        <a class="btn btn-ghost" href="/konto/">Til Din konto</a>
+        <a class="btn btn-ghost" href="/logg-inn/">Logg inn</a>
+      </div>
+    </div>
+
+    <p class="status" id="status" hidden></p>
+  </div>
+</BaseLayout>
+
+<style>
+  .auth-page {
+    max-width: 32rem;
+    margin: 0 auto;
+  }
+</style>
+
+<script>
+  import { ApiError, confirmEmailChange } from '../lib/api';
+  import { el, setStatus, show } from '../lib/dom';
+  import { t } from '../lib/i18n';
+  import { forgetFragment, tokenFromFragment } from '../lib/links';
+  import { clearClientSessionState } from '../lib/session';
+
+  const token = tokenFromFragment(window.location.hash);
+
+  function finish(which: '#bekreftet' | '#ugyldig' | '#opptatt'): void {
+    forgetFragment();
+    show(el('#laster'), false);
+    show(el(which), true);
+  }
+
+  if (token === null) {
+    finish('#ugyldig');
+  } else {
+    forgetFragment();
+    void confirmEmailChange(token)
+      .then(({ email }) => {
+        el('#ny-epost').textContent = email;
+        clearClientSessionState();
+        finish('#bekreftet');
+      })
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.code === 'invalid_email_token') {
+          finish('#ugyldig');
+          return;
+        }
+        if (error instanceof ApiError && error.code === 'email_already_registered') {
+          finish('#opptatt');
+          return;
+        }
+        show(el('#laster'), false);
+        setStatus(
+          el('#status'),
+          error instanceof ApiError
+            ? error.message
+            : t(
+                'Vi fikk ikke bekreftet e-postbyttet. Prøv å laste siden på nytt.',
+                'Could not confirm the email change. Try reloading the page.',
+              ),
+        );
+      });
+  }
+</script>

@@ -26,8 +26,9 @@ Key Norwegian legal rules to respect:
 ## Before you start
 
 You have an access token and the `company_id` (`myntos-connect`).
-- Read and preview calls need `read` (preview routes use `x-myntos-key-preview`
-  and run immediately even on ask-to-write keys).
+- Read calls need `read`. Preview calls (`POST .../forhandsvis`) use
+  `KEY_PREVIEW` (`write` scope; they store nothing and run immediately even on
+  ask-to-write keys).
 - Master-data writes (registering customs declarations, tagging fixed assets,
   updating liquidation checklists, recording quantities, CSV/ZIP imports,
   advancing invoice start numbers) need `write` and role «Medlem» or above.
@@ -51,17 +52,65 @@ Norwegian VAT-registered companies self-assess import VAT on codes `81`–`85`
 - `84`: 15 % import of food, non-deductible
 - `85`: 0 % VAT-exempt import (reported with basis, 0 VAT)
 
+**What the VAT is calculated from** (merverdiavgiftsloven § 4-11): the
+statistical value of the goods (rubrikk 46, `customs_value_nok`) plus duty and
+every other charge due at import (rubrikk 47, `import_charges_nok`). A value of
+3000 and charges of 1700 give a basis of 4700 and 1175 in VAT at 25 %. Freight
+to Norway is normally inside the value already, and freight inside Norway is
+outside the basis, so `freight_nok` is only a cost and is never added.
+
+Every declaration carries `vat_basis_nok` and `vat_basis_source`:
+- `beregnet`: value plus `import_charges_nok`.
+- `oppgitt`: a complete basis from the file or the person. Nothing is added.
+- `uavklart`: the declaration has one mixed `freight_duty_nok` and nobody has
+  said how much of it is duty. `vat_basis_nok` is `null`, `vat_amount_nok` is
+  VAT on the value alone, and booking answers `409 customs_basis_unclear`. Ask
+  the person how much is duty and other charges, then use the `grunnlag` route.
+  Never assume.
+- `uten_avgifter`: booked earlier from the value alone, with duty and freight as
+  one amount beside it. If any of that amount was duty, the VAT is too low. The
+  books cannot tell, so ask the person. If it was, reverse the declaration, set
+  the basis and book it again.
+
+Two more fields say what a booked declaration may need:
+- `payable_without_supplier_nok`: this much of its duty and freight stands on
+  account `2400` without a supplier, so the supplier ledger and the account
+  disagree. Tell the person, reverse it and book it again with the supplier who
+  is owed. `null` also when a later payment on `2400` without a supplier may
+  have settled it.
+- `reversal_blocked_by`: `periode_laast` (unlock the month first) or
+  `aar_avsluttet` (the year is closed). In a closed year the amount can be moved
+  with a manual voucher this year instead (`myntos-manuelt-bilag`): debit `2400`
+  without a supplier, credit `2400` with the one who is owed.
+
 Routes:
 - `GET /api/v1/companies/{company_id}/utvidet/toll`: list declarations
   (optional query `year`, `status=registrert|bokfort|reversert`).
 - `POST /api/v1/companies/{company_id}/utvidet/toll`: register a manual
   declaration (`declaration_number`, `declaration_date`, `supplier_name`,
-  `currency`, `customs_value_nok`, `mva_code`, optional `freight_duty_nok`).
+  `currency`, `customs_value_nok`, `mva_code`, optional `import_charges_nok`,
+  `freight_nok`, and `vat_basis_nok`). Send `vat_basis_nok` only for the
+  exceptions in § 4-11 (art and antiques, dental products, goods returned after
+  repair, damaged goods), where the person works out the basis. The older
+  `freight_duty_nok` alone still registers, but leaves the basis `uavklart`.
+- `PUT /api/v1/companies/{company_id}/utvidet/toll/{declaration_id}/grunnlag`:
+  settle or correct the basis before booking. At least one of
+  `import_charges_nok`, `vat_basis_nok`, and `mva_code`. On a mixed amount the
+  rest becomes freight. Sending `import_charges_nok` without `vat_basis_nok`
+  goes back to value plus charges. A booked declaration answers
+  `409 customs_declaration_state`: reverse it first.
 - `POST /api/v1/companies/{company_id}/utvidet/toll/importer`: multipart upload
   (`file`) of Tolletaten XML (`Deklarasjonsoversikt`), CSV (`;` / `,`, UTF-8
-  or Windows-1252), or ZIP archive containing XML/CSV files. Export
-  declarations (`utførsel`) are skipped automatically. Pass `dry_run=true` to
-  preview first and optional `default_mva_code=81`.
+  or Windows-1252), or ZIP archive containing XML/CSV files. Reads Tolletaten's
+  own overview format, which has the value and the sum of charges but no VAT
+  basis and no rate. Pass `dry_run=true` to preview first and optional
+  `default_mva_code=81`. Row `status` is `preview`, `imported`, `error`, or a
+  reason it was left out: `skipped_export`, `skipped_duplicate` (a declaration
+  listed once per invoice is read once, never added up), `skipped_correction`
+  (an omberegning: the VAT belongs in the period of the original declaration)
+  and `skipped_other` (customs warehouse, or not VAT-registered on the date).
+  Read `message`: temporary import and re-import are set to code `85`, and the
+  person should confirm that.
 - `GET /api/v1/companies/{company_id}/utvidet/toll/altinn-status`: read-only
   check of whether live Tolletaten TVINN pull is ready via Altinn 3
   (`available`, `status` in
@@ -80,9 +129,29 @@ Routes:
   scope) and **always** answers `202 approval_pending` for an agent key until
   the person approves on `/godkjenning/` (`myntos-godkjenning`).
 - `POST /api/v1/companies/{company_id}/utvidet/toll/{declaration_id}/bokfor`:
-  post the balanced `BILAG` reverse-charge import VAT voucher (optional body
-  `cost_account_number` default `"4000"`, `contra_account_number` default
-  `"2400"`). Irreversible (`post` scope).
+  post the balanced `BILAG` reverse-charge import VAT voucher (`post` scope).
+  Optional body: `supplier_party_id`, `book_freight_duty` (default `true`),
+  `cost_account_number` (default `"4000"`) and `contra_account_number`.
+  When `freight_duty_nok` is above zero, ask the person two things:
+  1. Is that amount already booked from the forwarder's or Tolletaten's invoice?
+     Then send `book_freight_duty: false`, or the cost is posted twice. The VAT
+     is the same either way.
+  2. If not, who is to be paid? Send that supplier's id from `GET …/parties` as
+     `supplier_party_id` (`myntos-parter` creates one that is missing). The
+     amount goes on account `2400` with the supplier. If nobody knows yet, leave
+     it out: the amount waits on account `2990`, and the declaration is reversed
+     and booked again when they do. Never pick a supplier yourself.
+
+  `contra_account_number` is only for another account, such as the bank account
+  when the amount is already paid. `"2400"` without a supplier is refused.
+- `POST /api/v1/companies/{company_id}/utvidet/toll/{declaration_id}/reverser`:
+  reverse a booked declaration (`post` scope). Body `explanation`, at least 10
+  characters: why, in the person's words. The mirror voucher gets the
+  declaration's own date, both vouchers stay, and the declaration gets status
+  `reversert`. Correct it with the `grunnlag` route if needed, then book it
+  again. When `vat_return_filed` is `true` and the basis or the code changes, a
+  new MVA-melding for the period must be sent (`myntos-mva`). It replaces the
+  one before.
 
 ---
 
@@ -196,7 +265,8 @@ inputs:
   orgnr; `write` scope).
 - `POST /api/v1/companies/{company_id}/utvidet/migrering/faktura-startnummer`:
   advance `sales_document_series.next_number` to `start_number` so the next
-  issued invoice continues the previous system's series (`write` scope).
+  issued invoice continues the previous system's series (`post` scope; may
+  answer 202 `approval_pending`).
 - `POST /api/v1/companies/{company_id}/utvidet/migrering/bilag-zip`: multipart
   ZIP upload (`file`, optional `software`, `dry_run=true|false`) of PDFs,
   images, and EHF/UBL XML exported from Fiken (`bilag/<year>/<nr>-...` and
@@ -249,7 +319,10 @@ inputs:
 | 202 `approval_pending` | Waiting for human approval on `/godkjenning/` | Do not retry; follow `myntos-godkjenning` |
 | 404 `customs_declaration_not_found` / `fixed_asset_scope_not_found` / `voucher_not_found` / `dimension_not_found` | Resource missing or belongs to another company | Check IDs against this company's listing |
 | 409 `duplicate_customs_declaration` | Declaration number already registered | Check existing list before registering |
-| 409 `customs_declaration_state` | Declaration already booked or reversed | Do not book twice |
+| 409 `customs_declaration_state` | Already booked, or nothing to reverse | Reverse it with `POST …/reverser` before changing the basis or booking again |
+| 422 `customs_supplier_required` | `contra_account_number` is `2400` without a supplier | Send `supplier_party_id`, or leave out both and the amount goes on `2990` |
+| 422 `not_a_supplier` / 404 `party_not_found` | The party is a customer, or belongs to another company | Use a supplier from this company's `GET …/parties` |
+| 409 `customs_basis_unclear` | `freight_duty_nok` is one mixed amount, so the VAT basis is unknown | Ask the person how much is duty and other charges (rubrikk 47), then `PUT …/grunnlag` |
 | 409 `period_locked` / `closed_financial_year` | Date falls in a locked month or closed year | Ask an admin/owner to unlock or check the date |
 | 409 `not_vat_registered` | Company was not VAT-registered on that date | Verify VAT registration period before using VAT codes |
 | 409 `invoice_start_number_conflict` | Start number would move backwards past issued invoices | Pick a number higher than `highest_issued_number` |

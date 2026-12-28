@@ -1,13 +1,10 @@
-import { reportClientError } from '../clienterrors';
-import { activeCompanyId } from '../tenant';
 import {
   API_BASE_URL,
-  companyInPath,
+  fetchCompanyBlob,
   json,
   queryString,
   request,
   requestBlob,
-  WrongCompanyError,
 } from './core';
 
 // --- Cash flow ------------------------------------------------------------------
@@ -109,6 +106,44 @@ export interface RemovedAttachmentInfo {
   removed_reason: string | null;
 }
 
+/** One structured clarification or confirmation choice captured during entry creation. */
+export interface BookingContextChoice {
+  key: string;
+  question?: string;
+  answer?: string | null;
+  action?: string | null;
+  kind?: 'option' | 'free_text' | 'skipped' | 'bypass';
+}
+
+/** Field-level diff where the final saved value differed from KI's proposal. */
+export interface BookingFieldOverride {
+  proposed?: string | null;
+  chosen?: string | null;
+}
+
+/** Structured internal provenance saved alongside a voucher or invoice draft. */
+export interface BookingContextPayload {
+  entry_source?:
+    | 'manual'
+    | 'ki_prefill'
+    | 'ki_chat'
+    | 'mottak_ai'
+    | 'leverandor_ai'
+    | 'faktura_ai'
+    | 'import'
+    | 'recurring';
+  ki_level?: string | null;
+  ki_model?: string | null;
+  ki_model_revision?: string | null;
+  human_note?: string | null;
+  user_prompt?: string | null;
+  ki_note?: string | null;
+  choices?: BookingContextChoice[];
+  was_manually_edited?: boolean;
+  edited_fields?: string[];
+  ki_overrides?: Record<string, BookingFieldOverride>;
+}
+
 export interface CashFlowEntry {
   id: number;
   voucher_no: string;
@@ -173,6 +208,8 @@ export interface CashFlowEntry {
    * carry their own in `parts`.
    */
   dimension_value_ids: number[];
+  /** Optional human-written internal note («Internt notat») for edit prefill and review. */
+  internal_note?: string | null;
 }
 
 /** One line of a composite entry. */
@@ -189,6 +226,8 @@ export interface CashFlowPart {
   tax_code: string | null;
   description: string;
   dimension_value_ids: number[];
+  /** Optional human-written internal note («Internt notat») for edit prefill and review. */
+  internal_note?: string | null;
 }
 
 /** The voucher type of a composite entry, as the register reads it back. */
@@ -212,6 +251,8 @@ export interface CompositeEntry {
   description: string;
   payment_method: CashFlowPaymentMethod;
   party_id?: number | null;
+  internal_note?: string | null;
+  booking_context?: BookingContextPayload | null;
   lines: {
     type_code: string;
     gross_amount: string;
@@ -347,6 +388,8 @@ export const recordCashFlow = (
     party_id?: number | null;
     account_number?: string | null;
     dimension_value_ids?: number[];
+    internal_note?: string | null;
+    booking_context?: BookingContextPayload | null;
   },
 ): Promise<CashFlowEntry> =>
   json<CashFlowEntry>(`/api/v1/companies/${companyId}/cashflow`, 'POST', payload);
@@ -396,6 +439,8 @@ export const editCashFlow = (
     party_id?: number | null;
     account_number?: string | null;
     dimension_value_ids?: number[];
+    internal_note?: string | null;
+    booking_context?: BookingContextPayload | null;
   },
 ): Promise<CashFlowEntry> =>
   json<CashFlowEntry>(`/api/v1/companies/${companyId}/cashflow/${voucherId}`, 'PUT', payload);
@@ -637,7 +682,8 @@ export const deleteArchiveDocument = (companyId: number, documentId: number): Pr
 export const archiveDocumentUrl = (companyId: number, documentId: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/dokumentarkiv/${documentId}/fil`;
 
-const PREVIEWABLE_IMAGE_TYPES = new Set([
+const PREVIEWABLE_DOCUMENT_TYPES = new Set([
+  'application/pdf',
   'image/png',
   'image/jpeg',
   'image/jpg',
@@ -647,6 +693,8 @@ const PREVIEWABLE_IMAGE_TYPES = new Set([
   'image/heif',
 ]);
 
+const THUMBNAIL_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
 /**
  * Fetch a voucher attachment (`application/pdf` or safe raster `image/*`) as a
  * Blob for inline preview inside a page (docs/frontend-conventions.md).
@@ -655,36 +703,16 @@ const PREVIEWABLE_IMAGE_TYPES = new Set([
  * carries an expected non-scriptable media type (rejects HTML and SVG so an
  * object URL on the site's origin can never run scripts).
  */
-export const fetchDocumentBlob = async (
+export const fetchDocumentBlob = (
   companyId: number,
   attachmentId: number,
   signal?: AbortSignal,
-): Promise<Blob | null> => {
-  const path = `/api/v1/companies/${companyId}/dokument/${attachmentId}`;
-  const active = activeCompanyId();
-  if (active !== null && companyId !== active) {
-    throw new WrongCompanyError(
-      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-      active,
-      companyId,
-    );
-  }
-  try {
-    const response = await fetch(`${API_BASE_URL}${path}`, {
-      credentials: 'include',
-      signal,
-    });
-    if (!response.ok) return null;
-    const rawType = (response.headers.get('Content-Type') ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';
-    if (rawType !== 'application/pdf' && !PREVIEWABLE_IMAGE_TYPES.has(rawType)) {
-      return null;
-    }
-    return await response.blob();
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    return null;
-  }
-};
+): Promise<Blob | null> =>
+  fetchCompanyBlob(companyId, `/api/v1/companies/${companyId}/dokument/${attachmentId}`, {
+    allowedTypes: PREVIEWABLE_DOCUMENT_TYPES,
+    init: { signal },
+    rethrowAbort: true,
+  });
 
 /**
  * The thumbnail of a photographed bilag, or null when there is none.
@@ -700,38 +728,10 @@ export const fetchDocumentBlob = async (
  * always showed. Any other failure is null too: a thumbnail is decoration, and
  * a register that fails to list because a picture did not load is worse.
  */
-export const fetchThumbnail = async (
+export const fetchThumbnail = (
   companyId: number,
   attachmentId: number,
-): Promise<Blob | null> => {
-  const path = `/api/v1/companies/${companyId}/dokument/${attachmentId}/miniatyr`;
-  const scope = companyInPath(path);
-  const active = activeCompanyId();
-  if (scope !== null && active !== null && scope !== active) {
-    const err = new WrongCompanyError(
-      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-      active,
-      scope,
-    );
-    reportClientError('wrong_company', err);
-    throw err;
-  }
-  try {
-    const response = await fetch(`${API_BASE_URL}${path}`, { credentials: 'include' });
-    if (!response.ok) return null;
-    const contentType = (response.headers.get('content-type') ?? '')
-      .split(';', 1)[0]
-      .trim()
-      .toLowerCase();
-    if (
-      contentType !== 'image/jpeg' &&
-      contentType !== 'image/png' &&
-      contentType !== 'image/webp'
-    ) {
-      return null;
-    }
-    return new Blob([await response.arrayBuffer()], { type: contentType });
-  } catch {
-    return null;
-  }
-};
+): Promise<Blob | null> =>
+  fetchCompanyBlob(companyId, `/api/v1/companies/${companyId}/dokument/${attachmentId}/miniatyr`, {
+    allowedTypes: THUMBNAIL_IMAGE_TYPES,
+  });

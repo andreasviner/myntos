@@ -12,9 +12,12 @@ import { describe, expect, it } from 'vitest';
 
 import {
   handleRequest,
+  hasNonCanonicalViewQuery,
   IMMUTABLE_CACHE_CONTROL,
   isHashedAssetPath,
+  isSafeSameOriginRedirectLocation,
   NO_STORE_CACHE_CONTROL,
+  QUERY_VARIANT_ROBOTS_TAG,
   SECURITY_HEADERS,
   type WorkerEnv,
 } from '../worker';
@@ -70,9 +73,33 @@ describe('security headers and HTML passthrough', () => {
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('<h1>Myntos</h1>');
     expect(res.headers.get('Cache-Control')).toBe('public, max-age=0, must-revalidate');
+    expect(res.headers.get('X-Robots-Tag')).toBeNull();
     for (const [header, value] of Object.entries(SECURITY_HEADERS)) {
       expect(res.headers.get(header)).toBe(value);
     }
+  });
+
+  it('adds X-Robots-Tag: noindex, follow to HTML view/language query variants', async () => {
+    expect(hasNonCanonicalViewQuery(new URLSearchParams('forside=1&lang=en'))).toBe(true);
+    expect(hasNonCanonicalViewQuery(new URLSearchParams('lang=en'))).toBe(true);
+    expect(hasNonCanonicalViewQuery(new URLSearchParams('app=1&theme=dark'))).toBe(true);
+    expect(hasNonCanonicalViewQuery(new URLSearchParams('utm_source=test'))).toBe(false);
+
+    for (const url of [
+      'https://myntos.no/?forside=1&lang=en',
+      'https://myntos.no/?lang=en',
+      'https://myntos.no/personvern/?app=1',
+    ]) {
+      const res = await handleRequest(new Request(url), fakeAssets(SAMPLE_HTML));
+      expect(res.status).toBe(200);
+      expect(res.headers.get('X-Robots-Tag')).toBe(QUERY_VARIANT_ROBOTS_TAG);
+    }
+
+    const nonHtml = await handleRequest(
+      new Request('https://myntos.no/api.json?lang=en'),
+      fakeAssets('{"ok":true}', 'application/json'),
+    );
+    expect(nonHtml.headers.get('X-Robots-Tag')).toBeNull();
   });
 
   it('leaves non-HTML responses untouched while enforcing security headers', async () => {
@@ -256,6 +283,38 @@ describe('hashed asset caching and 404 protection', () => {
     expect(res.headers.get('X-Frame-Options')).toBe('SAMEORIGIN');
   });
 
+  it('does not attach immutable Cache-Control to 3xx redirects under /_astro/*', async () => {
+    const env = fakeRoutedAssets({
+      '/_astro/dir': () =>
+        new Response(null, {
+          status: 307,
+          headers: { Location: '/_astro/dir/' },
+        }),
+    });
+    const res = await handleRequest(new Request('https://myntos.no/_astro/dir'), env);
+    expect(res.status).toBe(307);
+    expect(res.headers.get('Cache-Control')).not.toBe(IMMUTABLE_CACHE_CONTROL);
+  });
+
+  it('enforces SECURITY_HEADERS unconditionally even if an upstream response sets a weaker value', async () => {
+    const env = fakeRoutedAssets({
+      '/': () =>
+        new Response(SAMPLE_HTML, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'X-Frame-Options': 'ALLOWALL',
+            'Content-Security-Policy': "frame-ancestors *",
+          },
+        }),
+    });
+    const res = await handleRequest(new Request('https://myntos.no/'), env);
+    expect(res.headers.get('X-Frame-Options')).toBe(SECURITY_HEADERS['X-Frame-Options']);
+    expect(res.headers.get('Content-Security-Policy')).toBe(
+      SECURITY_HEADERS['Content-Security-Policy'],
+    );
+  });
+
   it('routes /_astro/* through the Worker in wrangler.deploy.jsonc with not_found_handling: none', () => {
     const raw = readFileSync(join(process.cwd(), 'wrangler.deploy.jsonc'), 'utf8');
     // Strip // line comments before parsing JSONC.
@@ -265,5 +324,87 @@ describe('hashed asset caching and 404 protection', () => {
     expect(parsed.assets?.not_found_handling).toBe('none');
     expect(parsed.assets?.run_worker_first).toContain('/*');
     expect(parsed.assets?.run_worker_first).not.toContain('!/_astro/*');
+  });
+
+  it('blocks double-slash / backslash request paths and unsafe cross-origin 3xx redirects', async () => {
+    expect(isSafeSameOriginRedirectLocation('/kontantstrom/', 'https://myntos.no/kontantstrom')).toBe(true);
+    expect(isSafeSameOriginRedirectLocation('//evil.example/', 'https://myntos.no/x')).toBe(false);
+    expect(isSafeSameOriginRedirectLocation('/\\evil.example/', 'https://myntos.no/x')).toBe(false);
+    expect(isSafeSameOriginRedirectLocation('https://evil.example/', 'https://myntos.no/x')).toBe(false);
+
+    const doubleSlash = await handleRequest(
+      new Request('https://myntos.no//evil.example'),
+      fakeRoutedAssets({
+        '//evil.example': () =>
+          new Response(null, { status: 307, headers: { Location: '//evil.example/' } }),
+      }),
+    );
+    expect(doubleSlash.status).toBe(404);
+    expect(doubleSlash.headers.get('Location')).toBeNull();
+    expect(doubleSlash.headers.get('Cache-Control')).toBe(NO_STORE_CACHE_CONTROL);
+
+    const unsafeRedirect = await handleRequest(
+      new Request('https://myntos.no/weird'),
+      fakeRoutedAssets({
+        '/weird': () =>
+          new Response(null, { status: 307, headers: { Location: '//evil.example/phish' } }),
+      }),
+    );
+    expect(unsafeRedirect.status).toBe(404);
+    expect(unsafeRedirect.headers.get('Location')).toBeNull();
+    expect(unsafeRedirect.headers.get('Cache-Control')).toBe(NO_STORE_CACHE_CONTROL);
+  });
+
+  it('never attaches immutable Cache-Control when HTML is served under /_astro/*', async () => {
+    const env = fakeRoutedAssets({
+      '/_astro/fallback.js': () =>
+        new Response(SAMPLE_HTML, {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        }),
+    });
+    const res = await handleRequest(new Request('https://myntos.no/_astro/fallback.js'), env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).not.toBe(IMMUTABLE_CACHE_CONTROL);
+    expect(res.headers.get('Cache-Control')).toBe('public, max-age=0, must-revalidate');
+  });
+
+  it('returns 400 Bad Request with no-store on malformed request URLs and enforces connect-src in CSP', async () => {
+    let assetsCalled = false;
+    const env: WorkerEnv = {
+      ASSETS: {
+        async fetch() {
+          assetsCalled = true;
+          return new Response(SAMPLE_HTML, { status: 200 });
+        },
+      },
+    };
+    const badReq = { method: 'GET', url: 'not-a-valid-url' } as unknown as Request;
+    const res = await handleRequest(badReq, env);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toBe('Bad Request');
+    expect(res.headers.get('Cache-Control')).toBe(NO_STORE_CACHE_CONTROL);
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(assetsCalled).toBe(false);
+
+    const csp = SECURITY_HEADERS['Content-Security-Policy'] ?? '';
+    expect(csp).toContain("connect-src 'self' https://api.myntos.no https://challenges.cloudflare.com https://status-api.myntos.no");
+  });
+
+  it('keeps SECURITY_HEADERS in exact parity with public/_headers /* rules', () => {
+    const raw = readFileSync(join(process.cwd(), 'public', '_headers'), 'utf8');
+    const lines = raw.split('\n');
+    const starIndex = lines.findIndex((line) => line.trim() === '/*');
+    expect(starIndex).toBeGreaterThanOrEqual(0);
+    const parsed: Record<string, string> = {};
+    for (let i = starIndex + 1; i < lines.length; i += 1) {
+      const line = lines[i] ?? '';
+      if (line.trim() === '' || (!line.startsWith(' ') && !line.startsWith('\t'))) break;
+      const sep = line.indexOf(':');
+      if (sep !== -1) {
+        parsed[line.slice(0, sep).trim()] = line.slice(sep + 1).trim();
+      }
+    }
+    expect(parsed).toEqual(SECURITY_HEADERS);
   });
 });

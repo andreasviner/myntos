@@ -11,7 +11,6 @@
  */
 
 export {
-  formatArticleSummary,
   mergeDrawerHelpArticles,
   renderMarkdownToFragment,
   safeMarkdownHref,

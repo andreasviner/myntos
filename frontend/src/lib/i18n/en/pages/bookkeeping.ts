@@ -1958,7 +1958,6 @@ const EXACT: Record<string, string> = {
   'Årsak til verdifallet (påkrevd)': 'Reason for impairment (required)',
   'Beskriv grunnlaget for nedskrivningen': 'Describe the basis for the write-down',
   'Før nedskrivning': 'Post write-down',
-  'Inngående saldo': 'Opening balance',
   'Kom selskapet fra et annet program, tar du med saldoene for saldogruppe a til d og j og gevinst- og tapskontoen. Tallene står i kolonnen «utgående saldo» i saldospesifikasjonen i fjorårets skattemelding. Driftsmidler i gruppe e til i får sin verdi hver for seg.':
     'If the company moved from another program, bring over the opening balances for depreciation groups a to d and j and the gain and loss account. The figures appear in the "closing balance" column of the depreciation schedule in last year\'s tax return. Assets in groups e to i each carry their own balance.',
   'Gjelder fra år': 'Effective from year',
@@ -2249,11 +2248,9 @@ const EXACT: Record<string, string> = {
   'Skjul reverserte': 'Hide reversed',
   'Inn og ut av banken (1920)': 'In and out of the bank (1920)',
   'Ingen bilag i utvalget.': 'No vouchers match this filter.',
-  'Vis flere': 'Show more',
 
   // /bilag/ dynamic JS strings
   'Du har ikke tilgang til å lese regnskapet.': 'You do not have permission to view the ledger.',
-  'Mva-oppgjør': 'VAT settlement',
   'Tidligere program': 'Previous program',
   '1 dokument': '1 document',
   'Vi fikk ikke hentet bilagene.': 'Could not load vouchers.',
@@ -2376,7 +2373,6 @@ const EXACT: Record<string, string> = {
   'Skriver beskrivelse og fullfører forslaget …': 'Writing description and finishing proposal …',
   'Ser på førstesiden av PDF-en for manglende felter …':
     'Inspecting page 1 of the PDF for missing fields …',
-  'Fyll ut med KI': 'Fill in with AI',
   Oppdater: 'Update',
   'Mangler bilag': 'Missing receipt or invoice',
   'Legg ved kvittering eller faktura før du bokfører, så regnskapet har lovpålagt dokumentasjon.':
@@ -2510,6 +2506,7 @@ const EXACT: Record<string, string> = {
   'Oppdaterer forslaget med svarene dine …': 'Updating suggestion with your answers …',
   'Penger tilbake på et kjøp': 'Refund on a purchase',
   'Regnet om': 'Converted',
+  'Som sist': 'Same as last time',
   'Regnskapet viser da alle tre.': 'The ledger will then show all three.',
   'Sammensatt bilag': 'Split entry',
   'Selskapet var ikke mva-registrert på denne datoen, så hele beløpet føres uten mva (kode 0).':
@@ -2576,13 +2573,9 @@ const EXACT: Record<string, string> = {
     'This financial year is closed. Its business specification was filed with these mappings, so they cannot be changed here. To correct a line, reopen the year first.',
   'Med landbruk får selskapet kontoene fra landbrukets standard kontoplan (NIBIO), egne typer i registeret for melkeoppgjør, slakteoppgjør, produksjonstilskudd, kraftfôr og trekk, med riktig mva, og KI-en vet at et oppgjør fra Tine eller Nortura er et salg. Selskaper uten landbruk ser ingenting av dette.':
     'With agriculture enabled, the company gets accounts from the standard agricultural chart of accounts (NIBIO), dedicated payment types for milk settlements, slaughter settlements, production grants, concentrate feed, and deductions with the right VAT, and AI recognises settlements from Tine or Nortura as sales. Companies without agriculture see none of this.',
-  'Ved årsslutt:': 'At year-end:',
   '(telling av dyr, fôr og korn) og': '(counting animals, feed, and grain) and',
   '(melk, poteter, kjøtt og ved til husholdningen).':
     '(milk, potatoes, meat, and firewood for the household).',
-  'Slå på landbruk': 'Enable agriculture',
-  'Slå av landbruk': 'Disable agriculture',
-  'La næringskoden avgjøre': 'Let industry code decide',
 
   // /kontoplan/ dynamic JS strings
   'Aktiv, bankkonto': 'Active, bank account',
@@ -2674,7 +2667,6 @@ const EXACT: Record<string, string> = {
   // /perioder/: Period lock & audit event log
   // =========================================================================
   'Kontroll og sporing': 'Control & audit trail',
-  Periodelås: 'Period lock',
   Hendelseslogg: 'Event log',
   'Lås avsluttede måneder mot utilsiktede føringer, og gjennomgå eller eksporter selskapets hendelseslogg.':
     'Lock completed months against accidental postings, and review or export the company event log.',
@@ -2715,7 +2707,6 @@ const EXACT: Record<string, string> = {
   Innsending: 'Submission',
   'Handling og detaljer': 'Action and details',
   'Ingen hendelser matcher filteret.': 'No events match your filter.',
-  Forrige: 'Previous',
 
   // /perioder/ dynamic JS strings
   '0 hendelser': '0 events',
@@ -2851,7 +2842,6 @@ const EXACT: Record<string, string> = {
   'hente regnskapet derfra': 'import your books from there',
   ', også for tidligere år.': ', including previous years.',
   'Vis kontoer uten bevegelse': 'Show accounts with no activity',
-  Kontonavn: 'Account name',
   'Ingen saldoer eller bevegelser i valgt periode.':
     'No balances or movements in the selected period.',
   'Alle, eller f.eks. 1920': 'All, or e.g. 1920',
@@ -2957,7 +2947,6 @@ const EXACT: Record<string, string> = {
   'Tripletex Årsregnskap (CSV / ZIP)': 'Tripletex Annual Accounts (CSV / ZIP)',
   'Nordisk SIE4 (.se / .si)': 'Nordic SIE4 (.se / .si)',
   'Norsk GBAT10': 'Norwegian GBAT10',
-  'Hovedbok / bilagsjournal (CSV)': 'General ledger / voucher journal (CSV)',
   'Hovedbok / bilagsjournal (Excel .xlsx)': 'General ledger / voucher journal (Excel .xlsx)',
   'Myntos oppdager formatet automatisk. Overstyr bare dersom du vil tvinge et bestemt format.':
     'Myntos detects the format automatically. Only override if you want to force a specific format.',
@@ -3174,7 +3163,6 @@ const EXACT: Record<string, string> = {
   'Tripletex-vedlegg': 'Tripletex attachments',
   Bilagsarkiv: 'Voucher archive',
   'Kunder / leverandører': 'Customers / suppliers',
-  Produkter: 'Products',
   'Bank (camt.053)': 'Bank (camt.053)',
   'EHF-faktura': 'EHF invoice',
   'Ikke gjenkjent': 'Unrecognised',
@@ -3262,8 +3250,6 @@ const EXACT: Record<string, string> = {
   'Inventar og utstyr (6500)': 'Equipment and fixtures (6500)',
   'Opprett nye leverandører automatisk i kontaktregisteret':
     'Automatically create new suppliers in the contact register',
-  Forhåndsvis: 'Preview',
-  Importer: 'Import',
   Utgifter: 'Expenses',
   'Importer salgsfakturaer': 'Import sales invoices',
   'Importer utgifter': 'Import expenses',
@@ -3275,34 +3261,16 @@ const EXACT: Record<string, string> = {
   'Kunne ikke lese regnearket.': 'Could not read the spreadsheet.',
   'Kunne ikke laste ned malen.': 'Could not download the template.',
   'Ny kunde': 'New customer',
-  'Ny leverandør': 'New supplier',
   'Utstedt og betalt': 'Issued and paid',
-  Utstedt: 'Issued',
   'Utkast opprettet': 'Draft created',
   Klar: 'Ready',
-  Betalt: 'Paid',
   'Ubetalt (2400)': 'Unpaid (2400)',
   Bokført: 'Booked',
   'Registrert (2400)': 'Registered (2400)',
   Ref: 'Ref',
-  Kunde: 'Customer',
-  Dato: 'Date',
-  Linjer: 'Lines',
-  Netto: 'Net',
-  MVA: 'VAT',
-  Totalt: 'Total',
-  Status: 'Status',
   Rad: 'Row',
-  Leverandør: 'Supplier',
-  Beskrivelse: 'Description',
-  Kategori: 'Category',
   'MVA-kode': 'VAT code',
-  Brutto: 'Gross',
-  Type: 'Type',
-  Sum: 'Total',
   Feil: 'Error',
-  'Mva-melding fra Altinn (XML)': 'VAT return from Altinn (XML)',
-  'A-melding avstemmingsrapport (A07)': 'A-melding reconciliation report (A07)',
   'Mva-melding (XML) fra Altinn / Skatteetaten. Importeres under Mva-melding.':
     'VAT return (XML) from Altinn / Skatteetaten. Import under VAT return.',
   'Avstemmingsrapport for a-melding (A07). Importeres under A-melding.':
@@ -3352,6 +3320,11 @@ const EXACT: Record<string, string> = {
   'La feltet stå tomt for full mva, eller oppgi faktisk mva (f.eks. på mobilregning).':
     'Leave blank for full VAT, or enter the exact VAT (e.g. on a mobile phone bill).',
   'Annet mva-beløp på fakturaen?': 'Different VAT amount on this bill?',
+  'Internt notat (valgfritt)': 'Internal note (optional)',
+  'Ekstra kontekst til regnskapet, analyse og KI-revisor (for eksempel deltakere, formål eller biltype).':
+    'Extra context for your books, analysis, and AI reviewer (for example attendees, purpose, or vehicle type).',
+  'Lagres kun internt på bilaget og hjelper analyse og KI-revisor senere.':
+    'Saved internally on the voucher only, to help analysis and AI reviewer later.',
   'Delvis mva på fakturaen?': 'Partial VAT on this bill?',
   'Faktisk mva-beløp (valgfritt)': 'Exact VAT amount (optional)',
   'La feltet stå tomt for automatisk mva. Oppgi mva-beløpet fra fakturaen ved delvis mva (for eksempel mobilregninger), øresavrunding eller avgiftsfrie fradrag, så deler Myntos bilaget automatisk i mva-pliktig og avgiftsfri del.':
@@ -3374,7 +3347,6 @@ const EXACT: Record<string, string> = {
   'Hoppes over': 'Skipped',
   Tilpass: 'Adjust',
   'Kontroller endringer': 'Check changes',
-  Ferdig: 'Done',
   'Forrige rad': 'Previous row',
   'Neste rad': 'Next row',
   Kredittkort: 'Credit card',
@@ -3388,10 +3360,6 @@ const EXACT: Record<string, string> = {
   'Mulig duplikat': 'Possible duplicate',
   'klar for bokføring': 'ready to post',
   'mulig duplikat av allerede bokført betaling': 'possible duplicate of an already-posted payment',
-  Retning: 'Direction',
-  Beløp: 'Amount',
-  Inn: 'In',
-  Ut: 'Out',
   'Ingen rader i dette filteret.': 'No rows match this filter.',
   'Bokførte betalinger kan ikke slettes (bokføringsloven), bare reverseres eller rettes i registeret under.':
     'Posted payments cannot be deleted (bokføringsloven), only reversed or corrected in the register below.',
@@ -3674,6 +3642,15 @@ const EXACT: Record<string, string> = {
     'This account is reserved in Myntos and cannot be marked as a bank account.',
   'Bare kontoer i klasse 1 eller 2 kan merkes som bankkonto.':
     'Only accounts in class 1 or 2 can be marked as a bank account.',
+  'Last inn SAF-T-fil eller saldobalanse (CSV, Excel eller PDF)':
+    'Upload SAF-T file or trial balance (CSV, Excel, or PDF)',
+  'Forhåndsvis fra PDF': 'Preview from PDF',
+  'Les balansekontoer direkte fra saldobalanse eller årsregnskap i PDF-format.':
+    'Read balance-sheet accounts directly from a trial balance or annual report PDF.',
+  'SAF-T-filen (XML eller ZIP) for året du starter i Myntos, eller for hele året før, eller saldobalansen etter årsoppgjøret (CSV, Excel .xlsx eller PDF). Myntos leser kontoene, saldoene og kundene og leverandørene med åpne poster, og fyller inn skjemaet under. Ingenting føres før du har kontrollert det.':
+    'The SAF-T file (XML or ZIP) for the year you start in Myntos, or for the full prior year, or the trial balance after year-end close (CSV, Excel .xlsx, or PDF). Myntos reads the accounts, balances, and customers/suppliers with open items and fills in the form below. Nothing is posted until you review it.',
+  'Linjene ble tolket med KI-støtte fordi tabelloppsettet i PDF-en ikke lot seg lese helt ut deterministisk. Kontroller alle kontonumre og beløp i tabellen under før du kontrollerer og fører balansen.':
+    'The lines were extracted with AI assistance because the PDF table layout could not be read deterministically. Review every account number and amount in the table below before validating and posting.',
 };
 
 const bundle: TranslationBundle = {

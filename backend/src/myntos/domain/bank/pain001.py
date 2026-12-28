@@ -614,11 +614,6 @@ async def approve_payment_batch(
     )
     if locked is None:
         raise PaymentBatchNotFoundError("finner ikke betalingsbunten")
-    await db.execute(
-        select(PaymentBatch.id)
-        .where(PaymentBatch.id == batch_id, PaymentBatch.company_id == company.id)
-        .with_for_update()
-    )
     batch = await get_payment_batch(db, company=company, batch_id=batch_id)
     if batch.status != PaymentBatchStatus.UTKAST.value:
         raise PaymentBatchStateError(
@@ -642,8 +637,9 @@ async def approve_payment_batch(
         from myntos.domain.leverandor.service import SupplierPaymentState
 
         locked_invs: dict[int, SupplierInvoice] = {}
-        for inv_id in dict.fromkeys(
-            item.supplier_invoice_id for item in supplier_items if item.supplier_invoice_id
+        locked_outstanding: dict[int, Decimal] = {}
+        for inv_id in sorted(
+            {item.supplier_invoice_id for item in supplier_items if item.supplier_invoice_id}
         ):
             await db.execute(
                 select(SupplierInvoice.id)
@@ -663,9 +659,20 @@ async def approve_payment_batch(
                     "og kan ikke godkjennes for remittering"
                 )
             locked_invs[inv_id] = inv
+            locked_outstanding[inv_id] = settlement.outstanding
+        batch_amount_by_inv: dict[int, Decimal] = {}
         for item in supplier_items:
             if item.supplier_invoice_id is not None:
                 inv = locked_invs[item.supplier_invoice_id]
+                outstanding = locked_outstanding[item.supplier_invoice_id]
+                next_total = batch_amount_by_inv.get(inv.id, ZERO) + item.amount
+                if item.amount > outstanding or next_total > outstanding:
+                    raise PaymentBatchStateError(
+                        f"betalingsbeløpet for leverandørfaktura {inv.invoice_number} "
+                        f"({next_total:.2f} kr) overstiger gjenværende utestående "
+                        f"({outstanding:.2f} kr) og kan ikke godkjennes"
+                    )
+                batch_amount_by_inv[inv.id] = next_total
                 await attestering_service.assert_supplier_invoice_approved_for_payment(
                     db,
                     company,
@@ -685,9 +692,7 @@ async def approve_payment_batch(
                     raise_batch_conflict(
                         conflict, subject_nb=f"leverandørfaktura {inv.invoice_number}"
                     )
-    payroll_ids = list(
-        dict.fromkeys(item.payroll_run_id for item in batch.items if item.payroll_run_id)
-    )
+    payroll_ids = sorted({item.payroll_run_id for item in batch.items if item.payroll_run_id})
     if payroll_ids:
         from myntos.domain.lonn.models import PayrollRun, PayrollRunStatus
 
@@ -873,6 +878,11 @@ def _item_status_from_code(code: str) -> PaymentItemStatus:
     return PaymentItemStatus.VENTER
 
 
+_TERMINAL_ITEM_STATUSES = frozenset(
+    {PaymentItemStatus.BETALT.value, PaymentItemStatus.AVVIST.value}
+)
+
+
 async def apply_pain002_status_report(
     db: AsyncSession,
     *,
@@ -881,6 +891,13 @@ async def apply_pain002_status_report(
     content: bytes,
 ) -> PaymentBatch:
     """Apply an uploaded ISO 20022 ``pain.002`` status report to ``batch_id``."""
+    locked = await db.scalar(
+        select(PaymentBatch.id)
+        .where(PaymentBatch.id == batch_id, PaymentBatch.company_id == company.id)
+        .with_for_update()
+    )
+    if locked is None:
+        raise PaymentBatchNotFoundError("finner ikke betalingsbunten")
     batch = await get_payment_batch(db, company=company, batch_id=batch_id)
     if batch.status == PaymentBatchStatus.UTKAST.value:
         raise PaymentBatchStateError(
@@ -904,15 +921,24 @@ async def apply_pain002_status_report(
         if item is None:
             continue
         matched_any_tx = True
-        item.status = _item_status_from_code(tx_sts.status_code).value
+        next_status = _item_status_from_code(tx_sts.status_code).value
+        if item.status in _TERMINAL_ITEM_STATUSES and next_status not in _TERMINAL_ITEM_STATUSES:
+            continue
+        item.status = next_status
         item.bank_status_code = tx_sts.status_code[:16]
         reason_parts = [p for p in (tx_sts.reason_code, tx_sts.additional_info) if p]
         item.bank_status_reason = (": ".join(reason_parts))[:500] if reason_parts else None
 
     if not matched_any_tx and report.group_status is not None:
-        # Group-level status report (no individual TxInfAndSts): apply uniformly.
+        # Group-level status report (no individual TxInfAndSts): apply uniformly,
+        # without downgrading items that have already reached a terminal state.
         grp_item_status = _item_status_from_code(report.group_status).value
         for item in batch.items:
+            if (
+                item.status in _TERMINAL_ITEM_STATUSES
+                and grp_item_status not in _TERMINAL_ITEM_STATUSES
+            ):
+                continue
             item.status = grp_item_status
             item.bank_status_code = report.group_status[:16]
             if report.group_reason:

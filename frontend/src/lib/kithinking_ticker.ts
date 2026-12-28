@@ -26,6 +26,7 @@ const MAX_LABEL_CHARS = 58;
 
 const BOOKS_SKILLS = new Set([
   'regnskap',
+  'sok',
   'bilag',
   'frister',
   'selskap',

@@ -325,23 +325,24 @@ async def taxed_line_accounts(
     return [(day, str(number)) for day, number in rows]
 
 
-def _filed_termin(filing: MvaFiling) -> Termin | None:
-    try:
-        return Termin(parse_period_type(filing.period_type), filing.year, filing.period_index)
-    except UnknownPeriodError:
-        return None
+async def closed_terms(db: AsyncSession, company: Company) -> list[tuple[str, Termin]]:
+    """Every term filed from Myntos or recorded as filed elsewhere, with its category.
 
-
-async def _closed_terms(db: AsyncSession, company: Company) -> list[tuple[str, Termin]]:
-    """Every term filed from Myntos or recorded as filed elsewhere, with its category."""
+    Columns and not whole filings: the melding on each row is encrypted, and which terms
+    are closed does not need it.
+    """
     closing = [s.value for s in FilingStatus if s.closes_term]
+    filings = await db.execute(
+        select(
+            MvaFiling.category, MvaFiling.period_type, MvaFiling.year, MvaFiling.period_index
+        ).where(MvaFiling.company_id == company.id, MvaFiling.status.in_(closing))
+    )
     found: list[tuple[str, Termin]] = []
-    for filing in await db.scalars(
-        select(MvaFiling).where(MvaFiling.company_id == company.id, MvaFiling.status.in_(closing))
-    ):
-        termin = _filed_termin(filing)
-        if termin is not None:
-            found.append((filing.category, termin))
+    for category, period_type, year, index in filings:
+        try:
+            found.append((category, Termin(parse_period_type(period_type), year, index)))
+        except UnknownPeriodError:
+            continue
     return found
 
 
@@ -358,7 +359,7 @@ async def guard(db: AsyncSession, company: Company, before: Naeringer, after: Na
     """
     if before.second is None and after.second is None:
         return
-    closed = await _closed_terms(db, company)
+    closed = await closed_terms(db, company)
     if not closed:
         return
     start = min(termin.start for _, termin in closed)

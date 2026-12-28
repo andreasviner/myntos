@@ -46,11 +46,12 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
+from myntos.api.v1._findings import FindingResponse as FindingResponse
+from myntos.api.v1._findings import localize_findings as _findings
 from myntos.core.clock import oslo_today as _today
 from myntos.domain.anlegg import avskrivning, register, regnskapsmessig, rules, saldo
 from myntos.domain.anlegg.errors import DepreciationNotPostableError
 from myntos.domain.anlegg.models import FixedAsset, FixedAssetOpening
-from myntos.domain.arsoppgjor.findings import Finding
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.models import Transaction
 
@@ -63,21 +64,6 @@ _Month = Annotated[int, Query(ge=1, le=12)]
 
 
 # --- Shapes ------------------------------------------------------------------------------
-
-
-class FindingResponse(BaseModel):
-    severity: str
-    code: str
-    message: str
-
-
-def _findings(findings: list[Finding]) -> list[FindingResponse]:
-    from myntos.core.error_messages_en import localize_text
-
-    return [
-        FindingResponse(severity=f.severity.value, code=f.code, message=localize_text(f.message))
-        for f in findings
-    ]
 
 
 class AssetRequest(BaseModel):

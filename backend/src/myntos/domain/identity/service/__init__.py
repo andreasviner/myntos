@@ -16,10 +16,8 @@ request that failed and says so where it commits.
 from __future__ import annotations
 
 from myntos.domain.identity.service.common import (
-    _EMAIL_ADAPTER,
-    _SLUG_FALLBACK,
-    _SLUG_MAX_LENGTH,
-    _SLUG_TRANSLITERATION,
+    FULL_NAME_MAX_LENGTH,
+    FULL_NAME_MIN_LENGTH,
     RECENT_LOGIN_WINDOW,
     _become_bankid_only,
     _clean_name,
@@ -29,7 +27,9 @@ from myntos.domain.identity.service.common import (
     is_bankid_account,
     normalise_email,
     slugify,
+    update_full_name,
     validate_email_address,
+    validate_full_name,
 )
 from myntos.domain.identity.service.invitations import (
     InvitationDescription,
@@ -63,7 +63,6 @@ from myntos.domain.identity.service.passwords import (
 )
 from myntos.domain.identity.service.providers import (
     ProviderSignIn,
-    _identity_for,
     can_remove_identity,
     government_identity_for,
     link_government_identity,
@@ -75,16 +74,13 @@ from myntos.domain.identity.service.providers import (
 )
 
 __all__ = [
+    "FULL_NAME_MAX_LENGTH",
+    "FULL_NAME_MIN_LENGTH",
     "RECENT_LOGIN_WINDOW",
-    "_EMAIL_ADAPTER",
-    "_SLUG_FALLBACK",
-    "_SLUG_MAX_LENGTH",
-    "_SLUG_TRANSLITERATION",
     "InvitationDescription",
     "ProviderSignIn",
     "_become_bankid_only",
     "_clean_name",
-    "_identity_for",
     "_purge_non_federated_credentials",
     "_unique_slug",
     "accept_invitation",
@@ -122,5 +118,7 @@ __all__ = [
     "sign_in_with_provider",
     "slugify",
     "unlink_provider",
+    "update_full_name",
     "validate_email_address",
+    "validate_full_name",
 ]

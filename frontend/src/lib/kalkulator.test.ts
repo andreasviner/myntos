@@ -3,13 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateEmployerCost,
   calculateEnkTax,
-  calculateEnkTax2026,
   calculateEnkVsAs,
   calculateHourlyRate,
   calculateMileage,
   calculateMva,
   calculatePersonalSalaryTax,
-  calculatePersonalSalaryTax2026,
   calculateSalaryVsDividend,
   defaultCalcYear,
 } from './kalkulator';
@@ -141,8 +139,8 @@ describe('calculateMileage', () => {
 
 describe('calculateSalaryVsDividend', () => {
   it('computes 2026 personal salary tax and compares salary vs dividend accurately', () => {
-    expect(calculatePersonalSalaryTax2026(0)).toBe(0);
-    const tax700k = calculatePersonalSalaryTax2026(700_000);
+    expect(calculatePersonalSalaryTax(0, 2026)).toBe(0);
+    const tax700k = calculatePersonalSalaryTax(700_000, 2026);
     expect(tax700k).toBeGreaterThan(170_000);
     expect(tax700k).toBeLessThan(205_000);
 
@@ -195,7 +193,7 @@ describe('calculateHourlyRate', () => {
 
 describe('calculateEnkVsAs', () => {
   it('computes 2026 ENK tax (10.8% trygdeavgift, no minstefradrag) and compares against AS', () => {
-    expect(calculateEnkTax2026(0)).toBe(0);
+    expect(calculateEnkTax(0, 2026)).toBe(0);
     const res = calculateEnkVsAs({ annualProfit: 800_000, agaZone: '1' });
     expect(res.enkTax).toBeGreaterThan(250_000);
     expect(res.asRetainedTax).toBe(176_000);

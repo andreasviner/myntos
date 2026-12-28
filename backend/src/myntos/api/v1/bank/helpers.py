@@ -55,7 +55,7 @@ def _statement_response(statement: BankStatement) -> StatementResponse:
         to_date=statement.to_date,
         opening_balance=statement.opening_balance,
         closing_balance=statement.closing_balance,
-        has_verified_balance=statement.has_verified_balance,
+        has_verified_balance=bank_service.has_known_balance(statement),
         lines_new=statement.lines_new,
         lines_known=statement.lines_known,
         filename=statement.file.filename,
@@ -462,7 +462,7 @@ def _parse_csv_mapping_json(raw: str | None) -> csv_import.CsvColumnMapping | No
         return None
     try:
         loaded = json.loads(raw)
-    except json.JSONDecodeError as error:
+    except (ValueError, UnicodeDecodeError, RecursionError) as error:
         raise InvalidBankStatementError("ugyldig JSON i kolonneoppsettet (mapping_json)") from error
     if not isinstance(loaded, dict):
         raise InvalidBankStatementError("kolonneoppsettet (mapping_json) må være et JSON-objekt")
@@ -520,7 +520,7 @@ def _parse_dimension_ids_form(raw: str | None) -> list[int]:
     if stripped.startswith("["):
         try:
             loaded = json.loads(stripped)
-        except json.JSONDecodeError as error:
+        except (ValueError, UnicodeDecodeError, RecursionError) as error:
             raise InvalidDimensionError("ugyldig JSON i dimension_value_ids") from error
         if not isinstance(loaded, list):
             raise InvalidDimensionError("dimension_value_ids må være en liste med heltall")

@@ -7,6 +7,7 @@
 
 import type { PatternRule, TranslationBundle } from '../../types';
 import { MVA_REG_EXACT } from './tax_yearend_mva_reg';
+import { TOLL_EXACT, TOLL_PATTERNS } from './tax_yearend_toll';
 
 const NB_MONTHS_SHORT: Record<string, string> = {
   'jan.': 'Jan',
@@ -1116,14 +1117,6 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Skatteetaten has no prior shareholder register return to fetch for $1.',
   },
   {
-    pattern: /^Opprettet 01 Ordinære aksjer fra Brønnøysund: (.+)\.$/,
-    replace: 'Created 01 Ordinary shares from Brønnøysund: $1.',
-  },
-  {
-    pattern: /^Oppdatert fra Brønnøysund: (.+)\.$/,
-    replace: 'Updated from Brønnøysund: $1.',
-  },
-  {
     pattern:
       /^Stiftet i (\d{4}) \(0 kr per 01\.01\)\. Opprett 01 Ordinære aksjer, legg til eierne og registrer stiftelsen under\.$/,
     replace:
@@ -1246,14 +1239,6 @@ const PATTERNS: readonly PatternRule[] = [
   },
 
   // --- /frister/ & /meldinger/ ---
-  {
-    pattern: /^om (\d+) dager$/,
-    replace: 'in $1 days',
-  },
-  {
-    pattern: /^(\d+) dager siden$/,
-    replace: '$1 days ago',
-  },
   {
     pattern: /^Opprinnelig (.+)$/,
     replace: (_m, d) => `Original ${translateDateSegment(d)}`,
@@ -2255,20 +2240,12 @@ const EXACT: Record<string, string> = {
     'Selected the link so you can copy it manually.',
   'Vi fikk ikke hentet fristene.': 'Could not load deadlines.',
   'Over fristen': 'Past deadline',
-  'Mottatt i Regnskapsregisteret': 'Received by Regnskapsregisteret',
   'Levert (Skatteetaten)': 'Submitted (Skatteetaten)',
-  'Sendt fra Myntos': 'Submitted from Myntos',
-  'Ikke sendt ennå': 'Not submitted yet',
-  Beregnet: 'Calculated',
   'i dag': 'today',
   'i morgen': 'tomorrow',
   'i går': 'yesterday',
-  'Til mva-meldingen': 'Go to VAT return',
-  'Til a-meldingen': 'Go to A-melding',
   'Til sammenstillingsoppgaven': 'Go to annual summary',
-  'Til skattemeldingen': 'Go to tax return',
   'Til aksjonærregisteroppgaven': 'Go to shareholder register return',
-  'Til årsregnskapet': 'Go to annual accounts',
 
   // =========================================================================
   // /meldinger/: Altinn messages & Skatteetaten claims
@@ -2282,7 +2259,6 @@ const EXACT: Record<string, string> = {
   'Åpne innboks i Altinn ↗': 'Open Altinn inbox ↗',
   'Oppdater meldinger': 'Refresh messages',
   'Alle avsendere': 'All senders',
-  'Krever handling': 'Action required',
   'Søk i meldinger': 'Search messages',
   'F.eks. skatteoppgjør eller mva': 'E.g. tax assessment or VAT',
   'Ingen meldinger funnet i Altinn for dette selskapet med gjeldende filter.':
@@ -2299,10 +2275,12 @@ const EXACT: Record<string, string> = {
   'KID og konto': 'KID & account',
   'Ingen åpne krav registrert hos Skatteetaten.':
     'No open claims registered at Skatteetaten.',
+  'Oversikten er ikke fullstendig, så vi vet ikke om selskapet har åpne krav.':
+    'The overview is not complete, so we do not know whether the company has open claims.',
   Tilgodebeløp: 'Refunds / credits',
-  Betalinger: 'Payments',
   'Ingen registrerte inn- eller utbetalinger i perioden.':
     'No payments or refunds recorded in this period.',
+  'Listen over betalinger er ikke fullstendig.': 'The list of payments is not complete.',
 
   // Dynamic strings for /meldinger/
   'Henter detaljer fra Altinn …': 'Loading details from Altinn …',
@@ -2590,7 +2568,6 @@ const EXACT: Record<string, string> = {
   'Altinn-status': 'Altinn status',
   'Beløp i Altinn': 'Amount in Altinn',
   'Beløp i Myntos': 'Amount in Myntos',
-  'Mva-kode': 'VAT code',
   'Grunnlag i XML': 'Basis in XML',
   'Mva i XML': 'VAT in XML',
   'Mva i Myntos': 'VAT in Myntos',
@@ -2660,7 +2637,6 @@ const EXACT: Record<string, string> = {
   Terminflyttinger: 'Termin transfers',
   'Fra termin': 'From termin',
   'Til termin': 'To termin',
-  Reversert: 'Reversed',
   'Rapporter omsetning på mva-kode 6': 'Report turnover under VAT code 6',
   'Har du bokført tidligere fakturaer før mva-registrering på konto 3100 uten mva-kode? Denne føringen rapporterer beløpet under mva-kode 6 (omsetning utenfor merverdiavgiftsloven) i valgt termin uten å dobbeltføre salgsinntektene (Debet 3100 uten kode / Kredit 3100 med kode 6).':
     'Have you booked pre-registration invoices on account 3100 without a VAT code? This entry reports the amount under VAT code 6 (turnover outside the VAT Act) in the chosen termin without double-counting sales revenue (Debit 3100 without code / Credit 3100 with code 6).',
@@ -2844,7 +2820,6 @@ const EXACT: Record<string, string> = {
   'Registrerte skattemessige formuesverdier': 'Registered tax wealth values',
   Eiendel: 'Asset',
   'Verdiene i balansen per': 'Balance sheet values as of',
-  '31. desember': '31 December',
   ', i hele kroner. Fast eiendom og aksjer registreres med skattemessig formuesverdi under':
     ', in whole NOK. Real property and shares are registered with their tax wealth value under',
   Næringsspesifikasjonen: 'Business specification (næringsspesifikasjon)',
@@ -2855,7 +2830,6 @@ const EXACT: Record<string, string> = {
   'Ingen poster: det er ikke ført noe i året.':
     'No line items: nothing has been posted for this year.',
   Saldoavskrivninger: 'Declining-balance depreciation',
-  'Utgående saldo': 'Closing balance',
   '. Skatteetaten får satsen, og regner avskrivningen ut av grunnlaget selv.':
     '. Skatteetaten receives the rate and calculates the depreciation from the basis itself.',
   'Lineært avskrevne anleggsmidler': 'Straight-line depreciated fixed assets',
@@ -3065,14 +3039,10 @@ const EXACT: Record<string, string> = {
     'VAT compensation, OSS/VOEC & fixed assets',
   'Fiskerioppgjør (11,11 %) og mengder': 'Fisheries settlement (11.11%) & quantities',
   'Registrer tolldeklarasjon': 'Register customs declaration',
-  'Beregn innførselsmva (25 %, 15 % eller 0 %) etter merverdiavgiftsloven § 11-1 og bokfør til mva-meldingen.':
-    'Calculate import VAT (25%, 15%, or 0%) under VAT Act § 11-1 and post to the VAT return.',
   Deklarasjonsnummer: 'Declaration number',
   'TOL-2026-001': 'e.g. TOL-2026-001',
   Deklarasjonsdato: 'Declaration date',
   'Utenlandsk leverandør': 'Foreign supplier',
-  'Tollverdi (NOK)': 'Customs value (NOK)',
-  'Frakt og toll (NOK)': 'Freight and duty (NOK)',
   '81: 25 % – Innførsel av varer, med fradragsrett':
     '81: 25% – Import of goods, deductible',
   '82: 25 % – Innførsel av varer, uten fradragsrett':
@@ -3097,15 +3067,12 @@ const EXACT: Record<string, string> = {
   'Hent og importer fra Altinn': 'Fetch and import from Altinn',
   'Importer fra Tolletaten (XML, CSV eller ZIP)':
     'Import from Tolletaten (XML, CSV, or ZIP)',
-  'Last opp deklarasjonsoversikt i XML, CSV (semikolon eller komma) eller ZIP fra Altinn og Tolletaten. Utførselsdeklarasjoner hoppes over automatisk. Forhåndsvis først for å kontrollere kodene.':
-    'Upload a declaration summary in XML, CSV (semicolon or comma), or ZIP from Altinn and Norwegian Customs. Export declarations are skipped automatically. Preview first to verify the codes.',
   'Tolletaten XML-, CSV- eller ZIP-fil': 'Tolletaten XML, CSV, or ZIP file',
   'Standard mva-kode': 'Default VAT code',
   'Forhåndsvis fil': 'Preview file',
   'Importer deklarasjoner': 'Import declarations',
   'Registrerte tolldeklarasjoner': 'Registered customs declarations',
   Deklarasjon: 'Declaration',
-  Tollverdi: 'Customs value',
   Innførselsmva: 'Import VAT',
   'Ingen tolldeklarasjoner registrert for året.':
     'No customs declarations registered for this year.',
@@ -3209,8 +3176,6 @@ const EXACT: Record<string, string> = {
   'Du har ingen selskap å vise ennå.': 'You have no companies to show yet.',
   'Fangstmengde i kg må være et gyldig tall med maks tre desimaler.':
     'Catch quantity in kg must be a valid number with at most three decimals.',
-  'Frakt og toll må være et gyldig beløp.':
-    'Freight and duty must be a valid amount.',
   'Kompensasjonsbeløp (hele kr)': 'Compensation amount (whole NOK)',
   'Kunne ikke beregne forholdsmessig mva.':
     'Could not calculate proportional VAT.',
@@ -3292,8 +3257,6 @@ const EXACT: Record<string, string> = {
   'vedlegget fra Altinn er tomt': 'The attachment from Altinn is empty.',
   'Vedlegget fra Altinn er for stort (maks 10 MB).':
     'The attachment from Altinn is too large (max 10 MB).',
-  'utførsel/eksport, ikke innførselsmva': 'Export declaration, not import VAT',
-  'deklarasjonsnummeret finnes allerede': 'Declaration number already exists',
   'klar for import': 'Ready to import',
   registrert: 'Registered',
   'deklarasjonen gjelder et annet organisasjonsnummer':
@@ -3334,7 +3297,6 @@ const EXACT: Record<string, string> = {
   'Oppgi en gyldig fangstverdi eks. mva i NOK.':
     'Enter a valid catch value excl. VAT in NOK.',
   'Oppgi en gyldig mengde ulik null.': 'Enter a valid non-zero quantity.',
-  'Oppgi en gyldig tollverdi i NOK.': 'Enter a valid customs value in NOK.',
   'Over minstegrense': 'Above threshold',
   'Under minstegrense': 'Below threshold',
   'Sum trekk': 'Total deductions',
@@ -3544,8 +3506,8 @@ const EXACT: Record<string, string> = {
 };
 
 const bundle: TranslationBundle = {
-  exact: { ...EXACT, ...MVA_REG_EXACT },
-  patterns: PATTERNS,
+  exact: { ...EXACT, ...MVA_REG_EXACT, ...TOLL_EXACT },
+  patterns: [...PATTERNS, ...TOLL_PATTERNS],
 };
 
 export default bundle;

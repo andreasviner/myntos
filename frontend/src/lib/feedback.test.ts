@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   currentFeedbackPage,
   feedbackLink,
+  feedbackPageWithContext,
   kindFromWord,
   pageFromReferrer,
   prefillFromFragment,
@@ -22,6 +23,23 @@ describe('the prefilled link an AI hands a person', () => {
       kind: 'bug',
       text: 'Knappen «Lagre» gjør ingenting & ingenting skjer',
       page: '/faktura/',
+      context: null,
+      reference: null,
+    });
+  });
+
+  it('supports hidden debugging context without prefilling visible message text', () => {
+    const link = feedbackLink('https://myntos.no/', {
+      kind: 'bug',
+      page: '/analyse/',
+      context: 'kjøring #124',
+    });
+
+    expect(prefillFromFragment(new URL(link).hash)).toEqual({
+      kind: 'bug',
+      text: null,
+      page: '/analyse/',
+      context: 'kjøring #124',
       reference: null,
     });
   });
@@ -37,16 +55,35 @@ describe('the prefilled link an AI hands a person', () => {
   });
 
   it('treats blank fields as missing rather than as empty answers', () => {
-    expect(prefillFromFragment('#type=&tekst=%20&side=')).toEqual({
+    expect(prefillFromFragment('#type=&tekst=%20&side=&kontekst=%20')).toEqual({
       kind: null,
       text: null,
       page: null,
+      context: null,
       reference: null,
     });
   });
 
   it('finds the reference the API linked to', () => {
     expect(prefillFromFragment('#ref=abc123DEF_-xyz').reference).toBe('abc123DEF_-xyz');
+  });
+});
+
+describe('hidden debugging context attached to feedback page', () => {
+  it('appends hidden context to the submitted page without duplicating or exceeding 300 chars', () => {
+    expect(feedbackPageWithContext('/analyse/', 'kjøring #124')).toBe('/analyse/ · kjøring #124');
+    expect(feedbackPageWithContext('/analyse/ · kjøring #124', 'kjøring #124')).toBe(
+      '/analyse/ · kjøring #124',
+    );
+    expect(feedbackPageWithContext(null, 'kjøring #124')).toBe('kjøring #124');
+    expect(feedbackPageWithContext('/analyse/', null)).toBe('/analyse/');
+    expect(feedbackPageWithContext('   ', '   ')).toBeNull();
+
+    const longPage = `/${'a'.repeat(300)}`;
+    const combined = feedbackPageWithContext(longPage, 'kjøring #124');
+    expect(combined).not.toBeNull();
+    expect(combined!.length).toBeLessThanOrEqual(300);
+    expect(combined!.endsWith(' · kjøring #124')).toBe(true);
   });
 });
 

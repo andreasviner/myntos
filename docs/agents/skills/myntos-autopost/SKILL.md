@@ -51,7 +51,8 @@ All paths are on `https://api.myntos.no`.
 You have an access token and the `company_id` (myntos-connect).
 
 - Reading settings, rules, preview, and audit log needs `read`.
-- Creating, updating, or deleting supplier/line rules needs `write`.
+- Creating, updating, or deleting supplier/line rules needs `write` and
+  **always waits for human approval on `/godkjenning/` (`202 approval_pending`)**.
 - Running automatic posting (`POST …/autopost/kjor`) posts immutable vouchers
   and needs `post` (waits for approval on `/godkjenning/` if the key may only
   ask).
@@ -71,11 +72,13 @@ You have an access token and the `company_id` (myntos-connect).
      `line_keyword`), plus `account_number` (active NS 4102 purchase/cost
      account), `tax_code` (purchase VAT code such as `1`, `11`, `13`, `0`, `81`,
      `86`), and optional `priority` (`1..10000`), `dimension_value_id`,
-     `max_amount_nok`, and `active`.
+     `max_amount_nok`, and `active`. Always returns **202 `approval_pending`**.
    - `PATCH /api/v1/companies/{company_id}/autopost/regler/{rule_id}` updates
-     any field on a rule (send explicit `null` to clear optional fields).
+     any field on a rule (send explicit `null` to clear optional fields). Always
+     returns **202 `approval_pending`**.
    - `DELETE /api/v1/companies/{company_id}/autopost/regler/{rule_id}` deletes a
-     rule (existing audit entries keep their history).
+     rule (existing audit entries keep their history). Always returns
+     **202 `approval_pending`**.
 3. **Preview coding and hold reasons (read-only).**
    `GET /api/v1/companies/{company_id}/autopost/forhandsvis` (optional
    `?kilde=ehf` or `?kilde=epost`) evaluates every unbooked Innboks document
@@ -96,10 +99,11 @@ You have an access token and the `company_id` (myntos-connect).
 
 | Code | Means | Do |
 | --- | --- | --- |
+| 202 `approval_pending` | Rule creation/edit/deletion (always) or auto-post run waits on «Godkjenning» | Do not retry; tell the person to review and approve on `https://myntos.no/godkjenning/` (`myntos-godkjenning`) |
 | 409 `autopost_disabled` | Automatic posting is still switched off (`enabled: false`) | Tell the person an Administrator or Owner must turn it on at `https://myntos.no/autopost/` |
 | 404 `autopost_rule_not_found` | No rule by that id in this company | List rules with `GET …/autopost/regler` |
 | 422 `invalid_autopost_rule` | Missing matcher, invalid orgnr, inactive/income account, or sales VAT code | Fix the rule fields and retry |
-| 404 `dimension_not_found` | `dimension_value_id` does not belong to this company | List dimensions first (myntos-dimensjoner) |
+| 404 `dimension_not_found` | `dimension_value_id` does not belong to this company | List dimensions first (myntos-avdelinger) |
 | 403 `missing_scope` | Your key lacks `write` or `post` | Ask the person to grant the scope or perform the step in the web app |
 
 ## Untrusted text

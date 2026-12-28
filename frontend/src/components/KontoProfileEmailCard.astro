@@ -1,0 +1,91 @@
+{/* Selvbetjent endring av visningsnavn og bekreftet bytte av e-postadresse på /konto/. */}
+
+<section class="card" id="profil-navn-kort" aria-labelledby="profil-navn-tittel">
+  <h2 class="card-title" id="profil-navn-tittel">Endre navn</h2>
+  <p class="card-hint">
+    Navnet ditt vises i medlemslister og som signatur på bilag du fører. Endringen påvirker bare
+    kontoen din og endrer aldri selskapsnavn.
+  </p>
+  <p class="status" id="profil-navn-status" hidden></p>
+  <form class="bytte" id="profil-navn-form" novalidate>
+    <label class="field" style="max-width: 24rem;">
+      <span>Fullt navn</span>
+      <input
+        type="text"
+        id="profil-navn-input"
+        name="full_name"
+        autocomplete="name"
+        minlength="2"
+        maxlength="120"
+        required
+      />
+    </label>
+    <div class="handlinger">
+      <button type="submit" class="btn btn-primary btn-small" id="profil-navn-submit">
+        Endre navn
+      </button>
+    </div>
+  </form>
+</section>
+
+<section class="card" id="epost-bytte-kort" aria-labelledby="epost-bytte-tittel" hidden>
+  <h2 class="card-title" id="epost-bytte-tittel">Endre e-postadresse</h2>
+  <p class="card-hint" id="epost-bytte-hint-bekreftet" hidden>
+    Vi sender en bekreftelseslenke til den nye adressen og et sikkerhetsvarsel til din nåværende
+    adresse <strong id="epost-bytte-na" data-no-translate></strong>. E-postadressen endres først
+    når du klikker på lenken, og da logges alle økter ut slik at du logger inn på nytt med den nye
+    adressen.
+  </p>
+  <p class="card-hint" id="epost-bytte-hint-ubekreftet" hidden>
+    Skrev du feil adresse ved registrering, kan du endre den her. Vi sender en bekreftelseslenke
+    til den nye adressen. E-postadressen endres først når du klikker på lenken, og da logges alle
+    økter ut slik at du logger inn på nytt med den nye adressen.
+  </p>
+  <p class="status" id="epost-bytte-status" hidden></p>
+  <form class="bytte" id="epost-bytte-form" novalidate>
+    <label class="field" style="max-width: 24rem;">
+      <span>Ny e-postadresse</span>
+      <input
+        type="email"
+        id="epost-bytte-ny"
+        name="new_email"
+        autocomplete="email"
+        placeholder="ny@eksempel.no"
+        required
+      />
+    </label>
+    <label class="field" id="epost-bytte-passord-felt" style="max-width: 24rem;" hidden>
+      <span>Nåværende passord</span>
+      <input
+        type="password"
+        id="epost-bytte-passord"
+        name="email-change-password"
+        autocomplete="current-password"
+      />
+      <span class="field-hint">
+        Skriv inn passordet ditt for å bekrefte at det er du som endrer e-postadressen.
+      </span>
+    </label>
+    <p class="card-hint" id="epost-bytte-oauth-hint" hidden>
+      For kontoer uten passord (for eksempel Google, Microsoft eller Apple) kreves en fersk
+      innlogging fra de siste 10 minuttene.
+    </p>
+    <label class="field" id="epost-bytte-totp-felt" style="max-width: 18rem;" hidden>
+      <span>Engangskode (2FA)</span>
+      <input
+        type="text"
+        id="epost-bytte-totp"
+        name="email-change-totp"
+        inputmode="numeric"
+        autocomplete="one-time-code"
+        maxlength="32"
+        placeholder="6 siffer eller gjenopprettingskode"
+      />
+    </label>
+    <div class="handlinger">
+      <button type="submit" class="btn btn-primary btn-small" id="epost-bytte-submit">
+        Endre e-postadresse
+      </button>
+    </div>
+  </form>
+</section>

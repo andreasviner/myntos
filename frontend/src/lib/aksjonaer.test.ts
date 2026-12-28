@@ -24,7 +24,6 @@ import {
   resolveSystemUserCheck,
   rf1086OnlyResources,
   shareholderIdentifier,
-  shareholderKindLabel,
   skatteetatenPrefillState,
   submissionStep,
   systemUserSentence,
@@ -129,8 +128,7 @@ describe('confirmSentence and labels', () => {
     ).toContain('1 underskjema)');
   });
 
-  it('provides bokmål labels for kinds, event types, and filing statuses', () => {
-    expect(shareholderKindLabel('selskap')).toBe('Selskap');
+  it('provides bokmål labels for event types and filing statuses', () => {
     expect(eventTypeLabel('nyemisjon')).toBe('Nyemisjon');
     expect(filingStatusLabel('bekreftet')).toContain('Bekreftet');
   });

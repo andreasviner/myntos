@@ -458,8 +458,9 @@ export function defaultDueDateIso(
 
 /** Infer `VATX` vs `TAXS` purpose code from a Skatteetaten claim's type and description. */
 export function inferSkattekravPurposeCode(kravtype: string, beskrivelse: string): 'TAXS' | 'VATX' {
+  // Skatteetaten's description follows the page's language, so both are matched.
   const text = `${kravtype} ${beskrivelse}`.toLowerCase();
-  if (text.includes('mva') || text.includes('merverdiavgift')) return 'VATX';
+  if (/mva|merverdiavgift|value added tax|\bvat\b/.test(text)) return 'VATX';
   return 'TAXS';
 }
 

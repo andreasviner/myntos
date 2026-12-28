@@ -1,0 +1,305 @@
+/* Styles for timelister/src/pages/index.astro (Min uke). */
+
+.clock-card {
+  background: linear-gradient(135deg, var(--surface) 0%, var(--surface-2) 100%);
+  border-color: var(--accent-line);
+  margin-bottom: 1rem;
+}
+.clock-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.clock-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+.clock-time {
+  font-size: 1.9rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+  line-height: 1.15;
+}
+.clock-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 1;
+  justify-content: flex-end;
+}
+.clock-controls .input {
+  max-width: 210px;
+}
+.clock-break-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+.clock-break-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.clock-break-input {
+  width: 5.25rem;
+  max-width: 5.25rem;
+}
+
+.week-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+.week-nav,
+.week-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.week-heading {
+  font-size: 1rem;
+  color: var(--fg-strong);
+  margin: 0 0.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.grid-add-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+.grid-add-project { max-width: 195px; }
+.grid-add-activity { max-width: 150px; }
+.grid-add-kind { max-width: 140px; }
+.clock-presets {
+  margin-top: 0.65rem;
+}
+.grid-tip {
+  margin: 0.7rem 0 0;
+}
+
+.detail-entry-disclosure {
+  padding: 0;
+}
+.detail-entry-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 1.15rem 1.35rem;
+  cursor: pointer;
+  list-style: none;
+}
+.detail-entry-summary::-webkit-details-marker {
+  display: none;
+}
+.detail-entry-summary-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.detail-entry-summary-title::before {
+  content: '▸';
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1;
+  transition: transform 140ms ease;
+}
+.detail-entry-disclosure[open] .detail-entry-summary-title::before {
+  transform: rotate(90deg);
+  color: var(--accent);
+}
+.detail-entry-summary h2 {
+  margin: 0;
+  font-size: 1.06rem;
+}
+.detail-entry-body {
+  padding: 0 1.35rem 1.35rem;
+  border-top: 1px solid var(--border);
+}
+.entry-presets-row {
+  margin: 0.85rem 0;
+}
+
+.week-grid .sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--surface);
+  min-width: 155px;
+  box-shadow: 1px 0 0 var(--border);
+}
+.week-grid thead .sticky-col {
+  background: var(--surface-2);
+  z-index: 3;
+}
+.week-grid .day-col {
+  text-align: center;
+  min-width: 86px;
+}
+.week-grid .day-total {
+  text-align: center;
+  white-space: nowrap;
+  font-size: 0.82rem;
+}
+.week-grid .row-sum-cell {
+  text-align: right;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.week-grid .day-sub {
+  font-size: 0.72rem;
+  font-weight: 500;
+  opacity: 0.9;
+}
+.week-grid .is-holiday {
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+}
+.week-grid .day-cell {
+  padding: 0.35rem 0.3rem;
+  text-align: center;
+}
+.week-grid .grid-cell-input {
+  width: 68px;
+  text-align: center;
+  padding: 0.42rem 0.3rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg-strong);
+  font-size: 0.88rem;
+}
+:root[data-theme='dark'] .week-grid .grid-cell-input {
+  background: var(--bg);
+}
+.week-grid .grid-cell-input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.week-grid .grid-cell-input:disabled {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.week-grid .row-proj {
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.week-grid .row-meta {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.entry-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+  gap: 0.75rem;
+}
+.entry-desc {
+  grid-column: 1 / -1;
+}
+.entry-submit-row {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.two-col > * {
+  min-width: 0;
+}
+.two-col .card + .card {
+  margin-top: 0;
+}
+.summary-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+.summary-filters .input {
+  max-width: 165px;
+}
+.summary-total-line {
+  margin-bottom: 0.6rem;
+}
+
+@media (max-width: 48rem) {
+  .clock-row {
+    align-items: stretch;
+  }
+  .clock-controls {
+    justify-content: stretch;
+    width: 100%;
+  }
+  .clock-controls .input {
+    max-width: none;
+    flex: 1 1 100%;
+  }
+  .clock-break-field {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+  .clock-break-input {
+    width: 6rem;
+    max-width: 6rem;
+    flex: 0 0 auto;
+  }
+  .grid-add-bar {
+    width: 100%;
+  }
+  .grid-add-project,
+  .grid-add-activity,
+  .grid-add-kind {
+    max-width: none;
+    flex: 1 1 100%;
+  }
+  .week-grid .sticky-col {
+    min-width: 120px;
+    max-width: 142px;
+  }
+  .week-grid .grid-cell-input {
+    min-height: 2.5rem;
+  }
+  .detail-entry-summary {
+    padding: 1rem 1.05rem;
+  }
+  .detail-entry-body {
+    padding: 0 1.05rem 1.05rem;
+  }
+  .summary-filters .input {
+    max-width: none;
+    flex: 1 1 9rem;
+  }
+}

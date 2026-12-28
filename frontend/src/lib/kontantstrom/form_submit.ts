@@ -27,6 +27,7 @@ import { todayIso } from '../format';
 import { t } from '../i18n';
 import { settleLimited } from '../parallel';
 import { AMOUNT_KEY, afterDirectionChange, remember } from '../questions';
+import { buildCashFlowBookingContext } from './booking_context';
 import {
   currentDirection,
   describedByType,
@@ -143,6 +144,8 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
     if (method !== null) method.value = paymentMethodFromAccount(entry.payment_account);
     ctx.vatAmountInput.value = '';
     ctx.partialVatDetails.open = false;
+    ctx.internalNoteInput.value = entry.internal_note ?? '';
+    ctx.internalNoteDetails.open = (entry.internal_note ?? '').trim() !== '';
     ctx.actions.syncPaymentMethodGuard();
     ctx.actions.syncPartialVatVisibility();
     ctx.actions.dimensionSelects(ctx.dimensionFields, entry.dimension_value_ids);
@@ -256,6 +259,8 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
     ctx.actions.hideCompactCard();
     ctx.actions.closeSplit();
     ctx.form.reset();
+    ctx.internalNoteInput.value = '';
+    ctx.internalNoteDetails.open = false;
     ctx.actions.clearFile();
     ctx.actions.clearMarks();
     el<HTMLInputElement>('#date-input').value = todayIso();
@@ -383,6 +388,8 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
 
     // Captured before the request, because the handler below ends edit mode.
     const edited = ctx.editing;
+    const internalNote = ctx.internalNoteInput.value.trim() || null;
+    const rawDescription = String(data.get('description') ?? '').trim() || describedByType(ctx);
     const values = {
       type_code: String(data.get('type_code') ?? ''),
       occurred_on: String(data.get('occurred_on') ?? ''),
@@ -392,7 +399,7 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
       // choose: "Varekjøp" beside a date and an amount is a real bilagstekst,
       // and it is what the register would have shown anyway. Refusing to post
       // instead would make "(valgfritt)" a label over a field that blocks you.
-      description: String(data.get('description') ?? '').trim() || describedByType(ctx),
+      description: rawDescription,
       tax_code: String(data.get('tax_code') ?? ''),
       vat_amount:
         !ctx.splitting && ctx.vatAmountInput.value.trim() !== ''
@@ -405,6 +412,8 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
       // Tom når typen ikke har noe alternativ: da fører backend til typens konto.
       account_number: String(data.get('account_number') ?? '') || null,
       dimension_value_ids: ctx.actions.chosenDimensions(ctx.dimensionFields),
+      internal_note: internalNote,
+      booking_context: null as ReturnType<typeof buildCashFlowBookingContext> | null,
     };
     // Et oppdelt bilag sendes som linjer. Det som ikke kan leses, sies før
     // noe sendes, i skjemaets egne ord: «linje 3» er lettere å finne enn et
@@ -437,12 +446,39 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
     setStatus(ctx.formStatus, '');
     const saving = ctx.actions.chosenParty().then((partyPk) => {
       values.party_id = partyPk;
+      const bookingContext = buildCashFlowBookingContext({
+        internalNote: ctx.internalNoteInput.value,
+        userPromptText: ctx.userPromptText,
+        lastSuggestion: ctx.lastSuggestion,
+        answers: ctx.answers,
+        asked: ctx.asked,
+        skipped: ctx.skipped,
+        touched: ctx.touched,
+        byAnswer: ctx.byAnswer,
+        bypassedMissingBilag: bypassMissingBilag,
+        directionConfirmed: ctx.directionConfirmed,
+        finalValues: {
+          direction: currentDirection(ctx),
+          type_code: values.type_code,
+          tax_code: values.tax_code,
+          account_number: values.account_number,
+          gross_amount: values.gross_amount,
+          occurred_on: values.occurred_on,
+          description: values.description,
+          party_id: partyPk,
+          vat_amount: values.vat_amount,
+          is_composite: lines !== null,
+        },
+      });
+      values.booking_context = bookingContext ?? null;
       if (lines !== null) {
         const composite: CompositeEntry = {
           occurred_on: values.occurred_on,
           description: values.description,
           payment_method: values.payment_method,
           party_id: partyPk,
+          internal_note: internalNote,
+          booking_context: bookingContext ?? null,
           lines,
         };
         return edited === null
@@ -497,6 +533,8 @@ export function createFormSubmit(ctx: KontantstromContext): FormSubmitController
         ctx.form.reset();
         ctx.vatAmountInput.value = '';
         ctx.partialVatDetails.open = false;
+        ctx.internalNoteInput.value = '';
+        ctx.internalNoteDetails.open = false;
         ctx.actions.clearFile();
         ctx.descriptionBox.value = '';
         el<HTMLInputElement>('#date-input').value = todayIso();

@@ -21,12 +21,6 @@ _RATE = Decimal("0.0000000001")
 # The id of the one share of the skattemessig resultat an AS has.
 FORDELT_ID = "fordeltBeregnetNaeringsinntekt"
 
-# Skatteetaten's tolerance between fordeltSkattemessigResultat and its own
-# skattemessig resultat (N_AVVIK_SKATTEMESSIG_RESULTAT). Myntos sends its own
-# figure exactly; this is what the review compares with when it explains a
-# finding that came back.
-FORDELT_TOLERANCE = Decimal("1000")
-
 # Above both, an AS is not «små foretak» (regnskapsloven § 1-5 from FY 2024,
 # retained under the 1 Jan 2027 § 1-5 simplification: two of three criteria,
 # where the third, 50 årsverk, is not in the books; pre-2024 used § 1-6 limits
@@ -508,18 +502,3 @@ class Naeringsspesifikasjon:
     @property
     def blocked(self) -> bool:
         return any(finding.severity is Severity.FEIL for finding in self.findings)
-
-    @property
-    def assets(self) -> Decimal:
-        return sum((p.natural for p in self.posts if p.category.startswith("balanseverdi")), ZERO)
-
-    @property
-    def claims(self) -> Decimal:
-        return sum(
-            (
-                p.natural
-                for p in self.posts
-                if not p.result_side and SECTIONS[p.category].credit_side
-            ),
-            ZERO,
-        )

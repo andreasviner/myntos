@@ -198,6 +198,7 @@ def test_auto_purring_sweep_refuses_unsent_reminders_and_reports_missing_emails(
     )
 
     # 2. Enable auto_email_via_eea=True, but EEA mail NOT configured -> still 0 reminders!
+    verify_latest_email(client)
     assert (
         write(
             client,
@@ -221,7 +222,6 @@ def test_auto_purring_sweep_refuses_unsent_reminders_and_reports_missing_emails(
     assert res_unconf.skipped_email_disabled == 1
 
     # 3. Configure EEA mail and send the original invoice email ONLY for inv_with_email.
-    verify_latest_email(client)
     sent_mails = _enable_eea_smtp(monkeypatch, fail=False)
     mail_resp = write(
         client,

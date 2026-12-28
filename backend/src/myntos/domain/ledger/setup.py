@@ -17,6 +17,8 @@ Design choices:
   step (included in the setup badge counter), while non-paying companies still
   see ``bankintegrasjon`` in ``/oppsett`` with status ``krever_plan`` linking
   to ``/planer/`` (grayed out and never counted in the red badge).
+- A direct bank connection (``/organisasjon/#tilkoblinger``) also connects the bank:
+  the ``bankintegrasjon`` step is then done, with or without a paid plan.
 - Strictly company-scoped and permission-aware: ``setup_pending_steps`` is
   empty for roles without ``organization:manage`` (so members, viewers, and
   zero-books employees never see an actionable badge they cannot clear), for
@@ -41,6 +43,7 @@ from myntos.core.clock import as_utc, utc_now
 from myntos.core.i18n import is_english
 from myntos.domain.altinn.models import CompanySystemUser
 from myntos.domain.bank.payment_models import BankConsent, BankConsentStatus, BankOnboarding
+from myntos.domain.bank.service import direct_bank_names_by_company
 from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.models import CompanyMembership
 from myntos.domain.ledger.company_submodels import INVOICE_ELIGIBLE_BANK_ACCOUNT_KINDS
@@ -331,6 +334,29 @@ def _evaluate_bank_integration_step(
     )
 
 
+def _direct_bank_step(
+    bank_names: Sequence[str], *, can_complete: bool, en: bool
+) -> CompanySetupStep:
+    """The bank step of a company whose bank is connected without PSD2."""
+    names = ", ".join(bank_names)
+    return CompanySetupStep(
+        code=SetupStepCode.BANKINTEGRASJON,
+        title="Bank integration" if en else "Bankintegrasjon",
+        description=(
+            "The bank statement is fetched directly from the bank."
+            if en
+            else "Kontoutskriften hentes direkte fra banken."
+        ),
+        completed=True,
+        status="ferdig",
+        status_note=f"Connected: {names}" if en else f"Tilkoblet: {names}",
+        href="/organisasjon/#tilkoblinger",
+        action_label="Manage connections" if en else "Administrer tilkoblinger",
+        required_permission=Permission.ORGANIZATION_MANAGE.value,
+        can_complete=can_complete,
+    )
+
+
 async def get_company_setup_status(
     db: AsyncSession,
     *,
@@ -611,56 +637,59 @@ async def get_company_setup_status(
                 .order_by(BankOnboarding.id.desc())
                 .limit(1)
             )
-            steps.append(
-                _evaluate_bank_integration_step(
-                    consents=consents,
-                    latest_onboarding=latest_onboarding,
-                    paid_plan_label=localized_plan_label,
-                    can_complete=can_manage,
-                    now=ref_now,
-                    en=en,
-                )
+            bank_step = _evaluate_bank_integration_step(
+                consents=consents,
+                latest_onboarding=latest_onboarding,
+                paid_plan_label=localized_plan_label,
+                can_complete=can_manage,
+                now=ref_now,
+                en=en,
             )
         else:
-            steps.append(
-                CompanySetupStep(
-                    code=SetupStepCode.BANKINTEGRASJON,
-                    title="Bank integration" if en else "Bankintegrasjon",
-                    description=(
-                        (
-                            "Connect your company's bank accounts directly for automatic bank "
-                            "statements, real-time balances, and direct payments with BankID. "
-                            "This carries a fixed monthly fee per connected company on our side, "
-                            "but you can always upload bank statements manually (camt.053) "
-                            "for free."
-                        )
+            bank_step = CompanySetupStep(
+                code=SetupStepCode.BANKINTEGRASJON,
+                title="Bank integration" if en else "Bankintegrasjon",
+                description=(
+                    (
+                        "Connect your company's bank accounts directly for automatic bank "
+                        "statements, real-time balances, and direct payments with BankID. "
+                        "This carries a fixed monthly fee per connected company on our side, "
+                        "but you can always upload bank statements manually (camt.053) "
+                        "for free."
+                    )
+                    if en
+                    else (
+                        "Koble selskapets bankkontoer direkte for automatisk kontoutskrift, "
+                        "sanntidssaldo og direkte betalinger med BankID. Dette koster oss et "
+                        "fast månedsgebyr per tilkoblet selskap, men du kan alltid laste opp "
+                        "kontoutskrifter manuelt (camt.053) gratis."
+                    )
+                ),
+                completed=False,
+                status="krever_plan",
+                status_note=(
+                    (
+                        "Not included in the free trial."
                         if en
-                        else (
-                            "Koble selskapets bankkontoer direkte for automatisk kontoutskrift, "
-                            "sanntidssaldo og direkte betalinger med BankID. Dette koster oss et "
-                            "fast månedsgebyr per tilkoblet selskap, men du kan alltid laste opp "
-                            "kontoutskrifter manuelt (camt.053) gratis."
-                        )
-                    ),
-                    completed=False,
-                    status="krever_plan",
-                    status_note=(
-                        (
-                            "Not included in the free trial."
-                            if en
-                            else "Ikke inkludert i gratis prøveperiode."
-                        )
-                        if plan_policy.plan_code not in (None, "free")
-                        else None
-                    ),
-                    href="/planer/",
-                    action_label="View plans" if en else "Se planer",
-                    required_permission=Permission.ORGANIZATION_MANAGE.value,
-                    can_complete=False,
-                    info_href="/betalte-tillegg/#bankintegrasjon",
-                    info_label="Learn more" if en else "Les mer her",
-                )
+                        else "Ikke inkludert i gratis prøveperiode."
+                    )
+                    if plan_policy.plan_code not in (None, "free")
+                    else None
+                ),
+                href="/planer/",
+                action_label="View plans" if en else "Se planer",
+                required_permission=Permission.ORGANIZATION_MANAGE.value,
+                can_complete=False,
+                info_href="/betalte-tillegg/#bankintegrasjon",
+                info_label="Learn more" if en else "Les mer her",
             )
+        if not bank_step.completed:
+            direct_banks = await direct_bank_names_by_company(db, [company.id])
+            if company.id in direct_banks:
+                bank_step = _direct_bank_step(
+                    direct_banks[company.id], can_complete=can_manage, en=en
+                )
+        steps.append(bank_step)
 
     advanced_steps: list[CompanySetupStep] = []
     recurring_done = company.is_recurring_setup_complete
@@ -788,7 +817,7 @@ async def pending_setup_steps_by_company(
         systemuser_approved_ids = set(rows)
 
     paid_bank_ids: set[int] = set()
-    active_bank_consent_ids: set[int] = set()
+    connected_bank_ids: set[int] = set()
     if business_ids and include_psd2 and capabilities.open_banking_available:
         for company_id in business_ids:
             policy = await ext.open_banking_plan_policy(db, company_id, now=ref_now)
@@ -806,7 +835,8 @@ async def pending_setup_steps_by_company(
             )
             for consent in consent_rows:
                 if _is_consent_currently_active(consent, now=ref_now):
-                    active_bank_consent_ids.add(consent.company_id)
+                    connected_bank_ids.add(consent.company_id)
+            connected_bank_ids |= (await direct_bank_names_by_company(db, paid_bank_ids)).keys()
 
     for company in eligible:
         pending: list[str] = []
@@ -825,7 +855,7 @@ async def pending_setup_steps_by_company(
                 pending.append(SetupStepCode.EFAKTURA.value)
             if capabilities.systemuser_available and company.id not in systemuser_approved_ids:
                 pending.append(SetupStepCode.ALTINN_SYSTEMBRUKER.value)
-            if company.id in paid_bank_ids and company.id not in active_bank_consent_ids:
+            if company.id in paid_bank_ids and company.id not in connected_bank_ids:
                 pending.append(SetupStepCode.BANKINTEGRASJON.value)
 
         result[company.id] = pending

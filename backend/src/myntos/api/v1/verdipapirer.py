@@ -16,6 +16,7 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
+from myntos.api.v1.verdipapirer_csv import router as _csv_router
 from myntos.api.v1.verdipapirer_formue import router as _formue_router
 from myntos.api.v1.verdipapirer_schemas import (
     AccountTransferItemResponse,
@@ -50,6 +51,7 @@ from myntos.domain.verdipapirer.models import (
 
 router = APIRouter(tags=["verdipapirer"])
 router.include_router(_formue_router)
+router.include_router(_csv_router)
 _ZERO = Decimal("0.00")
 _UNIT_QUANT = Decimal("0.0001")
 

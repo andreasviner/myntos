@@ -1,0 +1,329 @@
+/*
+ * Tollfanen på /toll-og-mva/ og det skriptene i lib/toll_og_mva/ bygger der.
+ *
+ * Et eget ark og ikke <style> i komponenten, fordi Astro ikke når noder som
+ * lages med createElement (docs/frontend-conventions.md).
+ */
+
+#utvidet-rot .split-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: 1.25rem;
+  align-items: stretch;
+  margin-bottom: 1.25rem;
+}
+#utvidet-rot .split-grid > .card {
+  margin-top: 0;
+}
+#utvidet-rot .altinn-card {
+  margin-top: 0;
+  margin-bottom: 1.25rem;
+}
+#panel-toll .card-hint + form {
+  margin-top: 1rem;
+}
+#panel-toll .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+#utvidet-rot .altinn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.35rem;
+}
+#utvidet-rot .altinn-head .card-title {
+  margin: 0;
+}
+#utvidet-rot .altinn-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding: 0.85rem 1rem;
+  margin-top: 0.85rem;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-small);
+  background: var(--gold-soft);
+  color: var(--fg);
+}
+#utvidet-rot .altinn-notice p {
+  margin: 0;
+  max-width: 58ch;
+  font-size: 0.93rem;
+  line-height: 1.5;
+}
+#utvidet-rot .altinn-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+#utvidet-rot .altinn-readonly-note {
+  margin: 0.75rem 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+#utvidet-rot .altinn-advanced {
+  margin: 0.65rem 0 0.25rem;
+}
+#utvidet-rot .altinn-advanced > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.25rem;
+  padding: 0.25rem 0;
+  color: var(--accent);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+#utvidet-rot .altinn-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+#utvidet-rot .altinn-advanced > summary::after {
+  content: '▾';
+  font-size: 0.8em;
+  transition: transform 150ms ease;
+}
+#utvidet-rot .altinn-advanced[open] > summary::after {
+  transform: rotate(180deg);
+}
+#utvidet-rot .altinn-advanced > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+#utvidet-rot .altinn-advanced-body {
+  margin-top: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+@media (prefers-reduced-motion: reduce) {
+  #utvidet-rot .altinn-advanced > summary::after {
+    transition: none;
+  }
+}
+#utvidet-rot .badge {
+  display: inline-block;
+  white-space: nowrap;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+#utvidet-rot .badge-ok {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+#utvidet-rot .badge-warn {
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+  color: var(--gold-ink);
+}
+#utvidet-rot .badge-danger {
+  background: var(--danger-bg);
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+#utvidet-rot .altinn-result-block {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+#utvidet-rot .altinn-meta {
+  margin: 0 0 0.75rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#utvidet-rot .altinn-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin: 0.9rem 0 0.5rem;
+}
+#utvidet-rot .altinn-result-head .sub-title {
+  margin: 0;
+}
+#utvidet-rot .altinn-inline-link {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--accent);
+  text-underline-offset: 0.2em;
+}
+#utvidet-rot .altinn-inline-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+#utvidet-rot .altinn-corr-list {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+#utvidet-rot .altinn-corr-item {
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--border);
+}
+#utvidet-rot .altinn-corr-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.75rem;
+}
+#utvidet-rot .altinn-corr-date {
+  font-size: 0.84rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#utvidet-rot .altinn-corr-title {
+  font-size: 0.93rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+#utvidet-rot .altinn-corr-attachments {
+  margin: 0.3rem 0 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#utvidet-rot .altinn-corr-note {
+  margin: 0.35rem 0 0;
+  font-size: 0.86rem;
+  color: var(--gold-ink);
+}
+#utvidet-rot .row-status-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+}
+#utvidet-rot .row-detail {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+#utvidet-rot .import-row-list {
+  list-style: none;
+  margin: 0.85rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+#utvidet-rot .import-row-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.55rem;
+  font-size: 0.88rem;
+}
+
+/* Hvordan mva-grunnlaget er satt sammen, under beløpet det gjelder. */
+#utvidet-rot .toll-breakdown {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.82rem;
+  white-space: normal;
+  color: var(--muted);
+}
+/* Nummer og dato leses hele, så det er oppstillingen under beløpet som brytes. På en smal
+   skjerm trenger flere kolonner plassen mer. */
+@media (width >= 46rem) {
+  #toll-rows td:nth-child(1):not([colspan]),
+  #toll-rows td:nth-child(2) {
+    white-space: nowrap;
+  }
+}
+
+#utvidet-rot .toll-basis-preview {
+  margin: 0.25rem 0 1rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+#utvidet-rot .row-amounts {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Spørsmålet under en deklarasjon er like bredt som det som synes av tabellen, og
+   blir stående når den rulles sidelengs på en smal skjerm. */
+#toll-table-scroll {
+  container-type: inline-size;
+}
+#utvidet-rot .toll-ask {
+  position: sticky;
+  left: 0.9rem;
+  box-sizing: border-box;
+  width: min(100cqi - 1.8rem, 52rem);
+  padding: 0.75rem 0 0.35rem;
+}
+#utvidet-rot .toll-ask-title {
+  margin: 0;
+  font-weight: 650;
+}
+#utvidet-rot .toll-ask .field-hint {
+  max-width: 65ch;
+}
+#utvidet-rot .toll-ask-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+/* En lang knapp brytes på en smal skjerm, i stedet for å gå ut av tabellen. */
+#utvidet-rot .toll-ask .btn {
+  max-width: 100%;
+  white-space: normal;
+}
+#utvidet-rot .toll-ask > .toll-ask-buttons,
+#utvidet-rot .toll-ask-inline {
+  margin-top: 0.75rem;
+}
+#utvidet-rot .toll-ask-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+#utvidet-rot .toll-ask-inline .field {
+  flex: 0 1 19rem;
+  margin: 0;
+}
+/* En begrunnelse er en setning, så feltet får hele bredden og knappene en egen linje. */
+#utvidet-rot .toll-ask-wide .field {
+  flex: 0 1 36rem;
+}
+#utvidet-rot .toll-ask-wide .toll-ask-buttons {
+  flex-basis: 100%;
+}
+#utvidet-rot .toll-ask-buttons + .field-hint {
+  margin-top: 0.65rem;
+}
+/* Org.nr. har en vanlig label i den delte leverandørboksen, ikke et span i en label. */
+#utvidet-rot .toll-ask .quick-supplier .field > label {
+  display: block;
+  font-weight: 600;
+  font-size: 0.9rem;
+  margin-bottom: 0.35rem;
+}
+#utvidet-rot .toll-ask .status {
+  margin: 0.75rem 0 0;
+}
+@media (width < 46rem) {
+  #utvidet-rot .toll-ask-buttons .btn,
+  #utvidet-rot .toll-ask-inline .btn {
+    min-height: 2.75rem;
+  }
+}

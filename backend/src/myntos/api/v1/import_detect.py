@@ -168,10 +168,10 @@ async def detect_import_files(
     to ``POST /api/v1/companies/{company_id}/saft/innlesing``.
 
     Refusals: 422 ``invalid_saft_file`` when no files or more than 100 files
-    are sent. Preview-only (stores nothing); requires ``ledger:read``.
+    are sent. Preview-only (stores nothing); requires ``ledger:write``.
     """
     # Check permissions before spooling potentially large export archives.
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
     detected: list[DetectedFileResponse] = []
     program_votes: list[tuple[str, str]] = []
     route_counts: dict[str, int] = {}

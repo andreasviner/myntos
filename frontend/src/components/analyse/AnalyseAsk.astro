@@ -1,0 +1,42 @@
+---
+/**
+ * KI-boksen øverst på Analyse: be om grafer eller still oppfølgingsspørsmål,
+ * og få svaret med interaktive diagrammer rett over feltet i samme samtale.
+ * Drives av `lib/analyse_page/ask.ts` og `talk.ts`.
+ */
+import KiInput from '../KiInput.astro';
+---
+
+<section class="card an-ask" aria-labelledby="an-question-label">
+  <div class="an-ask-head">
+    <label class="an-ask-label" id="an-question-label" for="an-question">Lag grafer og spør KI om regnskapet</label>
+    <p class="card-hint an-ask-sub">
+      Be om en graf over lønn, kostnader, leverandører eller utvikling over tid, og fortsett samtalen videre.
+    </p>
+  </div>
+
+  <div class="an-talk" id="an-talk" aria-live="polite" hidden>
+    <div class="ki-conversation-head">
+      <div class="ki-conversation-choices">
+        <a class="ki-conversation-action" href="/ki/" id="an-talk-full">Full KI-chat →</a>
+        <button type="button" class="ki-conversation-action" id="an-talk-close">Ny samtale</button>
+      </div>
+    </div>
+    <div class="ki-conversation" id="an-talk-list"></div>
+  </div>
+
+  <form id="an-ask" novalidate>
+    <KiInput id="analyse-ki" attachMode="context">
+      <textarea
+        id="an-question"
+        rows="2"
+        maxlength="4000"
+        enterkeyhint="send"
+        placeholder="Spør om en graf eller regnskapet, f.eks. «Vis meg en graf over lønn i år»"
+      ></textarea>
+      <button type="submit" slot="actions" class="btn btn-primary" id="an-ask-submit">Spør</button>
+    </KiInput>
+  </form>
+  <p class="status" id="an-talk-error" role="status" hidden></p>
+  <p class="an-ask-said" id="an-ask-said" role="status" hidden></p>
+</section>

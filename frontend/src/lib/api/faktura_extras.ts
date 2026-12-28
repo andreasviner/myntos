@@ -1,7 +1,15 @@
 import { reportClientError } from '../clienterrors';
-import { type AppLanguage, applyLanguageHeader, currentLanguage } from '../i18n';
-import { activeCompanyId } from '../tenant';
-import { API_BASE_URL, ApiError, json, messageFrom, request, WrongCompanyError } from './core';
+import { type AppLanguage, applyLanguageHeader, currentLanguage, t } from '../i18n';
+import {
+  API_BASE_URL,
+  ApiError,
+  assertActiveCompany,
+  fetchCompanyBlob,
+  json,
+  messageFrom,
+  PDF_FILE_TYPES,
+  request,
+} from './core';
 import type {
   EhfSending,
   EmailLogoLayout,
@@ -205,37 +213,14 @@ export interface ProductPayload {
 
 // --- Invoice logo ---------------------------------------------------------------
 
-export const fetchFakturaLogo = async (companyId: number): Promise<Blob | null> => {
-  const path = `/api/v1/companies/${companyId}/faktura/logo`;
-  const active = activeCompanyId();
-  if (active !== null && companyId !== active) {
-    reportClientError(
-      'wrong_company',
-      new WrongCompanyError('Logo request blocked across company boundary', active, companyId),
-    );
-    return null;
-  }
-  try {
-    const response = await fetch(`${API_BASE_URL}${path}`, { credentials: 'include' });
-    if (!response.ok) {
-      if (response.status >= 500) {
-        const ct = response.headers.get('content-type') ?? '';
-        if (!ct.toLowerCase().includes('application/json')) {
-          reportClientError(
-            'api_unexpected_5xx',
-            new ApiError(response.status, messageFrom(response.status, null), null),
-          );
-        }
-      }
-      return null;
-    }
-    const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-    if (contentType !== 'image/png' && contentType !== 'image/jpeg') return null;
-    return new Blob([await response.arrayBuffer()], { type: contentType });
-  } catch {
-    return null;
-  }
-};
+const LOGO_IMAGE_TYPES = new Set(['image/png', 'image/jpeg']);
+
+export const fetchFakturaLogo = (companyId: number): Promise<Blob | null> =>
+  fetchCompanyBlob(companyId, `/api/v1/companies/${companyId}/faktura/logo`, {
+    allowedTypes: LOGO_IMAGE_TYPES,
+    returnNullOnWrongCompany: true,
+    reportUnexpected5xx: true,
+  });
 
 export const uploadFakturaLogo = (companyId: number, file: File): Promise<LogoStatus> => {
   const form = new FormData();
@@ -309,7 +294,7 @@ export const fakturaStyleExamplePdfUrl = (
  * `fetchFakturaPdf` so the example can be framed safely inside a preview
  * `<dialog>` without ever framing an API origin directly.
  */
-export const fetchFakturaStyleExamplePdf = async (
+export const fetchFakturaStyleExamplePdf = (
   companyId: number,
   pdfStyle: PdfStyle,
   language: AppLanguage = currentLanguage(),
@@ -317,29 +302,11 @@ export const fetchFakturaStyleExamplePdf = async (
 ): Promise<Blob | null> => {
   const qs = new URLSearchParams({ stil: pdfStyle, spraak: language, inline: '1' });
   if (logoLayout !== undefined) qs.set('logo_utforming', logoLayout);
-  const path = `/api/v1/companies/${companyId}/faktura/utseende/eksempel?${qs.toString()}`;
-  const active = activeCompanyId();
-  if (active !== null && companyId !== active) {
-    throw new WrongCompanyError(
-      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-      active,
-      companyId,
-    );
-  }
-  try {
-    const headers = new Headers();
-    applyLanguageHeader(headers);
-    const response = await fetch(`${API_BASE_URL}${path}`, {
-      credentials: 'include',
-      cache: 'no-store',
-      headers,
-    });
-    const type = response.headers.get('Content-Type') ?? '';
-    if (!response.ok || !type.startsWith('application/pdf')) return null;
-    return await response.blob();
-  } catch {
-    return null;
-  }
+  return fetchCompanyBlob(
+    companyId,
+    `/api/v1/companies/${companyId}/faktura/utseende/eksempel?${qs.toString()}`,
+    { allowedTypes: PDF_FILE_TYPES, init: { cache: 'no-store' } },
+  );
 };
 
 /**
@@ -525,6 +492,103 @@ export const writeOffInvoice = (
 export const fakturaPdfUrl = (companyId: number, documentId: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/faktura/${documentId}/pdf`;
 
+export interface MergedFakturaPdfResult {
+  blob: Blob;
+  filename: string;
+  mergedCount: number;
+  skippedCount: number;
+}
+
+function sanitizeDownloadFilename(raw: string, fallback: string): string {
+  // Strip path separators, ASCII control chars, quotes, and leading dots so a
+  // Content-Disposition header can never inject traversal or control characters.
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/[/\\]/g, '_')
+    .replace(/["<>|:*?]/g, '')
+    .replace(/^\.+/, '')
+    .trim();
+  return cleaned !== '' ? cleaned.slice(0, 180) : fallback;
+}
+
+function parseFilenameFromDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (star?.[1]) {
+    try {
+      return sanitizeDownloadFilename(decodeURIComponent(star[1]), fallback);
+    } catch {
+      // Fall through to plain filename.
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(header);
+  return plain?.[1] ? sanitizeDownloadFilename(plain[1], fallback) : fallback;
+}
+
+/**
+ * Download an invoice PDF merged on demand with its visual extra attachments,
+ * reading optional merge/skip counter headers when exposed by the API.
+ */
+export const downloadFakturaMergedPdf = async (
+  companyId: number,
+  documentId: number,
+  fallbackFilename = 'faktura-med-vedlegg.pdf',
+): Promise<MergedFakturaPdfResult> => {
+  const path = `/api/v1/companies/${companyId}/faktura/${documentId}/pdf-med-vedlegg`;
+  assertActiveCompany(companyId);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: applyLanguageHeader(undefined),
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+      'network',
+    );
+  }
+  if (!response.ok) {
+    const text = await response.text();
+    let body: unknown = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      body = null;
+    }
+    const code =
+      typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
+        ? (body as { code: string }).code
+        : null;
+    const err = new ApiError(response.status, messageFrom(response.status, body), code);
+    if (response.status >= 500 && body === null) {
+      reportClientError('api_unexpected_5xx', err);
+    }
+    throw err;
+  }
+  const contentType = (response.headers.get('Content-Type') ?? '')
+    .split(';', 1)[0]
+    .trim()
+    .toLowerCase();
+  if (!PDF_FILE_TYPES.has(contentType)) {
+    throw new ApiError(
+      502,
+      t('Uventet dokumentformat fra serveren.', 'Unexpected document format from the server.'),
+      'invalid_pdf_type',
+    );
+  }
+  const blob = new Blob([await response.arrayBuffer()], { type: 'application/pdf' });
+  const filename = parseFilenameFromDisposition(
+    response.headers.get('Content-Disposition'),
+    fallbackFilename,
+  );
+  const mergedCount = Number(response.headers.get('X-Merged-Attachments-Count') ?? '0') || 0;
+  const skippedCount = Number(response.headers.get('X-Skipped-Attachments-Count') ?? '0') || 0;
+  return { blob, filename, mergedCount, skippedCount };
+};
+
 /**
  * An invoice's PDF as a blob, for showing inside the page, or null.
  *
@@ -539,31 +603,14 @@ export const fakturaPdfUrl = (companyId: number, documentId: number): string =>
  * say, would run as myntos.no. Null for any other failure too: the preview is
  * a convenience, and the download link beside it still works.
  */
-export const fetchFakturaPdf = async (
+export const fetchFakturaPdf = (
   companyId: number,
   documentId: number,
-): Promise<Blob | null> => {
-  const path = `/api/v1/companies/${companyId}/faktura/${documentId}/pdf`;
-  const active = activeCompanyId();
-  if (active !== null && companyId !== active) {
-    throw new WrongCompanyError(
-      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-      active,
-      companyId,
-    );
-  }
-  try {
-    const response = await fetch(`${API_BASE_URL}${path}`, {
-      credentials: 'include',
-      cache: 'no-store',
-    });
-    const type = response.headers.get('Content-Type') ?? '';
-    if (!response.ok || !type.startsWith('application/pdf')) return null;
-    return await response.blob();
-  } catch {
-    return null;
-  }
-};
+): Promise<Blob | null> =>
+  fetchCompanyBlob(companyId, `/api/v1/companies/${companyId}/faktura/${documentId}/pdf`, {
+    allowedTypes: PDF_FILE_TYPES,
+    init: { cache: 'no-store' },
+  });
 
 export const fakturaEhfUrl = (companyId: number, documentId: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/faktura/${documentId}/ehf`;
@@ -579,6 +626,8 @@ export const sendFaktura = (companyId: number, documentId: number): Promise<EhfS
     method: 'POST',
   });
 
-/** The latest send, asking the access point again while it is pending. */
-export const getForsendelse = (companyId: number, documentId: number): Promise<EhfSending> =>
-  request<EhfSending>(`/api/v1/companies/${companyId}/faktura/${documentId}/forsendelse`);
+/** Ask the Peppol access point for the latest receipt status on a pending send. */
+export const refreshForsendelse = (companyId: number, documentId: number): Promise<EhfSending> =>
+  request<EhfSending>(`/api/v1/companies/${companyId}/faktura/${documentId}/forsendelse/oppdater`, {
+    method: 'POST',
+  });

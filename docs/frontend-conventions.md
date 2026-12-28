@@ -587,6 +587,23 @@ So on any page about a company:
   the whole reason access moved is that "invite a colleague" used to hand over
   every client at once without saying so.
 
+## A conversation with the KI is the same everywhere
+
+`/ki/`, the help window, Kontohjelp and Analyse hold the same conversation, so
+an answer can show text, charts, PDFs and drafts to approve in all of them, and
+a KI that is asked for an invoice makes one wherever it is asked.
+
+- The box is `KiInput.astro` with the page's own `<textarea>` in it, and
+  `mountComposer` (`lib/ki_conversation/composer.ts`) for Enter and the height.
+- The conversation is `mountConversation` (`lib/ki_conversation/`). A page
+  brings its box, its list and a link to `/ki/`, and draws no message itself. Do
+  not call `streamKiChatMessage` from a page: `codeql_sast_guards.test.ts` fails.
+- The styles are `styles/ki-conversation.css`. A page where the conversation is
+  the point imports them. Anywhere else, fetch both when somebody asks, with
+  `import('./ki_conversation/styled')`.
+- What the KI may do is decided by the skills in `myntos-ki`, where every such
+  place shares one list. A page never has a smaller one of its own.
+
 ## Mascot and loader
 
 Myntos's green-coin mascot (**«Mynt»**) and orbiting loading mark (**«Kjerne»**)
@@ -647,6 +664,11 @@ Edit `frontend/src/lib/mascot.ts`; never duplicate shapes across files:
   `MASCOT_TOKENS` is declared in both light and dark `BaseLayout.astro`, no hex
   colour leaks into any rendered SVG, every `<clipPath>` id is unique per call,
   and milled rim notches stay strictly inside the charcoal rim perimeter.
+
+### Mynt on the analysis page
+
+`lib/analyse_mynt_art.ts` draws the two helpers on `/analyse/` and gives each pose as custom properties;
+`styles/analyse-mynt.css` only says when they move. Set `data-mynt` (`rolig`, `arbeider`) from the script.
 
 ### The living Mynt on the front page
 
@@ -851,13 +873,20 @@ rollout (for instance on `company.<hash>.js`) therefore came back as an
 leaving the signed-in overview stuck on grey placeholders until a hard reload
 (`Ctrl+Shift+R`). Two layers prevent it across all three frontends:
 
-- **Edge Worker 404 guard:** `wrangler.deploy.jsonc` sets
+- **Edge Worker 404 & query-variant guard:** `wrangler.deploy.jsonc` sets
   `not_found_handling: "none"`, `frontend/src/worker.ts` handles `/_astro/*`
   directly (so `!/_astro/*` must never return to `run_worker_first`), and
   `ansatt`/`timelister` use asset-first routing so 200 OK assets bypass their
   Worker while misses fall through. Every 4xx/5xx response explicitly sends
   `Cache-Control: no-store` with no `ETag`, and missing `/_astro/*` paths
-  return plain-text `404 Not Found` rather than `404.html`.
+  return plain-text `404 Not Found` rather than `404.html`. In addition,
+  `frontend/src/worker.ts` attaches `X-Robots-Tag: noindex, follow` to HTML
+  responses carrying view/language toggle query parameters (`?forside=`,
+  `?lang=`, `?app=`), because Google previously ignored
+  `<link rel="canonical" href="https://myntos.no/">` on `/?forside=1&lang=en`
+  once client-side JS translated the DOM to English, and `/about/` keeps clean
+  canonical `href="/"` links while persisting the chosen language via
+  `localStorage`.
 - **Single-shot browser recovery:** the inline `<head>` script in
   `BaseLayout.astro`, `AnsattLayout.astro`, and `PortalLayout.astro` listens in
   the capture phase (`myntosInlineAssetRecovery`) for failed first-party

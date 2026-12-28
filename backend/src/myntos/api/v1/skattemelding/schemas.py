@@ -359,7 +359,9 @@ class SavePriorValuesPayload(BaseModel):
     aar: int = Field(ge=2000, le=2100)
     fremfoert_underskudd: Decimal | None = Field(default=None, ge=Decimal("0"))
     inngaaende_egenkapital_overstyring: Decimal | None = None
-    midlertidige_forskjeller: list[TemporaryDifferencePayload] | None = None
+    midlertidige_forskjeller: list[TemporaryDifferencePayload] | None = Field(
+        default=None, max_length=500
+    )
 
 
 class FetchPriorSkattemeldingPayload(BaseModel):

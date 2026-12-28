@@ -399,31 +399,6 @@ def _mva_and_zero_terms_from_loaded(
     return found, unmarked_zero
 
 
-def filter_delivered_zero_mva_terms(
-    terms: Sequence[UnmarkedZeroMvaTerm],
-    delivered_keys: Sequence[tuple[int, int, str | None]],
-) -> tuple[UnmarkedZeroMvaTerm, ...]:
-    """Drop unmarked 0 kr VAT terms that Skatteetaten confirmed delivered (or older ones)."""
-    if not terms or not delivered_keys:
-        return tuple(terms)
-    is_split = any(t.naering is not None for t in terms)
-    latest_by_naering: dict[str | None, tuple[int, int]] = {}
-    for year, termin, naering in delivered_keys:
-        bucket = naering if is_split else None
-        key = (year, termin)
-        prev = latest_by_naering.get(bucket)
-        if prev is None or key > prev:
-            latest_by_naering[bucket] = key
-    return tuple(
-        term
-        for term in terms
-        if (
-            latest_by_naering.get(term.naering if is_split else None) is None
-            or (term.year, term.termin) > latest_by_naering[term.naering if is_split else None]
-        )
-    )
-
-
 def _mva_from_loaded(
     company: Company,
     today: date,

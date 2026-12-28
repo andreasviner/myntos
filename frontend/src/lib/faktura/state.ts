@@ -2,6 +2,7 @@
  * Shared mutable page state, widget handles, and cross-module action registry for /faktura/.
  */
 import type {
+  BookingContextChoice,
   ChangeInvoiceDatePreview,
   Company,
   EhfSending,
@@ -65,6 +66,9 @@ export interface FakturaState {
   inheritedReference: string | null;
   inheritedOrderReference: string | null;
   pendingProposal: FakturaDraft | null;
+  lastAiProposal: FakturaDraft | null;
+  lastAiPromptText: string;
+  aiChoices: BookingContextChoice[];
   buyerEditOpen: boolean;
   buyerSearchOpen: boolean;
   buyerEditedFromSaved: boolean;
@@ -79,6 +83,8 @@ export interface FakturaState {
   catalogue: FakturaCatalogue;
   parties: Party[];
   mayWrite: boolean;
+  mayReadBooks: boolean;
+  mayWriteBooks: boolean;
   mayRegister: boolean;
   kiOffered: boolean;
   editing: Faktura | null;
@@ -239,6 +245,7 @@ export interface FakturaActions {
   updateBuyerContext: () => void;
   updateCopyPrevious: () => void;
   updateEfakturaNote: () => void;
+  updateInternalNoteSummary: () => void;
   updateNoteSummary: () => void;
 }
 
@@ -254,6 +261,9 @@ export function createFakturaState(): FakturaState {
     inheritedReference: null,
     inheritedOrderReference: null,
     pendingProposal: null,
+    lastAiProposal: null,
+    lastAiPromptText: '',
+    aiChoices: [],
     buyerEditOpen: false,
     buyerSearchOpen: false,
     buyerEditedFromSaved: false,
@@ -268,6 +278,8 @@ export function createFakturaState(): FakturaState {
     catalogue: undefined as unknown as FakturaCatalogue,
     parties: [],
     mayWrite: false,
+    mayReadBooks: false,
+    mayWriteBooks: false,
     mayRegister: false,
     kiOffered: false,
     editing: null,

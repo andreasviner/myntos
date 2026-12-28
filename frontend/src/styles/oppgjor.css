@@ -102,8 +102,8 @@
       width: 1.75rem;
       height: 1.75rem;
       border-radius: 999px;
-      background: var(--accent);
-      color: var(--accent-fg);
+      background: var(--accent-fill);
+      color: var(--accent-fill-fg);
       flex-shrink: 0;
     }
 
@@ -543,9 +543,9 @@
     }
 
     .balance-banner[data-state='balanced'] .balance-pill {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: var(--accent-fg);
+      background: var(--accent-fill);
+      border-color: var(--accent-fill);
+      color: var(--accent-fill-fg);
     }
 
     .balance-banner[data-state='invalid'] .balance-pill {

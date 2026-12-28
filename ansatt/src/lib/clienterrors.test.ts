@@ -24,6 +24,8 @@ describe('ansatt clienterrors', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     expect(sanitizePagePath('/lonn/2026/?ref=abc')).toBe('/lonn/{id}/');
+    expect(sanitizePagePath('/konto/user%40example.no')).toBe('/');
+    expect(sanitizePagePath('/konto/user@example.no')).toBe('/');
     expect(extractExceptionName(new ReferenceError('hidden'))).toBe('ReferenceError');
 
     const err = new ReferenceError('hidden');
@@ -57,13 +59,17 @@ describe('ansatt clienterrors', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    reportClientError('unhandled_error', new TypeError('before-optout'));
+    const err1 = new TypeError('before-optout');
+    err1.stack = 'TypeError: x\n    at load (https://ansatt.myntos.no/_astro/lonn.1234ABCD.js:10:1)';
+    reportClientError('unhandled_error', err1);
     expect(fetchMock).toHaveBeenCalledTimes(0);
     setClientErrorReportingEnabled(false);
     expect(fetchMock).toHaveBeenCalledTimes(0);
 
     resetClientErrorReporting();
-    reportClientError('unhandled_error', new RangeError('before-optin'));
+    const err2 = new RangeError('before-optin');
+    err2.stack = 'RangeError: x\n    at load (https://ansatt.myntos.no/_astro/lonn.1234ABCD.js:12:1)';
+    reportClientError('unhandled_error', err2);
     expect(fetchMock).toHaveBeenCalledTimes(0);
     setClientErrorReportingEnabled(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -79,6 +85,11 @@ describe('ansatt clienterrors', () => {
     const injected = new TypeError('extension crash');
     injected.stack = 'TypeError: x\n    at https://ansatt.myntos.no/:56:10';
     reportClientError('unhandled_error', injected);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    const frameless = new Error('webview bridge');
+    frameless.stack = 'run@user-script:1:12';
+    reportClientError('unhandled_error', frameless);
     expect(fetchMock).toHaveBeenCalledTimes(0);
 
     const owned = new TypeError('inline boot bug');

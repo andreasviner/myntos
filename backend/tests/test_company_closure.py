@@ -24,7 +24,14 @@ from myntos.domain.faktura.payments import today_in_norway
 from myntos.domain.identity import closure
 from myntos.domain.ledger import service as ledger_service
 from myntos.storage.local import LocalDocumentStorage
-from tests.conftest import PASSWORD, agent_header, join_company, register, write
+from tests.conftest import (
+    PASSWORD,
+    agent_header,
+    join_company,
+    login_with_password,
+    register,
+    write,
+)
 from tests.test_cashflow_api import PDF_BYTES, create_company, record, upload
 from tests.test_faktura_api import DUE, create_draft, issue, make_company
 
@@ -54,9 +61,7 @@ def run(database: sa.Engine, statement: str, **params: Any) -> None:
 
 def sign_in(client: TestClient, email: str) -> None:
     write(client, "POST", "/api/v1/auth/logout")
-    response = write(
-        client, "POST", "/api/v1/auth/login", json={"email": email, "password": PASSWORD}
-    )
+    response = login_with_password(client, email, PASSWORD)
     assert response.status_code == 200, response.text
 
 
@@ -818,3 +823,132 @@ def test_company_purge_cleans_payroll_tables_and_payslip_pdfs(
         assert scalar(database, f"SELECT count(*) FROM {table}") == 0  # noqa: S608
     assert [path for path in storage_root.rglob("*") if path.is_file()] == []
     get_settings.cache_clear()
+
+
+def test_company_purge_cleans_stock_movements_and_count_lists_with_fk_enforcement(
+    client: TestClient,
+    database: sa.Engine,
+    database_url: str,
+    tmp_path: Path,
+) -> None:
+    """StockMovement (RESTRICT -> product.id) and zero-variance StockCount retain and purge."""
+    from datetime import date
+    from decimal import Decimal
+
+    from myntos.domain.identity import erasure
+    from myntos.domain.lager.models import StockCount
+    from myntos.domain.skatt_ekstra.models import CustomsDeclaration
+
+    session = register(client, KARI, full_name="Kari Nordmann")
+    org_id = session["memberships"][0]["organization_id"]
+    user_id = int(session["user"]["id"])
+    company = make_company(client, org_id)
+    company_id = int(company["id"])
+
+    # 1. Create warehouse, product, stock movement (no ledger voucher!), and zero-variance count.
+    wh = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lager/lagre",
+        json={"code": "HOVED", "name": "Hovedlager", "is_default": True},
+    )
+    assert wh.status_code == 201, wh.text
+    prod = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/produkter",
+        json={"name": "Kopp", "unit": "stk", "unit_price": "100.00", "cost_price": "50.00"},
+    )
+    assert prod.status_code == 201, prod.text
+    mov = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lager/bevegelser",
+        json={
+            "warehouse_id": wh.json()["id"],
+            "product_id": prod.json()["id"],
+            "movement_kind": "mottak",
+            "quantity_delta": "10.000",
+            "unit_cost": "50.00",
+            "moved_on": f"{THIS_YEAR}-01-10",
+        },
+    )
+    assert mov.status_code == 201, mov.text
+    cnt = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lager/varetelling",
+        json={
+            "warehouse_id": wh.json()["id"],
+            "counted_on": f"{THIS_YEAR}-01-31",
+            "items": [{"product_id": prod.json()["id"], "counted_qty": "10"}],
+        },
+    )
+    assert cnt.status_code == 201, cnt.text
+    assert cnt.json()["voucher_id"] is None
+
+    # 2. Verify has_books & tombstone for StockCount, and has_books for CustomsDeclaration.
+    async def _check_erasure_invariants() -> None:
+        engine = create_async_engine(database_url)
+        try:
+            async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+                assert await erasure.has_books(db, company_id) is True
+                assert await erasure.is_named_by_records(db, user_id) is True
+                # Verify strip_personal_data keeps StockCount.created_by_user_id intact.
+                from myntos.domain.identity.models import User
+
+                user_row = await db.get(User, user_id)
+                assert user_row is not None
+                await erasure.strip_personal_data(db, user_row)
+                count_row = await db.scalar(
+                    sa.select(StockCount).where(StockCount.company_id == company_id)
+                )
+                assert count_row is not None
+                assert count_row.created_by_user_id == user_id
+                await db.rollback()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_check_erasure_invariants())
+
+    # 3. Closure locks the company (kept) rather than deleting immediately, and purge
+    #    deletes lager_movement before product/company without violating fk_lager_mov_product.
+    closed = close(client, company_id)
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["outcome"] == "kept"
+
+    storage_root = tmp_path / "bilag"
+    assert purge(database_url, storage_root, KEPT_UNTIL + timedelta(days=1)) == [company_id]
+    for table in ("company", "product", "lager_movement", "lager_stock_count"):
+        assert scalar(database, f"SELECT count(*) FROM {table}") == 0  # noqa: S608
+
+    # 4. A company with ONLY an unbooked CustomsDeclaration also has has_books == True.
+    second = make_company(client, org_id, orgnr="910000012", name="Toll Import AS")
+    second_id = int(second["id"])
+
+    async def _check_customs_has_books() -> None:
+        engine = create_async_engine(database_url)
+        try:
+            async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+                assert await erasure.has_books(db, second_id) is False
+                db.add(
+                    CustomsDeclaration(
+                        company_id=second_id,
+                        declaration_number="NO-2026-0001",
+                        declaration_date=date(THIS_YEAR, 2, 1),
+                        supplier_name="EU Leverandor GmbH",
+                        mva_code="81",
+                        customs_value_nok=Decimal("1000.00"),
+                        freight_duty_nok=Decimal("0.00"),
+                        vat_basis_nok=Decimal("1000.00"),
+                        vat_amount_nok=Decimal("250.00"),
+                        status="registrert",
+                    )
+                )
+                await db.flush()
+                assert await erasure.has_books(db, second_id) is True
+                await db.rollback()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_check_customs_has_books())

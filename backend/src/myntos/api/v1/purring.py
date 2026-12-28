@@ -282,7 +282,7 @@ async def list_invoice_reminders(
 
     Returns 404 when the invoice does not belong to this company.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     document, records, eligibility = await reminder_service.list_reminders_and_eligibility(
         db, company=context.company, document_pk=document_id, today=dato
     )
@@ -319,7 +319,7 @@ async def preview_invoice_reminder(
     written off, or not yet overdue, and 422 if ``sent_date`` is in the future or
     earlier than a previous reminder.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     preview = await reminder_service.preview_reminder(
         db,
         company=context.company,
@@ -365,7 +365,7 @@ async def create_invoice_reminder(
     (with customer party and invoice link so future payments include the charges) and
     crediting ``3900`` (fee) / ``8050`` (interest), attaching the PDF as primary bilag.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     record = await reminder_service.create_reminder(
         db,
         storage,
@@ -401,7 +401,7 @@ async def download_reminder_pdf(
     was issued (matching ``pdf_sha256``), scoped to both the company and the parent invoice.
     Returns 404 if either the invoice or reminder does not belong to this company.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     content, filename = await reminder_service.get_reminder_pdf(
         db,
         storage,

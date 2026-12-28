@@ -143,6 +143,7 @@ export function createPsd2SyncController(ctx: BankPageContext): Psd2SyncControll
         ctx.company.id,
         line.connected_account_id,
         line.bank_reference,
+        mayWrite(ctx),
       );
       renderEntryDetails(details);
       if (entryDetailsList.childElementCount === 0) {

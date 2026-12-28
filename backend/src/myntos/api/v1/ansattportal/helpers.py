@@ -5,9 +5,7 @@ from __future__ import annotations
 from datetime import date
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import as_utc, utc_now
 from myntos.domain.fravaer.models import AbsenceRecord
@@ -15,6 +13,7 @@ from myntos.domain.lonn.errors import EmployeeNotFoundError
 from myntos.domain.lonn.models import Employee
 from myntos.domain.reise import service as reise_service
 from myntos.domain.reise.models import ClaimStatus, TravelClaim
+from myntos.domain.timer.self_service import resolve_own_employee
 from myntos.domain.vaktplan.models import WorkShift
 
 from .schemas import (
@@ -33,15 +32,7 @@ def _today_oslo() -> date:
 
 
 async def _find_own_employee(db: AsyncSession, *, company_id: int, user_id: int) -> Employee | None:
-    emp: Employee | None = await db.scalar(
-        select(Employee)
-        .options(selectinload(Employee.employments))
-        .where(
-            Employee.company_id == company_id,
-            Employee.user_id == user_id,
-        )
-    )
-    return emp
+    return await resolve_own_employee(db, company_id=company_id, user_id=user_id)
 
 
 async def _require_own_employee(db: AsyncSession, *, company_id: int, user_id: int) -> Employee:

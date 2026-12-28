@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import quote
+
+from myntos.integrations._http_safety import safe_path_segment
 
 from .transport import _json_request, _raw_request
 from .types import (
@@ -348,11 +349,14 @@ async def get_invoice_ubl(transmission_id: str) -> bytes:
     """Download the raw UBL XML of a received (or sent) invoice or credit note."""
     from myntos.domain.peppol.ubl_reader import MAX_UBL_XML_BYTES
 
-    safe_tx = quote(transmission_id, safe="")
+    safe_tx = safe_path_segment(
+        transmission_id, label="transmission_id", error_cls=AdemicoUnavailableError
+    )
     response = await _raw_request(
         "GET",
         f"/api/peppol/v2/invoices/{safe_tx}/ubl",
         accept="application/xml",
+        max_bytes=MAX_UBL_XML_BYTES,
     )
     if not response.content:
         logger.error("Ademico returned empty UBL XML body for transmission %s", transmission_id)

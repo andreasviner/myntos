@@ -70,6 +70,7 @@ from typing import Any
 import httpx
 
 from myntos.core.config import Settings, get_settings
+from myntos.integrations._http_safety import scrub_fnr_text
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +156,7 @@ _HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 
 def _client() -> httpx.AsyncClient:
     """The HTTP client one request runs on. A seam for tests."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 class SystemRegisterError(Exception):
@@ -268,7 +269,8 @@ async def get_system(token: str, settings: Settings | None = None) -> dict[str, 
     if response.status_code != httpx.codes.OK:
         logger.error("Altinn systemregister GET answered HTTP %d", response.status_code)
         raise SystemRegisterError(
-            f"Altinn would not return the system ({response.status_code}): {response.text[:300]}"
+            f"Altinn would not return the system ({response.status_code}): "
+            f"{scrub_fnr_text(response.text, limit=300)}"
         )
     try:
         payload: Any = response.json()
@@ -319,7 +321,8 @@ async def update_system(
     if response.status_code not in (httpx.codes.OK, httpx.codes.NO_CONTENT):
         logger.error("Altinn systemregister PUT answered HTTP %d", response.status_code)
         raise SystemRegisterError(
-            f"Altinn refused the update ({response.status_code}): {response.text[:500]}"
+            f"Altinn refused the update ({response.status_code}): "
+            f"{scrub_fnr_text(response.text, limit=500)}"
         )
 
 
@@ -465,7 +468,8 @@ async def register_system(
         # objected to, which is the only useful part of the failure.
         logger.error("Altinn systemregister POST answered HTTP %d", response.status_code)
         raise SystemRegisterError(
-            f"Altinn refused the registration ({response.status_code}): {response.text[:500]}"
+            f"Altinn refused the registration ({response.status_code}): "
+            f"{scrub_fnr_text(response.text, limit=500)}"
         )
     if not response.content.strip():
         return None

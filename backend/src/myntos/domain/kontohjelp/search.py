@@ -10,12 +10,16 @@ falsely prefix- or substring-match unrelated words such as ``frakt``,
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Literal
 
 from myntos.domain.kontohjelp.catalogue import GlossaryTerm, ScenarioEntry
 
-_NON_WORD_RE = re.compile(r"[^0-9a-zæøå]+")
+_NON_WORD_RE = re.compile(r"[\W_]+")
+_WORD_TOKEN_RE = re.compile(r"[^\W_]+")
 _SPACED_THOUSANDS_RE = re.compile(r"(?<=\d) (?=\d{3}\b)")
+_PRESERVE_NORDIC = frozenset("æøåÆØÅ")
+_ACCENT_FOLD_BLOCKED = frozenset({"alle", "arme", "entre", "foret"})
 
 # Minimum character length for an alphabetic token (and its folded form) to
 # qualify for prefix or substring matching. Shorter alphabetic tokens must match
@@ -25,19 +29,44 @@ _SPACED_THOUSANDS_RE = re.compile(r"(?<=\d) (?=\d{3}\b)")
 _MIN_PREFIX_SUBSTRING_LEN = 4
 
 
+def _strip_non_nordic_accents(text: str) -> str:
+    """Fold non-Nordic diacritics (ô->o, é->e, ö->o) on 4+ char words safely."""
+    composed = unicodedata.normalize("NFC", text)
+    if composed.isascii():
+        return composed
+
+    def _fold_word(match: re.Match[str]) -> str:
+        word = match.group(0)
+        if len(word) < _MIN_PREFIX_SUBSTRING_LEN:
+            return word
+        out: list[str] = []
+        for ch in word:
+            if ch in _PRESERVE_NORDIC or ord(ch) < 128:
+                out.append(ch)
+                continue
+            decomposed = unicodedata.normalize("NFKD", ch)
+            out.append("".join(c for c in decomposed if not unicodedata.combining(c)))
+        folded = "".join(out)
+        if folded in _ACCENT_FOLD_BLOCKED:
+            return word
+        return folded
+
+    return _WORD_TOKEN_RE.sub(_fold_word, composed)
+
+
 def _fold_norwegian_digraph(text: str) -> str:
     """Transliterate æ/ø/å to ae/oe/aa so ASCII queries match Norwegian words."""
     return text.replace("æ", "ae").replace("ø", "oe").replace("å", "aa")
 
 
 def _fold_norwegian_simple(text: str) -> str:
-    """Fold æ/ø/å to a/o/a so queries like 'lonn', 'strom' and 'kjorebok' match."""
-    return text.replace("æ", "a").replace("ø", "o").replace("å", "a")
+    """Fold æ/ø/å to a/o/a and safe 4+ char diacritics so 'lonn' and 'kraftfor' match."""
+    return _strip_non_nordic_accents(text).replace("æ", "a").replace("ø", "o").replace("å", "a")
 
 
 def _normalize_text(text: str) -> str:
     """Lowercase and collapse spacing inside Norwegian thousand-separated numbers."""
-    lowered = " ".join(text.lower().split())
+    lowered = " ".join(unicodedata.normalize("NFKC", text).lower().split())
     return _SPACED_THOUSANDS_RE.sub("", lowered)
 
 

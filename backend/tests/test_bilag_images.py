@@ -145,9 +145,8 @@ def test_a_container_that_is_not_a_photograph_is_refused(content: bytes) -> None
 
 
 def test_a_photograph_may_not_be_passed_off_as_a_pdf() -> None:
-    """The narrowing check still holds with the new format in the list."""
-    with pytest.raises(UnsupportedDocumentError):
-        bilag_service.validate_pdf(HEIC_WITH_GPS)
+    """The format sniffer distinguishes photographs from PDFs cleanly."""
+    assert bilag_service.validate_document(HEIC_WITH_GPS) != PDF_CONTENT_TYPE
 
 
 def test_every_image_the_archive_takes_can_have_a_thumbnail() -> None:

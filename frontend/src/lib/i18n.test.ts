@@ -669,7 +669,7 @@ describe('frontend i18n runtime', () => {
       patterns: [...(b?.patterns ?? []), ...(EN_COMMON.patterns ?? [])],
     });
 
-    const [pub, auth, admin, books, inv, bank, tax, ai] = await Promise.all([
+    const [pub, auth, admin, books, inv, bank, tax] = await Promise.all([
       loadRouteBundle('/planer/'),
       loadRouteBundle('/konto/'),
       loadRouteBundle('/organisasjon/'),
@@ -677,7 +677,6 @@ describe('frontend i18n runtime', () => {
       loadRouteBundle('/tilbud/'),
       loadRouteBundle('/oppgjor/'),
       loadRouteBundle('/aksjonaer/'),
-      loadRouteBundle('/lager/'),
     ]);
 
     expect(translateText('Kjøp AI Start', merge(pub))).toBe('Buy AI Start');
@@ -726,14 +725,6 @@ describe('frontend i18n runtime', () => {
     expect(
       translateText('Periode 2026-T1 · Renter 120,00 kr · Gebyr 50,00 kr', merge(tax)),
     ).toBe('Period 2026-T1 · Interest 120,00 kr · Fee 50,00 kr');
-    expect(
-      translateText(
-        'Bokført verdi: 10 000,00 kr | Talt verdi: 9 500,00 kr | Avvik: -500,00 kr. Ingen regnskapsføring opprettet.',
-        merge(ai),
-      ),
-    ).toBe(
-      'Book value: 10 000,00 kr | Counted value: 9 500,00 kr | Variance: -500,00 kr. No accounting entry created.',
-    );
   });
 
   it('prevents greedy single-word prefix patterns across all bundles from half-translating Norwegian sentences', async () => {

@@ -12,18 +12,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   <header class="page-head">
     <div>
       <p class="eyebrow" id="company-name">Kunder og leverandører</p>
-      <h1>Hvem du handler med</h1>
+      <h1 data-books-only>Hvem du handler med</h1>
+      <h1 data-sales-only-item>Kunder</h1>
+      <h1 data-quotes-only-item>Kunder</h1>
     </div>
     <div class="head-actions">
       {/* Kunder og leverandører hører til ett selskap: de er reskontroen dets,
           og SAF-T eksporterer dem per selskap. Hvilket selskap det er, svarer
           selskapsvelgeren i toppen på: ett sted, ikke ett per side. */}
-      <a class="btn btn-ghost" href="/kontantstrom/">Til kontantstrømmen</a>
+      <a class="btn btn-ghost" href="/kontantstrom/" data-books-only>Til kontantstrømmen</a>
+      <a class="btn btn-ghost" href="/faktura/" data-sales-only-item>Til faktura</a>
+      <a class="btn btn-ghost" href="/tilbud/" data-quotes-only-item>Til tilbud og ordre</a>
     </div>
   </header>
 
-  <p class="lead">
+  <p class="lead" data-books-only>
     Hold oversikt over kunder og leverandører til faktura, reskontro og SAF-T-eksport.
+  </p>
+  <p class="lead" data-sales-only-item>
+    Hold oversikt over kunder til faktura, tilbud og ordrebekreftelser.
+  </p>
+  <p class="lead" data-quotes-only-item>
+    Hold oversikt over kunder til tilbud og ordrebekreftelser.
   </p>
 
   <p class="status" id="page-status" role="status" aria-live="polite" hidden></p>
@@ -36,7 +46,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h2 class="card-title" id="form-title">Legg til</h2>
       <p class="status" id="form-status" role="status" aria-live="polite" hidden></p>
       <form id="party-form" novalidate>
-        <div class="direction" role="group" aria-label="Type">
+        <div class="direction" id="party-type-group" role="group" aria-label="Type" data-books-only>
           <label>
             <input type="radio" name="party_type" value="kunde" checked />
             <span>Kunde</span>
@@ -64,7 +74,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               inputmode="numeric"
               placeholder="999 999 999"
             />
-            <button type="button" class="btn btn-ghost btn-small" id="orgnr-check-btn">
+            <button type="button" class="btn btn-ghost btn-small" id="orgnr-check-btn" data-books-only>
               Sjekk i Brreg
             </button>
           </div>
@@ -84,7 +94,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             medlemmer, leietakere og forbrukere uten org.nr.
           </span>
         </label>
-        <label class="check-inline" id="form-vat-wrap">
+        <label class="check-inline" id="form-vat-wrap" data-books-only>
           <input type="checkbox" id="form-med-mva" />
           <span>Leverandøren fakturerer med mva (sjekk mva-registeret)</span>
         </label>
@@ -193,9 +203,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </button>
         </div>
       </form>
-      <p class="card-hint numbering">
+      <p class="card-hint numbering" data-books-only>
         Nummeret settes automatisk, 10000 og oppover for kunder og 20000 for leverandører, og det kan
         ikke endres senere, fordi bokførte bilag viser til det.
+      </p>
+      <p class="card-hint numbering" data-sales-only-item>
+        Kundenummer settes automatisk fra 10000 og oppover og kan ikke endres senere.
+      </p>
+      <p class="card-hint numbering" data-quotes-only-item>
+        Kundenummer settes automatisk fra 10000 og oppover og kan ikke endres senere.
       </p>
     </div>
 
@@ -208,13 +224,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <div class="card">
         <div class="table-toolbar">
           <div>
-            <h2 class="card-title">Registrerte parter</h2>
-            <p class="card-hint" id="register-summary">
+            <h2 class="card-title" data-books-only>Registrerte parter</h2>
+            <h2 class="card-title" data-sales-only-item>Registrerte kunder</h2>
+            <h2 class="card-title" data-quotes-only-item>Registrerte kunder</h2>
+            <p class="card-hint" id="register-summary" data-books-only>
               Kjør registerkontroll mot Brønnøysundregistrene for å oppdage konkurs, sletting,
               avvikling og leverandører som ikke er mva-registrert.
             </p>
           </div>
-          <div class="toolbar-controls">
+          <div class="toolbar-controls" data-books-only>
             <label class="check-inline">
               <input type="checkbox" id="batch-med-mva" />
               <span>Anta mva på alle leverandører</span>
@@ -233,7 +251,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             placeholder="Søk på navn, e-post, orgnr eller nr."
             aria-label="Søk i kunder og leverandører"
           />
-          <select id="party-type-filter" aria-label="Filtrer på type">
+          <select id="party-type-filter" aria-label="Filtrer på type" data-books-only>
             <option value="">Alle typer</option>
             <option value="kunde">Kunder</option>
             <option value="leverandor">Leverandører</option>
@@ -249,7 +267,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 <th>Type</th>
                 <th>Orgnr</th>
                 <th>Adresse og land</th>
-                <th>Registerkontroll</th>
+                <th data-books-only>Registerkontroll</th>
                 <th></th>
               </tr>
             </thead>
@@ -258,7 +276,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
         <div class="empty-box empty-box-compact" id="parties-empty" hidden>
           <Mascot pose="velkommen" width={100} />
-          <p>Ingen registrert ennå. Den første kunden eller leverandøren legges til i skjemaet.</p>
+          <p data-books-only>Ingen registrert ennå. Den første kunden eller leverandøren legges til i skjemaet.</p>
+          <p data-sales-only-item>Ingen kunder registrert ennå. Den første kunden legges til i skjemaet.</p>
+          <p data-quotes-only-item>Ingen kunder registrert ennå. Den første kunden legges til i skjemaet.</p>
         </div>
       </div>
     </div>
@@ -326,9 +346,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     cursor: pointer;
   }
   .direction input:checked + span {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-fg);
+    background: var(--accent-fill);
+    border-color: var(--accent-fill);
+    color: var(--accent-fill-fg);
   }
   .direction input:focus-visible + span {
     outline: 2px solid var(--accent);

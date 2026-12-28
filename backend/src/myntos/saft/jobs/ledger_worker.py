@@ -71,6 +71,11 @@ class _PrefixedStream:
         return self._rest.read(size)
 
 
+#: Hard byte ceiling on the internal ``META_PREFIX`` JSON header line written by
+#: :func:`intake._meta_header`. Prevents an unbounded ``stream.readline()`` OOM
+#: if a working-store blob lacks a terminating newline.
+_MAX_META_HEADER_BYTES = 4096
+
 #: Blocking review findings that point to an unsupported vendor export shape
 #: rather than user ledger state (closed years, existing vouchers, permissions).
 _VENDOR_BLOCKING_CODES = frozenset(
@@ -281,8 +286,20 @@ def _inspect_stored(
                     meta_raw = after_prefix[:nl]
                     tail_head = after_prefix[nl + 1 :]
                 else:
-                    rest_line = stream.readline()
-                    meta_raw = after_prefix + rest_line
+                    remaining_budget = max(0, _MAX_META_HEADER_BYTES - len(after_prefix))
+                    rest_line = stream.readline(remaining_budget + 1)
+                    if not rest_line.endswith(b"\n") or len(after_prefix) + len(rest_line) > (
+                        _MAX_META_HEADER_BYTES + 1
+                    ):
+                        logger.error(
+                            "Stored SAF-T working copy metadata header exceeded %d bytes "
+                            "or lacked newline terminator",
+                            _MAX_META_HEADER_BYTES,
+                        )
+                        raise InvalidSaftFileError(
+                            "kopien av filen hos Myntos kan ikke leses. Last den opp på nytt"
+                        )
+                    meta_raw = after_prefix + rest_line[:-1]
                     tail_head = b""
                 try:
                     meta = json.loads(meta_raw.decode("utf-8"))
@@ -291,6 +308,11 @@ def _inspect_stored(
                     raise InvalidSaftFileError(
                         "kopien av filen hos Myntos kan ikke leses. Last den opp på nytt"
                     ) from error
+                if not isinstance(meta, dict):
+                    logger.error("Stored SAF-T working copy metadata header was not a JSON object")
+                    raise InvalidSaftFileError(
+                        "kopien av filen hos Myntos kan ikke leses. Last den opp på nytt"
+                    )
                 payload = tail_head + _read_bounded(
                     stream, max(0, reader.MAX_UPLOAD_BYTES - len(tail_head)), filename
                 )

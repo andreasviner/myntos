@@ -166,9 +166,7 @@ def test_cashflow_post_and_put_accept_zero_vat_amount_for_reverse_charge_86(
 
 def test_tax_cashflow_categories_and_legacy_import_and_malformed_csv(client: TestClient) -> None:
     assert get_type("forskuddsskatt").account_number == "2540"
-    assert not get_type("forskuddsskatt").is_income_statement
     assert get_type("skatt_oppgjor").account_number == "2500"
-    assert not get_type("skatt_oppgjor").is_income_statement
 
     _, company = _make_company(client, email="taxcat@example.no", vat_registered=True)
     cid = company["id"]
@@ -918,10 +916,6 @@ def test_approvals_bank_and_webhooks_pagination_and_filters(
     # 4. Webhooks deliveries offset, status, and event_type
     monkeypatch.setenv("WEBHOOK_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
     get_settings.cache_clear()
-    monkeypatch.setattr(
-        "myntos.domain.webhooks.ssrf.verify_host_addresses",
-        lambda host: None,
-    )
     monkeypatch.setattr(
         webhooks_api,
         "_default_transport",

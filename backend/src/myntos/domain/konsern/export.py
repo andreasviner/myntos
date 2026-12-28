@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date
-from decimal import Decimal
 
 from myntos.core.formatting import format_decimal as _fmt_dec
 from myntos.domain.faktura.pdf import _kroner, truncate
@@ -17,8 +16,6 @@ from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.report import Line, LineKind
 from myntos.domain.ledger.report_csv import _encode_csv, _fmt_amount, _fmt_date, _safe_text
 from myntos.domain.ledger.report_pdf import _ReportWriter
-
-ZERO = Decimal("0.00")
 
 
 def render_consolidated_pdf(

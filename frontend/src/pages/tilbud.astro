@@ -15,14 +15,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h1>Tilbud og ordrebekreftelse</h1>
     </div>
     <div class="head-actions">
+      <a class="btn btn-ghost" href="/parter/" data-sales-only-item>Kunder</a>
+      <a class="btn btn-ghost" href="/parter/" data-quotes-only-item>Kunder</a>
       <a class="btn btn-ghost" href="/produkter/">Produkter</a>
-      <a class="btn btn-ghost" href="/faktura/">Til faktura</a>
+      <a class="btn btn-ghost" href="/faktura/" data-books-only>Til faktura</a>
+      <a class="btn btn-ghost" href="/faktura/" data-sales-only-item>Til faktura</a>
     </div>
   </header>
 
-  <p class="lead">
+  <p class="lead" data-books-only>
     Skriv tilbud med svarfrist eller ordrebekreftelser med forventet leveringsdato. Tilbud og
     ordrebekreftelser bokføres ikke i regnskapet, og kan gjøres om til fakturautkast med ett klikk.
+  </p>
+  <p class="lead" data-sales-only-item>
+    Skriv tilbud med svarfrist eller ordrebekreftelser med forventet leveringsdato. Tilbud og
+    ordrebekreftelser bokføres ikke i regnskapet, og kan gjøres om til fakturautkast med ett klikk.
+  </p>
+  <p class="lead" data-quotes-only-item>
+    Skriv tilbud med svarfrist eller ordrebekreftelser med forventet leveringsdato. Du kan laste ned
+    PDF og følge status for hvert dokument.
   </p>
 
   <p class="status" id="page-status" hidden></p>

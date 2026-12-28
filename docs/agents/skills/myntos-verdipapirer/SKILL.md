@@ -1,6 +1,6 @@
 ---
 name: myntos-verdipapirer
-description: Manage a Norwegian company's owned securities (aksjer, fond, obligasjoner), brokerage and foreign cash sub-accounts under 1960 (e.g. Nordnet), inter-account bank-to-broker transfers, ledger-posted purchases (with brokerage fees capitalised), FIFO or average-cost sales, dividends (with optional foreign withholding tax), year-end fair-value adjustments/write-downs, audit-trail reversals, GL reconciliation, and annual tax-wealth valuations (skattemessige formuesverdier) wired automatically into AS fritaksmetoden permanent differences and skattemelding formue.
+description: Manage a Norwegian company's owned securities (aksjer, fond, obligasjoner), brokerage and foreign cash sub-accounts under 1960 (e.g. Nordnet), inter-account bank-to-broker transfers, Nordnet and generic broker trade-history CSV preview and atomic VERD import, ledger-posted purchases (with brokerage fees capitalised), FIFO or average-cost sales, dividends (with optional foreign withholding tax), year-end fair-value adjustments/write-downs, audit-trail reversals, GL reconciliation, and annual tax-wealth valuations (skattemessige formuesverdier) wired automatically into AS fritaksmetoden permanent differences and skattemelding formue.
 ---
 
 # Verdipapirer og formue: securities ledger, 1960 brokerage accounts, and tax-wealth valuations
@@ -68,6 +68,7 @@ What you must get right:
 - «Bokfør kjøp av 100 Equinor-aksjer til 28 000 kr med 49 kr kurtasje fra 1960»
 - «Selskapet solgte 40 aksjer på Nordnet for 14 000 kr minus 39 kr kurtasje»
 - «Vi fikk 5 000 kr i utbytte på aksjene våre (med 750 kr kildeskatt)»
+- «Her er handelshistorikk-CSV-en fra Nordnet, kan du forhåndsvise og importere kjøp, salg og utbytte?»
 - «Nedskriv aksjene våre til markedsverdi 18 000 kr per 31.12.»
 - «Stemmer verdipapirregisteret mot hovedboken i år?»
 - «Legg inn skattemessig formuesverdi for eiendommen i 2026»
@@ -166,6 +167,69 @@ You have an access token and the `company_id` (see
    characters). Refuses reversing a purchase if unreversed sales still depend
    on those shares. Needs `post`.
 
+## Import trade history from broker CSV (Nordnet / generic CSV)
+
+When the company exports its trade history (`handelshistorikk`) from **Nordnet**
+(UTF-16 LE/BE or UTF-8, tab- or semicolon-delimited, Norwegian or English
+headers) or another Norwegian broker as CSV/TSV:
+
+1. **Preview first (stores nothing, `KEY_PREVIEW`, needs `ledger:write`):**
+   `POST /api/v1/companies/{company_id}/verdipapirer/csv/forhandsvis` as
+   `multipart/form-data` with `file` (max 10 MB, up to 10 000 rows) and
+   optional `filename`.
+   - Parses buys (`kjop`), sales (`salg`), and dividends (`utbytte`) using
+     exact `Decimal` arithmetic.
+   - Automatically pairs separate `UTBYTTE` and `UTENLANDSK KILDESKATT` rows on
+     the same date and security into one dividend row carrying
+     `withholding_tax` (`combined_withholding_tax: true`).
+   - Marks bank deposits and withdrawals (`INNSKUDD` / `UTTAK`), cancelled
+     trades, and unsupported cash rows as `status: "skipped"` with `skip_reason`
+     so `1920 <-> 1960` bank transfers are posted separately via
+     `POST /api/v1/companies/{company_id}/verdipapirer/overforing` and never
+     double-booked.
+   - Matches holdings against existing `OwnedSecurity` rows (ISIN first, then
+     normalized name), flags already-posted `VERD` events as `duplicate`
+     (`already_imported: true`), and lists unmatched holdings in
+     `new_securities` with safe statutory defaults (`suggested_fritaksmetoden_eligible:
+     false` outside Norwegian AS shares) and review warnings.
+2. **Review with the person and wait for explicit confirmation:** show
+   `detected_broker`, `default_cash_account_code`, ready/duplicate/skipped
+   counts, any `new_securities` (confirming `account_code`, `security_type`,
+   and `fritaksmetoden_eligible` for each), `cost_method` (`"fifo"` default or
+   `"snitt"`), and every warning.
+3. **Import atomically into journal `VERD` (`post` scope; may answer 202
+   `approval_pending`):**
+   `POST /api/v1/companies/{company_id}/verdipapirer/csv/importer` with JSON:
+   ```json
+   {
+     "rows": [
+       {
+         "row_index": 1,
+         "event_kind": "kjop",
+         "event_date": "2026-03-10",
+         "security_id": 7,
+         "quantity": "100",
+         "gross_amount": "28000.00",
+         "fee_amount": "49.00",
+         "include": true
+       }
+     ],
+     "cash_account_code": "1960",
+     "create_missing_securities": false,
+     "cost_method": "fifo",
+     "skip_duplicates": true
+   }
+   ```
+   - **Safe default (never creates missing holdings silently):**
+     `create_missing_securities` defaults to `false`. Only pass
+     `create_missing_securities: true` (with reviewed `security_name`, `isin`,
+     `security_type`, `account_code`, `country_code`, and
+     `fritaksmetoden_eligible`) after the person explicitly confirms creating
+     those securities; otherwise supply matched `security_id` values.
+   - Posts all included rows inside a single savepoint in chronological order
+     (purchases before same-day sales), so if any row fails validation, period
+     locks, or insufficient holdings, nothing is committed.
+
 ## Annual tax-wealth (formue) valuations
 
 1. `GET /api/v1/companies/{company_id}/verdipapirer/formue?tax_year=2026`:
@@ -205,7 +269,8 @@ figures before checking with Skatteetaten.
 | 404 `formue_valuation_not_found` | No such formue valuation in this company | List valuations first and use an id from this company |
 | 404 `account_not_found` | Payment or transfer account does not exist in the chart of accounts | Check `GET .../verdipapirer/oversikt` or create the 1960 account first |
 | 409 `security_state` | Cannot delete a security with posted vouchers, reverse an already-reversed event, or reverse a purchase still referenced by an unreversed sale | Reverse dependent sales first, or reverse the event instead of deleting |
-| 409 `closed_financial_year` / `period_locked` | Target date falls in a closed year or locked period | Confirm the date with the person or reopen the period |
+| 409 `closed_financial_year` / `period_locked` / `inactive_account` | Target date falls in a closed year or locked period, or the cash/securities account is inactive | Confirm the date with the person or reopen/activate the period or account |
+| 413 `document_too_large` | Uploaded broker CSV exceeds 10 MB | Split the export into shorter periods |
 | 422 `invalid_owned_security` / `invalid_formue_valuation` | Invalid field, selling more than held, writing up a `13xx` holding above historical cost, withholding tax > gross, or explanation < 10 chars | Fix the offending field and retry |
 | 403 `missing_scope` / `permission_denied` | Key lacks `write`/`post` or user is «Leser» | Tell the person to complete the action at https://myntos.no/verdipapirer/ |
 

@@ -11,21 +11,22 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
-from urllib.parse import urlparse
 
 import httpx
 
 from myntos.core.config import Settings, get_settings
 from myntos.domain.ledger.posting import ZERO
 from myntos.integrations.altinn import systemregister
-from myntos.integrations.skatteetaten._common import parse_error_payload
+from myntos.integrations.skatteetaten._common import (
+    parse_error_payload,
+    resolve_dedicated_base_url,
+)
 
 logger = logging.getLogger("myntos.integrations.skatteetaten.amelding")
 
 SCOPE = "skatteetaten:innrapporteringamelding"
 RESOURCE = systemregister.AMELDING_RESOURCE
 MAX_A07_FILE_BYTES = 25 * 1024 * 1024
-_BASE_PATH = "/api/amelding/v1"
 _INNRAPPORTERING_PROD_BASE_URL = "https://innrapporteringamelding.api.skatteetaten.no/v1"
 _INNRAPPORTERING_TEST_BASE_URL = "https://innrapporteringamelding.api.skatteetaten-test.no/v1"
 _TILBAKEMELDING_PROD_BASE_URL = "https://ameldingtilbakemelding.api.skatteetaten.no/v1"
@@ -79,7 +80,7 @@ _A07_POLL_DELAYS: tuple[float, ...] = (
 
 def _client() -> httpx.AsyncClient:
     """Seam for tests to supply an ``httpx.MockTransport``."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 async def _sleep(seconds: float) -> None:
@@ -233,16 +234,6 @@ def is_configured(settings: Settings | None = None) -> bool:
     )
 
 
-def _normalize_dedicated_override(raw_url: str, *, host_marker: str) -> str:
-    """Append ``/v1`` if a dedicated Skatteetaten host override omits its version path."""
-    cleaned = raw_url.strip().rstrip("/")
-    parsed = urlparse(cleaned)
-    host = (parsed.hostname or "").lower()
-    if host_marker in host and not parsed.path.strip("/"):
-        return f"{cleaned}/v1"
-    return cleaned
-
-
 def _resolve_dedicated_base_url(
     *,
     explicit_override: str | None,
@@ -253,40 +244,19 @@ def _resolve_dedicated_base_url(
     test_url: str,
 ) -> str:
     """Resolve one of Skatteetaten's dedicated A-melding API hosts (prod or test)."""
-    explicit = (explicit_override or "").strip().rstrip("/")
-    if explicit:
-        host = (urlparse(explicit).hostname or "").lower()
-        if host_marker in host:
-            return _normalize_dedicated_override(explicit, host_marker=host_marker)
-        if host in {"api-test.sits.no", "idporten-api-test.sits.no"} or host.endswith(
-            ("skatteetaten-test.no", "sits.no")
-        ):
-            return test_url
-        if host in {"api.skatteetaten.no", "idporten.api.skatteetaten.no"}:
-            return prod_url
-        # Custom non-Skatteetaten override (e.g. test harness URL https://amelding.test).
-        return explicit
-
-    shared = (shared_override or "").strip().rstrip("/")
-    if shared:
-        host = (urlparse(shared).hostname or "").lower()
-        if host_marker in host:
-            return _normalize_dedicated_override(shared, host_marker=host_marker)
-        if host.endswith(("skatteetaten-test.no", "sits.no")):
-            return test_url
-        if host.endswith("skatteetaten.no"):
-            return prod_url
-        return shared
-
-    raw = (general_api_url or "").strip().rstrip("/")
-    if not raw:
+    resolved = resolve_dedicated_base_url(
+        explicit_override=explicit_override,
+        shared_override=shared_override,
+        general_api_url=general_api_url,
+        host_marker=host_marker,
+        prod_url=prod_url,
+        test_url=test_url,
+    )
+    if resolved is None:
         raise SkatteetatenAmeldingNotConfiguredError(
             "Skatteetaten A-melding API er ikke konfigurert på denne installasjonen."
         )
-    host = (urlparse(raw).hostname or "").lower()
-    if "test" in host or host.endswith("sits.no"):
-        return test_url
-    return prod_url
+    return resolved
 
 
 def innrapportering_base_url(settings: Settings | None = None) -> str:

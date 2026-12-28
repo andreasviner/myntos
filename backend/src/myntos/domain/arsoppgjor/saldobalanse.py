@@ -53,9 +53,6 @@ ZERO = Decimal("0.00")
 # Excel workbook.
 MAX_BYTES = 10 * 1024 * 1024
 
-# Spaces that appear inside Norwegian numbers: ordinary, no-break and the two
-# thin ones spreadsheet exports use as thousands separators.
-_SPACES = re.compile("[ \\u00a0\\u2009\\u202f]")
 _ACCOUNT = re.compile(r"^\d{3,10}$")
 _DOTTED_ACCOUNT = re.compile(r"^([1-8]\d{3})(?:\.\d+)+$")
 _SALDO_SHEET_KEYWORDS = ("saldobalanse", "trial balance", "trialbalance", "balanse", "saldo")

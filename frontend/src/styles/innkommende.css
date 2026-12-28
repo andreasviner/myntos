@@ -365,8 +365,8 @@ html.mottatt-detail-open main.page {
   background: var(--accent-soft);
 }
 .innkommende-page .switch-option[aria-checked='true'] {
-  background: var(--accent);
-  color: var(--accent-fg, #fff);
+  background: var(--accent-fill);
+  color: var(--accent-fill-fg);
 }
 .innkommende-page .switch-count {
   font-size: 0.78rem;

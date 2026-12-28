@@ -151,11 +151,6 @@ export function navApiFamilyLabel(family: string): string {
   return family;
 }
 
-export function navEndringAarsakLabel(code: string): string {
-  const found = NAV_ENDRING_AARSAK_OPTIONS.find((item) => item.code === code);
-  return found ? found.label : code;
-}
-
 export function ytelseToNavApiFamily(ytelse: string): NavApiFamily {
   if (ytelse === 'foreldrepenger' || ytelse === 'svangerskapspenger') return 'foreldrepenger';
   if (

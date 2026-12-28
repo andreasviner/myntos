@@ -34,6 +34,7 @@ import httpx
 
 from myntos.core.config import Settings, get_settings
 from myntos.core.urls import safe_https_url
+from myntos.integrations._http_safety import parse_iso_datetime as _parse_datetime
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +74,7 @@ _LANG_PRIORITY = ("nb", "nn", "no", "en")
 
 def _client() -> httpx.AsyncClient:
     """HTTP client seam so tests can supply an ``httpx.MockTransport``."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 class DialogportenError(Exception):
@@ -258,20 +259,6 @@ def _pick_localized(field: Any, *, max_len: int = 500) -> str | None:
         if preferred in by_lang:
             return by_lang[preferred]
     return first_any
-
-
-def _parse_datetime(value: Any) -> datetime | None:
-    if isinstance(value, datetime):
-        return value
-    if not isinstance(value, str) or not value.strip():
-        return None
-    raw = value.strip()
-    if raw.endswith("Z"):
-        raw = raw[:-1] + "+00:00"
-    try:
-        return datetime.fromisoformat(raw)
-    except ValueError:
-        return None
 
 
 def _friendly_sender(org: str, content_sender: str | None) -> str:

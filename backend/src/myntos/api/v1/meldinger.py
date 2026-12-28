@@ -21,13 +21,14 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
 from myntos.api.deps import KEY_READ, CurrentCompany, DbSession
 from myntos.core.clock import oslo_today as _today
+from myntos.core.error_messages_en import localize_text
 from myntos.domain.altinn import dialoger as dialoger_domain
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.skatt import krav as krav_domain
@@ -58,6 +59,7 @@ class KravItemResponse(BaseModel):
     kid: str | None
     kontonummer: str | None
     status: str
+    annen_part: bool = False
 
 
 class BetalingItemResponse(BaseModel):
@@ -77,6 +79,13 @@ class TilgodeItemResponse(BaseModel):
     belop: Decimal
     periode: str | None
     status: str | None
+
+
+class KravMangelResponse(BaseModel):
+    """One part of Skatteetaten's answer that is missing or incomplete."""
+
+    omraade: Literal["krav", "innbetalinger", "utbetalinger"]
+    aarsak: Literal["skjermet", "teknisk_feil", "planlagt_nedetid", "uleselig", "ikke_hentet"]
 
 
 class KravOgBetalingerResponse(BaseModel):
@@ -99,6 +108,7 @@ class KravOgBetalingerResponse(BaseModel):
     krav: list[KravItemResponse]
     betalinger: list[BetalingItemResponse]
     tilgode: list[TilgodeItemResponse]
+    mangler: list[KravMangelResponse] = []
 
 
 # --- Dialogporten response models -------------------------------------------------
@@ -270,15 +280,28 @@ async def get_krav_og_betalinger(
     recipient bank accounts, and refunds due back to the company (tilgodebeløp).
 
     Every monetary amount is returned as an exact decimal string (NOK, two
-    decimals). Optional ``fra_dato`` and ``til_dato`` default to the last 365
-    days; Skatteetaten permits at most 365 days per lookup (422
-    ``invalid_krav_period`` otherwise).
+    decimals). ``krav`` and ``tilgode`` are what is open right now, whatever
+    period is asked for; a claim with several due dates has one row per date.
+    ``betalinger`` are the payments between ``fra_dato`` and ``til_dato``, which
+    default to the last 365 days; Skatteetaten permits at most 365 days per
+    lookup (422 ``invalid_krav_period`` otherwise). ``annen_part`` marks a claim
+    that is registered on somebody else than the company, normally the owner of
+    a sole proprietorship (enkeltpersonforetak).
+
+    ``status`` is ``ok`` only when the whole answer was read. With
+    ``ufullstendig`` the rows are real but some are missing: ``status_melding``
+    says why and ``mangler`` lists each missing part (``omraade``) with its
+    reason (``aarsak``: ``skjermet``, ``teknisk_feil``, ``planlagt_nedetid``,
+    ``uleselig``, or ``ikke_hentet``). When ``mangler`` names ``krav``, never
+    conclude that a claim does not exist or that nothing is owed.
 
     Returns HTTP 200 with ``tilgjengelig: false`` and a structured ``status``
     (``ikke_konfigurert``, ``mangler_systembruker``, ``ingen_tilgang_pilot``,
     or ``utilgjengelig``) whenever Maskinporten is unconfigured, the company has
-    not approved a systembruker for ``ske-krav-og-betalinger``, or Skatteetaten's
-    pilot restricts production access. Never leaks raw upstream error payloads.
+    not approved a systembruker for ``ske-krav-og-betalinger``, Skatteetaten's
+    pilot restricts production access, or the open claims could not be fetched.
+    The sums are then 0.00 because nothing is known, not because nothing is
+    owed. Never leaks raw upstream error payloads.
 
     Needs ``ledger:read`` (every company role); agent keys need ``read``.
     """
@@ -295,8 +318,8 @@ async def get_krav_og_betalinger(
         company_id=company.id,
         tilgjengelig=result.tilgjengelig,
         status=result.status,
-        status_melding=result.status_melding,
-        pilot_merknad=result.pilot_merknad,
+        status_melding=localize_text(result.status_melding) if result.status_melding else None,
+        pilot_merknad=localize_text(result.pilot_merknad),
         systembruker_godkjent=result.systembruker_godkjent,
         fra_dato=result.fra_dato,
         til_dato=result.til_dato,
@@ -322,6 +345,7 @@ async def get_krav_og_betalinger(
                 kid=item.kid,
                 kontonummer=item.kontonummer,
                 status=item.status,
+                annen_part=item.annen_part,
             )
             for item in result.krav
         ],
@@ -347,6 +371,9 @@ async def get_krav_og_betalinger(
                 status=item.status,
             )
             for item in result.tilgode
+        ],
+        mangler=[
+            KravMangelResponse(omraade=item.omraade, aarsak=item.aarsak) for item in result.mangler
         ],
     )
 

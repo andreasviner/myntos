@@ -92,7 +92,16 @@ describe('timelister api client', () => {
       }
       if (url.includes('not-json')) return new Response('<!doctype html>', { status: 200 });
       if (url.includes('server-500')) return new Response('crash', { status: 500 });
-      return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+      if (url.includes('html-mismatch')) {
+        return new Response('<html>bad</html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      }
+      return new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { 'Content-Type': 'text/csv; charset=utf-8' },
+      });
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -105,7 +114,20 @@ describe('timelister api client', () => {
     await expect(requestBlob('/api/v1/companies/9/timer/eksport')).rejects.toBeInstanceOf(
       WrongCompanyError,
     );
-    expect((await requestBlob('/api/v1/companies/4/timer/eksport')).size).toBe(3);
+    await expect(
+      requestBlob('/api/v1/companies/4/timer/eksport?html-mismatch=1', {
+        expectedContentType: 'text/csv',
+      }),
+    ).rejects.toMatchObject({ name: 'ApiError', code: 'invalid_content_type' });
+    const csvBlob = await requestBlob('/api/v1/companies/4/timer/eksport', {
+      expectedContentType: 'text/csv',
+    });
+    expect(csvBlob.size).toBe(3);
+    expect(csvBlob.type).toBe('text/csv');
+
+    // Without expectedContentType, active MIME types are downgraded to octet-stream
+    const coercedHtml = await requestBlob('/api/v1/companies/4/timer/eksport?html-mismatch=1');
+    expect(coercedHtml.type).toBe('application/octet-stream');
   });
 
   it('streams CRLF SSE frames, flushes EOF buffer, rejects incomplete streams, and checks scope', async () => {

@@ -13,7 +13,7 @@ import {
   syncAllOpenBankingAccounts,
 } from '../api_bank_payments';
 import { formatSyncAllSummary, needsInitialConsentSync } from '../bank_payments';
-import { clearStatus, el, setStatus, show } from '../dom';
+import { clearStatus, el, maybe, setStatus, show } from '../dom';
 import { todayIso } from '../format';
 import { t } from '../i18n';
 import { canInCompany, isTestCompany } from '../session';
@@ -134,8 +134,10 @@ export function mountOrgBankIntegration(
       collapseAllAdvancedSections();
       clearStatus(el<HTMLElement>('#bank-main-status'));
       clearStatus(el<HTMLElement>('#bank-callback-notice'));
-      clearStatus(el<HTMLElement>('#bank-consent-status'));
-      clearStatus(el<HTMLElement>('#bank-consents-panel-status'));
+      const tilgangStatus = maybe<HTMLElement>('#bank-tilgang-status');
+      if (tilgangStatus !== null) clearStatus(tilgangStatus);
+      const tilgangerPanelStatus = maybe<HTMLElement>('#bank-tilganger-panel-status');
+      if (tilgangerPanelStatus !== null) clearStatus(tilgangerPanelStatus);
       clearStatus(el<HTMLElement>('#bank-accounts-status'));
       clearStatus(el<HTMLElement>('#bank-fee-status'));
       clearStatus(el<HTMLElement>('#bank-payments-status'));
@@ -182,7 +184,7 @@ export function mountOrgBankIntegration(
       let callbackMessage: string | null = null;
       let callbackTone: 'ok' | 'error' = 'ok';
       if (flow === 'onboarding') {
-        await getOpenBankingOnboarding(company.id, true);
+        await getOpenBankingOnboarding(company.id, mayWrite());
       } else if (flow === 'consent') {
         const pendingConsents = state.latestStatus.consents.filter(
           (c) =>
@@ -195,7 +197,7 @@ export function mountOrgBankIntegration(
                 .filter((c) => c.provider === 'ztl' && c.external_consent_id)
                 .slice(0, 1);
         const refreshedDetails = await Promise.all(
-          toRefresh.map((c) => getOpenBankingConsent(company.id, c.id, true).catch(() => null)),
+          toRefresh.map((c) => getOpenBankingConsent(company.id, c.id, mayWrite()).catch(() => null)),
         );
         const activeDetail = refreshedDetails.find(
           (d) =>
@@ -246,7 +248,7 @@ export function mountOrgBankIntegration(
         await Promise.all(
           activePays
             .slice(0, 10)
-            .map((p) => getPsd2PaymentStatus(company.id, p.id, true).catch(() => null)),
+            .map((p) => getPsd2PaymentStatus(company.id, p.id, mayWrite()).catch(() => null)),
         );
       }
       await reload(true);

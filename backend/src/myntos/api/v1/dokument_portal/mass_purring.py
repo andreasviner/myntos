@@ -9,17 +9,22 @@ from fastapi import APIRouter, status
 from myntos.api.deps import (
     KEY_READ,
     CurrentCompany,
+    CurrentUser,
     DbSession,
+    OutgoingMail,
     Storage,
     key_send,
     key_write,
 )
+from myntos.auth import rate_limit
 from myntos.core.brand import brand_name
 from myntos.core.clock import as_utc
+from myntos.core.doc_mail import DocumentMailNotConfiguredError, is_eea_doc_mail_configured
 from myntos.domain.faktura import mass as mass_service
 from myntos.domain.faktura.totals import totals as invoice_totals
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.identity.errors import NotForAgentKeysError
+from myntos.domain.identity.errors import EmailVerificationRequiredError, NotForAgentKeysError
+from myntos.domain.ledger.test_company import require_non_test_company
 
 from .helpers import _group_response, _plan_response
 from .schemas import (
@@ -64,7 +69,7 @@ async def list_kundegrupper(
     Customer groups make it fast to generate one draft sales invoice per customer for
     recurring membership fees, retainers, or shared campaigns. Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     groups = await mass_service.list_customer_groups(db, company=context.company)
     return [_group_response(group) for group in groups]
 
@@ -86,7 +91,7 @@ async def create_kundegruppe(
     Refusals: 409 ``duplicate_customer_group`` if the name already exists; 422
     ``invalid_customer_group`` if fields are out of range. Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     group = await mass_service.create_customer_group(
         db,
         company=context.company,
@@ -113,7 +118,7 @@ async def get_kundegruppe(
     Refusals: 404 ``customer_group_not_found`` when ``group_id`` does not belong to this
     company. Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     group = await mass_service.get_customer_group(db, company=context.company, group_id=group_id)
     return _group_response(group)
 
@@ -134,7 +139,7 @@ async def update_kundegruppe(
     Refusals: 404 ``customer_group_not_found``; 409 ``duplicate_customer_group`` if renamed to
     an existing group; 422 ``invalid_customer_group``. Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     fields = payload.model_fields_set
     group = await mass_service.update_customer_group(
         db,
@@ -167,7 +172,7 @@ async def delete_kundegruppe(
     Refusals: 404 ``customer_group_not_found`` if ``group_id`` does not belong to this
     company. Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     await mass_service.delete_customer_group(db, company=context.company, group_id=group_id)
 
 
@@ -189,7 +194,7 @@ async def add_kundegruppe_medlemmer(
     another company; 422 ``invalid_customer_group`` if a party is a supplier.
     Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     group = await mass_service.add_group_members(
         db,
         company=context.company,
@@ -216,7 +221,7 @@ async def remove_kundegruppe_medlem(
     Refusals: 404 ``customer_group_not_found`` if the group or membership does not exist in
     this company. Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     await mass_service.remove_group_member(
         db, company=context.company, group_id=group_id, party_id=party_id
     )
@@ -244,7 +249,7 @@ async def create_massefaktura_utkast(
     Refusals: 404 ``customer_group_not_found``; 422 ``invalid_customer_group`` if the group has
     no customers or line inputs fail validation. Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     group, drafts = await mass_service.create_mass_invoice_drafts(
         db,
         company=context.company,
@@ -308,7 +313,7 @@ async def get_purreplan(
 
     Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     plan = await mass_service.get_auto_purring_plan(db, company=context.company)
     return _plan_response(plan)
 
@@ -321,6 +326,8 @@ async def get_purreplan(
 async def update_purreplan(
     payload: UpdateAutoPurringPlanRequest,
     context: CurrentCompany,
+    user: CurrentUser,
+    post: OutgoingMail,
     db: DbSession,
 ) -> AutoPurringPlanResponse:
     """Create or update the company's automatic reminder escalation plan (purreplan).
@@ -330,15 +337,25 @@ async def update_purreplan(
     precede formal purring, and ``inkassovarsel`` must be at least 14 days after formal purring
     (inkassoforskriften § 1-3 and inkassoloven § 9).
 
-    Refusals: 422 ``invalid_auto_purring_plan`` if thresholds violate Norwegian 14-day rules.
+    Refusals: 422 ``invalid_auto_purring_plan`` if thresholds violate Norwegian 14-day rules;
+    403 ``not_for_agent_keys`` when an agent key tries to enable ``auto_email_via_eea``;
+    409 ``test_company_forbidden`` or 403 ``email_verification_required`` when enabling
+    automatic EEA email delivery from a test company or an unverified account.
     Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    if context.agent_key is not None and payload.auto_email_via_eea:
-        raise NotForAgentKeysError(
-            "en API-nøkkel kan ikke slå på automatisk utsendelse av e-post for purreplan "
-            f"(regel 5). Personen må slå på e-postutsendelse selv i {brand_name()}."
-        )
+    if payload.auto_email_via_eea:
+        if context.agent_key is not None:
+            raise NotForAgentKeysError(
+                "en API-nøkkel kan ikke slå på automatisk utsendelse av e-post for purreplan "
+                f"(regel 5). Personen må slå på e-postutsendelse selv i {brand_name()}."
+            )
+        require_non_test_company(context.company, feature="Utsending av dokument på e-post")
+        if post.configured and user.email_verified_at is None:
+            raise EmailVerificationRequiredError(
+                "bekreft e-postadressen din først (lenken i e-posten fra Myntos) før du sender "
+                "dokumenter på e-post"
+            )
     plan = await mass_service.upsert_auto_purring_plan(
         db,
         company=context.company,
@@ -369,7 +386,7 @@ async def preview_forfalte_purringer(
     38.00 kr from 2026), daily statutory default interest (forsinkelsesrenteloven § 3), and
     new due date without persisting anything or posting to the ledger. Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     result = await mass_service.preview_due_auto_purring(db, company=context.company)
     return AutoPurringPreviewResponse(
         company_id=context.company.id,
@@ -408,6 +425,8 @@ async def preview_forfalte_purringer(
 )
 async def run_forfalte_purringer(
     context: CurrentCompany,
+    user: CurrentUser,
+    post: OutgoingMail,
     db: DbSession,
     storage: Storage,
     payload: RunAutoPurringRequest | None = None,
@@ -421,10 +440,26 @@ async def run_forfalte_purringer(
     Optionally pass ``document_ids`` to restrict which overdue invoices are processed, and
     ``recipient_emails`` + ``send_emails: true`` to dispatch via EEA document email.
 
-    Requires ``ledger:write`` and agent scope ``post`` because ledger vouchers may be posted.
+    When ``send_emails`` is true, enforces the same pre-send checks as single document
+    emails before creating reminders or vouchers: non-test company, configured EEA mail
+    transport, verified account email address (when account mail is configured), and
+    per-user / per-company send rate limits.
+
+    Requires ``ledger:write`` and agent scope ``send`` because reminders may be dispatched
+    externally and vouchers may be posted.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     opts = payload or RunAutoPurringRequest()
+    if opts.send_emails:
+        require_non_test_company(context.company, feature="Utsending av dokument på e-post")
+        if not is_eea_doc_mail_configured():
+            raise DocumentMailNotConfiguredError
+        if post.configured and user.email_verified_at is None:
+            raise EmailVerificationRequiredError(
+                "bekreft e-postadressen din først (lenken i e-posten fra Myntos) før du sender "
+                "dokumenter på e-post"
+            )
+        rate_limit.check_document_email_rate_limit(user_id=user.id, company_id=context.company.id)
     result = await mass_service.run_due_auto_purring(
         db,
         storage,
@@ -482,7 +517,7 @@ async def export_inkasso_pakke(
     Refusals: 404 ``invoice_not_found`` if any supplied ``document_ids`` belongs to another
     company. Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     opts = payload or InkassoExportRequest()
     bundle = await mass_service.build_inkasso_export_bundle(
         db,

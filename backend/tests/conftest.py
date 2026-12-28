@@ -87,6 +87,9 @@ from myntos.domain.bank import models as bank_models  # noqa: F401  (registers t
 from myntos.domain.bank import (
     payment_models as bank_payment_models,  # noqa: F401  (registers tables)
 )
+from myntos.domain.bilag import (
+    context_models as bilag_context_models,  # noqa: F401  (registers tables)
+)
 from myntos.domain.bilag import models as bilag_models  # noqa: F401  (registers tables)
 from myntos.domain.budsjett import models as budsjett_models  # noqa: F401  (registers tables)
 from myntos.domain.byraa import models as byraa_models  # noqa: F401  (registers tables)
@@ -178,6 +181,9 @@ from tests._agent_helpers import (
     connection_key as connection_key,
 )
 from tests._agent_helpers import (
+    is_always_approve as is_always_approve,
+)
+from tests._agent_helpers import (
     is_mottak_mail as is_mottak_mail,
 )
 from tests._agent_helpers import (
@@ -185,6 +191,12 @@ from tests._agent_helpers import (
 )
 from tests._agent_helpers import (
     is_send as is_send,
+)
+from tests._agent_helpers import (
+    login_with_password as login_with_password,
+)
+from tests._agent_helpers import (
+    waits_for_approval as waits_for_approval,
 )
 from tests._agent_helpers import (
     write as write,

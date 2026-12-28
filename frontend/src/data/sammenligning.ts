@@ -90,9 +90,9 @@ export const sammenligninger: Sammenligning[] = [
   {
     slug: 'fiken',
     navn: 'Fiken',
-    tittel: 'Myntos eller Fiken? Pris og funksjoner sammenlignet',
+    tittel: 'Fiken priser (2027): 4 218 kr/år for AS mot 0 kr',
     beskrivelse:
-      'Myntos og Fiken side om side: hva det koster i året, hva Fiken har som Myntos mangler i dag, og hva som er annerledes. Prisene er fra Fikens egen prisside.',
+      'Hva koster Fiken i året? 219 kr/mnd + 1 290–1 590 kr for årsoppgjør, bank (69 kr) og lønn (69 kr) eks. mva. Se regnestykket side om side med Myntos (0 kr).',
     ingress:
       'Fiken og Myntos er laget for de samme selskapene: små bedrifter som fører regnskapet selv. Her er forskjellene, med prisene fra Fikens egen prisside og en åpen oversikt over begrensninger, så du kan velge med åpne øyne.',
     kortTekst: 'Ett abonnement til 219 kr i måneden, med tillegg for bank, lønn og årsoppgjør.',
@@ -359,9 +359,9 @@ export const sammenligninger: Sammenligning[] = [
   {
     slug: 'visma-eaccounting',
     navn: 'Visma eAccounting',
-    tittel: 'Myntos eller Visma eAccounting? Pris og funksjoner',
+    tittel: 'Visma eAccounting priser (2027): 159–279 kr/mnd mot 0 kr',
     beskrivelse:
-      'Myntos og Visma eAccounting side om side: bindingstid, bilagsgrense, bank, EHF og årsoppgjør, og hva hvert program passer best for.',
+      'Hva koster Visma eAccounting i 2027? Start 159 kr/mnd, Smart 279 kr/mnd (12 mnd binding) + bank, EHF og årsoppgjør. Sammenlignet med Myntos (0 kr alltid).',
     ingress:
       'Visma eAccounting (del av Visma/Spiris) er et av de mest utbredte systemene i Norden, med oppstartspakke for faktura og pakker med 12 måneders bindingstid. Her er tallene side om side med Myntos.',
     kortTekst: 'Start 159 kr/mnd (250 bilag/år) eller Smart 279 kr/mnd, med 12 mnd bindingstid og tillegg for bank og årsoppgjør.',

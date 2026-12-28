@@ -42,6 +42,7 @@ import hmac
 import logging
 import math
 import secrets
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -64,6 +65,7 @@ logger = logging.getLogger(__name__)
 # stale data.
 _METADATA_TTL = timedelta(hours=1)
 _JWKS_TTL = timedelta(hours=1)
+_JWKS_REFRESH_COOLDOWN_SECONDS = 60.0
 _STALE_FALLBACK_TTL = timedelta(hours=24)
 
 # Split connect vs read timeout so two attempts (initial + one transient retry)
@@ -82,7 +84,7 @@ def _http() -> httpx.AsyncClient:
     seam a test replaces with a stub broker, so the whole flow (discovery, key
     set, token request, signature) runs for real against it.
     """
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, trust_env=False, follow_redirects=False)
 
 
 class OidcError(Exception):
@@ -218,6 +220,7 @@ class OidcClient:
         self._metadata_fetched_at = utc_now() - _METADATA_TTL
         self._jwks: dict[str, Any] | None = None
         self._jwks_fetched_at = utc_now() - _JWKS_TTL
+        self._last_forced_jwks_refresh: float | None = None
 
     @property
     def code(self) -> str:
@@ -362,6 +365,14 @@ class OidcClient:
         now = utc_now()
         if self._jwks is not None and not refresh and now - self._jwks_fetched_at < _JWKS_TTL:
             return self._jwks
+        if refresh and self._jwks is not None:
+            mono_now = time.monotonic()
+            if (
+                self._last_forced_jwks_refresh is not None
+                and (mono_now - self._last_forced_jwks_refresh) < _JWKS_REFRESH_COOLDOWN_SECONDS
+            ):
+                return self._jwks
+            self._last_forced_jwks_refresh = mono_now
         metadata = await self._get_metadata()
         can_reuse_stale = (
             not refresh
@@ -578,11 +589,21 @@ class OidcClient:
         metadata = await self._get_metadata()
         if not self._config.issuer_matches(str(metadata["issuer"]), claims):
             raise OidcError(f"id_token was not issued by {self._config.code}")
+        # OIDC Core §3.1.3.7 rules 4-5: multi-audience tokens require azp == client_id,
+        # and whenever azp is present it must match client_id.
+        aud = claims.get("aud")
+        azp = claims.get("azp")
+        if isinstance(aud, list) and len(aud) > 1 and azp != self._config.client_id:
+            raise OidcError("id_token azp does not match this client")
+        if azp is not None and azp != self._config.client_id:
+            raise OidcError("id_token azp does not match this client")
         # The nonce binds this token to the sign-in attempt that started the
         # flow. Without it, a token minted for another session of the same
         # client would be accepted here.
         token_nonce = claims.get("nonce")
-        if not isinstance(token_nonce, str) or not hmac.compare_digest(token_nonce, nonce):
+        if not isinstance(token_nonce, str) or not hmac.compare_digest(
+            token_nonce.encode("utf-8"), nonce.encode("utf-8")
+        ):
             raise OidcError("id_token nonce does not match the sign-in attempt")
         if max_age is not None:
             auth_time = claims.get("auth_time")

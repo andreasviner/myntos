@@ -156,12 +156,16 @@ def test_strict_paid_tier_gating_on_all_live_ztl_endpoints(
             json={"auto_sync_enabled": False},
             headers=headers,
         ),
-        client.get(
-            f"/api/v1/companies/{cid}/betalinger/bankkobling/samtykke/{consent_id}?oppdater=true",
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/betalinger/bankkobling/samtykke/{consent_id}/oppdater",
             headers=headers,
         ),
-        client.get(
-            f"/api/v1/companies/{cid}/betalinger/bankkobling/kontoer?oppdater=true",
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/betalinger/bankkobling/kontoer/oppdater",
             headers=headers,
         ),
         write(
@@ -171,8 +175,10 @@ def test_strict_paid_tier_gating_on_all_live_ztl_endpoints(
             json={},
             headers=headers,
         ),
-        client.get(
-            f"/api/v1/companies/{cid}/betalinger/bankkobling/kontoer/{acct_id}/saldo",
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/betalinger/bankkobling/kontoer/{acct_id}/saldo/oppdater",
             headers=headers,
         ),
         client.get(
@@ -762,8 +768,10 @@ def test_idempotent_fee_recording_for_domestic_payroll_international_and_non_com
     )
     fake_ztl.payment_statuses[dom_instr["external_payment_id"]] = {"status": "Completed"}
     assert (
-        client.get(
-            f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{dom_instr['id']}?oppdater=true",
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{dom_instr['id']}/oppdater",
             headers=headers,
         ).status_code
         == 200
@@ -772,8 +780,10 @@ def test_idempotent_fee_recording_for_domestic_payroll_international_and_non_com
     # Complete international payment via polling -> 0.00 kr recorded once.
     fake_ztl.payment_statuses[intl_instr["external_payment_id"]] = {"status": "Completed"}
     assert (
-        client.get(
-            f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{intl_instr['id']}?oppdater=true",
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{intl_instr['id']}/oppdater",
             headers=headers,
         ).status_code
         == 200
@@ -817,8 +827,10 @@ def test_idempotent_fee_recording_for_domestic_payroll_international_and_non_com
     # Poll payroll twice to verify idempotency.
     for _ in range(2):
         assert (
-            client.get(
-                f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{pr_instr['id']}?oppdater=true",
+            write(
+                client,
+                "POST",
+                f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{pr_instr['id']}/oppdater",
                 headers=headers,
             ).status_code
             == 200

@@ -17,7 +17,6 @@ import {
   LANG_STORAGE_KEY,
   applyLanguageHeader,
   currentLanguage,
-  currentLocale,
   isEnglish,
   normalizeLanguage,
   storedLanguage,
@@ -70,7 +69,6 @@ describe('ansattportal i18n runtime', () => {
   it('defaults cleanly to nb in Node without window or document', () => {
     expect(currentLanguage()).toBe('nb');
     expect(isEnglish()).toBe(false);
-    expect(currentLocale()).toBe('nb-NO');
     expect(storedLanguage()).toBeNull();
     expect(t('Oversikt', 'Overview')).toBe('Oversikt');
   });
@@ -90,7 +88,6 @@ describe('ansattportal i18n runtime', () => {
     stubEnglish('en');
     expect(currentLanguage()).toBe('en');
     expect(isEnglish()).toBe(true);
-    expect(currentLocale()).toBe('en-GB');
     expect(storedLanguage()).toBe('en');
     expect(t('Min lønn', 'My pay')).toBe('My pay');
   });
@@ -257,6 +254,10 @@ describe('ansattportal i18n runtime', () => {
     expect(translateText('Dagsreise 6 til 12 timer (200.00 kr)')).toBe(
       'Day trip 6 to 12 hours (NOK 200.00)',
     );
+    expect(translateText('Velg passord')).toBe('Choose a password');
+    expect(translateText('Velg passord (minst 10 tegn)')).toBe(
+      'Choose a password (at least 10 characters)',
+    );
     expect(translateText('Fortsett med BankID')).toBe('Continue with BankID');
     expect(translateText('Bli med i Fjord AS')).toBe('Join Fjord AS');
     expect(translateText('Ola har invitert deg til Fjord AS.')).toBe(
@@ -330,11 +331,12 @@ describe('ansattportal i18n runtime', () => {
     expect(init.body).toBe(JSON.stringify({ preferred_language: 'en' }));
   });
 
-  it('ignores Object.prototype keys in translateText and escapes non-ISO dates in fmtDateNo', () => {
+  it('ignores Object.prototype keys in translateText and returns plain text for non-ISO dates (zero innerHTML)', () => {
     for (const protoKey of ['constructor', 'toString', '__proto__', 'valueOf:']) {
       expect(translateText(protoKey)).toBe(protoKey);
     }
-    expect(fmtDateNo('<img src=x onerror=alert(1)>')).toBe('&lt;img src=x onerror=alert(1)&gt;');
+    expect(fmtDateNo('A & B')).toBe('A & B');
+    expect(withLangParam('javascript:alert(1)', 'en')).toBe('javascript:alert(1)');
   });
 
   it('translates Kildeskatt tax cards and shift-swap dialog copy', () => {
@@ -346,26 +348,30 @@ describe('ansattportal i18n runtime', () => {
 
   it('syncs OIDC start links with explicit lang=nb|en while preserving cross-portal and feedback link rules', () => {
     const makeLink = (href: string, fb = false) => ({
+      id: '',
       href,
       hasAttribute: (attr: string) => fb && attr === 'data-fb-link',
     });
     const oauthLink = makeLink('https://api.myntos.no/api/v1/auth/google/start?redirect_to=%2F&lang=en');
     const portalLink = makeLink('https://timelister.myntos.no/?lang=en');
     const fbLink = makeLink('https://myntos.no/tilbakemelding/#ref=secret', true);
+    const hostileLink = makeLink('https://evil-myntos.no/?next=1');
     vi.stubGlobal('window', { location: { origin: 'https://ansatt.myntos.no' } });
     vi.stubGlobal('document', {
-      querySelectorAll: () => [oauthLink, portalLink, fbLink],
+      querySelectorAll: () => [oauthLink, portalLink, fbLink, hostileLink],
     });
 
     syncCrossPortalLinks('nb');
     expect(oauthLink.href).toBe('https://api.myntos.no/api/v1/auth/google/start?redirect_to=%2F&lang=nb');
     expect(portalLink.href).toBe('https://timelister.myntos.no/');
     expect(fbLink.href).toBe('https://myntos.no/tilbakemelding/#ref=secret');
+    expect(hostileLink.href).toBe('https://evil-myntos.no/?next=1');
 
     syncCrossPortalLinks('en');
     expect(oauthLink.href).toBe('https://api.myntos.no/api/v1/auth/google/start?redirect_to=%2F&lang=en');
     expect(portalLink.href).toBe('https://timelister.myntos.no/?lang=en');
     expect(fbLink.href).toBe('https://myntos.no/tilbakemelding/#ref=secret');
+    expect(hostileLink.href).toBe('https://evil-myntos.no/?next=1');
   });
 
   it('translates absence and agent key validation messages', () => {

@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
+from myntos.domain._sql import ilike_pattern
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE, UNIT_CODES
 from myntos.domain.faktura.models import DEFAULT_UNIT_CODE
 from myntos.domain.ledger import kontoplan
@@ -138,6 +139,8 @@ async def list_products(
     company: Company,
     active_only: bool = False,
     search: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[Product]:
     """List products belonging to ``company``, ordered by product number."""
     query = select(Product).where(Product.company_id == company.id)
@@ -145,17 +148,20 @@ async def list_products(
         query = query.where(Product.active.is_(True))
     term = _clean_text(search)
     if term is not None:
-        pattern = f"%{term}%"
+        pattern = ilike_pattern(term)
         query = query.where(
             or_(
-                Product.product_number.ilike(pattern),
-                Product.name.ilike(pattern),
-                Product.description.ilike(pattern),
+                Product.product_number.ilike(pattern, escape="\\"),
+                Product.name.ilike(pattern, escape="\\"),
+                Product.description.ilike(pattern, escape="\\"),
             )
         )
-    result = await db.scalars(
-        query.order_by(Product.active.desc(), Product.product_number, Product.id)
-    )
+    ordered = query.order_by(Product.active.desc(), Product.product_number, Product.id)
+    if offset > 0:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        ordered = ordered.limit(limit)
+    result = await db.scalars(ordered)
     return list(result)
 
 
@@ -318,5 +324,12 @@ async def delete_product(db: AsyncSession, *, company: Company, product_id: int)
             "produktet har lagerbevegelser og kan ikke slettes fordi lagerhistorikken er "
             "grunnlag for varelagerverdien i regnskapet. Deaktiver produktet i stedet."
         )
-    await db.delete(product)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            await db.delete(product)
+            await db.flush()
+    except IntegrityError as error:
+        raise ProductHasStockMovementsError(
+            "produktet har lagerbevegelser og kan ikke slettes fordi lagerhistorikken er "
+            "grunnlag for varelagerverdien i regnskapet. Deaktiver produktet i stedet."
+        ) from error

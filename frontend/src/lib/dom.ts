@@ -39,3 +39,15 @@ export function setStatus(node: HTMLElement, message: string, tone: 'error' | 'o
 export function clearStatus(node: HTMLElement): void {
   setStatus(node, '');
 }
+
+/** Trigger a browser file download for an already company-checked Blob. */
+export function triggerBlobDownload(blob: Blob, filename: string, revokeDelayMs = 1000): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), revokeDelayMs);
+}

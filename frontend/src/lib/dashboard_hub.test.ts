@@ -380,6 +380,41 @@ describe('buildHubBankModel', () => {
     expect(model.metrics[0]?.value).toContain('500,50');
   });
 
+  it('shows the bank balance of a direct bank connection without PSD2', () => {
+    const model = buildHubBankModel({
+      company: makeCompany(),
+      summary: makeSummary(),
+      forecast: makeForecast({
+        live_booked_total: '9250.00',
+        live_available_total: '9250.00',
+        gl_vs_live_bank_diff: '0.00',
+        live_bank_accounts: [
+          {
+            connected_account_id: null,
+            name: 'Testbanken',
+            account: '15062033158',
+            currency: 'NOK',
+            booked_balance: '9250.00',
+            available_balance: null,
+            balance_fetched_at: null,
+            last_synced_at: '2026-12-21T08:00:00Z',
+            consent_status: null,
+            balance_date: '2026-12-21',
+          },
+        ],
+      }),
+      frister: null,
+      psd2: null,
+    });
+
+    expect(model.mode).toBe('live');
+    expect(model.accounts.map((row) => row.name)).toEqual(['Testbanken']);
+    expect(model.accounts[0]?.primaryBalance).toContain('250,00');
+    // The sync button and its setup page belong to PSD2.
+    expect(model.showSyncButton).toBe(false);
+    expect(model.headerLink?.href).toBe('/organisasjon/#tilkoblinger');
+  });
+
   it('switches cleanly to booked GL accounts when PSD2 is not connected', () => {
     const model = buildHubBankModel({
       company: makeCompany(),

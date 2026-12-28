@@ -38,10 +38,10 @@ export function createKiMailSharing(ctx: OrgContext) {
     el('#ki-om').textContent = on
       ? `KI er på for ${company.name}. Fjerner du avkrysningen, gjelder det hele programmet for dette ` +
         'selskapet: ingen dokumenter eller bilagsopplysninger sendes til Løynd, KI-chat, ' +
-        'lesing av bilag og «Dyp KI-analyse» stopper (og det som er lest tidligere brukes ikke), ' +
+        'lesing av bilag og «Dyp analyse» stopper (og det som er lest tidligere brukes ikke), ' +
         'og skjemaene fylles ut av programmets egen lesing av PDF-en. Innstillingen gjelder bare ' +
         'dette selskapet. Bytt selskap i toppen av siden for å endre et annet.'
-      : `KI er av for ${company.name}. KI-chat, lesing av bilag og «Dyp KI-analyse» er stoppet, ` +
+      : `KI er av for ${company.name}. KI-chat, lesing av bilag og «Dyp analyse» er stoppet, ` +
         'og det som eventuelt ble lest tidligere brukes ikke. Innstillingen gjelder bare dette ' +
         'selskapet. Bytt selskap i toppen av siden for å endre et annet.';
     show(el('#ki-les'), !may);

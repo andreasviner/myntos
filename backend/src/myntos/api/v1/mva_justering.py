@@ -86,7 +86,9 @@ def _response(view: adjustments.AdjustmentView) -> AdjustmentResponse:
 
 @router.get("/companies/{company_id}/mva/spesifikasjoner", openapi_extra=KEY_READ)
 async def list_adjustments(
-    context: CurrentCompany, db: DbSession, aar: int | None = Query(default=None)
+    context: CurrentCompany,
+    db: DbSession,
+    aar: int | None = Query(default=None, ge=2000, le=2100),
 ) -> AdjustmentListResponse:
     """The year's VAT adjustments, and the four kinds that can be recorded.
 
@@ -356,7 +358,9 @@ def _code6_response(
 
 @router.get("/companies/{company_id}/mva/omposteringer", openapi_extra=KEY_READ)
 async def list_reclassifications(
-    context: CurrentCompany, db: DbSession, aar: int | None = Query(default=None)
+    context: CurrentCompany,
+    db: DbSession,
+    aar: int | None = Query(default=None, ge=2000, le=2100),
 ) -> ReclassificationListResponse:
     """List VAT termin transfers and code-6 pre-registration reclassifications for a year.
 

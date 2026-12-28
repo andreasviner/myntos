@@ -13,7 +13,7 @@ import {
   type RecurringPreviewPayload,
   type RecurringPreviewResponse,
 } from '../api';
-import { el, setStatus, show } from '../dom';
+import { el, setStatus, show, triggerBlobDownload } from '../dom';
 import { isoDate, kontonummer } from '../format';
 import { t } from '../i18n';
 import { normalizePdfStyle, pdfStyleLabel } from '../pdfstyle';
@@ -641,17 +641,6 @@ export async function openSavedRecurringPreview(
     () => previewSavedRecurring(ctx.state.company.id, tpl.id),
     () => fetchSavedRecurringPreviewPdf(ctx.state.company.id, tpl.id),
   );
-}
-
-function triggerBlobDownload(blob: Blob, filename: string): void {
-  const href = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = href;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(href), 2000);
 }
 
 export function bindRecurringPreviewEvents(ctx: FakturaContext): void {

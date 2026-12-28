@@ -56,7 +56,7 @@ export interface User {
 
 export interface Session {
   user: User;
-  memberships: { organization_id: number; organization_name: string; role: string }[];
+  memberships: { organization_id: number; role: string }[];
   features?: Record<string, boolean>;
 }
 
@@ -64,6 +64,7 @@ export interface LoginTotpChallenge {
   totp_required: true;
   challenge_token: string;
   expires_at: string;
+  method?: 'totp' | 'email';
 }
 
 export interface Company {
@@ -395,7 +396,8 @@ export interface IssuedAgentKey {
 export const api = {
   // Auth
   me: () => request<Session>('/api/v1/auth/me'),
-  providers: () => request<{ providers: AuthProviderInfo[] }>('/api/v1/auth/providers'),
+  providers: () =>
+    request<{ providers: AuthProviderInfo[]; password_min_length?: number }>('/api/v1/auth/providers'),
   login: (email: string, password: string) =>
     json<Session | LoginTotpChallenge>('/api/v1/auth/login', 'POST', { email, password }),
   loginTotp: (challenge_token: string, code: string) =>
@@ -451,9 +453,13 @@ export const api = {
   listOwnPayslips: (companyId: number) =>
     request<PortalPayslipList>(`/api/v1/companies/${companyId}/min-lonn/lonnsslipper`),
   downloadPayslipPdf: (companyId: number, runId: number) =>
-    requestBlob(`/api/v1/companies/${companyId}/min-lonn/lonnsslipper/${runId}/pdf`),
+    requestBlob(`/api/v1/companies/${companyId}/min-lonn/lonnsslipper/${runId}/pdf`, {
+      expectedContentType: 'application/pdf',
+    }),
   downloadSammenstillingPdf: (companyId: number, year: number) =>
-    requestBlob(`/api/v1/companies/${companyId}/min-lonn/sammenstilling/${year}/pdf`),
+    requestBlob(`/api/v1/companies/${companyId}/min-lonn/sammenstilling/${year}/pdf`, {
+      expectedContentType: 'application/pdf',
+    }),
 
   // Vaktplan
   listShifts: (companyId: number, fra?: string, til?: string) => {

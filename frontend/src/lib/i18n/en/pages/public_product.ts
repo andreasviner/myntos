@@ -20,6 +20,8 @@ import {
 const EXACT: Record<string, string> = {
   ...PUBLIC_SHARED_EXACT,
   "Les guiden om VOEC og import-mva →": "Read the guide on VOEC and import VAT →",
+  "Prøv gratis MVA-kalkulator →": "Try the free VAT calculator →",
+  "Beregn arbeidsgiveravgift og lønnskostnad →": "Calculate employer NIC and payroll cost →",
   "Remote MCP, engangs tilkoblingsnøkkel og test-verifisert LLM-dokumentasjon i llms.txt": "Remote MCP, one-time connection key, and CI-verified LLM documentation in llms.txt",
   "Tilkoblet selskapse-post for KI (Microsoft 365 / Outlook og IMAP)": "Connected company email for AI (Microsoft 365 / Outlook and IMAP)",
   "Kun lesetilgang, direktesøk uten lagring av innboksen i databasen": "Read-only live search without syncing your inbox to the database",
@@ -188,7 +190,6 @@ const EXACT: Record<string, string> = {
     'Accountants can switch between all clients from the top bar',
   'Salgsfaktura med EHF, mva-melding, lønn med a-melding og skattemelding.':
     'Sales invoices with EHF, VAT returns, payroll with A-melding, and tax returns.',
-  Salg: 'Sales',
   'Faktura og e-faktura (EHF)': 'Invoicing and e-invoicing (EHF)',
   'Fakturaer kontrolleres mot bokføringsforskriften § 5-1 før nummer tildeles, med EHF 3.0 over Peppol, KID og PDF-arkiv i ett trykk. Motta leverandørfakturaer og e-postkvitteringer (PDF, bilde eller ren HTML-kvittering konvertert til PDF) på EHF eller egen @myntos.no-adresse under Innboks, med 30 dagers Søppelpost og duplikatvarsel.':
     'Invoices are validated against the Bookkeeping Regulation § 5-1 before numbering, with EHF 3.0 over Peppol, KID reference, and PDF archiving in one click. Receive supplier invoices and email receipts (PDF, image, or plain HTML receipts converted to PDF) via EHF or your dedicated @myntos.no address in Inbox, with 30-day Spam quarantine and duplicate warnings.',
@@ -277,8 +278,8 @@ const EXACT: Record<string, string> = {
     'Figures over time, AI auditor, public REST API, and public source code.',
   'Analyse og KI': 'Analysis & AI',
   'Inntekter, kostnader og KI-revisor': 'Revenue, expenses, and AI auditor',
-  'Følg inntekter, kostnader og resultat måned for måned mot fjoråret. Med KI på fordeles bilag etter hva utgiften gjaldt, og du kan kjøre «Dyp KI-analyse» eller «KI-revisor».':
-    'Track revenue, expenses, and profit month by month against last year. With AI enabled, vouchers are grouped by what the expense was for, and you can run "Deep AI analysis" or "AI auditor".',
+  'Følg inntekter, kostnader og resultat måned for måned mot fjoråret. Med KI på fordeles bilag etter hva utgiften gjaldt, og du kan kjøre «Dyp analyse» eller «KI-revisor».':
+    'Track revenue, expenses, and profit month by month against last year. With AI enabled, vouchers are grouped by what the expense was for, and you can run "Deep analysis" or "AI auditor".',
   'Alle tall og grafer kommer rett fra bøkene, og virker også med KI av':
     'All figures and charts come straight from the ledger, and work with AI off too',
   'KI-revisor kombinerer faste regnskapskontroller med prioritert gjennomgang':
@@ -397,7 +398,7 @@ const EXACT: Record<string, string> = {
   'Se hva som sendes →': 'See what is sent →',
   'Finner trender, faste kostnader og avvik mot fjoråret med tall rett fra bøkene.':
     'Finds trends, recurring costs, and year-over-year changes using figures straight from the ledger.',
-  'Om Dyp KI-analyse →': 'About Deep AI analysis →',
+  'Om dyp analyse →': 'About deep analysis →',
   'Kombinerer faste regnskapskontroller med prioritert gjennomgang av funn.':
     'Combines fixed accounting checks with a prioritised review of findings.',
   'Om KI-revisor →': 'About AI auditor →',
@@ -416,8 +417,8 @@ const EXACT: Record<string, string> = {
     'Larger, faster model that catches more details in long emails, messy receipts, and everyday bookkeeping questions.',
   'KI Start, Pluss, Pro eller Ekspert': 'AI Start, Plus, Pro, or Expert',
   'Resonnerende modell · Norge & EU': 'Reasoning model · Norway & EU',
-  'Tenker gjennom regnskapsreglene før den svarer. Sterk på mva-tvil, «Dyp KI-analyse» og «KI-revisor».':
-    'Thinks through accounting rules before answering. Strong on VAT edge cases, "Deep AI analysis", and "AI auditor".',
+  'Tenker gjennom regnskapsreglene før den svarer. Sterk på mva-tvil, «Dyp analyse» og «KI-revisor».':
+    'Thinks through accounting rules before answering. Strong on VAT edge cases, "Deep analysis", and "AI auditor".',
   'Lukket toppmodell': 'Closed-weights flagship',
   'Lukket toppmodell · EU (Vertex AI)': 'Closed-weights flagship · EU (Vertex AI)',
   'Google Gemini på Google Cloud Vertex AI i EU-multiregion, uten trening og uten disklagring. Inngår i KI Pro og KI Ekspert på grunn av høyere driftskostnad.':
@@ -446,8 +447,8 @@ const EXACT: Record<string, string> = {
     'Larger open-weights models in Norway and the EU (Løynd)',
   'KI-plan': 'AI plan',
   '(ukekvote i %)': '(weekly quota in %)',
-  'Rotete bilag, dyp KI-analyse, KI-revisor og mva-tvil':
-    'Messy receipts, Deep AI analysis, AI auditor, and VAT questions',
+  'Rotete bilag, dyp analyse, KI-revisor og mva-tvil':
+    'Messy receipts, deep analysis, AI auditor, and VAT questions',
   'Google Gemini på Vertex AI i EU (kun RAM-buffer)':
     'Google Gemini on Vertex AI in the EU (RAM buffer only)',
   'KI Pro / KI Ekspert': 'AI Pro / AI Expert',
@@ -470,6 +471,9 @@ const EXACT: Record<string, string> = {
   'Regnskapssammendrag, relevante bilag samt Innboks e-post og Søppelpost ved behov':
     'Accounting summary, relevant vouchers, and Inbox emails & Spam on demand',
   'Sendes til modellen:': 'Sent to the model:',
+  'Bare når du spør om det:': 'Only when you ask about it:',
+  'krav, betalinger, tilgodebeløp og frister hos Skatteetaten, hvis selskapet har godkjent tilgangen i Altinn. Bruker selskapet sin egen KI-modell, hentes de ikke.':
+    'claims, payments, credit balances and deadlines at Skatteetaten (the Norwegian Tax Administration), if the company has approved the access in Altinn. They are not fetched if the company uses its own AI model.',
   'resultat og balanse per år, månedstall siste 12 måneder, største parter og faste kostnader, ubetalte fakturaer, mottatte e-poster og Søppelpost i Innboks, kommende frister og relevante bokførte bilag ved behov (bilder uten EXIF-stedsdata og skannede PDF-er leses direkte av valgt KI-nivå i Norge/EU).':
     'annual income statement and balance sheet, monthly totals for the past 12 months, largest counterparties and recurring expenses, unpaid invoices, received Inbox emails and Spam, upcoming deadlines, and relevant posted vouchers on demand (EXIF-stripped images and scanned PDFs are read natively by the chosen AI level in Norway/EU).',
   'Behandlingssted:': 'Processing location:',
@@ -489,18 +493,18 @@ const EXACT: Record<string, string> = {
   'Fra skjemaet:': 'From the form:',
   'valgt retning (inn/ut) og beskrivelsen du eventuelt skriver. Beskrivelsen er samme felt som bokføres på bilaget.':
     'selected direction (in/out) and any description you enter. The description is the same field posted on the voucher.',
-  'Oppfølgingssvar:': 'Follow-up answers:',
-  'holdes i minnet i høyst ti minutter mens du svarer, og lagres ikke. Navn, datoer og valuta godtas bare når de står i selve dokumentet.':
-    'kept in memory for at most ten minutes while you answer, and never stored. Names, dates, and currencies are accepted only when they appear in the document itself.',
-  'Analyse, Dyp KI-analyse og KI-revisor': 'Analysis, Deep AI analysis, and AI auditor',
+  'Oppfølgingssvar og kontekst:': 'Follow-up answers and context:',
+  'midlertidige lesinger holdes i minnet i høyst ti minutter hvis du avbryter. Når du lagrer bilaget eller fakturaen, lagres internt notat, avklaringer og eventuelle manuelle overstyringer som intern kontekst på bilaget for å hjelpe Analyse og KI-revisor senere. Navn, datoer og valuta godtas bare når de står i selve dokumentet.':
+    'temporary readings are kept in memory for at most ten minutes if you cancel. When you save the voucher or invoice, any internal note, clarification choices, and manual overrides are saved as internal context on the entry to help Analysis and AI auditor later. Names, dates, and currencies are accepted only when they appear in the document itself.',
+  'Analyse, Dyp analyse og KI-revisor': 'Analysis, Deep analysis, and AI auditor',
   'Bakgrunnslesing på «Lite» i Norge, sammendrag og sletting av lagrede analyser':
     'Background reading on "Lite" in Norway, summaries, and deleting saved analyses',
   'Bakgrunnslesing i Analyse:': 'Background reading in Analysis:',
-  'når KI er på, leses bilagsmetadata i valgt periode (dato, beløp, konto, beskrivelse og motpartsnavn, aldri PDF/bilder) alltid på «Lite» i Norge. Korte sammendrag og merker lagres i EØS så bilag bare leses en gang.':
-    'when AI is on, voucher metadata for the chosen period (date, amount, account, description, and counterparty name, never PDFs or images) is always processed on "Lite" in Norway. Short summaries and tags are cached in the EEA so each voucher is read only once.',
-  'Dyp KI-analyse:': 'Deep AI analysis:',
-  'startes manuelt av en med skrivetilgang og kjører på valgt KI-nivå med et sammenstilt tallsammendrag. Alle diagrammer fylles rett fra bøkene, og rapporten mellomlagres i EØS til tallene endres.':
-    'started manually by someone with write access and runs at your chosen AI level using an aggregated summary of figures. All charts are populated straight from the ledger, and the report is cached in the EEA until figures change.',
+  'når KI er på, leses bilagene i valgt periode på «Lite» i Norge: dato, beløp, konto, beskrivelse og motpart, og PDF-ene og bildene på dem. Sammendrag, tekst og varelinjer lagres i EØS, så hvert dokument bare leses en gang.':
+    'when AI is on, the vouchers in the chosen period are read on "Lite" in Norway: date, amount, account, description and counterparty, and the PDFs and images on them. Summaries, text and items are stored in the EEA, so each document is read only once.',
+  'Dyp analyse:': 'Deep analysis:',
+  'startes manuelt av en med skrivetilgang og kjører på valgt KI-nivå med et sammenstilt tallsammendrag. Alle diagrammer fylles rett fra bøkene, og rapporten lagres i EØS til dere sletter KI-analysene.':
+    'started manually by someone with write access and runs at your chosen AI level using an aggregated summary of figures. All charts are populated straight from the ledger, and the report is stored in the EEA until you delete the AI analyses.',
   'KI-revisor:': 'AI auditor:',
   'kjører først faste regelkontroller, og sender funn og sammendrag på valgt nivå for å forklare og prioritere. Ikke revisjon etter revisorloven, og endrer aldri regnskapet. Funn merket «Dette er riktig» utelates senere.':
     'first runs deterministic rule checks, then sends findings and a summary at your chosen level to explain and prioritise them. Not a statutory audit under the Auditors Act, and never modifies your books. Findings marked "This is correct" are omitted in future runs.',
@@ -562,8 +566,8 @@ const EXACT: Record<string, string> = {
   selvhostingsguiden: 'self-hosting guide',
   'Er «KI-revisor» det samme som revisjon etter revisorloven?':
     'Is "AI auditor" the same as a statutory audit?',
-  'Nei. «KI-revisor» kombinerer regelkontroller med en KI-gjennomgang for å hjelpe deg å prioritere kontroller. Den kan ta feil og endrer aldri noe i regnskapet.':
-    'No. "AI auditor" combines rule checks with an AI review to help you prioritise checks. It can make mistakes and never changes anything in your books.',
+  'Nei. KI-revisor er et dataprogram, ikke en statsautorisert revisor. Den går gjennom regnskapet med faste kontroller og KI, til eget bruk. Det er ikke revisjon eller bekreftelse etter revisorloven. Den kan ta feil, og den endrer aldri noe i regnskapet.':
+    'No. AI auditor is software, not a state-authorised public auditor. It goes through the books with fixed checks and AI, for your own use. It is not an audit or confirmation under the Norwegian Auditors Act. It can make mistakes, and it never changes anything in your books.',
   'Slå KI av eller på for selskapet': 'Turn AI on or off for the company',
   'Bryteren ligger under': 'The toggle is located under',
   'Administrer KI-plan': 'Manage AI plan',
@@ -919,9 +923,7 @@ const EXACT: Record<string, string> = {
   'Vi fikk ikke hentet tilbakemeldingen.': 'Could not load the feedback.',
   'Trukket tilbake. Den er slettet hos oss.': 'Withdrawn. It has been deleted from our records.',
   'Vi fikk ikke trukket den tilbake.': 'Could not withdraw the feedback.',
-  'Ikke lest ennå': 'Not read yet',
   Lest: 'Read',
-  Ferdig: 'Done',
   'Blir ikke gjort': 'Declined',
 
   // --- Kronel sibling section & banners on /, /funksjoner/, /ki/about/ ---
@@ -994,7 +996,6 @@ const EXACT: Record<string, string> = {
   'Selve regnskapsprogrammet i Myntos koster': 'The core accounting software in Myntos costs',
   '. Det eneste vi tar betalt for, er tre tjenester der vi selv har direkte løpende kostnader til eksterne leverandører per selskap, per transaksjon eller per bruk. For hvert eneste punkt finnes det et gratis alternativ du kan bruke uten abonnement.':
     '. The only things we charge for are three services where we pay ongoing third-party costs per company, per transaction, or per request. Every single one has a free alternative you can use without a subscription.',
-  'Bankintegrasjon (PSD2)': 'Bank integration (PSD2)',
   'Utgående bankbetalinger': 'Outgoing bank payments',
   'Større KI-modeller': 'Larger AI models',
   'Alltid 0 kr': 'Always NOK 0',

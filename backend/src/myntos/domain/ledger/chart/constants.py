@@ -243,8 +243,8 @@ SUPPLIER_PAYMENT_VOUCHER_TYPE = "betaling_leverandor"
 SUPPLIER_PAYMENT_VOUCHER_LABEL = "Betaling av leverandørfaktura"
 SUPPLIER_PREPAYMENT_VOUCHER_TYPE = "forskuddsbetaling_leverandor"
 SUPPLIER_PREPAYMENT_APPLICATION_VOUCHER_TYPE = "avregning_leverandorforskudd"
+SUPPLIER_CREDIT_NOTE_OFFSET_VOUCHER_TYPE = "avregning_leverandorkreditnota"
 FX_REVALUATION_VOUCHER_TYPE = "valutavurdering"
-FX_REVALUATION_VOUCHER_LABEL = "Valutavurdering"
 
 # Accruals (periodisering, myntos.domain.periodisering): spreading a prepaid
 # cost or deferred income across monthly periods. Kept in its own journal so
@@ -272,10 +272,8 @@ REISE_PAYOUT_VOUCHER_TYPE = "utbetaling_reise"
 # Accounts used by travel claims, outlays and ENK kjørebok.
 EMPLOYEE_PAYABLES_ACCOUNT = "2910"
 CAR_ALLOWANCE_ACCOUNT = "7100"
-TRAVEL_REPORTABLE_ACCOUNT = "7130"
 TRAVEL_NON_REPORTABLE_ACCOUNT = "7140"
 DIETT_REPORTABLE_ACCOUNT = "7150"
-DIETT_NON_REPORTABLE_ACCOUNT = "7160"
 ENK_PRIVATE_CAR_ACCOUNT = "7080"
 PRIVATE_ACCOUNT = "2060"
 

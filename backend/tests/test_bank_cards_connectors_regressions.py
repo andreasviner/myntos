@@ -28,6 +28,7 @@ from myntos.domain.bank.models import BankStatement, BankStatementFile, BankStat
 from myntos.domain.bank.payment_models import BankConnectedAccount, BankPaymentInstruction
 from myntos.domain.firmakort import parsers as card_parsers
 from myntos.domain.firmakort import service as firmakort_service
+from myntos.domain.koblinger import SyncResult
 from myntos.domain.koblinger import service as koblinger_service
 from myntos.domain.koblinger import sync as koblinger_sync
 from myntos.domain.koblinger.adapters import get_adapter
@@ -253,7 +254,7 @@ def test_shopify_and_woocommerce_refunds_booked_once_not_double_booked(
                 since: date,
                 until: date,
                 handler: Any,
-            ) -> koblinger_sync.SyncResult:
+            ) -> SyncResult:
                 async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as hc:
                     return await koblinger_sync.sync_connection(
                         db, company=comp, connection=conn, since=since, until=until, http_client=hc

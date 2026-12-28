@@ -393,17 +393,68 @@ async def update_contract(
     next_prob = probation_months if probation_months is not None else row.probation_months
     next_notice = notice_months if notice_months is not None else row.notice_months
     next_status = status.strip() if status is not None else row.status
-
+    next_title = row.title
     if title is not None:
         cleaned_title = title.strip()[:160]
         if not cleaned_title:
             raise InvalidHrDataError("arbeidsavtalen må ha en stillingstittel")
-        row.title = cleaned_title
+        next_title = cleaned_title
+    next_workplace = row.workplace
     if workplace is not None:
         cleaned_wp = workplace.strip()[:255]
         if not cleaned_wp:
             raise InvalidHrDataError("arbeidsavtalen må oppgi arbeidssted (aml. § 14-6)")
-        row.workplace = cleaned_wp
+        next_workplace = cleaned_wp
+    next_tariff = (
+        tariff_agreement.strip()[:160] or None
+        if tariff_agreement is not None
+        else row.tariff_agreement
+    )
+
+    is_locked_contract = row.signed_at is not None or row.status in (
+        HrContractStatus.SIGNERT.value,
+        HrContractStatus.AVSLUTTET.value,
+    )
+    if is_locked_contract:
+        if next_status in (HrContractStatus.UTKAST.value, HrContractStatus.SENDT.value):
+            raise HrContractStateError(
+                "en signert eller avsluttet arbeidsavtale kan ikke settes tilbake til utkast "
+                "eller sendt"
+            )
+        if (
+            row.status == HrContractStatus.AVSLUTTET.value
+            and next_status != HrContractStatus.AVSLUTTET.value
+        ):
+            raise HrContractStateError(
+                "en avsluttet arbeidsavtale kan ikke settes tilbake til signert"
+            )
+        is_terminating = (
+            row.status != HrContractStatus.AVSLUTTET.value
+            and next_status == HrContractStatus.AVSLUTTET.value
+        )
+        end_date_disallowed = clear_end_date or (next_end != row.end_date and not is_terminating)
+        next_salary_q = quantize_money(next_salary) if next_salary is not None else None
+        next_hourly_q = quantize_money(next_hourly) if next_hourly is not None else None
+        next_hours_q = next_hours.quantize(Decimal("0.01"))
+        terms_changed = (
+            next_type != row.contract_type
+            or next_title != row.title
+            or next_start != row.start_date
+            or end_date_disallowed
+            or next_workplace != row.workplace
+            or next_hours_q != row.weekly_hours
+            or next_salary_q != row.monthly_salary
+            or next_hourly_q != row.hourly_rate
+            or next_prob != row.probation_months
+            or next_notice != row.notice_months
+            or next_tariff != row.tariff_agreement
+        )
+        if terms_changed:
+            raise HrContractStateError(
+                "vilkårene i en signert eller avsluttet arbeidsavtale kan ikke endres direkte. "
+                "Opprett en ny avtale eller tilleggsavtale, eller sett status til «avsluttet» "
+                "ved opphør."
+            )
 
     _validate_contract_terms(
         contract_type=next_type,
@@ -417,6 +468,8 @@ async def update_contract(
         status=next_status,
     )
 
+    row.title = next_title
+    row.workplace = next_workplace
     row.contract_type = next_type
     row.start_date = next_start
     row.end_date = next_end
@@ -425,8 +478,7 @@ async def update_contract(
     row.hourly_rate = quantize_money(next_hourly) if next_hourly is not None else None
     row.probation_months = next_prob
     row.notice_months = next_notice
-    if tariff_agreement is not None:
-        row.tariff_agreement = tariff_agreement.strip()[:160] or None
+    row.tariff_agreement = next_tariff
     if next_status != row.status:
         row.status = next_status
         if next_status == HrContractStatus.SIGNERT.value and row.signed_at is None:
@@ -436,11 +488,15 @@ async def update_contract(
 
 
 async def delete_contract(db: AsyncSession, *, company: Company, contract_id: int) -> None:
-    """Delete an unsigned contract draft. Signed contracts cannot be deleted."""
+    """Delete an unsigned contract draft. Signed or terminated contracts cannot be deleted."""
     row = await get_contract(db, company, contract_id)
-    if row.status == HrContractStatus.SIGNERT.value:
+    if row.signed_at is not None or row.status in (
+        HrContractStatus.SIGNERT.value,
+        HrContractStatus.AVSLUTTET.value,
+    ):
         raise HrContractStateError(
-            "en signert arbeidsavtale kan ikke slettes. Sett status til «avsluttet» ved opphør."
+            "en signert eller avsluttet arbeidsavtale kan ikke slettes. Oppbevar avtalen som "
+            "dokumentasjon."
         )
     await db.delete(row)
     await db.flush()

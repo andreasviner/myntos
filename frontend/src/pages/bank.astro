@@ -1,5 +1,6 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
+import BankPdfImport from '../components/BankPdfImport.astro';
 import BankVoucherMatchDialog from '../components/BankVoucherMatchDialog.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
@@ -33,8 +34,8 @@ import '../styles/account-combo.css';
 
     <div class="bank-intro-row">
       <p class="bank-lead">
-        Avstem bankbevegelser mot bilag og fakturaer, eller importer kontoutskrift (camt.053 eller
-        CSV).
+        Avstem bankbevegelser mot bilag og fakturaer, eller importer kontoutskrift (camt.053, CSV
+        eller PDF).
       </p>
       <details class="page-guide">
         <summary>Slik fungerer bankavstemmingen</summary>
@@ -79,10 +80,10 @@ import '../styles/account-combo.css';
         <summary class="bank-acc-summary">
           <span class="bank-acc-main">
             <span class="bank-acc-title">Importer kontoutskrift</span>
-            <span class="bank-acc-desc">Last opp camt.053 eller CSV fra nettbanken</span>
+            <span class="bank-acc-desc">Last opp camt.053, CSV eller PDF fra nettbanken</span>
           </span>
           <span class="bank-acc-end">
-            <span class="bank-count-pill" id="import-summary-pill" data-no-translate>camt.053 / CSV</span>
+            <span class="bank-count-pill" id="import-summary-pill" data-no-translate>camt.053 / CSV / PDF</span>
             <span class="bank-acc-chevron" aria-hidden="true">
               <svg
                 width="16"
@@ -102,13 +103,13 @@ import '../styles/account-combo.css';
         <div class="bank-acc-body">
           <form id="import-form" novalidate>
             <div class="field">
-              <span class="dropzone-label">Fil fra nettbanken (camt.053 eller CSV)</span>
+              <span class="dropzone-label">Fil fra nettbanken (camt.053, CSV eller PDF)</span>
               <label class="dropzone" id="import-dropzone" for="import-file">
                 <input
                   type="file"
                   name="file"
                   id="import-file"
-                  accept=".xml,.csv,.txt,application/xml,text/xml,text/csv,application/vnd.ms-excel"
+                  accept=".xml,.csv,.txt,.pdf,application/xml,text/xml,text/csv,application/vnd.ms-excel,application/pdf"
                   required
                 />
                 <svg
@@ -126,10 +127,10 @@ import '../styles/account-combo.css';
                   <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
                 </svg>
                 <span class="dropzone-title" id="import-file-title">
-                  Velg camt.053- eller CSV-fil fra nettbanken, eller dra den hit
+                  Velg camt.053-, CSV- eller PDF-fil fra nettbanken, eller dra den hit
                 </span>
                 <span class="dropzone-hint" id="import-file-hint">
-                  ISO 20022 XML (.xml) eller CSV (.csv) fra nettbanken · Klikk for å velge fil
+                  ISO 20022 XML (.xml), CSV (.csv) eller PDF (.pdf) · Klikk for å velge fil
                 </span>
               </label>
               <div class="chosen-file" id="import-chosen" hidden>
@@ -279,6 +280,8 @@ import '../styles/account-combo.css';
               <a href="/organisasjon/#selskap">Legg til kontoen under Selskapet</a>.
             </p>
           </form>
+
+          <BankPdfImport />
         </div>
       </details>
     </section>

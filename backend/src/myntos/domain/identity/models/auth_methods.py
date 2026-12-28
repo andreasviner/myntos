@@ -108,6 +108,9 @@ class TotpLoginChallenge(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
     token_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH))
+    # SHA-256(f"email-otp:{challenge_token}:{digits}") for default email-code
+    # 2FA on verified password accounts; NULL for authenticator-app (TOTP) challenges.
+    email_code_hash: Mapped[str | None] = mapped_column(String(TOKEN_HASH_LENGTH), nullable=True)
     # Preserves the caller's ``issue_bearer_token`` choice from step 1.
     issue_bearer_token: Mapped[bool] = mapped_column(Boolean, default=False)
     attempts: Mapped[int] = mapped_column(Integer, default=0)

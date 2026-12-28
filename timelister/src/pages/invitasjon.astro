@@ -58,8 +58,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
           <input id="su-name" class="input" type="text" required maxlength="200" />
         </div>
         <div class="field">
-          <label for="su-password">Velg passord (minst 12 tegn)</label>
-          <input id="su-password" class="input" type="password" required minlength="12" autocomplete="new-password" />
+          <label id="su-password-label" for="su-password">Velg passord</label>
+          <input id="su-password" class="input" type="password" required autocomplete="new-password" />
         </div>
         <button id="btn-signup-submit" class="btn btn-primary" type="submit">Opprett konto og bli med</button>
       </form>
@@ -106,6 +106,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   let signedInEmail: string | null = null;
   let oauthProviders: AuthProviderInfo[] = [];
   let oauthReturnUrl = '';
+  let passwordMinLength: number | null = null;
 
   function showFatal(msg: string) {
     $('inv-loading').hidden = true;
@@ -160,7 +161,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     }
     const box = $('inv-oauth');
     if (oauthProviders.length > 0 && oauthReturnUrl) {
-      box.innerHTML = '';
+      box.replaceChildren();
       for (const p of oauthProviders) {
         const a = document.createElement('a');
         a.className = 'btn btn-ghost';
@@ -168,6 +169,12 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         a.textContent = t(`Fortsett med ${p.label}`, `Continue with ${p.label}`);
         box.appendChild(a);
       }
+    }
+    if (passwordMinLength !== null) {
+      $('su-password-label').textContent = t(
+        `Velg passord (minst ${passwordMinLength} tegn)`,
+        `Choose password (at least ${passwordMinLength} characters)`,
+      );
     }
   }
 
@@ -278,6 +285,10 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       try {
         const prov = await api.providers();
         oauthProviders = prov.providers;
+        if (typeof prov.password_min_length === 'number' && prov.password_min_length > 0) {
+          passwordMinLength = prov.password_min_length;
+          $<HTMLInputElement>('su-password').minLength = passwordMinLength;
+        }
       } catch {
         // Optional OAuth buttons
       }
@@ -322,7 +333,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 <style>
   .meta-dl {
     display: grid;
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 0.35rem 1rem;
     margin: 0;
     font-size: 0.9rem;
@@ -334,6 +345,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   .meta-dl dd {
     margin: 0;
     color: var(--fg-strong);
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .stack {
     display: flex;

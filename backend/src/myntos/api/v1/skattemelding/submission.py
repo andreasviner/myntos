@@ -20,6 +20,7 @@ from myntos.api.files import file_response
 from myntos.core.clock import utc_now
 from myntos.core.formatting import filename_orgnr
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.errors import NotForAgentKeysError
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.test_company import require_non_test_company
@@ -407,7 +408,9 @@ async def fetch_feedback(
             company.id,
             filing.id,
         )
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error)) from error
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=_redact_text(str(error))
+        ) from error
 
     if not was_filed:
         confirmed_submitted = (
@@ -493,11 +496,27 @@ async def filed_document(
     submission). Never rebuilt from the books: these are the stored bytes.
 
     Refusals: 404 ``skattemelding_filing_not_found``; 404 for a type the
-    filing does not have. Needs ``ledger:read``; a key needs ``read``.
+    filing does not have; for sole proprietorships (ENK), 403
+    ``not_for_agent_keys`` for API keys and 403 ``permission_denied`` without
+    ``ledger:write`` because ENK tax XML embeds the owner's unmasked
+    fødselsnummer. For companies (AS/NUF/SA), needs ``ledger:read`` and key
+    scope ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     company = context.company
     filing = await service.get_filing(db, company, filing_id)
+    is_enk_filing = (
+        service.is_enk(company)
+        or (isinstance(filing.answers, dict) and "naeringstype" in filing.answers)
+        or "skattemeldingPersonlig" in (filing.request_xml or "")
+    )
+    if is_enk_filing:
+        if context.agent_key is not None:
+            raise NotForAgentKeysError(
+                "skattemeldingsdokumenter for enkeltpersonforetak (ENK) inneholder "
+                "fødselsnummer og kan bare lastes ned av et menneske i Myntos."
+            )
+        require_permission(context.membership.role, Permission.LEDGER_WRITE)
     base = f"{filename_orgnr(company.orgnr, company_id=company.id)}-{filing.year}-{filing.id}"
     request = filing.request_xml.encode("utf-8")
     # The envelope holds the skattemelding under its own type

@@ -234,7 +234,9 @@ async def issue_integration_key(
 # --- Every request ----------------------------------------------------------------
 
 
-async def resolve_integration_key(db: AsyncSession, secret: str) -> KeyAccess:
+async def resolve_integration_key(
+    db: AsyncSession, secret: str, *, record_use: bool = True
+) -> KeyAccess:
     """The live integration key behind a secret, and the owner it works as.
 
     One round trip, as :func:`myntos.auth.agent_keys.resolve_access_token`
@@ -279,7 +281,8 @@ async def resolve_integration_key(db: AsyncSession, secret: str) -> KeyAccess:
             "virker ikke. En eier må lage en ny under Innstillinger for selskapet → "
             "Integrasjoner."
         )
-    note_use(key, None, utc_now())
+    if record_use:
+        note_use(key, None, utc_now())
     return KeyAccess(key=key, user=user, role=role, company_name=company_name)
 
 

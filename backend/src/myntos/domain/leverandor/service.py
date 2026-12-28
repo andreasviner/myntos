@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -57,6 +57,7 @@ from myntos.domain.ledger.chart import (
     TAX_CODES_BY_CODE,
 )
 from myntos.domain.ledger.errors import (
+    CashFlowTypeNotAllowedError,
     ChartIncompleteError,
     InvalidAmountError,
     TaxCodeNotAllowedError,
@@ -73,6 +74,7 @@ from myntos.domain.ledger.models import (
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.leverandor.errors import (
+    CreditNoteHasOffsetApplicationsError,
     DuplicateSupplierInvoiceError,
     InvalidSupplierInvoiceError,
     NotASupplierError,
@@ -82,18 +84,10 @@ from myntos.domain.leverandor.errors import (
     SupplierInvoiceNotPayableError,
 )
 from myntos.domain.leverandor.models import (
+    SupplierCreditNoteApplication,
     SupplierInvoice,
     SupplierPrepayment,
     SupplierPrepaymentApplication,
-)
-from myntos.domain.leverandor.settlements import (
-    PayablesSummary as PayablesSummary,
-)
-from myntos.domain.leverandor.settlements import (
-    SupplierInvoiceLineView as SupplierInvoiceLineView,
-)
-from myntos.domain.leverandor.settlements import (
-    SupplierPayment as SupplierPayment,
 )
 from myntos.domain.leverandor.settlements import (
     SupplierPaymentState as SupplierPaymentState,
@@ -102,16 +96,7 @@ from myntos.domain.leverandor.settlements import (
     SupplierSettlement as SupplierSettlement,
 )
 from myntos.domain.leverandor.settlements import (
-    _PaymentVoucherBreakdown as _PaymentVoucherBreakdown,
-)
-from myntos.domain.leverandor.settlements import (
     _signed_inv_amount as _signed_inv_amount,
-)
-from myntos.domain.leverandor.settlements import (
-    _supplier_invoice_query as _supplier_invoice_query,
-)
-from myntos.domain.leverandor.settlements import (
-    _voucher_breakdowns as _voucher_breakdowns,
 )
 from myntos.domain.leverandor.settlements import (
     document_totals_of as document_totals_of,
@@ -508,6 +493,13 @@ async def register_supplier_invoice(
     entry_types = [cashflow.get_type(line.type_code) for line in lines]
     for entry_type in entry_types:
         landbruk.require_segment(company, entry_type.segment)
+        if (
+            entry_type.code == cashflow.PRIVATE_WITHDRAWAL_TYPE_CODE
+            and not cashflow.allows_private_withdrawal(company.organisation_form)
+        ):
+            raise CashFlowTypeNotAllowedError(
+                cashflow.private_withdrawal_refusal_message(company.organisation_form)
+            )
         _check_purchase_type(entry_type, is_credit_note=is_credit_note)
 
     foreign_grosses = [ledger_service._check_gross(line.gross_amount) for line in lines]
@@ -821,6 +813,29 @@ async def reverse_supplier_invoice(
     if current.payment_state is SupplierPaymentState.REVERSERT:
         raise SupplierInvoiceAlreadyReversedError("leverandørfakturaen er allerede reversert")
 
+    has_active_cn_offset = await db.scalar(
+        select(SupplierCreditNoteApplication.id)
+        .where(
+            SupplierCreditNoteApplication.company_id == company.id,
+            SupplierCreditNoteApplication.reversed_by_voucher_id.is_(None),
+            or_(
+                SupplierCreditNoteApplication.credit_note_id == invoice.id,
+                SupplierCreditNoteApplication.supplier_invoice_id == invoice.id,
+            ),
+        )
+        .limit(1)
+    )
+    if has_active_cn_offset is not None:
+        if invoice.is_credit_note:
+            raise CreditNoteHasOffsetApplicationsError(
+                "leverandørkreditnotaen er avregnet mot en eller flere leverandørfakturaer. "
+                "Reverser avregningene først før kreditnotaen kan reverseres"
+            )
+        raise CreditNoteHasOffsetApplicationsError(
+            "leverandørfakturaen er avregnet mot en eller flere leverandørkreditnotaer. "
+            "Reverser avregningene først før fakturaen kan reverseres"
+        )
+
     auto_prepayment_voucher_ids: list[int] = []
     if current.payments or current.paid_amount != ZERO:
         if not current.payments:
@@ -847,6 +862,51 @@ async def reverse_supplier_invoice(
             )
         auto_prepayment_voucher_ids = list(dict.fromkeys(payment_ids))
 
+    # Lock all linked SupplierPrepayment and SupplierPrepaymentApplication rows
+    # in ascending ID order BEFORE acquiring Journal(KJOP) via _next_voucher_number
+    # so the lock order matches apply_prepayment and reverse_application:
+    # SupplierInvoice -> SupplierPrepayment (ASC) -> SupplierPrepaymentApplication (ASC) -> Journal.
+    apps_by_voucher: dict[int, list[SupplierPrepaymentApplication]] = {}
+    if auto_prepayment_voucher_ids:
+        linked_prepayment_ids = sorted(
+            {
+                int(pid)
+                for pid in await db.scalars(
+                    select(SupplierPrepaymentApplication.prepayment_id).where(
+                        SupplierPrepaymentApplication.company_id == company.id,
+                        SupplierPrepaymentApplication.supplier_invoice_id == invoice.id,
+                        SupplierPrepaymentApplication.voucher_id.in_(auto_prepayment_voucher_ids),
+                        SupplierPrepaymentApplication.reversed_by_voucher_id.is_(None),
+                    )
+                )
+            }
+        )
+        if linked_prepayment_ids:
+            await db.execute(
+                select(SupplierPrepayment.id)
+                .where(
+                    SupplierPrepayment.company_id == company.id,
+                    SupplierPrepayment.id.in_(linked_prepayment_ids),
+                )
+                .order_by(SupplierPrepayment.id.asc())
+                .with_for_update()
+            )
+        locked_linked_apps = list(
+            await db.scalars(
+                select(SupplierPrepaymentApplication)
+                .where(
+                    SupplierPrepaymentApplication.company_id == company.id,
+                    SupplierPrepaymentApplication.supplier_invoice_id == invoice.id,
+                    SupplierPrepaymentApplication.voucher_id.in_(auto_prepayment_voucher_ids),
+                    SupplierPrepaymentApplication.reversed_by_voucher_id.is_(None),
+                )
+                .order_by(SupplierPrepaymentApplication.id.asc())
+                .with_for_update()
+            )
+        )
+        for linked_app in locked_linked_apps:
+            apps_by_voucher.setdefault(linked_app.voucher_id, []).append(linked_app)
+
     # Reverse any automatic/linked prepayment application settlement vouchers first
     # inside the same transaction so 2400 and 1480/1570 zero out cleanly.
     for prep_voucher_id in auto_prepayment_voucher_ids:
@@ -872,27 +932,8 @@ async def reverse_supplier_invoice(
         db.add(prep_rev)
         await db.flush()
 
-        linked_apps = list(
-            await db.scalars(
-                select(SupplierPrepaymentApplication)
-                .where(
-                    SupplierPrepaymentApplication.company_id == company.id,
-                    SupplierPrepaymentApplication.supplier_invoice_id == invoice.id,
-                    SupplierPrepaymentApplication.voucher_id == prep_orig.id,
-                    SupplierPrepaymentApplication.reversed_by_voucher_id.is_(None),
-                )
-                .with_for_update()
-            )
-        )
+        linked_apps = apps_by_voucher.get(prep_orig.id, [])
         for linked_app in linked_apps:
-            await db.execute(
-                select(SupplierPrepayment.id)
-                .where(
-                    SupplierPrepayment.id == linked_app.prepayment_id,
-                    SupplierPrepayment.company_id == company.id,
-                )
-                .with_for_update()
-            )
             linked_app.reversed_by_voucher_id = prep_rev.id
         if linked_apps:
             await db.flush()
@@ -920,3 +961,15 @@ async def reverse_supplier_invoice(
 
     updated = await settlement_of(db, company=company, invoice=invoice)
     return invoice, reversal, updated
+
+
+async def resolve_payables_account(db: AsyncSession, company: Company) -> Account:
+    """Return ``company``'s 2400 Leverandørgjeld account, or raise :class:`ChartIncompleteError`."""
+    account = await db.scalar(
+        select(Account).where(
+            Account.company_id == company.id, Account.account_number == PAYABLES_ACCOUNT
+        )
+    )
+    if account is None:
+        raise ChartIncompleteError(f"kontoplanen mangler konto {PAYABLES_ACCOUNT}")
+    return account

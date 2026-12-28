@@ -28,6 +28,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, File, Response, UploadFile, status
 from pydantic import BaseModel
+from sqlalchemy import func, select
 
 from myntos.api.deps import (
     KEY_PREVIEW,
@@ -41,14 +42,15 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.v1.saft_innlesing import (
-    ImportFindingResponse,
     ImportSessions,
     _localize_review,
 )
+from myntos.api.v1.saft_innlesing_schemas import ImportFindingResponse
 from myntos.core.error_messages_en import localize_text
 from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.saft import intake, jobs
 from myntos.saft.documents import Action
+from myntos.saft.errors import InvalidPrintoutError
 from myntos.saft.models import ImportPurpose, ImportStatus, SaftImport
 
 router = APIRouter(tags=["saft"])
@@ -246,6 +248,20 @@ async def upload_printouts(
     away, or for 14 days. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    active_uploads = await db.scalar(
+        select(func.count())
+        .select_from(SaftImport)
+        .where(
+            SaftImport.company_id == context.company.id,
+            SaftImport.purpose == ImportPurpose.VEDLEGG.value,
+            SaftImport.status.in_((ImportStatus.READING, ImportStatus.READY, ImportStatus.POSTING)),
+        )
+    )
+    if (active_uploads or 0) >= 10:
+        raise InvalidPrintoutError(
+            "selskapet har allerede 10 aktive vedleggsopplastinger. "
+            "Slett eller arkiver en eksisterende opplasting før du laster opp en ny."
+        )
     # Release the database connection before validating and uploading up to
     # 200 MB of PDFs to working storage.
     await db.commit()

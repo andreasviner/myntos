@@ -19,7 +19,7 @@ class DoneBy:
     ANNET_PROGRAM = "annet_program"
     # Brønnøysund's register lists the year's annual accounts as received.
     REGNSKAPSREGISTERET = "regnskapsregisteret"
-    # Skatteetaten's Frister API marked the duty as delivered.
+    # Skatteetaten has the month's A-melding (the A07 reconciliation).
     SKATTEETATEN = "skatteetaten"
 
 
@@ -87,6 +87,8 @@ class Frister:
     #: Outcome of optional Skatteetaten Frister API lookup.
     skatteetaten_status: str = "ikke_hentet"
     skatteetaten_melding: str | None = None
+    #: What Skatteetaten's answer lacked: ``skatt``, ``merverdiavgift``, ``forfalte``, ``ukjent``.
+    skatteetaten_mangler: tuple[str, ...] = ()
     #: True when this deployment has Frister configured AND company has an approved systembruker.
     skatteetaten_systembruker_klar: bool = False
 

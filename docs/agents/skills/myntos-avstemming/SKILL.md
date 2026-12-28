@@ -68,6 +68,10 @@ Optional query parameters:
 - `fra_skatteetaten` («Hent åpne krav fra Skatteetaten»): boolean (default
   `false`). When `true`, also queries Skatteetaten's Krav og betalinger API if
   the company has an approved Altinn 3 systembruker ([myntos-meldinger](https://myntos.no/llms/skills/myntos-meldinger.md)).
+  The claims are as they stand today, also when `dato` has passed; `skatt` then
+  has no `difference`. When Skatteetaten's answer lacks some of the claims,
+  `skatt` is `mangler_grunnlag` with the reason in `summary`: never read it as a
+  tax account in order.
 
 The response returns:
 

@@ -562,3 +562,278 @@ def security_event_mail(
             language=language,
         ),
     )
+
+
+def email_change_confirm_mail(
+    *,
+    to: str,
+    full_name: str | None,
+    url: str,
+    expires_at: datetime,
+    language: Language = "nb",
+) -> Mail:
+    """Send the single-use confirmation link to the requested new email address."""
+    en = language == "en"
+    product = brand.brand_name()
+    greeting = _greeting(full_name, language=language)
+    deadline = _format_date(expires_at, language=language)
+    if en:
+        lead = (
+            f"Confirm that you want to change the email address for your {product} account "
+            "to this address."
+        )
+        notes = (
+            f"The link is valid until {deadline}, and can only be used once. Once you confirm "
+            "the change, all active sessions on the account will be signed out.",
+            f"If you did not request an email change for {product}, you can ignore this email. "
+            "Nothing changes until someone follows the link.",
+        )
+        subject = f"Confirm your new email address for {product}"
+        button = "Confirm new email address"
+    else:
+        lead = (
+            f"Bekreft at du vil bytte e-postadresse for {product}-kontoen din til denne adressen."
+        )
+        notes = (
+            f"Lenken virker til {deadline}, og kan bare brukes en gang. Når du bekrefter byttet, "
+            "blir alle aktive innlogginger på kontoen logget ut.",
+            f"Har du ikke bedt om å endre e-postadresse på {product}, kan du se bort fra denne "
+            "e-posten. Ingenting endres før noen følger lenken.",
+        )
+        subject = f"Bekreft ny e-postadresse for {product}"
+        button = "Bekreft ny e-postadresse"
+    text = f"""{greeting}
+
+{lead}
+
+{url}
+
+{notes[0]}
+
+{notes[1]}
+
+{_sign_off(language)}
+"""
+    return _mail(
+        to=to,
+        subject=subject,
+        text=text,
+        html_body=_html(
+            greeting=greeting,
+            lead=lead,
+            button=button,
+            url=url,
+            notes=notes,
+            language=language,
+        ),
+    )
+
+
+def email_change_requested_alert_mail(
+    *,
+    to: str,
+    full_name: str | None,
+    url: str,
+    language: Language = "nb",
+) -> Mail:
+    """Alert the current email address that an email-change request was initiated."""
+    en = language == "en"
+    product = brand.brand_name()
+    greeting = _greeting(full_name, language=language)
+    if en:
+        lead = f"Someone requested to change the email address on your {product} account."
+        notes = (
+            "If this was you, follow the confirmation link sent to the new email address "
+            "(provided it is not already linked to another account). Nothing has changed yet.",
+            "If this was not you, open 'Your account' immediately, sign out all other devices, "
+            "and change your password.",
+        )
+        subject = f"Request to change email address in {product}"
+        button = "Open your account"
+    else:
+        lead = f"Det ble bedt om å endre e-postadressen på {product}-kontoen din."
+        notes = (
+            "Hvis dette var deg, følger du bekreftelseslenken som ble sendt til den nye "
+            "e-postadressen (forutsatt at den ikke allerede er knyttet til en annen konto). "
+            "Ingenting er endret ennå.",
+            "Var dette ikke deg, gå til «Din konto» med en gang, logg ut alle andre enheter "
+            "og bytt passord.",
+        )
+        subject = f"Forespørsel om å endre e-postadresse i {product}"
+        button = "Åpne kontoen din"
+    text = f"""{greeting}
+
+{lead}
+
+{url}
+
+{notes[0]}
+
+{notes[1]}
+
+{_sign_off(language)}
+"""
+    return _mail(
+        to=to,
+        subject=subject,
+        text=text,
+        html_body=_html(
+            greeting=greeting,
+            lead=lead,
+            button=button,
+            url=url,
+            notes=notes,
+            language=language,
+        ),
+    )
+
+
+def email_changed_notice_mail(
+    *,
+    to: str,
+    full_name: str | None,
+    url: str,
+    language: Language = "nb",
+) -> Mail:
+    """Notify the previous email address once an email-change link has been redeemed."""
+    en = language == "en"
+    product = brand.brand_name()
+    contact = brand.contact_email()
+    greeting = _greeting(full_name, language=language)
+    if en:
+        lead = f"The email address on your {product} account has been changed."
+        notes = (
+            "All active sessions on the account have been signed out. Next time you sign in, "
+            "use your new email address.",
+            f"If this was not you, contact us at {contact} immediately.",
+        )
+        subject = f"Your {product} email address has been changed"
+        button = f"Sign in to {product}"
+    else:
+        lead = f"E-postadressen på {product}-kontoen din er nå endret."
+        notes = (
+            "Alle aktive innlogginger på kontoen er logget ut. Neste gang du logger inn, "
+            "bruker du den nye e-postadressen.",
+            f"Var dette ikke deg, ta kontakt med oss på {contact} med en gang.",
+        )
+        subject = f"E-postadressen din i {product} er endret"
+        button = f"Logg inn i {product}"
+    text = f"""{greeting}
+
+{lead}
+
+{url}
+
+{notes[0]}
+
+{notes[1]}
+
+{_sign_off(language)}
+"""
+    return _mail(
+        to=to,
+        subject=subject,
+        text=text,
+        html_body=_html(
+            greeting=greeting,
+            lead=lead,
+            button=button,
+            url=url,
+            notes=notes,
+            language=language,
+        ),
+    )
+
+
+def login_code_mail(
+    *,
+    to: str,
+    full_name: str | None,
+    code: str,
+    minutes: int,
+    language: Language = "nb",
+) -> Mail:
+    """Send a 6-digit single-use sign-in code for default email 2FA.
+
+    Carries no clickable sign-in link so mail security scanners can never
+    auto-complete second-factor authentication by prefetching URLs.
+    """
+    en = language == "en"
+    product = brand.brand_name()
+    greeting = _greeting(full_name, language=language)
+    digits = "".join(ch for ch in code if ch.isdigit())
+    formatted_code = f"{digits[:3]} {digits[3:]}" if len(digits) == 6 else code
+    ink = brand.ink_color()
+    cid = brand.logo_cid()
+    width = brand.logo_width()
+    html_lang = "en" if en else "nb"
+
+    if en:
+        subject = f"Your {product} sign-in code: {formatted_code}"
+        lead = f"Use this one-time code to finish signing in to {product}:"
+        notes = (
+            f"The code is valid for {minutes} minutes and can only be used once.",
+            "If you did not try to sign in, someone may have your password. "
+            "Do not share this code with anyone, and change your password right away.",
+        )
+    else:
+        subject = f"Engangskode for innlogging i {product}: {formatted_code}"
+        lead = f"Bruk denne engangskoden for å fullføre innloggingen i {product}:"
+        notes = (
+            f"Koden er gyldig i {minutes} minutter og kan bare brukes en gang.",
+            "Prøvde du ikke å logge inn, kan noen ha fått tak i passordet ditt. "
+            "Ikke del denne koden med noen, og bytt passord med en gang.",
+        )
+
+    text = f"""{greeting}
+
+{lead}
+
+{formatted_code}
+
+{notes[0]}
+
+{notes[1]}
+
+{_sign_off(language)}
+"""
+    notes_markup = "".join(
+        f'<p style="margin:0 0 10px;font-size:0.85rem;color:{_QUIET};">{html.escape(note)}</p>'
+        for note in notes
+    )
+    html_body = f"""<!doctype html>
+<html lang="{html_lang}">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light" />
+    <meta name="supported-color-schemes" content="light" />
+  </head>
+  <body style="margin:0;padding:24px;background:#f6f6f4;
+               font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+               color:{ink};line-height:1.55;">
+    <div style="max-width:34rem;margin:0 auto;background:#fff;border:1px solid #e4e4df;
+                border-radius:12px;padding:28px;">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0"
+             style="margin:0 0 24px;border-collapse:collapse;">
+        <tr>
+          <td style="padding:0 10px 0 0;vertical-align:middle;">
+            <img src="cid:{cid}" alt="{html.escape(product)}" width="{width}" height="{width}"
+                 style="display:block;width:{width}px;height:{width}px;border:0;" />
+          </td>
+          <td style="vertical-align:middle;font-size:1.35rem;font-weight:700;
+                     letter-spacing:-0.01em;color:{ink};">{html.escape(product)}</td>
+        </tr>
+      </table>
+      <p style="margin:0 0 8px;font-size:0.95rem;color:{_QUIET};">{html.escape(greeting)}</p>
+      <p style="margin:0 0 18px;font-size:1.05rem;font-weight:600;line-height:1.4;
+                color:{ink};">{html.escape(lead)}</p>
+      <div style="margin:0 0 22px;padding:16px 20px;background:#f4f6f5;border:1px solid #dfe5e2;
+                  border-radius:10px;text-align:center;font-family:ui-monospace,SFMono-Regular,
+                  Menlo,Monaco,Consolas,monospace;font-size:1.85rem;font-weight:700;
+                  letter-spacing:0.18em;color:{ink};">{html.escape(formatted_code)}</div>
+      {notes_markup}
+    </div>
+  </body>
+</html>
+"""
+    return _mail(to=to, subject=subject, text=text, html_body=html_body)

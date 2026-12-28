@@ -21,6 +21,7 @@ must keep them for five years.
 - «Hvordan bytter jeg fra Fiken til Myntos?»
 - «Kan Myntos importere SAF-T?»
 - «Når er det lurt å bytte regnskapsprogram?»
+- «Hva skjer med en ubetalt faktura sendt fra mitt tidligere program hvis jeg avslutter kontoen der?»
 - "How do I move my accounting to Myntos?"
 
 ## Before they start
@@ -106,6 +107,14 @@ Then, under «Slik starter du i Myntos»:
   requires both.
 - **Payroll, timesheets and projects are outside SAF-T Regnskap.** Export
   what they need from those parts separately.
+- **Unpaid invoices already sent from the old program:** An invoice that was
+  already issued and sent remains legally valid and payable to the company's
+  bank account even after the old subscription is cancelled (unless the old
+  provider routed payment through its own factoring/collection account or a
+  provider-hosted portal link). Download the sent invoice PDF and SAF-T export
+  before closing the old account, and when the customer pays later, register
+  the payment in Myntos on `1500` using «Kundefordring (innbetaling, konto
+  1500)» on `/kontantstrom/` or `/bank/` so revenue is not double-booked.
 - **SAF-T versions:** v1.30 for periods up to and including 2026, v1.40 for
   periods from 1 January 2027, if the old program asks.
 

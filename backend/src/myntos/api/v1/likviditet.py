@@ -66,9 +66,10 @@ UseLiveBankBalanceQuery = Annotated[
     bool,
     Query(
         description=(
-            "Start the forecast from the live PSD2 bank balance (available NOK balance, or "
-            "booked NOK balance if available is unavailable) instead of the GL bank balance. "
-            "Falls back cleanly to GL with a warning when no live PSD2 NOK balance is available."
+            "Start the forecast from the last balance of connected bank accounts (PSD2 or a "
+            "direct bank connection; available NOK balance, or booked NOK balance when that is "
+            "all the bank gives) instead of the GL bank balance. Falls back cleanly to GL with "
+            "a warning when no connected account has a NOK balance."
         ),
     ),
 ]
@@ -84,7 +85,7 @@ class CashAccountBalanceResponse(BaseModel):
 
 
 class LiveBankAccountSnapshotResponse(BaseModel):
-    connected_account_id: int
+    connected_account_id: int | None
     name: str | None
     account: str | None
     currency: str
@@ -92,7 +93,8 @@ class LiveBankAccountSnapshotResponse(BaseModel):
     available_balance: Decimal | None
     balance_fetched_at: datetime | None
     last_synced_at: datetime | None
-    consent_status: str
+    consent_status: str | None
+    balance_date: date | None
 
 
 class CashForecastEventResponse(BaseModel):
@@ -238,6 +240,7 @@ def _forecast_resp(forecast: likviditet_service.CashForecast) -> CashForecastRes
                 balance_fetched_at=acc.balance_fetched_at,
                 last_synced_at=acc.last_synced_at,
                 consent_status=acc.consent_status,
+                balance_date=acc.balance_date,
             )
             for acc in forecast.live_bank_accounts
         ],
@@ -279,11 +282,12 @@ async def get_cash_forecast(
       up to ``as_of`` across 1920 Bankinnskudd, 1900 Kontanter, any other 19xx
       asset cash accounts, and any account marked ``is_bank_account``
       (always preserved in ``gl_opening_balance``). When ``bruk_banksaldo=true``
-      and a live PSD2 NOK balance is cached on connected accounts, starts from
+      and a connected bank account has a stored NOK balance, starts from
       ``live_available_total`` (or ``live_booked_total``) and sets
       ``opening_balance_source="live_bank"``.
-    - **Live PSD2 bank context** (when bank connections exist): returns cached
-      per-account balances (``live_bank_accounts``), NOK totals
+    - **Bank context** (when the bank is connected, over PSD2 or directly): returns
+      stored per-account balances (``live_bank_accounts``; ``connected_account_id``
+      and ``consent_status`` are null for a direct bank connection), NOK totals
       (``live_booked_total``, ``live_available_total``), GL-vs-bank difference
       (``gl_vs_live_bank_diff``), and non-final outgoing PSD2 payments
       (``pending_psd2_payments_count``, ``pending_psd2_payments_total``).
@@ -328,7 +332,7 @@ async def get_cash_forecast(
         include_recurring=inkluder_faste,
         include_payroll=inkluder_lonn,
         include_mva=inkluder_mva,
-        use_live_bank_balance=bruk_banksaldo and show_psd2,
+        use_live_bank_balance=bruk_banksaldo,
         include_psd2=show_psd2,
     )
     return _forecast_resp(forecast)
@@ -353,8 +357,8 @@ async def get_cash_forecast_csv(
 
     UTF-8 with BOM, semicolon delimiter, Norwegian comma decimals, CRLF endings,
     and spreadsheet formula-injection protection on untrusted free-text columns.
-    Contains summary KPIs, bank account breakdown, optional live PSD2 bank
-    balances, weekly and monthly timelines, chronological cash events with
+    Contains summary KPIs, bank account breakdown, balances of connected bank
+    accounts, weekly and monthly timelines, chronological cash events with
     running balance, and any overdue open items.
 
     Needs ``ledger:read`` (readable by ``revisor`` and ``viewer``); a key needs
@@ -369,7 +373,7 @@ async def get_cash_forecast_csv(
         include_recurring=inkluder_faste,
         include_payroll=inkluder_lonn,
         include_mva=inkluder_mva,
-        use_live_bank_balance=bruk_banksaldo and show_psd2,
+        use_live_bank_balance=bruk_banksaldo,
         include_psd2=show_psd2,
     )
     content = likviditet_export.render_cash_forecast_csv(context.company, forecast)

@@ -8,8 +8,10 @@
  * third-party data and is rendered strictly via `textContent`.
  */
 
-import type { DialogSummary, KravItem } from './api';
+import { formatOreBigInt } from './amount';
+import type { DialogSummary, KravItem, KravMangel, KravOgBetalinger } from './api';
 import { kontonummer } from './format';
+import { safeExternalHttpsUrl } from './links';
 
 export type DialogTone = 'attention' | 'unread' | 'done' | 'neutral';
 export type KravTone = 'over' | 'open' | 'done';
@@ -78,11 +80,7 @@ export function parseOre(amount: string): bigint {
 
 /** Format integer ore back into a two-decimal string (`"1250.50"`). */
 export function formatOreAsDecimal(ore: bigint): string {
-  const negative = ore < 0n;
-  const abs = negative ? -ore : ore;
-  const whole = abs / 100n;
-  const frac = (abs % 100n).toString().padStart(2, '0');
-  return `${negative ? '-' : ''}${whole.toString()}.${frac}`;
+  return formatOreBigInt(ore);
 }
 
 /** Exact sum of decimal amount strings without floating point. */
@@ -130,26 +128,36 @@ export function kravStatusTone(krav: KravItem, todayIso: string): KravTone {
   return 'open';
 }
 
+/** Whether Skatteetaten's answer was read in full for every one of these parts. */
+export function isComplete(
+  data: Pick<KravOgBetalinger, 'mangler'>,
+  parts: readonly KravMangel['omraade'][],
+): boolean {
+  return !(data.mangler ?? []).some((item) => parts.includes(item.omraade));
+}
+
+/**
+ * Which cash flow type books the payment of a claim. The description follows the
+ * page's language, so the words are matched in both.
+ */
+export function inferCashFlowTypeForKrav(item: Pick<KravItem, 'kravtype' | 'beskrivelse'>): string {
+  const text = `${item.kravtype} ${item.beskrivelse}`.toLowerCase();
+  if (/mva|merverdiavgift|value added tax|\bvat\b/.test(text)) return 'mva_oppgjor';
+  if (/forskuddstrekk|skattetrekk|withholding|tax deduction/.test(text)) return 'forskuddstrekk';
+  if (/arbeidsgiveravgift|\baga\b|national insurance/.test(text)) {
+    return 'arbeidsgiveravgift_oppgjor';
+  }
+  if (/forskuddsskatt|advance tax/.test(text)) return 'forskuddsskatt';
+  return 'skatt_oppgjor';
+}
+
 /** Format an account number for display or return empty string when absent. */
 export function formatAccountNumber(account: string | null): string {
   if (account === null || !account.trim()) return '';
   return kontonummer(account);
 }
 
-/** Defense-in-depth client check: only allow `https:` links from external APIs. */
+/** Defense-in-depth client check: only allow `https://` links from external APIs. */
 export function isSafeExternalUrl(url: string | null): boolean {
-  if (url === null) return false;
-  const trimmed = url.trim();
-  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return (
-      parsed.protocol === 'https:' &&
-      parsed.hostname !== '' &&
-      parsed.username === '' &&
-      parsed.password === ''
-    );
-  } catch {
-    return false;
-  }
+  return safeExternalHttpsUrl(url) !== null;
 }

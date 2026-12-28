@@ -488,7 +488,7 @@ def test_likviditet_live_psd2_context_warnings_and_bruk_banksaldo_recalculation(
     assert fb["live_booked_total"] is None
     assert fb["live_available_total"] is None
     assert fb["gl_vs_live_bank_diff"] is None
-    assert any("sanntidssaldo" in w.lower() for w in fb["warnings"])
+    assert any("tilkoblet bank" in w for w in fb["warnings"])
 
     r_fallback_en = client.get(
         f"/api/v1/companies/{cid}/likviditet",
@@ -497,7 +497,7 @@ def test_likviditet_live_psd2_context_warnings_and_bruk_banksaldo_recalculation(
     )
     assert r_fallback_en.status_code == 200, r_fallback_en.text
     assert any(
-        "No real-time NOK balance from bank connection (PSD2) is available yet." in w
+        "No NOK balance from a connected bank is available yet." in w
         for w in r_fallback_en.json()["warnings"]
     )
 
@@ -606,8 +606,8 @@ def test_likviditet_live_psd2_context_warnings_and_bruk_banksaldo_recalculation(
     assert r_csv.status_code == 200
     csv_text = r_csv.content.decode("utf-8-sig")
     assert "30000,00" in csv_text
-    assert "sanntidssaldo PSD2" in csv_text
-    assert "Sanntidssaldo fra bankkobling (PSD2)" in csv_text
+    assert "saldo fra banken" in csv_text
+    assert "Saldo fra tilkoblet bank" in csv_text
 
 
 # ---------------------------------------------------------------------------

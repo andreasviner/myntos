@@ -27,8 +27,11 @@ Key invariants:
 
 from __future__ import annotations
 
+import hmac
+import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -105,12 +108,31 @@ class IssuedTotpChallenge:
 
 
 @dataclass(frozen=True)
+class IssuedEmailOtpChallenge:
+    """Opaque step-2 login challenge paired with a 6-digit emailed one-time code."""
+
+    token: str
+    code: str
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
 class VerifiedTotpLogin:
-    """Outcome of a successful step-2 TOTP or recovery-code login."""
+    """Outcome of a successful step-2 TOTP, recovery-code, or email-OTP login."""
 
     user: User
     issue_bearer_token: bool
     used_recovery_code: bool
+    method: Literal["totp", "email"] = "totp"
+
+
+def _hash_email_otp(challenge_token: str, digits: str) -> str:
+    """Bind a 6-digit email OTP to its 256-bit challenge token before hashing.
+
+    Salting with the opaque challenge token (which is never stored in plaintext)
+    prevents offline brute-forcing of the 10^6 code space from a database dump.
+    """
+    return hash_token(f"email-otp:{challenge_token}:{digits}")
 
 
 async def has_confirmed_totp(db: AsyncSession, user_id: int) -> bool:
@@ -421,6 +443,43 @@ async def issue_login_challenge(
     return IssuedTotpChallenge(token=token, expires_at=expires_at)
 
 
+async def issue_email_otp_challenge(
+    db: AsyncSession, user: User, *, issue_bearer_token: bool
+) -> IssuedEmailOtpChallenge:
+    """Create a 10-minute single-use email-OTP challenge after password verification.
+
+    Retires any earlier unspent email-OTP challenges for ``user`` so only the
+    most recently emailed 6-digit code works.
+    """
+    settings = get_settings()
+    now = utc_now()
+    await db.execute(
+        delete(TotpLoginChallenge).where(
+            TotpLoginChallenge.user_id == user.id,
+            or_(
+                TotpLoginChallenge.expires_at <= now,
+                TotpLoginChallenge.email_code_hash.is_not(None),
+            ),
+        )
+    )
+    token = generate_token()
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    expires_at = now + timedelta(minutes=settings.email_otp_lifetime_minutes)
+    db.add(
+        TotpLoginChallenge(
+            user_id=user.id,
+            token_hash=hash_token(token),
+            email_code_hash=_hash_email_otp(token, code),
+            issue_bearer_token=issue_bearer_token,
+            attempts=0,
+            created_at=now,
+            expires_at=expires_at,
+        )
+    )
+    await db.flush()
+    return IssuedEmailOtpChallenge(token=token, code=code, expires_at=expires_at)
+
+
 async def verify_login_challenge(
     db: AsyncSession, *, challenge_token: str, code: str
 ) -> VerifiedTotpLogin:
@@ -431,10 +490,9 @@ async def verify_login_challenge(
         "innloggingssteget er ugyldig eller utløpt. Logg inn på nytt med e-post og passord."
     )
 
+    token = challenge_token.strip()
     challenge = await db.scalar(
-        select(TotpLoginChallenge).where(
-            TotpLoginChallenge.token_hash == hash_token(challenge_token)
-        )
+        select(TotpLoginChallenge).where(TotpLoginChallenge.token_hash == hash_token(token))
     )
     if (
         challenge is None
@@ -455,8 +513,14 @@ async def verify_login_challenge(
     if user.locked_until is not None and as_utc(user.locked_until) > now:
         raise AccountLockedError("kontoen er midlertidig låst etter for mange forsøk")
 
+    is_email_otp = challenge.email_code_hash is not None
     totp_row = await _get_user_totp(db, user.id)
-    if totp_row is None or totp_row.confirmed_at is None:
+    if is_email_otp:
+        # Fail closed if the address is no longer verified or the user enrolled
+        # authenticator-app TOTP since step 1.
+        if user.email_verified_at is None or (totp_row is not None and totp_row.confirmed_at):
+            raise invalid_challenge
+    elif totp_row is None or totp_row.confirmed_at is None:
         raise invalid_challenge
 
     # Atomically claim one attempt slot BEFORE verifying the code so concurrent
@@ -476,48 +540,56 @@ async def verify_login_challenge(
     if claimed_attempts is None:
         raise invalid_challenge
 
-    # 1. Try 6-digit TOTP code with +-1 step skew and monotonic replay check.
-    secret = open_secret(totp_row.secret_encrypted)
-    matched_step = verify_totp(secret, code, now=now, last_used_step=totp_row.last_used_step)
     verified_ok = False
     used_recovery = False
 
-    if matched_step is not None:
-        # Conditional update guarantees two concurrent requests carrying the
-        # same 6-digit code cannot both succeed.
-        updated = await db.execute(
-            update(UserTotp)
-            .where(
-                UserTotp.id == totp_row.id,
-                or_(UserTotp.last_used_step.is_(None), UserTotp.last_used_step < matched_step),
-            )
-            .values(last_used_step=matched_step)
-        )
-        if getattr(updated, "rowcount", 0) == 1:
-            verified_ok = True
+    if is_email_otp:
+        cleaned = "".join(ch for ch in code if ch not in " \t\r\n-")
+        expected_hash = challenge.email_code_hash or ""
+        if len(cleaned) == 6 and cleaned.isdigit():
+            verified_ok = hmac.compare_digest(expected_hash, _hash_email_otp(token, cleaned))
+    else:
+        assert totp_row is not None  # noqa: S101 - guarded above
+        # 1. Try 6-digit TOTP code with +-1 step skew and monotonic replay check.
+        secret = open_secret(totp_row.secret_encrypted)
+        matched_step = verify_totp(secret, code, now=now, last_used_step=totp_row.last_used_step)
 
-    # 2. Fall back to single-use recovery code if TOTP did not match.
-    if not verified_ok:
-        digest = hash_recovery_code(code)
-        recovery_row = await db.scalar(
-            select(UserRecoveryCode).where(
-                UserRecoveryCode.user_id == user.id,
-                UserRecoveryCode.code_hash == digest,
-                UserRecoveryCode.consumed_at.is_(None),
-            )
-        )
-        if recovery_row is not None:
-            spent = await db.execute(
-                update(UserRecoveryCode)
+        if matched_step is not None:
+            # Conditional update guarantees two concurrent requests carrying the
+            # same 6-digit code cannot both succeed.
+            updated = await db.execute(
+                update(UserTotp)
                 .where(
-                    UserRecoveryCode.id == recovery_row.id,
+                    UserTotp.id == totp_row.id,
+                    or_(UserTotp.last_used_step.is_(None), UserTotp.last_used_step < matched_step),
+                )
+                .values(last_used_step=matched_step)
+            )
+            if getattr(updated, "rowcount", 0) == 1:
+                verified_ok = True
+
+        # 2. Fall back to single-use recovery code if TOTP did not match.
+        if not verified_ok:
+            digest = hash_recovery_code(code)
+            recovery_row = await db.scalar(
+                select(UserRecoveryCode).where(
+                    UserRecoveryCode.user_id == user.id,
+                    UserRecoveryCode.code_hash == digest,
                     UserRecoveryCode.consumed_at.is_(None),
                 )
-                .values(consumed_at=now)
             )
-            if getattr(spent, "rowcount", 0) == 1:
-                verified_ok = True
-                used_recovery = True
+            if recovery_row is not None:
+                spent = await db.execute(
+                    update(UserRecoveryCode)
+                    .where(
+                        UserRecoveryCode.id == recovery_row.id,
+                        UserRecoveryCode.consumed_at.is_(None),
+                    )
+                    .values(consumed_at=now)
+                )
+                if getattr(spent, "rowcount", 0) == 1:
+                    verified_ok = True
+                    used_recovery = True
 
     if not verified_ok:
         if int(claimed_attempts) >= settings.totp_challenge_max_attempts:
@@ -533,7 +605,9 @@ async def verify_login_challenge(
         # Committed here so both the challenge attempt cap and the per-account
         # lockout survive the request's rollback.
         await db.commit()
-        raise InvalidTotpCodeError("feil engangskode eller gjenopprettingskode")
+        raise InvalidTotpCodeError(
+            "feil engangskode" if is_email_otp else "feil engangskode eller gjenopprettingskode"
+        )
 
     # Atomically consume the challenge so two simultaneous valid codes on the
     # same challenge token cannot mint two sessions.
@@ -553,4 +627,5 @@ async def verify_login_challenge(
         user=user,
         issue_bearer_token=challenge.issue_bearer_token,
         used_recovery_code=used_recovery,
+        method="email" if is_email_otp else "totp",
     )

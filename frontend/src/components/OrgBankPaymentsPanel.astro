@@ -1,0 +1,361 @@
+{/* 4. Direkte bankbetaling (flyttet fra /betalinger/) */}
+<details class="org-bank-section" id="bank-payments-panel">
+  <summary class="org-bank-section-summary">
+    <div class="org-bank-section-heading">
+      <h3>Direkte bankbetaling</h3>
+      <span class="org-bank-section-sub">
+        Opprett manuelle betalinger og godkjenn ventende betalinger med BankID.
+      </span>
+    </div>
+    <div class="org-bank-section-meta">
+      <span class="org-bank-pill org-bank-pill-neutral" id="bank-payments-summary-pill">
+        Ingen ventende
+      </span>
+      <svg
+        class="org-bank-chevron"
+        width="16"
+        height="16"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M4 6l4 4 4-4"></path>
+      </svg>
+    </div>
+  </summary>
+
+  <div class="org-bank-section-body">
+    <div class="org-bank-upgrade-inline" id="bank-pay-ais-only-notice" hidden>
+      <p class="card-hint org-bank-small org-bank-prose">
+        Selskapet er koblet til med kun kontoutskrifter og saldo. Start oppsett hos vår
+        betalingspartner ZTL for å betale faktura, lønn og MVA direkte fra Myntos.
+      </p>
+      <button type="button" class="btn btn-ghost btn-small" id="bank-pay-upgrade-btn">
+        Start oppsett hos ZTL ↗
+      </button>
+    </div>
+    <p class="card-hint org-bank-small org-bank-prose">
+      Opprett innenlandsbetalinger, betalingskurver, utenlandsbetalinger med valutakurs eller
+      lønnsutbetalinger direkte mot banken. Opprettelse og BankID-godkjenning er to separate steg,
+      slik at avbrutt signering eller to-personers godkjenning alltid kan gjenopptas her.
+    </p>
+
+    <div id="bank-pay-creator" class="org-bank-pay-creator" hidden>
+      <h4 class="org-bank-block-title">Opprett ny betaling</h4>
+      <div class="org-bank-fee-gate-cue" id="bank-pay-fee-gate-notice" hidden>
+        <p class="org-bank-small org-bank-prose">
+          Godta gebyravtalen i «Priser og gebyravtale for bankbetalinger» over før du sender
+          utgående betalinger.
+        </p>
+        <button type="button" class="btn btn-ghost btn-small" id="bank-pay-jump-fee">
+          Gå til gebyravtale
+        </button>
+      </div>
+      <p class="card-hint org-bank-small org-bank-fee-est" id="bank-pay-fee-estimate"></p>
+      <div class="org-bank-narrow-field org-bank-select-field">
+        <label class="field">
+          <span>Betal fra tilkoblet bankkonto</span>
+          <select id="bank-pay-source-account">
+            <option value="">Ingen aktiv konto ennå</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="org-bank-mode-bar" role="group" aria-label="Betalingstype for bankbetaling">
+        <button
+          type="button"
+          class="btn btn-ghost btn-small org-bank-mode-btn"
+          data-bank-pay-mode="domestic"
+          aria-pressed="true"
+        >
+          Innenlands / kurv
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small org-bank-mode-btn"
+          data-bank-pay-mode="cross_border"
+          aria-pressed="false"
+        >
+          Utland / valuta
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small org-bank-mode-btn"
+          data-bank-pay-mode="payroll"
+          aria-pressed="false"
+        >
+          Lønnsutbetaling
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small org-bank-mode-btn"
+          data-bank-pay-mode="batch"
+          aria-pressed="false"
+        >
+          Send godkjent bunt
+        </button>
+      </div>
+
+      {/* Innenlands / betalingskurv */}
+      <form id="bank-domestic-form" class="org-bank-subform" novalidate>
+        <div class="org-bank-form-grid">
+          <label class="field">
+            <span>Mottakers navn</span>
+            <input
+              type="text"
+              id="bank-dom-name"
+              maxlength="140"
+              placeholder="F.eks. Leverandør AS"
+            />
+          </label>
+          <label class="field">
+            <span>Kontonummer (11 sifre eller IBAN)</span>
+            <input
+              type="text"
+              id="bank-dom-account"
+              maxlength="34"
+              placeholder="1234.56.78903"
+            />
+          </label>
+          <label class="field">
+            <span>Beløp</span>
+            <input type="text" id="bank-dom-amount" inputmode="decimal" placeholder="0,00" />
+          </label>
+          <label class="field">
+            <span>Forfallsdato</span>
+            <input type="date" id="bank-dom-due" />
+          </label>
+          <label class="field">
+            <span>KID (valgfritt)</span>
+            <input
+              type="text"
+              id="bank-dom-kid"
+              maxlength="25"
+              inputmode="numeric"
+              placeholder="Brukes i stedet for melding"
+            />
+          </label>
+          <label class="field">
+            <span>Melding (hvis uten KID)</span>
+            <input type="text" id="bank-dom-msg" maxlength="140" placeholder="Faktura 1042" />
+          </label>
+        </div>
+        <div class="org-knapperad">
+          <button type="button" class="btn btn-ghost btn-small" id="bank-dom-add-basket">
+            Legg til i kurv
+          </button>
+          <button type="submit" class="btn btn-primary btn-small" id="bank-dom-submit">
+            Opprett betaling i bank
+          </button>
+        </div>
+        <ul class="org-bank-staged-list" id="bank-basket-list" hidden></ul>
+      </form>
+
+      {/* Utenlandsbetaling / valuta (SPOT / FWD) */}
+      <form id="bank-intl-form" class="org-bank-subform" hidden novalidate>
+        <p class="card-hint org-bank-small org-bank-prose">
+          Internasjonal betalingstjeneste er stengt fredag kl. 23:00 til mandag kl. 08:00.
+          SPOT-betalinger etter fredag kl. 16:00 utføres mandag. Ved valutaveksling inngås bindende
+          valutakursavtale med tidsbegrenset kurs og kanselleringsgebyr ved avbrudd.
+        </p>
+        <div class="org-bank-form-grid">
+          <label class="field">
+            <span>Mottakers navn</span>
+            <input
+              type="text"
+              id="bank-intl-name"
+              maxlength="140"
+              placeholder="F.eks. Example GmbH"
+            />
+          </label>
+          <label class="field">
+            <span>Mottakerland (ISO-2)</span>
+            <select id="bank-intl-country">
+              <option value="SE">Sverige (SE)</option>
+              <option value="DK">Danmark (DK)</option>
+              <option value="DE">Tyskland (DE)</option>
+              <option value="GB">Storbritannia (GB)</option>
+              <option value="US">USA (US)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Valuta</span>
+            <select id="bank-intl-currency">
+              <option value="EUR">EUR</option>
+              <option value="SEK">SEK</option>
+              <option value="DKK">DKK</option>
+              <option value="USD">USD</option>
+              <option value="GBP">GBP</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>IBAN eller kontonummer</span>
+            <input
+              type="text"
+              id="bank-intl-account"
+              maxlength="34"
+              placeholder="DE89370400440532013000"
+            />
+          </label>
+          <label class="field">
+            <span>BIC/SWIFT</span>
+            <input type="text" id="bank-intl-bic" maxlength="11" placeholder="COBADEFFXXX" />
+          </label>
+          <label class="field">
+            <span>Beløp i mottakervaluta</span>
+            <input type="text" id="bank-intl-amount" inputmode="decimal" placeholder="0,00" />
+          </label>
+          <label class="field">
+            <span>Forfallsdato (SPOT eller termin FWD)</span>
+            <input type="date" id="bank-intl-due" />
+          </label>
+          <label class="field">
+            <span>Melding til mottaker</span>
+            <input
+              type="text"
+              id="bank-intl-msg"
+              maxlength="140"
+              placeholder="Invoice 2026-88"
+            />
+          </label>
+          <label class="field">
+            <span>Mottakers gateadresse</span>
+            <input type="text" id="bank-intl-street" maxlength="70" placeholder="Hauptstrasse" />
+          </label>
+          <label class="field">
+            <span>Postnummer og by</span>
+            <input type="text" id="bank-intl-city" maxlength="50" placeholder="10115 Berlin" />
+          </label>
+        </div>
+        <div class="org-knapperad">
+          <button type="button" class="btn btn-ghost btn-small" id="bank-intl-add-basket">
+            Legg til i kurv
+          </button>
+          <button type="submit" class="btn btn-primary btn-small" id="bank-intl-submit">
+            Hent kurs og opprett utenlandsbetaling
+          </button>
+        </div>
+      </form>
+
+      {/* Lønnsutbetaling */}
+      <form id="bank-payroll-form" class="org-bank-subform" hidden novalidate>
+        <p class="card-hint org-bank-small org-bank-prose">
+          Lønn med utbetaling i dag må opprettes før kl. 11:00 (krediteres ca. kl. 15:30). Lønn
+          opprettet før kl. 23:59 med forfall i morgen krediteres normalt kl. 09:30–10:00. Norske og
+          utenlandske lønnsutbetalinger splittes automatisk i to separate BankID-signeringer.
+        </p>
+        <div class="org-bank-form-grid">
+          <label class="field">
+            <span>Utbetalingsdato</span>
+            <input type="date" id="bank-pay-sal-due" />
+          </label>
+          <label class="field">
+            <span>Ansatt navn</span>
+            <input
+              type="text"
+              id="bank-pay-sal-name"
+              maxlength="140"
+              placeholder="Kari Nordmann"
+            />
+          </label>
+          <label class="field">
+            <span>Kontonummer / IBAN</span>
+            <input
+              type="text"
+              id="bank-pay-sal-acct"
+              maxlength="34"
+              placeholder="1234.56.78903"
+            />
+          </label>
+          <label class="field">
+            <span>Beløp</span>
+            <input
+              type="text"
+              id="bank-pay-sal-amount"
+              inputmode="decimal"
+              placeholder="0,00"
+            />
+          </label>
+          <label class="field">
+            <span>Land</span>
+            <select id="bank-pay-sal-country">
+              <option value="NO">Norge (NO)</option>
+              <option value="SE">Sverige (SE)</option>
+              <option value="DK">Danmark (DK)</option>
+              <option value="DE">Tyskland (DE)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Valuta</span>
+            <select id="bank-pay-sal-currency">
+              <option value="NOK">NOK</option>
+              <option value="EUR">EUR</option>
+              <option value="SEK">SEK</option>
+              <option value="DKK">DKK</option>
+            </select>
+          </label>
+        </div>
+        <div class="org-knapperad">
+          <button type="button" class="btn btn-ghost btn-small" id="bank-sal-add-recipient">
+            Legg til ansatt
+          </button>
+          <button type="submit" class="btn btn-primary btn-small" id="bank-sal-submit">
+            Opprett lønnsutbetaling
+          </button>
+        </div>
+        <ul class="org-bank-staged-list" id="bank-sal-list" hidden></ul>
+      </form>
+
+      {/* Send godkjent betalingsbunt */}
+      <form id="bank-batch-form" class="org-bank-subform" hidden novalidate>
+        <div class="org-bank-narrow-field org-bank-select-field">
+          <label class="field">
+            <span>Velg godkjent betalingsbunt</span>
+            <select id="bank-batch-select">
+              <option value="">Ingen godkjente betalingsbunter</option>
+            </select>
+          </label>
+        </div>
+        <div class="org-knapperad">
+          <button type="submit" class="btn btn-primary btn-small" id="bank-batch-submit">
+            Send betalingsbunt til bank
+          </button>
+        </div>
+      </form>
+
+      <p class="status" id="bank-pay-create-status" role="status" hidden></p>
+      <ul class="org-bank-warnings" id="bank-pay-warnings" hidden></ul>
+    </div>
+
+    <div class="org-bank-pay-list-block">
+      <h4 class="org-bank-block-title">Opprettede bankbetalinger</h4>
+      <div id="bank-approve-bar" class="org-bank-approve-bar" hidden>
+        <label class="org-agent-check" id="bank-fx-terms-wrap" hidden>
+          <input type="checkbox" id="bank-fx-terms-check" />
+          <span>
+            Jeg bekrefter at jeg inngår en bindende valutakursavtale og er kjent med at
+            kansellering kan medføre kanselleringsgebyr.
+          </span>
+        </label>
+        <div class="org-knapperad">
+          <button
+            type="button"
+            class="btn btn-primary btn-small"
+            id="bank-approve-selected-btn"
+          >
+            Godkjenn valgte i bank (BankID)
+          </button>
+        </div>
+      </div>
+      <p class="status" id="bank-payments-status" role="status" hidden></p>
+      <div id="bank-payments-list" class="org-bank-stack"></div>
+      <p class="card-hint org-bank-small org-bank-prose" id="bank-payments-empty" hidden>
+        Ingen direkte bankbetalinger opprettet ennå.
+      </p>
+    </div>
+  </div>
+</details>

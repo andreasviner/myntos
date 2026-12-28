@@ -53,8 +53,8 @@ class DynamicOAuthClientRegistrationRequest(BaseModel):
 
     client_name: str | None = Field(default=None, max_length=120)
     redirect_uris: list[str] = Field(min_length=1, max_length=10)
-    grant_types: list[str] | None = None
-    response_types: list[str] | None = None
+    grant_types: list[str] | None = Field(default=None, max_length=16)
+    response_types: list[str] | None = Field(default=None, max_length=16)
     token_endpoint_auth_method: str | None = Field(default=None, max_length=64)
 
 
@@ -92,8 +92,8 @@ class OAuthAuthorizeRequest(BaseModel):
     client_id: str = Field(min_length=1, max_length=64)
     company_id: int = Field(ge=1)
     redirect_uri: str = Field(min_length=1, max_length=512)
-    scopes: list[str] = Field(default_factory=lambda: ["read"])
-    approval_scopes: list[str] = Field(default_factory=list)
+    scopes: list[str] = Field(default_factory=lambda: ["read"], max_length=16)
+    approval_scopes: list[str] = Field(default_factory=list, max_length=16)
     code_challenge: str = Field(min_length=43, max_length=128)
     code_challenge_method: Literal["S256"] = "S256"
     # AI hosts such as ChatGPT encode signed JSON in OAuth ``state`` (often >512 chars).

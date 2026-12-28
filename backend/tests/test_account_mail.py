@@ -36,7 +36,14 @@ from myntos.domain.identity.account_mail import (
     verification_mail,
 )
 from myntos.domain.server_errors.recorder import RECORDER
-from tests.conftest import PASSWORD, TEST_ORIGIN, RecordingMailer, register, write
+from tests.conftest import (
+    PASSWORD,
+    TEST_ORIGIN,
+    RecordingMailer,
+    login_with_password,
+    register,
+    write,
+)
 
 NEW_PASSWORD = "et-helt-annet-langt-passord"
 
@@ -72,7 +79,7 @@ def _reset(client: TestClient, token: str, password: str = NEW_PASSWORD) -> Any:
 
 
 def _login(client: TestClient, password: str, email: str = "kari@example.no") -> Any:
-    return write(client, "POST", "/api/v1/auth/login", json={"email": email, "password": password})
+    return login_with_password(client, email, password)
 
 
 # --- Confirming the address -------------------------------------------------------

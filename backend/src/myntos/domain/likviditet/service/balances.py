@@ -1,7 +1,8 @@
-"""Opening GL cash account balances and cached live PSD2 bank context."""
+"""Opening GL cash account balances, and the stored balances of connected bank accounts."""
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import date
 from decimal import Decimal
 
@@ -9,7 +10,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import as_utc, utc_now
+from myntos.core.clock import OSLO, as_utc, utc_now
+from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.payment_models import (
     BankConnectedAccount,
     BankConsent,
@@ -20,6 +22,7 @@ from myntos.domain.ledger.models import (
     Account,
     AccountType,
     Company,
+    CompanyBankAccount,
     Journal,
     Transaction,
     TransactionLine,
@@ -92,9 +95,74 @@ async def _opening_cash_accounts(
     return quantize_money(total), tuple(breakdown)
 
 
+async def _direct_bank_accounts(
+    db: AsyncSession, company: Company, *, already_counted: Collection[int]
+) -> tuple[LiveBankAccountSnapshot, ...]:
+    """The accounts a direct bank connection delivers for, with their last known balance.
+
+    ``already_counted`` are those PSD2 gives a balance for: the same account can be connected
+    both ways, and its money must only be counted once.
+    """
+    delivered = await bank_service.direct_connections_by_account(db, [company.id])
+    connections = delivered.get(company.id, {})
+    if not connections:
+        return ()
+    numbers = {
+        row.id: row.account
+        for row in await db.execute(
+            select(CompanyBankAccount.id, CompanyBankAccount.account).where(
+                CompanyBankAccount.company_id == company.id
+            )
+        )
+    }
+    sources = await bank_service.bank_account_sources(db, company=company, include_psd2=False)
+    return tuple(
+        LiveBankAccountSnapshot(
+            connected_account_id=None,
+            name=source.source_name,
+            account=numbers.get(source.bank_account_id),
+            currency="NOK",
+            booked_balance=source.balance,
+            available_balance=None,
+            balance_fetched_at=None,
+            last_synced_at=connections[source.bank_account_id].last_synced_at,
+            consent_status=None,
+            balance_date=source.balance_date,
+            bank_account_id=source.bank_account_id,
+        )
+        for source in sources
+        if source.bank_account_id in connections
+        and source.bank_account_id not in already_counted
+        and source.balance is not None
+    )
+
+
+def _live_totals(
+    accounts: Collection[LiveBankAccountSnapshot],
+) -> tuple[Decimal | None, Decimal | None]:
+    """The booked and the available total in NOK, each ``None`` when no bank gave one.
+
+    An account whose bank only gives the booked balance counts with that in the available
+    total too, so its money is not left out next to accounts that have both.
+    """
+    nok = [account for account in accounts if account.currency == "NOK"]
+    booked = [a.booked_balance for a in nok if a.booked_balance is not None]
+    usable = [
+        balance
+        for a in nok
+        if (balance := a.available_balance if a.available_balance is not None else a.booked_balance)
+        is not None
+    ]
+    has_available = any(a.available_balance is not None for a in nok)
+    return (
+        sum(booked, ZERO).quantize(ORE) if booked else None,
+        sum(usable, ZERO).quantize(ORE) if has_available else None,
+    )
+
+
 async def _live_psd2_context(
     db: AsyncSession, company: Company
-) -> tuple[tuple[LiveBankAccountSnapshot, ...], Decimal | None, Decimal | None, int, Decimal]:
+) -> tuple[tuple[LiveBankAccountSnapshot, ...], int, Decimal]:
     """Read active PSD2 connected-account balances and non-final outgoing payments (DB-only)."""
     ref_now = as_utc(utc_now())
     consents = list(
@@ -111,11 +179,6 @@ async def _live_psd2_context(
             active_status_by_consent[consent.id] = health.effective_status
 
     snapshots: list[LiveBankAccountSnapshot] = []
-    booked_sum = ZERO
-    has_booked = False
-    avail_sum = ZERO
-    has_avail = False
-
     if active_status_by_consent:
         connected_rows = list(
             await db.scalars(
@@ -154,18 +217,14 @@ async def _live_psd2_context(
                     balance_fetched_at=acct.balance_fetched_at,
                     last_synced_at=acct.last_synced_at,
                     consent_status=active_status_by_consent[acct.consent_id],
+                    balance_date=(
+                        as_utc(acct.balance_fetched_at).astimezone(OSLO).date()
+                        if acct.balance_fetched_at is not None
+                        else None
+                    ),
+                    bank_account_id=acct.company_bank_account_id,
                 )
             )
-            if ccy == "NOK":
-                if booked is not None:
-                    booked_sum += booked
-                    has_booked = True
-                if avail is not None:
-                    avail_sum += avail
-                    has_avail = True
-
-    live_booked_total = booked_sum.quantize(ORE) if has_booked else None
-    live_available_total = avail_sum.quantize(ORE) if has_avail else None
 
     pending_rows = list(
         await db.scalars(
@@ -187,10 +246,4 @@ async def _live_psd2_context(
         ):
             pending_total += quantize_money(instr.cost_amount)
 
-    return (
-        tuple(snapshots),
-        live_booked_total,
-        live_available_total,
-        pending_count,
-        quantize_money(pending_total),
-    )
+    return tuple(snapshots), pending_count, quantize_money(pending_total)

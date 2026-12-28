@@ -1,19 +1,18 @@
 /**
- * Edge Cloudflare Worker fallback for `timelister.myntos.no` missing routes.
+ * Edge Cloudflare Worker for `timelister.myntos.no` static assets.
  *
  * Why this exists:
- * `@astrojs/cloudflare` writes `/_astro/* -> Cache-Control: public,
- * max-age=31536000, immutable` into `dist/client/_headers`, and Cloudflare
- * Workers Static Assets applies `_headers` strictly by URL path even when
- * `not_found_handling: "404-page"` serves a 404 response. A transient 404
- * during a deploy rollout or from a stale page would therefore be cached for a
- * full year as `immutable`, breaking the portal across normal reloads.
- *
- * With asset-first routing (no `run_worker_first`) and
- * `not_found_handling: "none"` in `wrangler.deploy.jsonc`, all existing files
- * bypass this Worker completely (zero Worker invocations on 200 OK), while
- * misses fall through here so every 404 explicitly carries
- * `Cache-Control: no-store` and no `ETag`.
+ * 1. Open-redirect and malformed-path protection:
+ *    Blocks protocol-relative (`//evil.example`), backslash, and control-char
+ *    paths before Cloudflare Static Assets' `auto-trailing-slash` handler runs,
+ *    and validates every 3xx `Location` header stays strictly same-origin.
+ * 2. Safe caching of hashed assets (`/_astro/*`) and error responses:
+ *    Attaches `Cache-Control: public, max-age=31536000, immutable` ONLY to
+ *    successful (2xx/304) non-HTML `/_astro/*` files, while every 4xx/5xx
+ *    response carries `Cache-Control: no-store` and no `ETag`.
+ * 3. Missing-page handling (`not_found_handling: "none"`):
+ *    Serves `/404` HTML with status 404 and `Cache-Control: no-store` for
+ *    missing pages, and plain-text 404 for missing `/_astro/*` chunks.
  */
 
 export interface AssetsBinding {
@@ -24,12 +23,18 @@ export interface WorkerEnv {
   readonly ASSETS: AssetsBinding;
 }
 
-/** Security headers mirrored from `timelister/public/_headers`. */
+/**
+ * Security headers mirrored from `timelister/public/_headers`.
+ *
+ * Cloudflare Workers Static Assets does not apply `_headers` to responses
+ * returned through a `run_worker_first` Worker, so we enforce the exact same
+ * header set here on every response.
+ */
 export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'Strict-Transport-Security': 'max-age=31536000',
   'X-Frame-Options': 'DENY',
   'Content-Security-Policy':
-    "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'; upgrade-insecure-requests",
+    "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'; connect-src 'self' https://api.myntos.no; img-src 'self' data: blob:; font-src 'self'; frame-src 'none'; worker-src 'none'; upgrade-insecure-requests",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
@@ -37,18 +42,54 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'Cross-Origin-Resource-Policy': 'same-site',
 };
 
+export const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 export const NO_STORE_CACHE_CONTROL = 'no-store';
 
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+
 export function isHashedAssetPath(pathname: string): boolean {
-  return pathname.startsWith('/_astro/');
+  return pathname.replace(/^\/+/, '/').startsWith('/_astro/');
 }
 
-function applyErrorHeaders(headers: Headers): void {
-  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
-    if (!headers.has(name)) headers.set(name, value);
+/**
+ * True when a 3xx `Location` header stays strictly on the same origin and
+ * cannot act as a protocol-relative (`//evil.example`) or backslash open
+ * redirect.
+ */
+export function isSafeSameOriginRedirectLocation(location: string, requestUrl: string): boolean {
+  const trimmed = location.trim();
+  if (!trimmed || CONTROL_CHARS_RE.test(trimmed) || trimmed.includes('\\')) return false;
+  if (trimmed.startsWith('//') || /^\/(?:%2f|%5c)/i.test(trimmed)) return false;
+  try {
+    const req = new URL(requestUrl);
+    const resolved = new URL(trimmed, req.origin);
+    if (resolved.origin !== req.origin) return false;
+    if (resolved.pathname.startsWith('//') || resolved.pathname.includes('\\')) return false;
+    return true;
+  } catch {
+    return false;
   }
-  headers.set('Cache-Control', NO_STORE_CACHE_CONTROL);
-  headers.delete('ETag');
+}
+
+function applySecurityHeaders(
+  headers: Headers,
+  opts: { status: number; isHtml: boolean; isHashedAsset: boolean },
+): void {
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    headers.set(name, value);
+  }
+  if (opts.status >= 400) {
+    headers.set('Cache-Control', NO_STORE_CACHE_CONTROL);
+    headers.delete('ETag');
+    return;
+  }
+  if (opts.isHashedAsset) {
+    headers.set('Cache-Control', IMMUTABLE_CACHE_CONTROL);
+    return;
+  }
+  if (opts.isHtml && !headers.has('Cache-Control')) {
+    headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
+  }
 }
 
 function plainErrorResponse(
@@ -61,8 +102,29 @@ function plainErrorResponse(
     'Content-Type': 'text/plain; charset=utf-8',
     ...extra,
   });
-  applyErrorHeaders(headers);
+  applySecurityHeaders(headers, { status, isHtml: false, isHashedAsset: false });
   return new Response(method === 'HEAD' ? null : text, { status, headers });
+}
+
+async function serveNotFoundPage(parsedUrl: URL, method: string, env: WorkerEnv): Promise<Response> {
+  // Fetch `/404` rather than `/404.html`: under Cloudflare Static Assets'
+  // default `auto-trailing-slash` handling, `/404.html` redirects to `/404`.
+  const pageResponse = await env.ASSETS.fetch(
+    new Request(new URL('/404', parsedUrl), { method }),
+  );
+  if (!pageResponse.ok) {
+    void pageResponse.body?.cancel();
+    return plainErrorResponse(method, 404, 'Not Found');
+  }
+
+  const contentType = pageResponse.headers.get('content-type') ?? '';
+  const isHtml = contentType.toLowerCase().includes('text/html');
+  const out = new Response(method === 'HEAD' ? null : pageResponse.body, {
+    status: 404,
+    headers: pageResponse.headers,
+  });
+  applySecurityHeaders(out.headers, { status: 404, isHtml, isHashedAsset: false });
+  return out;
 }
 
 export async function handleRequest(request: Request, env: WorkerEnv): Promise<Response> {
@@ -71,32 +133,52 @@ export async function handleRequest(request: Request, env: WorkerEnv): Promise<R
     return plainErrorResponse(method, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
   }
 
-  let pathname = '/';
+  let parsedUrl: URL;
   try {
-    pathname = new URL(request.url).pathname;
+    parsedUrl = new URL(request.url);
   } catch {
-    pathname = '/';
+    return plainErrorResponse(method, 400, 'Bad Request');
   }
 
-  if (isHashedAssetPath(pathname)) {
+  const { pathname } = parsedUrl;
+  if (
+    request.url.includes('\\') ||
+    pathname.startsWith('//') ||
+    pathname.includes('\\') ||
+    /^\/(?:%2f|%5c)/i.test(pathname) ||
+    CONTROL_CHARS_RE.test(pathname)
+  ) {
     return plainErrorResponse(method, 404, 'Not Found');
   }
 
-  // Fetch `/404` rather than `/404.html`: under Cloudflare Static Assets'
-  // default `auto-trailing-slash` handling, `/404.html` redirects to `/404`.
-  const pageResponse = await env.ASSETS.fetch(
-    new Request(new URL('/404', request.url), { method }),
-  );
-  if (!pageResponse.ok) {
-    void pageResponse.body?.cancel();
-    return plainErrorResponse(method, 404, 'Not Found');
+  const hashedAsset = isHashedAssetPath(pathname);
+  const assetResponse = await env.ASSETS.fetch(request);
+
+  if (assetResponse.status === 404) {
+    void assetResponse.body?.cancel();
+    if (hashedAsset) {
+      return plainErrorResponse(method, 404, 'Not Found');
+    }
+    return serveNotFoundPage(parsedUrl, method, env);
   }
 
-  const out = new Response(method === 'HEAD' ? null : pageResponse.body, {
-    status: 404,
-    headers: pageResponse.headers,
+  if (assetResponse.status >= 300 && assetResponse.status < 400) {
+    const location = assetResponse.headers.get('location');
+    if (location !== null && !isSafeSameOriginRedirectLocation(location, request.url)) {
+      void assetResponse.body?.cancel();
+      return plainErrorResponse(method, 404, 'Not Found');
+    }
+  }
+
+  const out = new Response(method === 'HEAD' ? null : assetResponse.body, assetResponse);
+  const contentType = out.headers.get('content-type') ?? '';
+  const isHtml = contentType.toLowerCase().includes('text/html');
+  applySecurityHeaders(out.headers, {
+    status: out.status,
+    isHtml,
+    isHashedAsset:
+      ((out.status >= 200 && out.status < 300) || out.status === 304) && hashedAsset && !isHtml,
   });
-  applyErrorHeaders(out.headers);
   return out;
 }
 

@@ -5,7 +5,6 @@
 import type {
   Company,
   KiChatAttachmentInput,
-  KiChatAttachmentSummary,
   KiLevel,
   KiRouteDecision,
 } from './api';
@@ -25,7 +24,6 @@ export interface HomeRouteSuggestionElements {
   noticesEl: HTMLUListElement;
   actionsEl: HTMLElement;
   statusEl: HTMLElement;
-  renderAttachmentHeader: (summaries?: readonly KiChatAttachmentSummary[]) => void;
 }
 
 export interface HomeRouteRenderOptions {
@@ -33,7 +31,6 @@ export interface HomeRouteRenderOptions {
   thinkingLabel?: string;
   fallbackThinking?: string;
   attachments?: KiChatAttachmentInput[];
-  attachmentSummaries?: KiChatAttachmentSummary[];
 }
 
 /**
@@ -88,8 +85,6 @@ export function renderHomeRouteSuggestion(
     delete els.levelEl.dataset.level;
     show(els.levelEl, false);
   }
-
-  els.renderAttachmentHeader(options?.attachmentSummaries);
 
   const thinkingText = (decision.thinking ?? options?.fallbackThinking ?? '').trim() || null;
   els.thinkingEl.replaceChildren();

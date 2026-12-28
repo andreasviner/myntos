@@ -1,6 +1,6 @@
 ---
 title: What Myntos's own KI does
-description: What the built-in KI in Myntos does (reads uploaded receipts, fills in invoices and suggests invoice lines, reads the vouchers to split the costs on «Analyse», run by Løynd inside the EEA plus Google Cloud Vertex AI EU for «Ultra»), its four levels «Lite», «Medium», «Smart» and «Ultra», what is sent with a receipt, and what it never does. Use when someone asks whether Myntos uses AI, where their receipts go, whether the AI costs anything, or whether the AI posts anything by itself.
+description: What the built-in KI in Myntos does (reads uploaded receipts, fills in invoices and suggests invoice lines, reads vouchers and their documents once for «Analyse», «Dyp analyse» and «KI-revisor», run by Løynd inside the EEA plus Google Cloud Vertex AI EU for «Ultra»), its four levels «Lite», «Medium», «Smart» and «Ultra», what is sent with a receipt, and what it never does. Use when someone asks whether Myntos uses AI, where their receipts go, whether the AI costs anything, or whether the AI posts anything by itself.
 pages: /ki/about/
 skill: myntos-ki
 ---
@@ -31,9 +31,10 @@ It is used when the person asks for it:
 - filling in an invoice from the customer's e-mail, and suggesting invoice
   lines from a description, on «Faktura»;
 - turning a screenshot or photo into text in a KI box, with «Legg ved bilde»;
-- and, on «Analyse», reading the company's vouchers in the background to say
-  what each cost and income was for, and writing a «Dyp KI-analyse» report when
-  someone presses the button (see «What is sent for «Analyse»» below).
+- and, on «Analyse», reading the vouchers and the documents on them in the
+  background, so questions such as «Hvor mye papir kjøpte vi i fjor?» can be
+  answered down to the item, and writing a «Dyp analyse» or «KI-revisor»
+  report when someone starts one (see «What is sent for «Analyse»» below).
 
 ## Four levels
 
@@ -72,8 +73,11 @@ The same things are sent at every level
 
 - It never writes an amount into the books: amounts are read from the
   document's text by Myntos itself.
-- It never makes a figure on «Analyse». It only says which part a line
-  belongs in; every amount there is the books'.
+- It never adds up a figure on «Analyse» or in KI chat's searches. It reads
+  what a document says and what a line was for. Myntos does the sums, from the
+  books.
+- It is not an auditor. «KI-revisor» is software for the company's own use,
+  not an audit, and it can make mistakes.
 - It posts nothing and never navigates you to another page on its own. The
   person sees and clicks to confirm every suggestion.
 - It sends nothing outside the EEA, and nothing to OpenAI, Anthropic or any
@@ -97,21 +101,36 @@ called.
 
 ## What is sent for «Analyse»
 
-With KI on, opening «Analyse» has Myntos read the period's vouchers in the
-background: their dates, amounts, accounts, descriptions and counterparties.
-This reading is always «Lite», on Løynd's own machines in Norway, and costs
-nothing of the company's KI plan. Myntos keeps a short summary of each
-voucher in its own database, so it does not ask about the same voucher again.
+With KI on, opening or searching «Analyse», or asking KI chat what something
+cost, has Myntos read what is not read yet in the background. It starts only
+for people who may write in the books. Two things are read:
 
-When someone with write access presses «Dyp KI-analyse» on «Analyse», Myntos
-sends a compiled summary of the period's figures, splits, top counterparties,
-recurring costs and summaries of the largest vouchers (never PDF or image
-files) at the KI level chosen («Lite», «Medium», «Smart», or «Ultra»). Only the
-analysis step itself counts against a KI plan. The finished report is stored in
-Myntos's database in the EEA so asking again for the same unchanged period and
-level uses no quota. Both summaries and reports are deleted with the company.
-Switching KI off stops the reading and any running analysis, prevents starting
-a new one, and nothing stored before is used while KI is off.
+- **the vouchers**: dates, amounts, accounts, descriptions and counterparties,
+  to say what each cost and income was for;
+- **the documents on them**: PDFs and photos, once each. An electronic invoice
+  (EHF) already has its lines, and is not read by KI.
+
+This is always «Lite», on Løynd's own machines in Norway (or the company's own
+KI backend, if it has set one up for that level), and costs nothing of the KI
+plan. Myntos keeps the result in its own database in the EEA: the text, every
+item line, handwriting and stamps, and how certain the reading is. It is
+reused everywhere, on «Analyse», in KI chat and in KI-revisor, so the same
+document is not read again. A person can correct a reading, and ask a stronger
+level to read one document again
+([Correct what KI read from a document](https://myntos.no/llms/help/analysis/correct-what-ki-read-from-a-document.md)).
+
+When someone starts «Dyp analyse», Myntos sends a compiled summary of the
+period at the level chosen: figures, splits, the largest customers and
+suppliers, recurring costs, projects, topics and short summaries of the
+largest vouchers. «KI-revisor» sends the same with the findings of the fixed
+checks and what is stored from the documents those findings are about. Neither
+sends PDF or image files. Only that step counts against a KI plan, and the
+report is stored so the same unchanged period and level uses no quota again.
+
+An owner or administrator can delete all of it with «Slett KI-analysene»
+([Delete stored KI analysis data](https://myntos.no/llms/help/analysis/delete-ki-analysis-data.md)),
+and it is deleted with the company. Switching KI off stops the reading and any
+running analysis, and nothing stored before is used while KI is off.
 
 ## Good to know
 

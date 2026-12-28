@@ -44,6 +44,7 @@ from myntos.integrations.nav.errors import (
     validate_nav_uuid,
     wire_amount,
 )
+from myntos.integrations.nav.errors import extract_int as _extract_int
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ _API_NAME = "sykepenger"
 
 def _client() -> httpx.AsyncClient:
     """HTTP client seam for ``httpx.MockTransport`` unit tests."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 def base_url(settings: Settings | None = None) -> str:
@@ -177,16 +178,6 @@ def _extract_name(entry: dict[str, Any]) -> str | None:
             joined = " ".join(p for p in parts if p)
             if joined:
                 return joined[:200]
-    return None
-
-
-def _extract_int(value: Any) -> int | None:
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip())
     return None
 
 
@@ -352,7 +343,12 @@ async def fetch_sykmelding_pdf(
             ) as response,
         ):
             if response.status_code >= 400:
-                await response.aread()
+                err_buf = bytearray()
+                async for chunk in response.aiter_bytes():
+                    err_buf.extend(chunk[: 65_536 - len(err_buf)])
+                    if len(err_buf) >= 65_536:
+                        break
+                response._content = bytes(err_buf)
                 raise_for_nav_error(
                     response,
                     api_name=_API_NAME,

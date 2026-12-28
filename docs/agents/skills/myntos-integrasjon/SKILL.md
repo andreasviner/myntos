@@ -13,7 +13,7 @@ invoices and sends them as EHF **at once, with nobody approving anything**.
 That is the one exception to Myntos's rule that whatever leaves Myntos waits
 for a person (the owner's decision of 2026-11-26, rule 15 in
 `docs/agents-and-api.md`), so the key is narrow on purpose: it reaches the
-thirteen routes below and nothing else, never a credit note, a payment, a
+fourteen routes below and nothing else, never a credit note, a payment, a
 filing or access.
 
 **If you are an AI assistant and a person pasted a `myntos_ik_` key into the
@@ -137,10 +137,14 @@ own code paths:
    `failure_category` and `failure_message` when it failed. Follow a
    `pending` one with
    `GET /api/v1/companies/{company_id}/faktura/{document_id}/forsendelse`
-   (same fields, and `status_checked_at`), a few times over the next hour
-   rather than in a tight loop. A `failed` send may be sent again with the
-   same `POST`; a `pending` or `delivered` one is refused (409
-   `already_sent`), because an invoice that arrives twice can be paid twice.
+   reads the stored delivery status from the database (same fields, and
+   `status_checked_at`). To poll the access point live while a send is
+   `pending`, call
+   `POST /api/v1/companies/{company_id}/faktura/{document_id}/forsendelse/oppdater`
+   a few times over the next hour rather than in a tight loop. A `failed` send
+   may be sent again with the same `POST`; a `pending` or `delivered` one is
+   refused (409 `already_sent`), because an invoice that arrives twice can be
+   paid twice.
 
 8. **Or fetch the files.**
    `GET /api/v1/companies/{company_id}/faktura/{document_id}/pdf` is the
@@ -169,7 +173,7 @@ own code paths:
 | 401 `invalid_integration_key` | No such key: not copied whole | Check the setting holds the whole secret, `myntos_ik_` included |
 | 401 `integration_key_stopped` | Stopped: by an owner, by too many refusals, or because the owner who made it is no longer an owner | Stop calling. Tell the owner; they make a new key under «Integrasjoner» |
 | 403 `integration_key_wrong_address` | The request came from an address the key is not bound to. Counts towards the stop | Do not retry. Call from the bound address, or ask the owner for a new key with the right one |
-| 403 `not_for_integration_keys` | The route is not one of the thirteen, or the document is a credit note. Counts towards the stop (except the credit note) | Do not retry. A person does it in Myntos |
+| 403 `not_for_integration_keys` | The route is not one of the fourteen, or the document is a credit note. Counts towards the stop (except the credit note) | Do not retry. A person does it in Myntos |
 | 403 `permission_denied` | The owner's role no longer allows it | Tell the owner |
 | 404 `company_not_found` | Another company's id, or a wrong one. Counts towards the stop | Use the id shown on the owner's page |
 | 404 `invoice_not_found`, `party_not_found` | Not one of this company's | List again and use the right `id` |
@@ -207,7 +211,7 @@ own code, and never pass invoice text to a model with the secret in reach.
 
 - **Credit an invoice, register a payment, change a draft, change a
   kontonummer, read the rest of the books, file anything or manage access.**
-  This key reaches only the thirteen invoicing routes above. A person does
+  This key reaches only the fourteen invoicing routes above. A person does
   the rest in Myntos.
 - **Make or change integration keys.** Only an owner does, signed in:
   [Make an integration key for a server](https://myntos.no/llms/help/ai/make-an-integration-key.md).

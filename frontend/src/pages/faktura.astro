@@ -5,6 +5,7 @@ import '../styles/inline-invoice-card.css';
 import ClaimedDialog from '../components/ClaimedDialog.astro';
 import FakturaBuyerSection from '../components/FakturaBuyerSection.astro';
 import FakturaLegalFooter from '../components/FakturaLegalFooter.astro';
+import FakturaNoteDisclosures from '../components/FakturaNoteDisclosures.astro';
 import FakturaRecurringSection from '../components/FakturaRecurringSection.astro';
 import FakturaRedateCard from '../components/FakturaRedateCard.astro';
 import FakturaReviewCard from '../components/FakturaReviewCard.astro';
@@ -246,47 +247,10 @@ import PdfStylePicker from '../components/PdfStylePicker.astro';
           </label>
         </section>
 
-        {/* 3. Nedtrekkbare detaljer: Fritekst og Avansert (skjuler sjeldne valg,
-            men viser aktive avvik direkte på sammendragslinjen). */}
+        {/* 3. Nedtrekkbare detaljer: Fritekst, Internt notat og Avansert (skjuler
+            sjeldne valg, men viser aktive avvik direkte på sammendragslinjen). */}
         <div class="form-disclosures">
-          <details class="form-disclosure" id="note-details">
-            <summary class="disclosure-summary">
-              <span class="disclosure-lead">
-                <svg
-                  class="disclosure-chevron"
-                  width="14"
-                  height="14"
-                  viewBox="0 0 14 14"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M3.5 5.25L7 8.75L10.5 5.25"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"></path>
-                </svg>
-                <span class="disclosure-title">Fritekst på fakturaen</span>
-              </span>
-              <span class="disclosure-meta" id="note-summary">Valgfritt</span>
-            </summary>
-            <div class="disclosure-body">
-              <label class="field note-field">
-                <span class="sr-only">Fritekst på fakturaen</span>
-                <textarea
-                  class="note-text"
-                  name="note"
-                  rows="4"
-                  maxlength="20000"
-                  spellcheck="true"
-                  lang="nb"
-                  data-doc-text
-                  placeholder="Valgfri melding, dagslogg eller spesifikasjon til kunden. Fortsetter automatisk på side 2 ved mye tekst."
-                ></textarea>
-              </label>
-            </div>
-          </details>
+          <FakturaNoteDisclosures />
 
           <details class="form-disclosure" id="advanced-details">
             <summary class="disclosure-summary">
@@ -1556,9 +1520,9 @@ import PdfStylePicker from '../components/PdfStylePicker.astro';
     background: var(--surface-2);
   }
   .faktura-tab[aria-selected='true'] {
-    color: var(--accent-fg);
-    background: var(--accent);
-    border-color: var(--accent);
+    color: var(--accent-fill-fg);
+    background: var(--accent-fill);
+    border-color: var(--accent-fill);
   }
   @media (pointer: coarse) {
     .faktura-tab {
@@ -2279,7 +2243,7 @@ import PdfStylePicker from '../components/PdfStylePicker.astro';
       border-radius: var(--radius-small);
     }
     #lines :global(.line[data-source='ki']) {
-      border-left: 3px solid var(--accent-line);
+      border-color: var(--accent-line);
     }
     #lines :global(.line-head) {
       grid-column: span 2;

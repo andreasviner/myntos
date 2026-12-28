@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos import ext
 from myntos.core.clock import utc_now
 from myntos.domain.ledger import landbruk
 from myntos.domain.ledger.models import Account, Company
@@ -98,19 +99,21 @@ async def get(
     company: Company,
     import_pk: int,
     purposes: Sequence[ImportPurpose] = SAFT_PURPOSES,
+    for_update: bool = False,
 ) -> SaftImport:
     """One of ``company``'s imports, looked up with the company, never by id alone.
 
     Only of the kinds ``purposes`` names: the SAF-T routes and the documents'
     each see their own, so one cannot read, post or throw away the other's.
     """
-    job = await db.scalar(
-        select(SaftImport).where(
-            SaftImport.id == import_pk,
-            SaftImport.company_id == company.id,
-            SaftImport.purpose.in_([purpose.value for purpose in purposes]),
-        )
+    stmt = select(SaftImport).where(
+        SaftImport.id == import_pk,
+        SaftImport.company_id == company.id,
+        SaftImport.purpose.in_([purpose.value for purpose in purposes]),
     )
+    if for_update:
+        stmt = stmt.with_for_update()
+    job = await db.scalar(stmt)
     if job is None:
         raise ImportNotFoundError("finner ikke innlesingen")
     await _expire(db, [job])
@@ -206,7 +209,7 @@ async def discard(
     once this is committed (:func:`forget`): deleted first, a failed commit
     would leave an import whose files are gone.
     """
-    job = await get(db, company=company, import_pk=import_pk, purposes=purposes)
+    job = await get(db, company=company, import_pk=import_pk, purposes=purposes, for_update=True)
     if job.status in _ACTIVE:
         raise ImportBusyError("innlesingen er i gang og kan ikke forkastes nå")
     if job.status == ImportStatus.POSTED.value:
@@ -231,7 +234,7 @@ async def start_mapping_update(
     without discarding the existing review.
     """
     lifetime_days = _pkg_file_lifetime().days
-    job = await get(db, company=company, import_pk=import_pk)
+    job = await get(db, company=company, import_pk=import_pk, for_update=True)
     if job.purpose != ImportPurpose.IMPORT.value:
         raise ImportNotPostableError("kontokobling gjelder bare ved import, ikke sammenligning")
     if job.status != ImportStatus.READY.value or job.review is None:
@@ -298,7 +301,9 @@ async def start_posting(
     which :func:`post_documents` does; the same states and the same guards.
     """
     lifetime_days = _pkg_file_lifetime().days
-    job = await get(db, company=company, import_pk=import_pk, purposes=purposes)
+    # Serialize concurrent posting starts on the same company before reading job state.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    job = await get(db, company=company, import_pk=import_pk, purposes=purposes, for_update=True)
     if job.purpose == ImportPurpose.SAMMENLIGNING.value:
         raise ImportNotPostableError("en sammenligning fører ingenting")
     if documents_left(job):
@@ -461,6 +466,7 @@ async def sweep(sessions: Sessions, working: WorkingStore) -> int:
             await db.execute(_let_go(SaftImportFile.import_id.in_(stale)))
             await db.commit()
         referenced = set(await _keys(db))
+        referenced.update(await ext.collect_working_storage_keys(db))
     young = utc_now() - _ORPHAN_GRACE
     orphans = [
         item.key

@@ -56,10 +56,10 @@ def payroll_pii_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
 
 
 def test_2025_and_2026_firmabil_and_ekom_unchanged() -> None:
-    assert Decimal("4392.00") == benefits.EKOM_ANNUAL_CAP
-    assert Decimal("366.00") == benefits.EKOM_MONTHLY_CAP
-    assert Decimal("362300.00") == benefits.FIRMABIL_BRACKET_2025
-    assert Decimal("370300.00") == benefits.FIRMABIL_BRACKET_2026
+    assert benefits.BENEFIT_RATES_BY_YEAR[2027].ekom_annual_cap == Decimal("4392.00")
+    assert benefits.BENEFIT_RATES_BY_YEAR[2027].ekom_monthly_cap == Decimal("366.00")
+    assert benefits.BENEFIT_RATES_BY_YEAR[2025].firmabil_bracket == Decimal("362300.00")
+    assert benefits.BENEFIT_RATES_BY_YEAR[2026].firmabil_bracket == Decimal("370300.00")
 
     for yr in (2025, 2026, 2027):
         tbl = benefits.benefit_rates_for_year(yr)

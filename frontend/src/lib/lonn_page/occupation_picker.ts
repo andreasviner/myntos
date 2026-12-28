@@ -237,7 +237,7 @@ export function createOccupationPicker(): OccupationPicker {
     },
     getCode(): string {
       const rawSearch = searchInput.value.trim();
-      if (!hiddenInput.value && /^\d{7}$/.test(rawSearch)) {
+      if (/^\d{7}$/.test(rawSearch)) {
         renderSelected(rawSearch);
         searchInput.value = '';
       }

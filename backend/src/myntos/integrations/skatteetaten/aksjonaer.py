@@ -26,6 +26,7 @@ from typing import Any
 import httpx
 
 from myntos.core.config import Settings, get_settings
+from myntos.integrations._http_safety import safe_orgnr_segment, safe_path_segment
 from myntos.integrations.skatteetaten._common import parse_error_payload
 
 logger = logging.getLogger(__name__)
@@ -38,7 +39,7 @@ _MAX_PREFILL_PAGES = 50
 
 def _client() -> httpx.AsyncClient:
     """Seam for tests to replace with a stub transport."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 @dataclass(frozen=True)
@@ -236,9 +237,10 @@ async def submit_underskjema(
     settings: Settings | None = None,
 ) -> None:
     """POST ``/{year}/{hovedskjema_id}/1086U`` for one shareholder."""
-    from urllib.parse import quote
-
-    url = f"{base_url(settings)}/{year}/{quote(hovedskjema_id, safe='')}/1086U"
+    safe_id = safe_path_segment(
+        hovedskjema_id, label="hovedskjema_id", error_cls=SkatteetatenAksjonaerError
+    )
+    url = f"{base_url(settings)}/{year}/{safe_id}/1086U"
     headers = {
         "Authorization": f"Bearer {token}",
         "idempotencyKey": idempotency_key,
@@ -271,9 +273,10 @@ async def confirm_submission(
     settings: Settings | None = None,
 ) -> Leveransebekreftelse:
     """POST ``/{year}/{hovedskjema_id}/bekreft?antall_underskjema={n}``."""
-    from urllib.parse import quote
-
-    url = f"{base_url(settings)}/{year}/{quote(hovedskjema_id, safe='')}/bekreft"
+    safe_id = safe_path_segment(
+        hovedskjema_id, label="hovedskjema_id", error_cls=SkatteetatenAksjonaerError
+    )
+    url = f"{base_url(settings)}/{year}/{safe_id}/bekreft"
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
@@ -333,9 +336,8 @@ async def fetch_prefill(
     settings: Settings | None = None,
 ) -> PrefillPage | None:
     """GET ``/prefill/{year}/{orgnr}?page={page}``, returning ``None`` on 404."""
-    from urllib.parse import quote
-
-    url = f"{base_url(settings)}/prefill/{year}/{quote(orgnr, safe='')}"
+    safe_orgnr = safe_orgnr_segment(orgnr, error_cls=SkatteetatenAksjonaerError)
+    url = f"{base_url(settings)}/prefill/{year}/{safe_orgnr}"
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",

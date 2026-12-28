@@ -13,6 +13,7 @@ import {
   type SupplierInvoice,
 } from './api';
 import { clearStatus, el, setStatus } from './dom';
+import { postWithDuplicateConfirm } from './duplicate_supplier_confirm';
 import { t } from './i18n';
 import { parseOre } from './meldinger';
 import {
@@ -137,7 +138,7 @@ export function wireEhfDetailActions(options: {
       : null;
     const projectId = getSelectedProjectId?.() ?? null;
     const extraMailIds = getExtraMailIds?.() ?? [];
-    void bookIncomingEhf(getCompany().id, ehfId, {
+    const ehfBookPayload = {
       type_code: target.type_code,
       account_number: target.account_number,
       occurred_on: el<HTMLInputElement>('#book-date').value || null,
@@ -155,8 +156,16 @@ export function wireEhfDetailActions(options: {
         : null,
       exchange_rate: rawRate || null,
       exchange_rate_date: rawRateDate,
-    })
-      .then(async (updated) => {
+    };
+    void postWithDuplicateConfirm((allowDuplicate) =>
+      bookIncomingEhf(getCompany().id, ehfId, {
+        ...ehfBookPayload,
+        ...(allowDuplicate ? { allow_duplicate: true } : {}),
+      }),
+    )
+      .then(async (outcome) => {
+        if (outcome.status === 'cancelled') return;
+        const updated = outcome.value;
         if (target.account_number !== null) {
           rememberRecentDirectAccount(getCompany().id, target.account_number);
         }
@@ -280,7 +289,7 @@ export function wireEhfDetailActions(options: {
         const companyId = getCompany().id;
         const projectId = getSelectedProjectId?.() ?? null;
         const extraMailIds = getExtraMailIds?.() ?? [];
-        const updated = await bookIncomingEhf(companyId, ehfId, {
+        const ehfPayNowPayload = {
           type_code: target.type_code,
           account_number: target.account_number,
           occurred_on: occurredOn,
@@ -296,7 +305,15 @@ export function wireEhfDetailActions(options: {
           payment_reference: el<HTMLInputElement>('#book-kid').value.trim() || null,
           exchange_rate: rawRate || null,
           exchange_rate_date: rawRateDate,
-        });
+        };
+        const outcome = await postWithDuplicateConfirm((allowDuplicate) =>
+          bookIncomingEhf(companyId, ehfId, {
+            ...ehfPayNowPayload,
+            ...(allowDuplicate ? { allow_duplicate: true } : {}),
+          }),
+        );
+        if (outcome.status === 'cancelled') return;
+        const updated = outcome.value;
         if (target.account_number !== null) {
           rememberRecentDirectAccount(companyId, target.account_number);
         }

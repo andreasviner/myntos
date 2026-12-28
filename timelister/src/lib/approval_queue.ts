@@ -8,7 +8,7 @@
 
 import { api, type ManagerTimesheetPeriod } from './api';
 import { refreshAfterWrite } from './async_guards';
-import { escapeHtml, fmtDateNo, fmtDurationOrHours, periodStatusLabel } from './format';
+import { fmtDateNo, fmtDurationOrHours, periodStatusLabel } from './format';
 import { t } from './i18n';
 
 export const QUEUE_PAGE_SIZE = 40;
@@ -85,59 +85,18 @@ export function renderApprovalQueue(params: RenderApprovalQueueParams): void {
   selectAllCheckboxEl.checked = false;
 
   if (slice.totalCount === 0) {
-    bodyEl.innerHTML = `<tr><td colspan="6" class="muted">${escapeHtml(t('Ingen innsendte timelister ennå.', 'No submitted timesheets yet.'))}</td></tr>`;
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 6;
+    td.className = 'muted';
+    td.textContent = t('Ingen innsendte timelister ennå.', 'No submitted timesheets yet.');
+    tr.appendChild(td);
+    bodyEl.replaceChildren(tr);
     footerEl.hidden = true;
     footerEl.replaceChildren();
     bulkBtnEl.disabled = true;
     bulkBtnEl.textContent = t('Godkjenn valgte', 'Approve selected');
     return;
-  }
-
-  bodyEl.innerHTML = slice.visible
-    .map((p) => {
-      const canApprove = p.status === 'innsendt';
-      const canTransfer = p.status === 'godkjent' && p.employee_id !== null;
-      const periodLabel = `${fmtDateNo(p.period_start)} – ${fmtDateNo(p.period_end)}`;
-      return `
-        <tr>
-          <td>${canApprove ? `<input type="checkbox" class="chk-period" value="${p.id}" aria-label="${escapeHtml(t(`Velg ${p.employee_name} (${periodLabel})`, `Select ${p.employee_name} (${periodLabel})`))}" />` : ''}</td>
-          <td><strong data-no-translate>${escapeHtml(p.employee_name)}</strong>${p.employee_id === null ? ` <span class="badge">${escapeHtml(t('Ekstern', 'External'))}</span>` : ''}</td>
-          <td class="mono-cell">${periodLabel}</td>
-          <td class="num"><strong>${escapeHtml(fmtDurationOrHours(p.hours.total_worked_duration_seconds, p.hours.total_worked_hours))}</strong></td>
-          <td><span class="badge ${p.status === 'godkjent' || p.status === 'overfort_lonn' ? 'badge-ok' : p.status === 'avvist' ? 'badge-err' : 'badge-warn'}">${escapeHtml(periodStatusLabel(p.status))}</span></td>
-          <td class="actions-col">
-            <div class="row-actions">
-              ${canApprove ? `<button class="btn btn-primary btn-sm" type="button" data-app="${p.id}">${escapeHtml(t('Godkjenn', 'Approve'))}</button> <button class="btn btn-ghost btn-sm" type="button" data-rej="${p.id}">${escapeHtml(t('Avvis', 'Reject'))}</button>` : ''}
-              ${canTransfer ? `<button class="btn btn-gold btn-sm" type="button" data-pay="${p.id}">${escapeHtml(t('Overfør til lønn', 'Transfer to payroll'))}</button>` : ''}
-            </div>
-          </td>
-        </tr>
-      `;
-    })
-    .join('');
-
-  if (slice.hiddenCount > 0) {
-    footerEl.hidden = false;
-    const summaryText = t(
-      `Viser ${slice.visible.length} av ${slice.totalCount} timelister (${slice.hiddenCount} eldre ikke vist ennå).`,
-      `Showing ${slice.visible.length} of ${slice.totalCount} timesheets (${slice.hiddenCount} older not shown yet).`,
-    );
-    const nextChunk = Math.min(QUEUE_PAGE_SIZE, slice.hiddenCount);
-    footerEl.innerHTML =
-      `<span class="muted-sm">${escapeHtml(summaryText)}</span>` +
-      `<div class="row-actions">` +
-      `<button type="button" class="btn btn-ghost btn-sm" data-queue-more>${escapeHtml(t(`Vis ${nextChunk} flere`, `Show ${nextChunk} more`))}</button>` +
-      `<button type="button" class="btn btn-ghost btn-sm" data-queue-all>${escapeHtml(t(`Vis alle (${slice.totalCount})`, `Show all (${slice.totalCount})`))}</button>` +
-      `</div>`;
-    footerEl.querySelector<HTMLButtonElement>('[data-queue-more]')!.onclick = () => {
-      params.onChangeVisibleLimit(slice.visible.length + QUEUE_PAGE_SIZE);
-    };
-    footerEl.querySelector<HTMLButtonElement>('[data-queue-all]')!.onclick = () => {
-      params.onChangeVisibleLimit(slice.totalCount);
-    };
-  } else {
-    footerEl.hidden = true;
-    footerEl.replaceChildren();
   }
 
   const updateBulkBtn = () => {
@@ -148,46 +107,164 @@ export function renderApprovalQueue(params: RenderApprovalQueueParams): void {
         ? t(`Godkjenn valgte (${checked.length})`, `Approve selected (${checked.length})`)
         : t('Godkjenn valgte', 'Approve selected');
   };
-  bodyEl.querySelectorAll<HTMLInputElement>('.chk-period').forEach((c) => {
-    c.onchange = updateBulkBtn;
-  });
-  updateBulkBtn();
 
-  bodyEl.querySelectorAll<HTMLButtonElement>('[data-app]').forEach((btn) => {
-    btn.onclick = async () => {
-      const idle = btn.textContent ?? '';
-      btn.disabled = true;
-      btn.textContent = t('Godkjenner …', 'Approving …');
-      try {
-        await api.approvePeriod(companyId, Number(btn.dataset.app));
-      } catch (err) {
-        params.onShowBanner(
-          err instanceof Error
-            ? err.message
-            : t('Kunne ikke godkjenne timelisten.', 'Could not approve timesheet.'),
-          'err',
+  bodyEl.replaceChildren(
+    ...slice.visible.map((p) => {
+      const canApprove = p.status === 'innsendt';
+      const canTransfer = p.status === 'godkjent' && p.employee_id !== null;
+      const periodLabel = `${fmtDateNo(p.period_start)} – ${fmtDateNo(p.period_end)}`;
+
+      const tr = document.createElement('tr');
+
+      const tdChk = document.createElement('td');
+      if (canApprove) {
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.className = 'chk-period';
+        chk.value = String(p.id);
+        chk.setAttribute(
+          'aria-label',
+          t(
+            `Velg ${p.employee_name} (${periodLabel})`,
+            `Select ${p.employee_name} (${periodLabel})`,
+          ),
         );
-        btn.disabled = false;
-        btn.textContent = idle;
-        return;
+        chk.onchange = updateBulkBtn;
+        tdChk.appendChild(chk);
       }
-      const okMsg = t('Timelisten ble godkjent.', 'The timesheet was approved.');
-      params.onShowBanner(okMsg);
-      await refreshAfterWrite(params.onReloadQueueAndWeek, params.onShowBanner, okMsg);
-    };
-  });
 
-  bodyEl.querySelectorAll<HTMLButtonElement>('[data-rej]').forEach((btn) => {
-    btn.onclick = () => {
-      const p = slice.ordered.find((item) => item.id === Number(btn.dataset.rej));
-      if (p) params.onOpenRejectDialog(p);
-    };
-  });
+      const tdPerson = document.createElement('td');
+      const nameStrong = document.createElement('strong');
+      nameStrong.setAttribute('data-no-translate', '');
+      nameStrong.textContent = p.employee_name;
+      tdPerson.appendChild(nameStrong);
+      if (p.employee_id === null) {
+        tdPerson.appendChild(document.createTextNode(' '));
+        const ext = document.createElement('span');
+        ext.className = 'badge';
+        ext.textContent = t('Ekstern', 'External');
+        tdPerson.appendChild(ext);
+      }
 
-  bodyEl.querySelectorAll<HTMLButtonElement>('[data-pay]').forEach((btn) => {
-    btn.onclick = () => {
-      const p = slice.ordered.find((item) => item.id === Number(btn.dataset.pay));
-      if (p) params.onOpenPayrollDialog(p);
+      const tdPeriod = document.createElement('td');
+      tdPeriod.className = 'mono-cell';
+      tdPeriod.textContent = periodLabel;
+
+      const tdHours = document.createElement('td');
+      tdHours.className = 'num';
+      const hrsStrong = document.createElement('strong');
+      hrsStrong.textContent = fmtDurationOrHours(
+        p.hours.total_worked_duration_seconds,
+        p.hours.total_worked_hours,
+      );
+      tdHours.appendChild(hrsStrong);
+
+      const tdStatus = document.createElement('td');
+      const statusBadge = document.createElement('span');
+      statusBadge.className = `badge ${
+        p.status === 'godkjent' || p.status === 'overfort_lonn'
+          ? 'badge-ok'
+          : p.status === 'avvist'
+            ? 'badge-err'
+            : 'badge-warn'
+      }`;
+      statusBadge.textContent = periodStatusLabel(p.status);
+      tdStatus.appendChild(statusBadge);
+
+      const tdActions = document.createElement('td');
+      tdActions.className = 'actions-col';
+      const rowActions = document.createElement('div');
+      rowActions.className = 'row-actions';
+
+      if (canApprove) {
+        const appBtn = document.createElement('button');
+        appBtn.className = 'btn btn-primary btn-sm';
+        appBtn.type = 'button';
+        appBtn.textContent = t('Godkjenn', 'Approve');
+        appBtn.onclick = async () => {
+          const idle = appBtn.textContent ?? '';
+          appBtn.disabled = true;
+          appBtn.textContent = t('Godkjenner …', 'Approving …');
+          try {
+            await api.approvePeriod(companyId, p.id);
+          } catch (err) {
+            params.onShowBanner(
+              err instanceof Error
+                ? err.message
+                : t('Kunne ikke godkjenne timelisten.', 'Could not approve timesheet.'),
+              'err',
+            );
+            appBtn.disabled = false;
+            appBtn.textContent = idle;
+            return;
+          }
+          const okMsg = t('Timelisten ble godkjent.', 'The timesheet was approved.');
+          params.onShowBanner(okMsg);
+          await refreshAfterWrite(params.onReloadQueueAndWeek, params.onShowBanner, okMsg);
+        };
+
+        const rejBtn = document.createElement('button');
+        rejBtn.className = 'btn btn-ghost btn-sm';
+        rejBtn.type = 'button';
+        rejBtn.textContent = t('Avvis', 'Reject');
+        rejBtn.onclick = () => {
+          params.onOpenRejectDialog(p);
+        };
+
+        rowActions.append(appBtn, rejBtn);
+      }
+
+      if (canTransfer) {
+        const payBtn = document.createElement('button');
+        payBtn.className = 'btn btn-gold btn-sm';
+        payBtn.type = 'button';
+        payBtn.textContent = t('Overfør til lønn', 'Transfer to payroll');
+        payBtn.onclick = () => {
+          params.onOpenPayrollDialog(p);
+        };
+        rowActions.appendChild(payBtn);
+      }
+
+      tdActions.appendChild(rowActions);
+      tr.append(tdChk, tdPerson, tdPeriod, tdHours, tdStatus, tdActions);
+      return tr;
+    }),
+  );
+
+  if (slice.hiddenCount > 0) {
+    footerEl.hidden = false;
+    const summarySpan = document.createElement('span');
+    summarySpan.className = 'muted-sm';
+    summarySpan.textContent = t(
+      `Viser ${slice.visible.length} av ${slice.totalCount} timelister (${slice.hiddenCount} eldre ikke vist ennå).`,
+      `Showing ${slice.visible.length} of ${slice.totalCount} timesheets (${slice.hiddenCount} older not shown yet).`,
+    );
+    const nextChunk = Math.min(QUEUE_PAGE_SIZE, slice.hiddenCount);
+    const actionsDiv = document.createElement('div');
+    actionsDiv.className = 'row-actions';
+
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'btn btn-ghost btn-sm';
+    moreBtn.textContent = t(`Vis ${nextChunk} flere`, `Show ${nextChunk} more`);
+    moreBtn.onclick = () => {
+      params.onChangeVisibleLimit(slice.visible.length + QUEUE_PAGE_SIZE);
     };
-  });
+
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = 'btn btn-ghost btn-sm';
+    allBtn.textContent = t(`Vis alle (${slice.totalCount})`, `Show all (${slice.totalCount})`);
+    allBtn.onclick = () => {
+      params.onChangeVisibleLimit(slice.totalCount);
+    };
+
+    actionsDiv.append(moreBtn, allBtn);
+    footerEl.replaceChildren(summarySpan, actionsDiv);
+  } else {
+    footerEl.hidden = true;
+    footerEl.replaceChildren();
+  }
+
+  updateBulkBtn();
 }

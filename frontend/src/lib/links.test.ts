@@ -8,7 +8,9 @@ import { describe, expect, it } from 'vitest';
 import {
   safeExternalHttpsUrl,
   safeInternalPath,
+  safeJsonForScript,
   safePortalLinkUrl,
+  safeRedirectPath,
   tokenFromFragment,
 } from './links';
 
@@ -49,6 +51,8 @@ describe('safeExternalHttpsUrl', () => {
     expect(safeExternalHttpsUrl('//evil.example/phish')).toBeNull();
     expect(safeExternalHttpsUrl('/relative/path')).toBeNull();
     expect(safeExternalHttpsUrl('https://user:pass@altinn.no/confirm')).toBeNull();
+    expect(safeExternalHttpsUrl('https:evil.example')).toBeNull();
+    expect(safeExternalHttpsUrl('https://altinn.no\\evil')).toBeNull();
     expect(safeExternalHttpsUrl('')).toBeNull();
     expect(safeExternalHttpsUrl(null)).toBeNull();
     expect(safeExternalHttpsUrl(undefined)).toBeNull();
@@ -72,6 +76,12 @@ describe('safePortalLinkUrl', () => {
     expect(safePortalLinkUrl('https://user:pass@myntos.no/')).toBeNull();
     expect(safePortalLinkUrl('//evil.example/path')).toBeNull();
     expect(safePortalLinkUrl('/\\evil.example/path')).toBeNull();
+    expect(safePortalLinkUrl('/foo\\bar')).toBeNull();
+    expect(safePortalLinkUrl('/.//evil.example/path')).toBeNull();
+    expect(safePortalLinkUrl('/a/..//evil.example/path')).toBeNull();
+    expect(safePortalLinkUrl('/%2fevil.example/path')).toBeNull();
+    expect(safePortalLinkUrl('/%5cevil.example/path')).toBeNull();
+    expect(safePortalLinkUrl('https:evil.example')).toBeNull();
     expect(safePortalLinkUrl('https://myntos.no/\nfoo')).toBeNull();
   });
 });
@@ -90,14 +100,37 @@ describe('safeInternalPath', () => {
   it('rejects backslash, control-char, protocol-relative, and external URLs', () => {
     expect(safeInternalPath('/\\evil.example')).toBeNull();
     expect(safeInternalPath('/\\/evil.example')).toBeNull();
+    expect(safeInternalPath('/foo\\bar')).toBeNull();
     expect(safeInternalPath('/\t/evil.example')).toBeNull();
     expect(safeInternalPath('/\n/evil.example')).toBeNull();
     expect(safeInternalPath('/\r/evil.example')).toBeNull();
     expect(safeInternalPath('//evil.example/phish')).toBeNull();
+    expect(safeInternalPath('/.//evil.example/phish')).toBeNull();
+    expect(safeInternalPath('/a/..//evil.example/phish')).toBeNull();
+    expect(safeInternalPath('/%2f/evil.example/phish')).toBeNull();
+    expect(safeInternalPath('/%5cevil.example/phish')).toBeNull();
+    expect(safeInternalPath(' /faktura/')).toBeNull();
     expect(safeInternalPath('javascript:alert(1)')).toBeNull();
     expect(safeInternalPath('https://evil.example/')).toBeNull();
     expect(safeInternalPath('')).toBeNull();
     expect(safeInternalPath(null)).toBeNull();
     expect(safeInternalPath(undefined)).toBeNull();
+    expect(safeRedirectPath('/.//evil.example/', '/home/')).toBe('/home/');
+  });
+});
+
+describe('safeJsonForScript', () => {
+  it('escapes HTML script/comment breakout characters and Unicode line separators while preserving JSON semantics', () => {
+    const payload = {
+      name: 'Acme </script><!-- --> & Sons',
+      note: 'line1\u2028line2\u2029line3',
+    };
+    const serialized = safeJsonForScript(payload);
+    expect(serialized).not.toContain('<');
+    expect(serialized).not.toContain('>');
+    expect(serialized).not.toContain('&');
+    expect(serialized).not.toContain('\u2028');
+    expect(serialized).not.toContain('\u2029');
+    expect(JSON.parse(serialized)).toEqual(payload);
   });
 });

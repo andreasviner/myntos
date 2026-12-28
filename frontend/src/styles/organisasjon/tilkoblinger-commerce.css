@@ -116,6 +116,11 @@
   height: 1.125rem;
   display: block;
 }
+.org-conn-mono[data-cat='bank'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
 .org-conn-mono[data-cat='nettbutikk'] {
   background: var(--accent-soft);
   border-color: var(--accent-line);

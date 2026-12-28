@@ -476,6 +476,36 @@ async def approve_timesheet_period(
             f"bare innsendte timelister kan godkjennes (nåværende status: «{period.status}»)"
         )
 
+    owner_user_id: int | None = period.user_id
+    if owner_user_id is None and period.employee_id is not None:
+        owner_user_id = await db.scalar(
+            select(Employee.user_id).where(
+                Employee.id == period.employee_id,
+                Employee.company_id == company.id,
+            )
+        )
+    if owner_user_id == user.id:
+        from myntos.domain.identity.access import Permission, has_permission
+        from myntos.domain.identity.errors import PermissionDeniedError
+        from myntos.domain.identity.models import CompanyMembership
+
+        other_managers = list(
+            await db.scalars(
+                select(CompanyMembership)
+                .join(User, User.id == CompanyMembership.user_id)
+                .where(
+                    CompanyMembership.company_id == company.id,
+                    CompanyMembership.user_id != user.id,
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
+                )
+            )
+        )
+        if any(has_permission(m.role, Permission.LEDGER_CLOSE) for m in other_managers):
+            raise PermissionDeniedError(
+                "du kan ikke godkjenne din egen timeliste når selskapet har en annen leder"
+            )
+
     # Link any entries in the date window that were added prior to approval.
     if period.employee_id is not None:
         entry_filter = TimeEntry.employee_id == period.employee_id

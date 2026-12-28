@@ -18,21 +18,20 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import as_utc, utc_now
+from myntos.core.clock import as_utc, oslo_today, utc_now
 from myntos.domain.altinn.models import CompanySystemUser
 from myntos.domain.bank.payment_models import (
     BankConnectedAccount,
     BankConsent,
     BankConsentStatus,
     BankPaymentInstruction,
-    OpenBankingProviderCode,
 )
+from myntos.domain.bank.service import direct_connections_by_account
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
 from myntos.domain.faktura.totals import totals as invoice_totals
@@ -51,9 +50,9 @@ from myntos.domain.ledger.models import (
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.mottak import service as mottak_service
-from myntos.integrations.ztl_service._consent_health import evaluate_company_consents
+from myntos.integrations.open_banking import evaluate_company_consents
 
-_OSLO = ZoneInfo("Europe/Oslo")
+today_in_norway = oslo_today
 
 # Highest-priority consent status shown per client when multiple non-revoked ZTL
 # consents exist: expired > expiring soon > active > pending.
@@ -107,6 +106,9 @@ class ClientOverviewRow:
     psd2_consent_expires_at: datetime | None = None
     psd2_last_synced_at: datetime | None = None
     psd2_pending_payments_count: int = 0
+    #: Bank accounts fetched through a direct bank connection, without PSD2.
+    direct_bank_accounts: int = 0
+    direct_bank_last_synced_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -130,10 +132,6 @@ class ClientOverview:
     today: date
     summary: ClientOverviewSummary
     clients: list[ClientOverviewRow]
-
-
-def today_in_norway() -> date:
-    return datetime.now(_OSLO).date()
 
 
 def _matches_search(company: Company, search: str) -> bool:
@@ -426,7 +424,6 @@ async def _psd2_status_by_company(
         await db.scalars(
             select(BankConsent).where(
                 BankConsent.company_id.in_(cids),
-                BankConsent.provider == OpenBankingProviderCode.ZTL.value,
                 BankConsent.status != BankConsentStatus.TILBAKEKALT.value,
             )
         )
@@ -618,6 +615,7 @@ async def overview_for_user(
     open_rec, overdue_rec = await _open_receivables_counts(db, company_ids, as_of)
     open_pay, overdue_pay = await _open_payables_counts(db, company_ids, as_of)
     psd2_by_company = await _psd2_status_by_company(db, company_ids)
+    direct_by_company = await direct_connections_by_account(db, company_ids)
     frister_by_company = await frister_service.for_companies(db, companies, as_of)
 
     rows: list[ClientOverviewRow] = []
@@ -625,6 +623,12 @@ async def overview_for_user(
         frister = frister_by_company[company.id].frister
         next_deadline, overdue_count = _pick_next_deadline(frister, as_of)
         psd2 = psd2_by_company.get(company.id, _Psd2ClientStatus())
+        direct = direct_by_company.get(company.id, {})
+        direct_synced = [
+            as_utc(connection.last_synced_at)
+            for connection in direct.values()
+            if connection.last_synced_at is not None
+        ]
         rows.append(
             ClientOverviewRow(
                 company_id=company.id,
@@ -651,6 +655,8 @@ async def overview_for_user(
                 psd2_consent_expires_at=psd2.consent_expires_at,
                 psd2_last_synced_at=psd2.last_synced_at,
                 psd2_pending_payments_count=psd2.pending_payments_count,
+                direct_bank_accounts=len(direct),
+                direct_bank_last_synced_at=max(direct_synced, default=None),
             )
         )
 

@@ -132,6 +132,123 @@ def test_parse_stripe_csv_auto_detect_with_payout_cross_check() -> None:
     assert parsed.transaction_count == 4
 
 
+def test_parse_stripe_itemized_fee_row_with_both_gross_and_fee() -> None:
+    """Stripe itemized Billing usage fee rows populate both gross and fee (net = gross - fee)."""
+    raw_csv = (
+        b"balance_transaction_id,created_utc,available_on_utc,currency,gross,fee,net,"
+        b"reporting_category,description\n"
+        b"txn_1,2026-03-01 10:00:00,2026-03-03 00:00:00,nok,1000.00,26.00,974.00,"
+        b"charge,Subscription invoice\n"
+        b"txn_2,2026-03-02 00:00:00,2026-03-03 00:00:00,nok,-2.94,0.76,-3.70,"
+        b"fee,Billing - Usage Fee\n"
+    )
+
+    parsed = parse_settlement_csv(raw_csv, provider="auto", filename="stripe_itemized.csv")
+    assert parsed.provider == PaymentProvider.STRIPE
+    assert parsed.settlement_date == date(2026, 3, 3)
+    assert parsed.gross_sales == Decimal("1000.00")
+    assert parsed.refunds == Decimal("0.00")
+    # 26.00 charge fee + (2.94 + 0.76) Billing usage fee = 29.70
+    assert parsed.fees == Decimal("29.70")
+    assert parsed.net_payout == Decimal("970.30")
+    assert parsed.reported_net_payout == Decimal("970.30")
+    assert parsed.discrepancy == Decimal("0.00")
+    assert parsed.warnings == ()
+    assert parsed.rows[1].fee_amount == Decimal("3.70")
+    assert parsed.rows[1].net_amount == Decimal("-3.70")
+
+
+def test_parse_standalone_fee_row_rebates_corruption_and_duplicate_columns() -> None:
+    # 1. Stripe fee credit/rebate (positive gross + negative fee -> positive net) reduces fees.
+    rebate_csv = (
+        b"balance_transaction_id,available_on,currency,gross,fee,net,reporting_category,description\n"
+        b"txn_1,2026-03-05,nok,1000.00,30.00,970.00,charge,Order\n"
+        b"txn_2,2026-03-05,nok,-2.94,-0.76,-2.18,fee,Partial fee rebate\n"
+        b"txn_3,2026-03-05,nok,2.94,-0.76,3.70,fee,Billing - Usage Fee Credit\n"
+    )
+    rebated = parse_settlement_csv(rebate_csv, provider="auto")
+    # 30.00 + 2.18 - 3.70 = 28.48; net = 970.00 - 2.18 + 3.70 = 971.52
+    assert rebated.fees == Decimal("28.48")
+    assert rebated.net_payout == Decimal("971.52")
+    assert rebated.reported_net_payout == Decimal("971.52")
+    assert rebated.discrepancy == Decimal("0.00")
+    assert rebated.warnings == ()
+
+    # 2. Corrupted net on a Stripe fee row still surfaces a discrepancy warning.
+    corrupt_csv = (
+        b"balance_transaction_id,available_on,currency,gross,fee,net,reporting_category,description\n"
+        b"txn_1,2026-03-05,nok,-2.94,0.76,-5.00,fee,Billing - Usage Fee\n"
+    )
+    corrupt = parse_settlement_csv(corrupt_csv, provider="stripe")
+    assert corrupt.fees == Decimal("3.70")
+    assert corrupt.net_payout == Decimal("-3.70")
+    assert corrupt.reported_net_payout == Decimal("-5.00")
+    assert corrupt.discrepancy == Decimal("-1.30")
+    assert any("Avvik" in w for w in corrupt.warnings)
+
+    # 3. Non-Stripe standalone fee row with both columns: additive vs duplicated confirmed by net.
+    vipps_additive = (
+        b"SettlementDate,SettlementId,TransactionType,Amount,Fee,NetAmount,Currency\n"
+        b"2026-03-06,V-ADD,Sale,100.00,2.00,98.00,NOK\n"
+        b"2026-03-06,V-ADD,Fee,-2.94,0.76,-3.70,NOK\n"
+    )
+    parsed_add = parse_settlement_csv(vipps_additive, provider="vipps")
+    assert parsed_add.fees == Decimal("5.70")
+    assert parsed_add.discrepancy == Decimal("0.00")
+
+    vipps_duplicate = (
+        b"SettlementDate,SettlementId,TransactionType,Amount,Fee,NetAmount,Currency\n"
+        b"2026-03-06,V-DUP,Sale,100.00,2.00,98.00,NOK\n"
+        b"2026-03-06,V-DUP,Fee,-10.00,10.00,-10.00,NOK\n"
+    )
+    parsed_dup = parse_settlement_csv(vipps_duplicate, provider="vipps")
+    assert parsed_dup.fees == Decimal("12.00")
+    assert parsed_dup.discrepancy == Decimal("0.00")
+
+
+def test_stripe_itemized_usage_fee_preview_and_booking_posts_full_7770(client: TestClient) -> None:
+    company = _setup_company(client, email="stripe-billing@kaffekort.no")
+    cid = company["id"]
+
+    stripe_csv = (
+        b"balance_transaction_id,available_on,currency,gross,fee,net,reporting_category,description\n"
+        b"txn_1,2026-03-03,nok,1000.00,26.00,974.00,charge,Subscription\n"
+        b"txn_2,2026-03-03,nok,-2.94,0.76,-3.70,fee,Billing - Usage Fee\n"
+    )
+    les = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/oppgjor/betaling/les",
+        files={"file": ("stripe_itemized.csv", stripe_csv, "text/csv")},
+        data={"provider": "auto", "tax_code": "3"},
+    )
+    assert les.status_code == 200, les.text
+    parsed = les.json()["parsed"]
+    assert parsed["fees"] == "29.70"
+    assert parsed["net_payout"] == "970.30"
+    assert parsed["discrepancy"] == "0.00"
+    assert parsed["warnings"] == []
+
+    booked = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/oppgjor/betaling/bokfor",
+        json={
+            "provider": parsed["provider"],
+            "settlement_reference": parsed["settlement_reference"],
+            "settlement_date": parsed["settlement_date"],
+            "gross_sales": parsed["gross_sales"],
+            "refunds": parsed["refunds"],
+            "fees": parsed["fees"],
+            "tax_code": "3",
+        },
+    )
+    assert booked.status_code == 201, booked.text
+    by_acc = {line["account_number"]: line for line in booked.json()["lines"]}
+    assert by_acc["7770"]["debit"] == "29.70"
+    assert by_acc["1920"]["debit"] == "970.30"
+
+
 def test_parse_klarna_csv_auto_detect() -> None:
     raw_csv = (
         b"sale_date;payout_date;settlement_id;type;amount;merchant_fee;currency;order_id\n"

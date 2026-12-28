@@ -1,5 +1,6 @@
 ---
 import Loader from '../components/Loader.astro';
+import MvaRegistreringDiag from '../components/MvaRegistreringDiag.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import '../styles/mva-registrering.css';
 ---
@@ -86,6 +87,35 @@ import '../styles/mva-registrering.css';
       <p class="callout" id="reg-draft-note" hidden></p>
       <p class="muted excl-note" id="reg-excluded-note" hidden></p>
 
+      <details class="excluded-breakdown" id="excluded-breakdown-details" hidden>
+        <summary class="excluded-breakdown-summary">
+          Ikke-medregnet omsetning (siste 12 mnd.)
+          <span class="muted excluded-breakdown-count" id="excluded-breakdown-count"></span>
+        </summary>
+        <div class="excluded-breakdown-body">
+          <p class="card-hint">
+            Føringer på kontoer utenfor 3000–3199 eller med mva-kode 6 holdes utenfor 50 000
+            kr-grensen. Hvis avgiftspliktig salg er bokført på feil konto, kan du omklassifisere
+            via <a href="/manuelt-bilag/">Manuelt bilag</a>.
+          </p>
+          <div class="table-scroll">
+            <table class="data excluded-breakdown-table">
+              <thead>
+                <tr>
+                  <th>Konto</th>
+                  <th>Mva-kode</th>
+                  <th>Journal</th>
+                  <th class="num">Føringer</th>
+                  <th class="num">Beløp</th>
+                  <th>Bilag og veiledning</th>
+                </tr>
+              </thead>
+              <tbody id="excluded-breakdown-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+
       <ol class="checklist" id="reg-checklist"></ol>
 
       <div class="settings-bar" id="goal-settings-bar" hidden>
@@ -130,6 +160,8 @@ import '../styles/mva-registrering.css';
         </div>
       </details>
     </section>
+
+    <MvaRegistreringDiag />
 
     {/* Steg 2: Søk og aktiver mva-registrering */}
     <section class="card" aria-labelledby="register-heading">

@@ -1,0 +1,692 @@
+/* `/drift/`: nøkkeltall, feil, tilbakemeldinger, KI-spørsmål og KI-kjøringer.
+   Egen fil fordi siden er delt i komponenter, og fordi radene bygges av skript,
+   som en sides eget <style> ikke når (docs/frontend-conventions.md). */
+
+.drift-page .head {
+  max-width: 44rem;
+  padding: 2rem 0 1rem;
+}
+.drift-page .lock {
+  max-width: 32rem;
+}
+.drift-page .bar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+.drift-page .block {
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+.drift-page .block-first {
+  margin-top: 1rem;
+}
+/* `.card + .card` i BaseLayout gir toppmarg, som i et rutenett skyver alle
+   kort unntatt det første ned. */
+.drift-page .stats {
+  margin-top: 1rem;
+}
+.drift-page .stats > .card,
+.drift-page .stats-detail > .card {
+  margin-top: 0;
+}
+.drift-page .stats-detail {
+  margin-top: 1rem;
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.drift-page .companies-chart-card {
+  margin-top: 1rem;
+}
+.drift-page .companies-chart-head {
+  align-items: center;
+  gap: 0.6rem 1rem;
+}
+.drift-page .companies-chart-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.75rem;
+}
+.drift-page .companies-chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.9rem;
+}
+.drift-page .companies-chart-controls select {
+  width: auto;
+}
+.drift-page .ki-questions-search {
+  width: 13rem;
+  max-width: 100%;
+}
+.drift-page .ki-questions-summary {
+  margin-top: 0.35rem;
+  font-weight: 500;
+}
+.drift-page .companies-chart-slot {
+  margin-top: 0.85rem;
+}
+/* Kortet har allerede overskriften i .detail-head; behold figcaption for
+   skjermlesere og tabelltekst, men skjul den visuelt så overskriften ikke gjentas. */
+.drift-page .companies-chart-slot .chart-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+/* Lang daglig tabell under «Vis tallene» holdes innenfor en fast høyde. */
+.drift-page .companies-chart-slot .chart-numbers .table-scroll {
+  max-height: 22rem;
+  overflow-y: auto;
+}
+@media (max-width: 720px) {
+  .drift-page .stats-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.drift-page .detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem 0.8rem;
+}
+.drift-page .detail-head .card-title {
+  margin: 0;
+}
+.drift-page .tiers {
+  list-style: none;
+  padding: 0;
+  margin: 0.85rem 0 0;
+  display: grid;
+  gap: 0.7rem;
+}
+.drift-page .tiers .tier-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  font-size: 0.92rem;
+}
+.drift-page .tiers .tier-name-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+.drift-page .tiers .tier-name {
+  font-weight: 600;
+}
+.drift-page .tiers .tier-canceling {
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--radius-pill);
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+.drift-page .tiers .tier-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.drift-page .tiers .tier-track {
+  margin-top: 0.3rem;
+  height: 0.42rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.drift-page .tiers .tier-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.drift-page .tiers .tier-fill[data-tier='free'] {
+  background: var(--border-strong);
+}
+.drift-page .facts {
+  margin: 0.85rem 0 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.drift-page .facts .fact-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.92rem;
+}
+.drift-page .facts .fact-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.drift-page .facts dt {
+  color: var(--muted);
+}
+.drift-page .facts dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.drift-page .login-methods-card {
+  margin-top: 1rem;
+}
+.drift-page .login-methods-card > .card-hint {
+  margin-top: 0.4rem;
+}
+.drift-page .login-table-wrap {
+  margin-top: 0.75rem;
+}
+.drift-page .login-methods-table td {
+  font-size: 0.9rem;
+  vertical-align: top;
+}
+.drift-page .login-methods-table td.num {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.drift-page .login-methods-table tfoot td {
+  font-weight: 700;
+  border-top: 1px solid var(--border-strong);
+  border-bottom: none;
+}
+.drift-page .login-methods-note {
+  margin-top: 0.65rem;
+}
+.drift-page .ki-analyse-card {
+  margin-top: 1rem;
+}
+.drift-page .open-banking-card {
+  margin-top: 1rem;
+}
+.drift-page .ki-table-wrap {
+  margin-top: 0.75rem;
+}
+.drift-page .ki-windows-table td {
+  font-size: 0.9rem;
+  vertical-align: top;
+}
+.drift-page .ki-windows-table td.num {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.drift-page .block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+.drift-page .block-head h2 {
+  margin: 0;
+}
+.drift-page .block-head + .card-hint {
+  margin-top: 0.4rem;
+}
+.drift-page .lock > .card-hint {
+  margin-top: 1rem;
+}
+.drift-page .tally {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.95rem;
+}
+.drift-page .filter,
+.drift-page .rows .filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+.drift-page .rows .filter select {
+  width: auto;
+}
+.drift-page code,
+.drift-page .rows code {
+  overflow-wrap: anywhere;
+}
+.drift-page .rows {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0 0;
+  display: grid;
+  gap: 0.75rem;
+}
+.drift-page #ki-run-found:empty {
+  margin: 0;
+}
+.drift-page .rows li {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1.1rem;
+  background: var(--surface);
+  min-width: 0;
+}
+.drift-page .rows .row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem 0.8rem;
+}
+.drift-page .rows .row-title {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.drift-page .rows .badge {
+  font-size: 0.76rem;
+  font-weight: 650;
+  padding: 0.15rem 0.55rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  color: var(--muted);
+}
+.drift-page .rows .badge[data-tone='open'] {
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+.drift-page .rows .badge[data-agent='working'] {
+  border-color: var(--accent-line);
+  color: var(--positive);
+}
+.drift-page .rows .badge[data-agent='queued'],
+.drift-page .rows .badge[data-agent='blocked'] {
+  border-color: var(--gold-line);
+  color: var(--gold-ink);
+}
+.drift-page .rows .badge[data-agent='idle'] {
+  border-color: var(--border);
+  color: var(--faint);
+}
+.drift-page .rows .badge[data-source='client'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.drift-page .rows .row-when {
+  margin-left: auto;
+  font-size: 0.82rem;
+  color: var(--faint);
+}
+.drift-page .rows .row-line {
+  margin: 0.4rem 0 0;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.drift-page .rows .row-line .label {
+  color: var(--muted);
+}
+.drift-page .rows .quote {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: 0.75rem 0.9rem;
+  margin: 0.6rem 0 0;
+}
+.drift-page .rows details {
+  margin-top: 0.5rem;
+  font-size: 0.88rem;
+}
+.drift-page .rows .badge[data-tone='skill'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.drift-page .rows .badge[data-triage-tone='ok'] {
+  border-color: var(--accent-line);
+  color: var(--positive);
+}
+.drift-page .rows .badge[data-triage-tone='danger'] {
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+.drift-page .rows .badge[data-triage-tone='warn'] {
+  border-color: var(--gold-line);
+  color: var(--gold-ink);
+}
+.drift-page .rows .badge[data-triage-tone='accent'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.drift-page .rows .ki-triage-note {
+  margin: 0.5rem 0 0;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  font-size: 0.85rem;
+  color: var(--fg);
+}
+.drift-page .ki-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.drift-page .ki-triage-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.6rem;
+}
+.drift-page .ki-triage-chips .ki-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.drift-page .ki-triage-chips .ki-chip:hover {
+  border-color: var(--accent);
+}
+.drift-page .ki-triage-chips .ki-chip.is-active {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--accent-fill-fg);
+}
+.drift-page .ki-triage-chips .ki-chip-count {
+  font-weight: 700;
+  opacity: 0.85;
+}
+.drift-page .ki-questions-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  margin-top: 0.85rem;
+}
+.drift-page .ki-run-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 0.75rem;
+  margin-top: 0.85rem;
+}
+.drift-page .ki-run-form input {
+  width: 9rem;
+  font-variant-numeric: tabular-nums;
+}
+.drift-page .ki-run-body {
+  display: grid;
+  gap: 1rem;
+  margin-top: 0.6rem;
+}
+.drift-page .ki-run-scroll {
+  max-height: 70vh;
+  overflow-y: auto;
+}
+.drift-page .ki-run-table {
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+.drift-page .ki-run-table caption {
+  margin-bottom: 0.35rem;
+  color: var(--muted);
+  font-weight: 600;
+  text-align: left;
+}
+.drift-page .ki-run-table th,
+.drift-page .ki-run-table td {
+  padding: 0.45rem 0.7rem 0.45rem 0;
+}
+.drift-page .ki-run-table td:not(:last-child) {
+  white-space: nowrap;
+}
+.drift-page .ki-run-table td:last-child {
+  min-width: 24rem;
+  overflow-wrap: anywhere;
+}
+.drift-page .ki-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-top: 0.85rem;
+  font-size: 0.86rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.drift-page .ki-pager-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.drift-page .ki-pager-page {
+  min-width: 5.5rem;
+  text-align: center;
+}
+.drift-page .rows .ki-history {
+  margin-top: 0.55rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-small);
+  padding: 0.45rem 0.75rem;
+  background: var(--surface-2);
+}
+.drift-page .rows .ki-history summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+}
+.drift-page .rows .ki-history-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0;
+  display: grid;
+  gap: 0.45rem;
+}
+.drift-page .rows .ki-history-item {
+  border: none;
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0;
+  background: transparent;
+  padding: 0.15rem 0 0.15rem 0.65rem;
+}
+.drift-page .rows .ki-history-item[data-role='assistant'] {
+  border-left-color: var(--accent);
+}
+.drift-page .rows .ki-history-role {
+  display: block;
+  font-size: 0.76rem;
+  font-weight: 650;
+  color: var(--muted);
+  margin-bottom: 0.15rem;
+}
+.drift-page .rows .ki-history-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.86rem;
+}
+.drift-page .rows .ki-answer {
+  margin-top: 0.55rem;
+  border: 1px solid var(--accent-line);
+  background: var(--surface-2);
+  border-radius: var(--radius-small);
+  padding: 0.6rem 0.85rem;
+}
+.drift-page .rows .ki-answer-label {
+  margin: 0 0 0.25rem;
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+.drift-page .rows .ki-answer-body {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.88rem;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+.drift-page .rows pre {
+  margin: 0.4rem 0 0;
+  padding: 0.6rem 0.75rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  overflow-x: auto;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+.drift-page .rows .row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
+  margin-top: 0.7rem;
+}
+.drift-page .rows .row-status {
+  margin: 0;
+  font-size: 0.85rem;
+}
+/* En melding til et menneske: linjene holdes til en lesbar lengde selv når
+   raden er bred. */
+.drift-page .rows .mail-box {
+  max-width: 48rem;
+  margin-top: 0.75rem;
+  font-size: 0.9rem;
+}
+.drift-page .rows .mail-box summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+}
+.drift-page .rows .mail-box[open] summary {
+  margin-bottom: 0.5rem;
+}
+.drift-page .rows .mail-text {
+  display: block;
+  min-height: 6rem;
+  resize: vertical;
+  font-size: 0.95rem;
+  line-height: 1.55;
+}
+.drift-page .rows .mail-hint {
+  margin: 0.4rem 0 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.drift-page .rows .mail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.65rem;
+}
+.drift-page .rows .feedback-shot-box {
+  max-width: 48rem;
+  margin-top: 0.65rem;
+  font-size: 0.9rem;
+}
+.drift-page .rows .feedback-shot-box summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+}
+.drift-page .rows .feedback-shot-box[open] summary {
+  margin-bottom: 0.5rem;
+}
+.drift-page .rows .feedback-shot-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+.drift-page .rows .feedback-shot-status {
+  margin: 0;
+  font-size: 0.85rem;
+}
+.drift-page .rows .feedback-shot-link {
+  display: block;
+  max-width: 100%;
+}
+.drift-page .rows .feedback-shot-img {
+  display: block;
+  max-width: 100%;
+  max-height: 26rem;
+  width: auto;
+  height: auto;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.drift-page .rows .feedback-shot-open {
+  font-size: 0.82rem;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.drift-page .feedback-all-done {
+  margin-top: 0.85rem;
+}
+.drift-page .feedback-done-wrap {
+  margin-top: 0.85rem;
+}
+.drift-page .feedback-done-rows {
+  margin-top: 0.75rem;
+}
+.drift-page .incident-form {
+  margin: 0.85rem 0 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+.drift-page .incident-form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.75rem;
+}
+.drift-page .incident-components {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  font-size: 0.9rem;
+}
+.drift-page .incident-components legend {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 0.35rem;
+}
+.drift-page .incident-components label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.drift-page .incident-form-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+@media (max-width: 46rem) {
+  .drift-page .incident-form-grid {
+    grid-template-columns: 1fr;
+  }
+}

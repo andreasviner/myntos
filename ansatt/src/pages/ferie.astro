@@ -91,7 +91,6 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   import {
     ABSENCE_KIND_LABELS,
     ABSENCE_STATUS_LABELS,
-    escapeHtml,
     fmtDateNo,
     fmtDays,
     isoDate,
@@ -132,44 +131,75 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
     const body = $('abs-body');
     if (data.absences.length === 0) {
-      body.innerHTML = '<tr><td colspan="6" class="muted">Ingen fravær registrert i år.</td></tr>';
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 6;
+      td.className = 'muted';
+      td.textContent = t('Ingen fravær registrert i år.', 'No absences recorded this year.');
+      tr.appendChild(td);
+      body.replaceChildren(tr);
       return;
     }
-    body.innerHTML = data.absences
-      .map(
-        (a) => `
-        <tr>
-          <td><strong>${escapeHtml(Object.hasOwn(ABSENCE_KIND_LABELS, a.kind) ? ABSENCE_KIND_LABELS[a.kind] : a.kind)}</strong></td>
-          <td class="mono-cell">${fmtDateNo(a.start_date)} – ${fmtDateNo(a.end_date)}</td>
-          <td class="num">${fmtDays(a.workdays)}</td>
-          <td><span class="badge ${a.status === 'godkjent' ? 'badge-ok' : a.status === 'avslatt' ? 'badge-err' : 'badge-warn'}">${escapeHtml(Object.hasOwn(ABSENCE_STATUS_LABELS, a.status) ? ABSENCE_STATUS_LABELS[a.status] : a.status)}</span></td>
-          <td class="muted-sm">${escapeHtml(a.rejection_reason ? `Avslått: ${a.rejection_reason}` : (a.notes ?? '–'))}</td>
-          <td class="actions-col">
-            ${a.status === 'sokt' || a.status === 'utkast' ? `<button class="btn btn-ghost btn-sm" type="button" data-cancel="${a.id}">Trekk tilbake</button>` : ''}
-          </td>
-        </tr>`,
-      )
-      .join('');
+    body.replaceChildren(
+      ...data.absences.map((a) => {
+        const tr = document.createElement('tr');
 
-    body.querySelectorAll<HTMLButtonElement>('[data-cancel]').forEach((btn) => {
-      btn.onclick = async () => {
-        if (btn.disabled) return;
-        const idle = btn.textContent ?? '';
-        btn.disabled = true;
-        btn.textContent = t('Trekker tilbake …', 'Cancelling …');
-        try {
-          await api.cancelAbsence(cid, Number(btn.dataset.cancel));
-        } catch (err) {
-          showBanner(err instanceof Error ? err.message : 'Kunne ikke trekke tilbake.', 'err');
-          btn.disabled = false;
-          btn.textContent = idle;
-          return;
+        const tdKind = document.createElement('td');
+        const kindStrong = document.createElement('strong');
+        kindStrong.textContent = Object.hasOwn(ABSENCE_KIND_LABELS, a.kind) ? ABSENCE_KIND_LABELS[a.kind] : a.kind;
+        tdKind.appendChild(kindStrong);
+
+        const tdPeriod = document.createElement('td');
+        tdPeriod.className = 'mono-cell';
+        tdPeriod.textContent = `${fmtDateNo(a.start_date)} – ${fmtDateNo(a.end_date)}`;
+
+        const tdDays = document.createElement('td');
+        tdDays.className = 'num';
+        tdDays.textContent = fmtDays(a.workdays);
+
+        const tdStatus = document.createElement('td');
+        const badge = document.createElement('span');
+        badge.className = `badge ${a.status === 'godkjent' ? 'badge-ok' : a.status === 'avslatt' ? 'badge-err' : 'badge-warn'}`;
+        badge.textContent = Object.hasOwn(ABSENCE_STATUS_LABELS, a.status) ? ABSENCE_STATUS_LABELS[a.status] : a.status;
+        tdStatus.appendChild(badge);
+
+        const tdNote = document.createElement('td');
+        tdNote.className = 'muted-sm';
+        tdNote.textContent = a.rejection_reason
+          ? t(`Avslått: ${a.rejection_reason}`, `Rejected: ${a.rejection_reason}`)
+          : (a.notes ?? '–');
+
+        const tdAct = document.createElement('td');
+        tdAct.className = 'actions-col';
+        if (a.status === 'sokt' || a.status === 'utkast') {
+          const btn = document.createElement('button');
+          btn.className = 'btn btn-ghost btn-sm';
+          btn.type = 'button';
+          btn.textContent = t('Trekk tilbake', 'Cancel');
+          btn.onclick = async () => {
+            if (btn.disabled) return;
+            const idle = btn.textContent ?? '';
+            btn.disabled = true;
+            btn.textContent = t('Trekker tilbake …', 'Cancelling …');
+            try {
+              await api.cancelAbsence(cid, a.id);
+            } catch (err) {
+              showBanner(err instanceof Error ? err.message : 'Kunne ikke trekke tilbake.', 'err');
+              btn.disabled = false;
+              btn.textContent = idle;
+              return;
+            }
+            const okMsg = 'Søknaden ble trukket tilbake.';
+            showBanner(okMsg);
+            await refreshAfterWrite(refresh, showBanner, okMsg);
+          };
+          tdAct.appendChild(btn);
         }
-        const okMsg = 'Søknaden ble trukket tilbake.';
-        showBanner(okMsg);
-        await refreshAfterWrite(refresh, showBanner, okMsg);
-      };
-    });
+
+        tr.append(tdKind, tdPeriod, tdDays, tdStatus, tdNote, tdAct);
+        return tr;
+      }),
+    );
   }
 
   async function init() {
@@ -246,8 +276,17 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 <style>
   .abs-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 0.85rem;
   }
-  .mono-cell { font-family: var(--font-numeric); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  @media (max-width: 56rem) {
+    .abs-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 34rem) {
+    .abs-grid {
+      grid-template-columns: 1fr;
+    }
+  }
 </style>

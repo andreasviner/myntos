@@ -54,6 +54,7 @@ interface LatestSnapshot {
 }
 
 const HISTORY_DAYS = 90;
+const MAX_STATUS_RESPONSE_BYTES = 512 * 1024;
 const KV_HISTORY_KEY = 'history_90d';
 const KV_PAYLOAD_KEY = 'status_payload_v1';
 const SEVERITY: Record<ServiceHealth, number> = {
@@ -62,6 +63,56 @@ const SEVERITY: Record<ServiceHealth, number> = {
   degraded: 2,
   outage: 3,
 };
+
+function isAllowedProbeUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' && parsed.username === '' && parsed.password === '';
+  } catch {
+    return false;
+  }
+}
+
+async function readBoundedText(response: Response, maxBytes: number): Promise<string | null> {
+  if (!response.body) {
+    const text = await response.text();
+    return new TextEncoder().encode(text).byteLength <= maxBytes ? text : null;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
+function parseServiceHealth(value: unknown, fallback: ServiceHealth): ServiceHealth {
+  return value === 'operational' ||
+    value === 'degraded' ||
+    value === 'outage' ||
+    value === 'maintenance'
+    ? value
+    : fallback;
+}
 
 function worst(a: ServiceHealth, b: ServiceHealth): ServiceHealth {
   return SEVERITY[b] > SEVERITY[a] ? b : a;
@@ -95,6 +146,7 @@ async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Respons
     return await fetch(url, {
       method: 'GET',
       headers: { Accept: 'application/json', 'User-Agent': 'myntos-edge-status/1.0' },
+      redirect: 'error',
       signal: controller.signal,
     });
   } finally {
@@ -103,6 +155,10 @@ async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Respons
 }
 
 async function runEdgeProbe(env: Env): Promise<LatestSnapshot> {
+  if (!isAllowedProbeUrl(env.API_STATUS_URL) || !isAllowedProbeUrl(env.WEB_URL)) {
+    throw new Error('myntos-status-monitor: API_STATUS_URL and WEB_URL must use https:// without credentials');
+  }
+
   const now = new Date();
   const checkedAt = now.toISOString();
 
@@ -118,20 +174,40 @@ async function runEdgeProbe(env: Env): Promise<LatestSnapshot> {
     const res = await fetchWithTimeout(env.API_STATUS_URL, 8000);
     apiLatencyMs = Math.max(1, Date.now() - t0);
     if (res.ok) {
-      const payload = (await res.json()) as {
-        status?: ServiceHealth;
-        components?: ComponentStatus[];
-        active_incidents?: unknown[];
-        recent_incidents?: unknown[];
-        encryption?: Record<string, boolean>;
-      };
-      overall = payload.status ?? 'operational';
-      components = (payload.components ?? []).map((c) =>
-        c.id === 'api' ? { ...c, latency_ms: apiLatencyMs } : c,
-      );
-      activeIncidents = payload.active_incidents ?? [];
-      recentIncidents = payload.recent_incidents ?? [];
-      encryption = payload.encryption ?? null;
+      const rawText = await readBoundedText(res, MAX_STATUS_RESPONSE_BYTES);
+      if (rawText === null) {
+        overall = 'degraded';
+        components = [{ id: 'api', status: 'degraded', latency_ms: apiLatencyMs }];
+      } else {
+        const payload = JSON.parse(rawText) as {
+          status?: unknown;
+          components?: unknown;
+          active_incidents?: unknown;
+          recent_incidents?: unknown;
+          encryption?: unknown;
+        };
+        overall = parseServiceHealth(payload.status, 'degraded');
+        const rawComponents = Array.isArray(payload.components) ? payload.components : [];
+        components = rawComponents
+          .filter((c): c is Record<string, unknown> => typeof c === 'object' && c !== null && typeof (c as { id?: unknown }).id === 'string')
+          .map((c) => {
+            const id = c.id as string;
+            const status = parseServiceHealth(c.status, 'degraded');
+            const latency =
+              id === 'api'
+                ? apiLatencyMs
+                : typeof c.latency_ms === 'number' && Number.isFinite(c.latency_ms)
+                  ? c.latency_ms
+                  : null;
+            return { id, status, latency_ms: latency };
+          });
+        activeIncidents = Array.isArray(payload.active_incidents) ? payload.active_incidents : [];
+        recentIncidents = Array.isArray(payload.recent_incidents) ? payload.recent_incidents : [];
+        encryption =
+          payload.encryption && typeof payload.encryption === 'object' && !Array.isArray(payload.encryption)
+            ? (payload.encryption as Record<string, boolean>)
+            : null;
+      }
     } else {
       overall = res.status >= 500 ? 'outage' : 'degraded';
       components = [{ id: 'api', status: overall, latency_ms: apiLatencyMs }];
@@ -279,7 +355,7 @@ function assembleStatusPayload(
     totalOk += b.checks_ok;
     dailyHistory.push({
       date,
-      status: b.worst_status,
+      status: parseServiceHealth(b.worst_status, 'degraded'),
       uptime_percent:
         b.checks_total > 0 ? Math.round((10000 * b.checks_ok) / b.checks_total) / 100 : null,
       checks_total: b.checks_total,
@@ -343,6 +419,9 @@ function corsHeaders(env: Env): Record<string, string> {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
     'Access-Control-Max-Age': '600',
+    'Strict-Transport-Security': 'max-age=31536000',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     Vary: 'Origin',
@@ -355,17 +434,25 @@ export default {
   },
 
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
     const headers = corsHeaders(env);
+    let url: URL;
+    try {
+      url = new URL(request.url);
+    } catch {
+      return new Response('Bad Request', { status: 400, headers });
+    }
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers });
     }
     if (request.method !== 'GET' && request.method !== 'HEAD') {
-      return new Response('Method Not Allowed', { status: 405, headers });
+      return new Response('Method Not Allowed', {
+        status: 405,
+        headers: { ...headers, Allow: 'GET, HEAD, OPTIONS' },
+      });
     }
     if (url.pathname === '/healthz') {
-      return new Response('ok', {
+      return new Response(request.method === 'HEAD' ? null : 'ok', {
         status: 200,
         headers: { ...headers, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
       });

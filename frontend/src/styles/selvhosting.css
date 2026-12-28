@@ -177,6 +177,10 @@
   margin-top: 0.1rem;
 }
 
+.selfhost-page .step-body {
+  min-width: 0;
+}
+
 .selfhost-page .step-body h3 {
   margin: 0 0 0.35rem;
   font-size: 1.04rem;
@@ -195,6 +199,7 @@
 }
 
 .selfhost-page .code-box {
+  min-width: 0;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-small);
   background: var(--surface);
@@ -347,7 +352,7 @@
   .selfhost-page .mcp-grid,
   .selfhost-page .drift-tip,
   .selfhost-page .ops-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -389,7 +394,7 @@
 
 @media (max-width: 36rem) {
   .selfhost-page .tutorial-step {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.45rem;
   }
 }

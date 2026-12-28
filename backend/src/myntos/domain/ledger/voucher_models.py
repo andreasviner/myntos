@@ -22,6 +22,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -70,6 +71,15 @@ class Transaction(Base):
         # reads the register newest-first and then asks which of those vouchers
         # correct something, so the lookup goes through this column.
         Index("ix_gl_transaction_corrects", "corrects_transaction_pk"),
+        # Supports fast period-sliced aggregations for /regnskap/, Analyse
+        # charts, and /bilag/ listings over posted vouchers.
+        Index(
+            "ix_gl_transaction_journal_date",
+            "journal_id",
+            "transaction_date",
+            sqlite_where=text("posted_at IS NOT NULL"),
+            postgresql_where=text("posted_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -144,6 +154,18 @@ class TransactionLine(Base):
         ),
         CheckConstraint("debit >= 0 AND credit >= 0", name="amounts_are_non_negative"),
         CheckConstraint("NOT (debit > 0 AND credit > 0)", name="one_side_only"),
+        # Supports fast per-account and income/cost SUM(debit)/SUM(credit)
+        # rollups (account_id is already company-scoped).
+        Index("ix_gl_transaction_line_account_tx", "account_id", "transaction_pk"),
+        # Partial index (skips NULL bank/VAT/internal lines) for fast customer
+        # and supplier rollups, reskontro, and counterparty plots.
+        Index(
+            "ix_gl_transaction_line_party",
+            "party_id",
+            "transaction_pk",
+            sqlite_where=text("party_id IS NOT NULL"),
+            postgresql_where=text("party_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

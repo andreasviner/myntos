@@ -66,6 +66,7 @@ from tests.conftest import (
     TEST_ORIGIN,
     agent_header,
     join_company,
+    login_with_password,
     register,
     verify_latest_email,
     write,
@@ -551,14 +552,10 @@ def test_required_2fa_blocks_password_only_login_even_when_user_owns_passkey(
     assert fin.status_code == 201, fin.text
     assert client.get(f"/api/v1/companies/{cid}/kontoplan").status_code == 200
 
-    # Now log in from a fresh browser client using PASSWORD ONLY (despite owning a passkey!).
+    # Now log in from a fresh browser client using PASSWORD (+ default email OTP)
+    # despite owning a passkey!
     pw_client = TestClient(client.app, base_url=TEST_ORIGIN)
-    pw_login = write(
-        pw_client,
-        "POST",
-        "/api/v1/auth/login",
-        json={"email": "mfa-enforced@example.no", "password": PASSWORD},
-    )
+    pw_login = login_with_password(pw_client, "mfa-enforced@example.no", PASSWORD)
     assert pw_login.status_code == 200, pw_login.text
 
     # Password-only session MUST be refused on the 2FA-required company!
@@ -608,7 +605,7 @@ def test_required_2fa_blocks_password_only_login_even_when_user_owns_passkey(
         return [(r.auth_method, r.mfa_verified_at is not None) for r in rows]
 
     sess_flags = _run_db(client, _check_sessions)
-    assert ("password", False) in sess_flags
+    assert ("password_email_otp", False) in sess_flags
     assert ("passkey", True) in sess_flags
 
     # Also test in-session TOTP confirmation stamps mfa_verified_at on a password session.
@@ -754,23 +751,10 @@ def test_two_person_bill_approval_enforces_bank_account_on_pain001_and_ztl(
 
     # Invite two other members: a bookkeeper who submits and an admin who co-approves.
     join_company(client, cid, email="att-innsender@example.no", role="member")
-    assert (
-        write(
-            client,
-            "POST",
-            "/api/v1/auth/login",
-            json={"email": "att-eier@example.no", "password": PASSWORD},
-        ).status_code
-        == 200
-    )
+    assert login_with_password(client, "att-eier@example.no", PASSWORD).status_code == 200
     join_company(client, cid, email="att-godkjenner2@example.no", role="admin")
     # Sign back in as owner.
-    login_owner = write(
-        client,
-        "POST",
-        "/api/v1/auth/login",
-        json={"email": "att-eier@example.no", "password": PASSWORD},
-    )
+    login_owner = login_with_password(client, "att-eier@example.no", PASSWORD)
     assert login_owner.status_code == 200
 
     # Create a two-person payment-blocking rule for supplier invoices >= 1 000 kr.
@@ -831,15 +815,7 @@ def test_two_person_bill_approval_enforces_bank_account_on_pain001_and_ztl(
     inv_id = int(inv_res.json()["id"])
 
     # Bookkeeper submits for approval -> snapshots approved_bank_account = CREDITOR_NO.
-    assert (
-        write(
-            client,
-            "POST",
-            "/api/v1/auth/login",
-            json={"email": "att-innsender@example.no", "password": PASSWORD},
-        ).status_code
-        == 200
-    )
+    assert login_with_password(client, "att-innsender@example.no", PASSWORD).status_code == 200
     sub = write(
         client,
         "POST",
@@ -851,30 +827,14 @@ def test_two_person_bill_approval_enforces_bank_account_on_pain001_and_ztl(
     assert sub.json()["approved_bank_account"] == CREDITOR_NO
 
     # Approver 1 (owner) approves.
-    assert (
-        write(
-            client,
-            "POST",
-            "/api/v1/auth/login",
-            json={"email": "att-eier@example.no", "password": PASSWORD},
-        ).status_code
-        == 200
-    )
+    assert login_with_password(client, "att-eier@example.no", PASSWORD).status_code == 200
     a1 = write(
         client, "POST", f"/api/v1/companies/{cid}/attestering/foresporsler/{req_id}/godkjenn"
     )
     assert a1.status_code == 200, a1.text
 
     # Approver 2 (admin) approves -> reaches GODKJENT.
-    assert (
-        write(
-            client,
-            "POST",
-            "/api/v1/auth/login",
-            json={"email": "att-godkjenner2@example.no", "password": PASSWORD},
-        ).status_code
-        == 200
-    )
+    assert login_with_password(client, "att-godkjenner2@example.no", PASSWORD).status_code == 200
     a2 = write(
         client, "POST", f"/api/v1/companies/{cid}/attestering/foresporsler/{req_id}/godkjenn"
     )
@@ -883,15 +843,7 @@ def test_two_person_bill_approval_enforces_bank_account_on_pain001_and_ztl(
     assert a2.json()["approved_bank_account"] == CREDITOR_NO
 
     # Switch back to owner and test payment blocking against Account B (different account!).
-    assert (
-        write(
-            client,
-            "POST",
-            "/api/v1/auth/login",
-            json={"email": "att-eier@example.no", "password": PASSWORD},
-        ).status_code
-        == 200
-    )
+    assert login_with_password(client, "att-eier@example.no", PASSWORD).status_code == 200
 
     # 1) pain.001 payment batch to Account B MUST be refused with 409!
     source_bank_id = int(company["bank_accounts"][0]["id"])

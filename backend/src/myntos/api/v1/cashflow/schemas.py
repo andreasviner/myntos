@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field, field_validator
 
+from myntos.domain.bilag import context as bilag_context
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.ledger import cashflow_import
 from myntos.domain.ledger.cashflow import CashFlowDirection
@@ -227,6 +228,9 @@ class CashFlowResponse(BaseModel):
     #: The avdeling, prosjekt or driftsgren of an ordinary entry, by value id.
     #: Empty on a composite entry, whose lines carry their own in ``parts``.
     dimension_value_ids: list[int] = []
+    #: Optional human-written internal note («Internt notat») saved alongside the
+    #: voucher for edit prefill, analysis, and review.
+    internal_note: str | None = None
 
 
 class TypeTotalResponse(BaseModel):
@@ -305,6 +309,14 @@ class CreateCashFlowRequest(BaseModel):
     # Optional project (time_project.id) shortcut; merges the project's unified
     # SAF-T PROSJEKT dimension value automatically.
     project_id: int | None = None
+    # Optional human-written internal note («Internt notat») stored separately
+    # from statutory voucher_explanation and never silencing missing-receipt checks.
+    internal_note: str | None = Field(
+        default=None, max_length=bilag_context.MAX_INTERNAL_NOTE_CHARS
+    )
+    # Optional structured internal provenance (human prompt, KI notes, choices,
+    # and manual field overrides) for downstream analysis and review.
+    booking_context: bilag_context.EntryContextInput | None = None
 
 
 class CompositeLineRequest(BaseModel):
@@ -336,6 +348,10 @@ class CreateCompositeRequest(BaseModel):
     # account (1920, 1900, or is_bank_account=True).
     payment_account_number: str | None = Field(default=None, max_length=32)
     party_id: int | None = None
+    internal_note: str | None = Field(
+        default=None, max_length=bilag_context.MAX_INTERNAL_NOTE_CHARS
+    )
+    booking_context: bilag_context.EntryContextInput | None = None
 
 
 # --- Bulk Excel / CSV import schemas ---------------------------------------------

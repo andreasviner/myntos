@@ -22,8 +22,8 @@ const EXACT: TranslationDict = {
   'Utgående dokument-e-post når et selskap selv velger å sende fakturaer, faste fakturaer, tilbud, purringer eller kreditnotaer på e-post til kunder (mottakeradresse, emne, meldingstekst og vedlagt PDF). Brukes bare når selskapet velger e-postutsending':
     'Outbound document email when a company chooses to email invoices, recurring invoices, quotes, payment reminders, or credit notes to customers (recipient address, subject, message body, and attached PDF). Used only when the company chooses email delivery',
   'EØS (Paris, Frankrike, fr-par)': 'EEA (Paris, France, fr-par)',
-  'KI-forslag, «Analyse», «KI-revisor» og KI-chat på «Lite», «Medium» og «Smart»: bilag som lastes opp (digitale PDF-er leses lokalt hos Myntos, bilder uten EXIF-stedsdata og skannede PDF-er leses direkte av valgt modell), offentlige opplysninger fra Enhetsregisteret, frivillige bilags- og fakturabeskrivelser, bilder i KI-boks eller KI-chat, bilagsopplysninger for «Analyse» (uten bilagsfilene), sammenstilte periodesammendrag og kontrollfunn for «Dyp KI-analyse» og «KI-revisor», samt regnskapssammendrag og relevante bokførte bilag ved spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se punkt 6 og /ki/about/':
-    'AI proposals, "Analysis", "AI auditor", and AI chat on "Lite", "Medium", and "Smart": uploaded receipts and invoices (digital PDFs are extracted locally in Myntos, while EXIF-stripped images and scanned PDFs are read directly by the chosen model), public company information from Enhetsregisteret, voluntary voucher and invoice descriptions, images in AI boxes or AI chat, voucher metadata for "Analysis" (without the attachment files), compiled period summaries and deterministic check findings for "Deep AI analysis" and "AI auditor", and accounting summaries plus relevant posted vouchers when asking questions in AI chat. Can be turned completely off per company under Settings. See section 6 and /ki/about/',
+  'KI-forslag, «Analyse», «KI-revisor» og KI-chat på «Lite», «Medium» og «Smart»: bilag som lastes opp (digitale PDF-er leses lokalt hos Myntos, bilder uten EXIF-stedsdata og skannede PDF-er leses direkte av valgt modell), offentlige opplysninger fra Enhetsregisteret, frivillige bilags- og fakturabeskrivelser, bilder i KI-boks eller KI-chat, bilagsopplysninger for «Analyse» (uten bilagsfilene), sammenstilte periodesammendrag og kontrollfunn for «Dyp analyse» og «KI-revisor», samt regnskapssammendrag og relevante bokførte bilag ved spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se punkt 6 og /ki/about/':
+    'AI proposals, "Analysis", "AI auditor", and AI chat on "Lite", "Medium", and "Smart": uploaded receipts and invoices (digital PDFs are extracted locally in Myntos, while EXIF-stripped images and scanned PDFs are read directly by the chosen model), public company information from Enhetsregisteret, voluntary voucher and invoice descriptions, images in AI boxes or AI chat, voucher metadata for "Analysis" (without the attachment files), compiled period summaries and deterministic check findings for "Deep analysis" and "AI auditor", and accounting summaries plus relevant posted vouchers when asking questions in AI chat. Can be turned completely off per company under Settings. See section 6 and /ki/about/',
 
   // --- Updates in /personvern/ and /vilkar/ ---
   'Sist oppdatert 10. desember 2026.': 'Last updated 10 December 2026.',
@@ -77,7 +77,6 @@ const EXACT: TranslationDict = {
     'The terms governing our role as data processor are set out in the',
   'databehandleravtalen (GDPR art. 28)': 'data processing agreement (GDPR Art. 28)',
   databehandleravtalen: 'the data processing agreement',
-  'og': 'and',
 
   // --- /databehandleravtale/ page title, header & facts card ---
   'Databehandleravtale (GDPR art. 28) | Myntos': 'Data processing agreement (GDPR Art. 28) | Myntos',
@@ -91,7 +90,6 @@ const EXACT: TranslationDict = {
   Avtalefakta: 'Agreement summary',
   Databehandler: 'Data processor',
   'Lindeman Technologies AS': 'Lindeman Technologies AS',
-  'Org.nr.': 'Org. no.',
   Behandlingsansvarlig: 'Data controller',
   'Kundens virksomhet i Myntos': 'Customer\'s company in Myntos',
   'Rettslig grunnlag': 'Legal basis',
@@ -267,8 +265,8 @@ const EXACT: TranslationDict = {
   'SAF-T og eksport': 'SAF-T and export',
 
   // --- Section 6 ---
-  'Innebygde KI-funksjoner i Myntos (bilagslesing, fakturalinjer, «Analyse», «Dyp KI-analyse», «KI-revisor» og KI-chat) behandler data utelukkende i Norge og EU/EØS:':
-    'Built-in AI features in Myntos (receipt reading, invoice lines, "Analysis", "Deep AI analysis", "AI auditor", and AI chat) process data strictly inside Norway and the EU/EEA:',
+  'Innebygde KI-funksjoner i Myntos (bilagslesing, fakturalinjer, «Analyse», «Dyp analyse», «KI-revisor» og KI-chat) behandler data utelukkende i Norge og EU/EØS:':
+    'Built-in AI features in Myntos (receipt reading, invoice lines, "Analysis", "Deep analysis", "AI auditor", and AI chat) process data strictly inside Norway and the EU/EEA:',
   'Norge og EU/EØS uten lagring:': 'Norway and EU/EEA with no retention:',
   'Digitale PDF-er leses lokalt i Myntos uten KI-kall. Nivået «Lite» og bakgrunnslesing av bilag for «Analyse» kjører på Løynds egne servere i Norge uten lagring. Nivåene «Medium» og «Smart» (på valgfri KI-plan) kjører på Løynds servere i Norge når de er ledige, og ellers hos Løynds underdatabehandler OVHcloud (AI Endpoints) i Frankrike uten lagring. Toppnivået «Ultra» (kun ved aktivt valg på KI Pro eller KI Ekspert) kjører på Google Cloud Vertex AI i EU (multiregion':
     'Digital PDFs are read locally in Myntos with zero AI calls. The "Lite" level and background voucher reading for "Analysis" run on Løynd\'s own servers in Norway with no retention. The "Medium" and "Smart" levels (on optional AI plans) run on Løynd\'s servers in Norway when available and otherwise at Løynd\'s sub-processor OVHcloud (AI Endpoints) in France with no retention. The flagship "Ultra" level (only when actively chosen on AI Pro or AI Expert) runs on Google Cloud Vertex AI in the EU (multi-region',
@@ -378,7 +376,6 @@ const EXACT: TranslationDict = {
     'This data processing agreement applies automatically when using Myntos and does not require manual signing. Companies that want a signed copy for their internal compliance or auditor archive can print or save this page as a PDF and complete the fields below.',
   'For Behandlingsansvarlig (Kunde)': 'For the Data Controller (Customer)',
   'Virksomhetens navn': 'Company name',
-  Organisasjonsnummer: 'Organisation number',
   'Sted og dato': 'Place and date',
   'Signatur og navn med blokkbokstaver': 'Signature and printed name',
   'For Databehandler': 'For the Data Processor',

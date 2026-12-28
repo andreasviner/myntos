@@ -1,6 +1,7 @@
 ---
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
+import VerdipapirerCsvImport from '../components/VerdipapirerCsvImport.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import '../styles/verdipapirer.css';
 ---
@@ -364,6 +365,8 @@ import '../styles/verdipapirer.css';
           </form>
           <p class="status" id="sec-status" hidden></p>
         </details>
+
+        <VerdipapirerCsvImport />
       </section>
 
       <section class="card" id="reconciliation-card" aria-labelledby="recon-heading" hidden>

@@ -25,6 +25,10 @@ DEDUCTIBLE_CUSTOMS_CODES: frozenset[str] = frozenset({"81", "83"})
 
 CUSTOMS_VOUCHER_TYPE = "tolldeklarasjon"
 
+# No voucher stands for these, so the basis can be corrected and the declaration booked. A
+# reversed declaration keeps its row, because its number can only be registered once.
+UNBOOKED_CUSTOMS_STATUSES: frozenset[str] = frozenset({"registrert", "reversert"})
+
 MAX_CUSTOMS_ZIP_ENTRIES = 20
 MAX_CUSTOMS_ZIP_ENTRY_BYTES = 10 * 1024 * 1024  # 10 MB per extracted file
 MAX_CUSTOMS_ZIP_TOTAL_BYTES = 20 * 1024 * 1024  # 20 MB total uncompressed
@@ -82,11 +86,20 @@ class ParsedCustomsRow:
     mva_code: str
     vat_amount_nok: Decimal
     freight_duty_nok: Decimal
+    # The share of ``freight_duty_nok`` that is duty and charges; ``None`` when the file mixes them.
+    import_charges_nok: Decimal | None
+    # ``None`` until that share is known, unless the file gave the whole basis.
+    vat_basis_nok: Decimal | None
+    vat_basis_given: bool
+    note: str = ""
+    # Tolletaten's overview counts the import VAT paid at the border among the charges of a
+    # company that was not VAT-registered on the date.
+    charges_include_vat_if_unregistered: bool = False
 
 
 @dataclass(frozen=True)
 class _SkippedCustomsRow:
-    """A parsed row intentionally skipped (for example export / utførsel)."""
+    """A parsed row intentionally skipped (export, a correction, goods in a customs warehouse)."""
 
     row_number: int
     declaration_number: str
@@ -100,12 +113,17 @@ class CustomsImportRowResult:
 
     row_number: int
     declaration_number: str
-    status: str  # "imported" | "preview" | "skipped_duplicate" | "skipped_export" | "error"
+    # "imported" | "preview" | "skipped_duplicate" | "skipped_export" | "skipped_correction"
+    # | "skipped_other" | "error"
+    status: str
     message: str
     declaration_id: int | None = None
     mva_code: str | None = None
     customs_value_nok: Decimal | None = None
     vat_amount_nok: Decimal | None = None
+    freight_duty_nok: Decimal | None = None
+    import_charges_nok: Decimal | None = None
+    vat_basis_nok: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -178,15 +196,15 @@ def validate_customs_code(code: str) -> str:
     return cleaned
 
 
-def compute_customs_vat(customs_value_nok: Decimal, mva_code: str) -> Decimal:
-    """Compute import VAT in NOK rounded to whole øre from customs value and code 81-85."""
+def compute_customs_vat(vat_basis_nok: Decimal, mva_code: str) -> Decimal:
+    """Compute import VAT in NOK rounded to whole øre from the VAT basis and code 81-85."""
     checked_code = validate_customs_code(mva_code)
     try:
-        checked_value = check_money(customs_value_nok, field_name="tollverdi", allow_zero=False)
+        checked_basis = check_money(vat_basis_nok, field_name="mva-grunnlaget", allow_zero=False)
     except ValueError as error:
         raise InvalidCustomsDeclarationError(str(error)) from error
     rate = CUSTOMS_RATES[checked_code]
-    return posting.compute_tax(checked_value, rate)
+    return posting.compute_tax(checked_basis, rate)
 
 
 def _validate_currency(currency: str) -> str:

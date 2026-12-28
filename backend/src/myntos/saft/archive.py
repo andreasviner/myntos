@@ -241,16 +241,23 @@ def _read_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
 
 
 def content_type_of(content: bytes) -> str:
-    """The type the bytes are: a bilag's types by their header, XML by its start, else unknown.
+    """The type the bytes are: a bilag's types by their header, safe XML, else unknown.
 
     Never by the file's name: it is served back with this type, and the name
-    came from the export.
+    came from the export. Refuses HTML/SVG/DTD payloads so active web markup is
+    stored as ``application/octet-stream`` rather than ``application/xml``.
     """
     sniffed = sniff_content_type(content)
     if sniffed is not None:
         return sniffed
     if content.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<"):
-        return "application/xml"
+        import io
+
+        from myntos.saft.reader import document_element
+
+        elem = document_element(io.BytesIO(content))
+        if elem is not None and elem[1].lower() not in {"html", "svg", "xhtml"}:
+            return "application/xml"
     return "application/octet-stream"
 
 

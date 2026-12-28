@@ -40,9 +40,6 @@ from myntos.aksjonaer.errors import (
     ShareholderNotFoundError,
 )
 from myntos.aksjonaer.filings_store import (
-    STALE_INFLIGHT_TIMEOUT as STALE_INFLIGHT_TIMEOUT,
-)
-from myntos.aksjonaer.filings_store import (
     create_filing as create_filing,
 )
 from myntos.aksjonaer.filings_store import (

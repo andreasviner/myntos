@@ -52,12 +52,16 @@ def _select_subscription(
 def _write_secret_file(path: Path, secret: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd_owned = True
     try:
         os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle = os.fdopen(fd, "w", encoding="utf-8")
+        fd_owned = False
+        with handle:
             handle.write(f"ZTL_WEBHOOK_SIGNING_SECRET={secret}\n")
     except Exception:
-        os.close(fd)
+        if fd_owned:
+            os.close(fd)
         raise
 
 

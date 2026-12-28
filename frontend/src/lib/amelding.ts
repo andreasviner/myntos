@@ -127,12 +127,6 @@ export function incomeDescriptionLabel(code: string): string {
   }
 }
 
-export function incomeFordelLabel(fordel: string | undefined): string {
-  if (fordel === 'utgiftsgodtgjoerelse') return 'Utgiftsgodtgjørelse';
-  if (fordel === 'naturalytelse') return 'Naturalytelse';
-  return 'Kontantytelse';
-}
-
 /** Parse `#2026-11` into a year and month for preselecting the A-melding period. */
 export function periodFromHash(hash: string): { year: number; month: number } | null {
   const match = /^#(\d{4})-(\d{1,2})$/.exec(hash.trim());

@@ -273,9 +273,7 @@ const EXACT: Record<string, string> = {
 
   // --- Mode tabs & explorer controls ---
   Oppslagsverk: 'Reference guides',
-  'Hvilken konto?': 'Which account?',
   'Kontoplan (NS 4102)': 'Chart of accounts (NS 4102)',
-  Regnskapsordbok: 'Accounting glossary',
   'Åpne full KI-chat →': 'Open full AI chat →',
   'Tøm svar': 'Clear answer',
   'Nullstill søk': 'Reset search',
@@ -316,13 +314,9 @@ const EXACT: Record<string, string> = {
   'Egen konto': 'Custom account',
   Standardkonto: 'Standard account',
   'Relevante hjelpeartikler': 'Relevant help articles',
-  'Svarer …': 'Answering …',
-  'Fikk ikke kontakt med Myntos KI akkurat nå.': 'Could not reach Myntos AI right now.',
   'Tenker og sjekker regnskapet …': 'Thinking and checking the books …',
   'Myntos KI svarte ikke akkurat nå. Prøv igjen.':
     'Myntos AI did not respond right now. Please try again.',
-  'Laster hjelpeartikkel …': 'Loading help article …',
-  Hjelpeartikkel: 'Help article',
   'Kunne ikke laste hjelpeartikkelen.': 'Could not load the help article.',
   'Rollen din kan søke i Kontohjelp og hjelpeartikler, men ikke starte KI-chat.':
     'Your role can search Account Help and help articles, but cannot start AI chat.',
@@ -442,16 +436,12 @@ const EXACT: Record<string, string> = {
   'Omvendt avgiftsplikt 25 %: kode 86 (med fradragsrett) eller kode 87 (uten).':
     'Reverse-charge VAT 25%: code 86 (with right to deduct) or code 87 (without right to deduct).',
   'Merverdiavgiftsloven § 3-30 og § 11-3': 'VAT Act (Merverdiavgiftsloven) §§ 3-30 and 11-3',
-  'Konsulenttjenester og frilansere fra utlandet':
-    'Consultants and freelancers from abroad',
   'Fjernleverbare konsulent- og frilanstjenester fra utlandet (f.eks. Storbritannia, EU eller USA) registreres i fakturavalutaen på /leverandorfaktura/ med 6700 og omvendt avgiftsplikt (kode 86 eller 87). Betales med PSD2-utenlandsbetaling, pain.001 eller nettbank med automatisk valutadifferanse på 8060/8160.':
     'Remotely delivered consulting and freelance services from abroad (e.g. UK, EU, or US) are registered in the invoice currency on /leverandorfaktura/ under 6700 with reverse-charge VAT (code 86 or 87). Pay via PSD2 cross-border FX, pain.001, or online bank with automatic FX gain/loss on 8060/8160.',
   'Omvendt avgiftsplikt 25 %: kode 86 (med fradragsrett, netto 0 kr) eller kode 87 (uten fradragsrett, eller ikke mva-registrert over 2 000 kr i kvartalet).':
     'Reverse-charge VAT 25%: code 86 (with right to deduct, NOK 0 net) or code 87 (without right to deduct, or non-VAT-registered over NOK 2,000 per quarter).',
   'Merverdiavgiftsloven § 3-30, § 11-3 og § 15-6, skatteloven § 6-1':
     'VAT Act (Merverdiavgiftsloven) §§ 3-30, 11-3, and 15-6, Tax Act (Skatteloven) § 6-1',
-  'Salg og fakturering til kunder i utlandet (eksport)':
-    'Sales and invoicing to foreign customers (export)',
   'Salg til kunder utenfor Norge føres normalt på 3120 med 0 % eksport-mva (kode 52). På /faktura/ kan du utstede faktura på engelsk og i GBP, EUR eller USD med kurs fra Norges Bank, IBAN/BIC og automatisk 8060/8160 ved innbetaling.':
     'Sales to customers outside Norway are normally booked to 3120 with 0% export VAT (code 52). On /faktura/ you can issue invoices in English and in GBP, EUR, or USD with Norges Bank exchange rates, IBAN/BIC, and automatic 8060/8160 FX settlement on payment.',
   'Avgiftsfri utførsel (0 % mva): bruk kode 52 (mval. § 6-21 / § 6-22).':
@@ -492,7 +482,6 @@ const EXACT: Record<string, string> = {
   'NS 4102 konto 2740': 'NS 4102 account 2740',
 
   // --- Offline fallback glossary (pre-rendered statically on /kontohjelp/) ---
-  'Debet og kredit': 'Debit and credit',
   'De to sidene i dobbel bokføring. Eiendeler og kostnader øker på debet; inntekter, gjeld og egenkapital øker på kredit.':
     'The two sides of double-entry bookkeeping. Assets and expenses increase on debit; revenue, liabilities, and equity increase on credit.',
   '1 000 kr husleie betalt fra bank: debet 6300, kredit 1920.':
@@ -1115,8 +1104,9 @@ const EXACT: Record<string, string> = {
   'Understand Resultatregnskap and Balanse on the Regnskap page':
     'Understand Income statement (Resultatregnskap) and Balance sheet (Balanse) on the Financial reports page',
   'Delete stored KI analysis data': 'Delete stored AI analysis data',
-  'Dismiss a finding from KI-revisor': 'Dismiss a finding from the AI auditor',
-  'Run a deep KI analysis of a period': 'Run a deep AI analysis of a period',
+  'Correct what KI read from a document': 'Correct what AI read from a document',
+  'Dismiss a finding': 'Dismiss a finding',
+  'Run a deep analysis of a period': 'Run a deep analysis of a period',
   'Run the KI-revisor review of a period': 'Run the AI auditor review of a period',
   "Let KI fill in the invoice from the customer's e-mail":
     "Let AI fill in the invoice from the customer's email",
@@ -1284,7 +1274,7 @@ const EXACT: Record<string, string> = {
   'See the accounts for every year': 'See the accounts for every year',
   'See your cash flow forecast': 'See your cash flow forecast',
   "Seed a budget from last year's accounts": "Seed a budget from last year's accounts",
-  'See how the business is going, month by month': 'See how the business is going, month by month',
+  'See income and costs, and ask what you spent': 'See income and costs, and ask what you spent',
   'Add a company logo to invoices and the company selector':
     'Add a company logo to invoices and the company selector',
   'Apply line discounts and document discounts on invoices and quotes':
@@ -1587,20 +1577,18 @@ const EXACT: Record<string, string> = {
     'Use and regenerate two-factor authentication (2FA) recovery codes',
   'Follow up on what you reported': 'Follow up on what you reported',
   'Report a bug or ask for something': 'Report a bug or ask for something',
+  'Move from DNB Regnskap or SpareBank 1 Regnskap (Unimicro) to Myntos':
+    'Move from DNB Regnskap or SpareBank 1 Regnskap (Unimicro) to Myntos',
+  'Get a camt.053, CSV or PDF file from the bank':
+    'Get a camt.053, CSV or PDF file from the bank',
+  'Connect a webshop, payment provider, POS system, or bank':
+    'Connect a webshop, payment provider, POS system, or bank',
 };
 
 const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Kopier kontonummer (\d+)$/,
     replace: 'Copy account number $1',
-  },
-  {
-    pattern: /^Kopiert (\d+)$/,
-    replace: 'Copied $1',
-  },
-  {
-    pattern: /^Kopier (\d+)$/,
-    replace: 'Copy $1',
   },
   {
     pattern: /^(\d+) kontoer$/,

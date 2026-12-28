@@ -59,14 +59,14 @@
   color: var(--accent);
 }
 .org-jump a[aria-selected='true'] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-fg);
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--accent-fill-fg);
 }
 .org-jump a[aria-selected='true']:hover {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-fg);
+  border-color: var(--accent-fill-hover);
+  background: var(--accent-fill-hover);
+  color: var(--accent-fill-fg);
 }
 .org-jump a:focus-visible {
   outline: 2px solid var(--accent);
@@ -522,14 +522,6 @@
 }
 .org-section-head h2 {
   margin: 0;
-}
-.org-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 1.75rem;
-}
-.org-stack > section {
-  scroll-margin-top: 5.5rem;
 }
 .org #register,
 .org #integrasjoner,

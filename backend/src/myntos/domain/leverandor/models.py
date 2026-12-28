@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Numeric, String
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from myntos.core.clock import utc_now
@@ -195,6 +195,66 @@ class SupplierPrepaymentApplication(Base):
 
     prepayment: Mapped[SupplierPrepayment] = relationship(back_populates="applications")
     supplier_invoice: Mapped[SupplierInvoice] = relationship()
+    voucher: Mapped[Transaction] = relationship(foreign_keys=[voucher_id])
+    reversed_by_voucher: Mapped[Transaction | None] = relationship(
+        foreign_keys=[reversed_by_voucher_id]
+    )
+
+
+class SupplierCreditNoteApplication(Base):
+    """One offset applying part or all of a supplier credit note to a 2400 supplier invoice.
+
+    Applied and remaining amounts on both the credit note and the target invoice
+    are always derived from posted 2400 lines carrying
+    ``TransactionLine.settles_supplier_invoice_pk`` and from
+    ``reversed_by_voucher_id``, never stored as mutable balances that could drift
+    from the general ledger.
+    """
+
+    __tablename__ = "supplier_credit_note_application"
+    __table_args__ = (
+        CheckConstraint("applied_amount > 0", name="pos_applied"),
+        Index("ix_supp_cn_app_company_cn", "company_id", "credit_note_id"),
+        Index("ix_supp_cn_app_company_inv", "company_id", "supplier_invoice_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_supp_cn_app_company"),
+        nullable=False,
+    )
+    credit_note_id: Mapped[int] = mapped_column(
+        ForeignKey("supplier_invoice.id", ondelete="RESTRICT", name="fk_supp_cn_app_cn"),
+        nullable=False,
+    )
+    supplier_invoice_id: Mapped[int] = mapped_column(
+        ForeignKey("supplier_invoice.id", ondelete="RESTRICT", name="fk_supp_cn_app_inv"),
+        nullable=False,
+    )
+    applied_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    applied_date: Mapped[date] = mapped_column(Date, nullable=False)
+    voucher_id: Mapped[int] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="RESTRICT", name="fk_supp_cn_app_voucher"),
+        nullable=False,
+    )
+    reversed_by_voucher_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "gl_transaction.id",
+            ondelete="SET NULL",
+            name="fk_supp_cn_app_rev_voucher",
+        ),
+        nullable=True,
+    )
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL", name="fk_supp_cn_app_created_by"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    credit_note: Mapped[SupplierInvoice] = relationship(foreign_keys=[credit_note_id])
+    supplier_invoice: Mapped[SupplierInvoice] = relationship(foreign_keys=[supplier_invoice_id])
     voucher: Mapped[Transaction] = relationship(foreign_keys=[voucher_id])
     reversed_by_voucher: Mapped[Transaction | None] = relationship(
         foreign_keys=[reversed_by_voucher_id]

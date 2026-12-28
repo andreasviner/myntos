@@ -58,9 +58,10 @@ from myntos.api.deps import (
     key_post,
 )
 from myntos.api.errors import localized_error_detail
+from myntos.api.v1._findings import FindingResponse as FindingResponse
+from myntos.api.v1._findings import localize_findings as _findings
 from myntos.core.clock import oslo_today as _today
 from myntos.core.clock import utc_now
-from myntos.core.error_messages_en import localize_text
 from myntos.domain.arsoppgjor import closing, opening, saldobalanse_pdf, winding_up
 from myntos.domain.arsoppgjor.errors import (
     InvalidOpeningBalanceError,
@@ -78,19 +79,6 @@ from myntos.saft.errors import InvalidSaftFileError
 router = APIRouter(tags=["arsoppgjor"])
 
 # --- Shapes ------------------------------------------------------------------------
-
-
-class FindingResponse(BaseModel):
-    severity: str
-    code: str
-    message: str
-
-
-def _findings(findings: list[Finding]) -> list[FindingResponse]:
-    return [
-        FindingResponse(severity=f.severity.value, code=f.code, message=localize_text(f.message))
-        for f in findings
-    ]
 
 
 def _refused(detail: str, code: str, findings: list[Finding]) -> JSONResponse:

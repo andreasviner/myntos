@@ -19,6 +19,7 @@ from myntos.domain.notifications.models import (
     ALLOWED_DEADLINE_STAGES,
     ALLOWED_SUPPLIER_DUE_HOURS,
     ALLOWED_UNPAID_INVOICE_STAGES,
+    DEFAULT_DEADLINE_EMAIL_STAGES,
     NotificationCategory,
     NotificationPreference,
     PushDevice,
@@ -28,7 +29,8 @@ logger = logging.getLogger("myntos.domain.notifications.service")
 
 _INSTALLATION_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 _EXPO_TOKEN_RE = re.compile(r"^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_.\-:=+/]{8,200}\]$")
-_NATIVE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_.\-:=+/]{16,512}$")
+# Forbid '/' and '..' so native device tokens can never alter outbound URL paths.
+_NATIVE_TOKEN_RE = re.compile(r"^(?!.*\.\.)[A-Za-z0-9_.\-:=+]{16,512}$")
 
 _FIRST_SWEEP_DELAY_SECONDS = 90
 _DELIVERY_LOG_RETENTION_DAYS = 400
@@ -62,6 +64,9 @@ class PreferencesSnapshot:
     supplier_due_hours: list[int]
     deadline_stages: list[str]
     unpaid_invoice_stages: list[str]
+    deadline_email_enabled: bool
+    deadline_email_stages: list[str]
+    deadline_email_configured: bool
     muted_company_ids: list[int]
     psd2_company_ids: list[int]
     has_active_psd2: bool
@@ -87,6 +92,10 @@ class SweepSummary:
     unpaid_notifications_sent: int = 0
     supplier_due_companies_checked: int = 0
     supplier_due_notifications_sent: int = 0
+    deadline_email_companies_checked: int = 0
+    deadline_emails_sent: int = 0
+    deadline_emails_skipped: int = 0
+    deadline_emails_failed: int = 0
 
 
 @dataclass(frozen=True)
@@ -134,6 +143,14 @@ def parse_deadline_stages(raw: str | None) -> list[str]:
     """Parse stored CSV of statutory deadline stages in canonical order."""
     if raw is None:
         return list(ALLOWED_DEADLINE_STAGES)
+    selected = {part.strip() for part in raw.split(",") if part.strip() in ALLOWED_DEADLINE_STAGES}
+    return [stage for stage in ALLOWED_DEADLINE_STAGES if stage in selected]
+
+
+def parse_deadline_email_stages(raw: str | None) -> list[str]:
+    """Parse stored CSV of proactive deadline email stages in canonical order."""
+    if raw is None:
+        return list(DEFAULT_DEADLINE_EMAIL_STAGES)
     selected = {part.strip() for part in raw.split(",") if part.strip() in ALLOWED_DEADLINE_STAGES}
     return [stage for stage in ALLOWED_DEADLINE_STAGES if stage in selected]
 

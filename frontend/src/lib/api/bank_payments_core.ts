@@ -352,9 +352,29 @@ export function approvePaymentBatch(companyId: number, batchId: number): Promise
   );
 }
 
+/** Read-only re-download of an already-exported ISO 20022 pain.001 XML file. */
 export function downloadPain001Xml(companyId: number, batchId: number): Promise<Blob> {
   return requestBlob(
     `/api/v1/companies/${companyId}/betalinger/remittering/${batchId}/pain001.xml`,
+  );
+}
+
+/**
+ * Perform the initial pain.001 export (`godkjent` -> `eksportert`) via CSRF-
+ * protected POST and return the generated XML attachment directly.
+ */
+export function exportPain001Xml(
+  companyId: number,
+  batchId: number,
+  options: { confirmChannelSwitch?: boolean } = {},
+): Promise<Blob> {
+  return requestBlob(
+    `/api/v1/companies/${companyId}/betalinger/remittering/${batchId}/eksporter-pain001`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm_channel_switch: options.confirmChannelSwitch === true }),
+    },
   );
 }
 

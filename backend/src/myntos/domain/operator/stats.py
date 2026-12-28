@@ -27,7 +27,6 @@ from myntos import ext
 from myntos.aarsregnskap.models import AarsregnskapFiling, AarsregnskapFilingStatus
 from myntos.aksjonaer.models import AksjonaerFiling, AksjonaerFilingStatus
 from myntos.core.clock import as_utc, utc_now
-from myntos.core.config import get_settings
 from myntos.domain.bank.payment_models import (
     BankConnectedAccount,
     BankConsent,
@@ -50,7 +49,7 @@ from myntos.domain.peppol.models import (
     TransmissionStatus,
 )
 from myntos.domain.server_errors.models import ServerError
-from myntos.integrations import open_banking, ztl
+from myntos.integrations import open_banking
 from myntos.skattemelding.models import SkattemeldingFiling, SkattemeldingStatus
 
 _RECENT_DAYS = 30
@@ -405,8 +404,7 @@ async def _login_methods(db: AsyncSession) -> LoginMethodStats:
 
 
 async def _open_banking_stats(db: AsyncSession, *, now: datetime) -> OpenBankingStats:
-    """Collect strictly zero-PII aggregate counts for PSD2 Open Banking (ZTL)."""
-    settings = get_settings()
+    """Collect strictly zero-PII aggregate counts for PSD2 Open Banking."""
     recent_30d = now - timedelta(days=_RECENT_DAYS)
     recent_24h = now - timedelta(hours=24)
 
@@ -508,9 +506,9 @@ async def _open_banking_stats(db: AsyncSession, *, now: datetime) -> OpenBanking
     )
 
     return OpenBankingStats(
-        environment=ztl.resolve_environment(),
-        configured=ztl.resolve_credentials() is not None,
-        webhook_configured=settings.ztl_webhook_configured,
+        environment=open_banking.resolve_environment(),
+        configured=open_banking.any_provider_configured(),
+        webhook_configured=open_banking.any_webhook_configured(),
         onboarded_companies_accepted=onboarded_accepted,
         onboardings_in_progress=onboardings_in_progress,
         active_consents=len(active_consent_ids),

@@ -62,11 +62,13 @@ All paths are on `https://api.myntos.no`.
   - `read`: listing share links, email status and logs, pakkseddel PDFs, extra attachments,
     customer groups, purring plan and overdue preview, and inkasso export.
   - `write`: creating/revoking share links, uploading/deleting extra attachments, managing
-    customer groups and members, generating mass draft invoices, and updating the purring plan.
-  - `post`: running due auto-purring notices (may post fee/interest vouchers to the ledger;
-    may return **202 `approval_pending`**).
-  - `send`: emailing a document via EEA mail (always waits for human approval on
-    «Godkjenning», **202 `approval_pending`**, because sent emails cannot be recalled).
+    customer groups and members, generating mass draft invoices, and updating the purring plan
+    (note: setting `auto_email_via_eea: true` is human-only and returns
+    `403 not_for_agent_keys`).
+  - `send` (`post` scope with `always_approve`): emailing a document via EEA mail and running
+    due auto-purring notices (`POST .../purreplan/kjor`, which may post fee/interest vouchers
+    and send external reminder emails); both always wait for human approval on «Godkjenning»,
+    **202 `approval_pending`**, because posted vouchers and sent emails cannot be recalled.
 - Send `Myntos-Note: <one sentence for the person>` (percent-encoded UTF-8) on every write,
   post, or send.
 - Amounts and quantities are decimal strings (`"1250.00"`, `"1"`), never floats.
@@ -160,6 +162,12 @@ All paths are on `https://api.myntos.no`.
   EEA email only.
 - **Download one extra attachment**:
   `GET /api/v1/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg/{attachment_id}`
+- **Download the invoice PDF merged on demand with visual extra attachments**:
+  `GET /api/v1/companies/{company_id}/faktura/{document_id}/pdf-med-vedlegg`
+  Combines the readable invoice/credit note PDF with every visual PDF/JPEG/PNG/WebP
+  extra attachment in memory (never altering the archived bilag PDF); optional
+  `?inline=1` renders inline and response headers report
+  `X-Merged-Attachments-Count` and `X-Skipped-Attachments-Count`.
 - **Delete an extra attachment** (never touches ledger bilag; refused with 409
   `locked_ehf_attachment` once embedded in an issued invoice's EHF XML):
   `DELETE /api/v1/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg/{attachment_id}`
@@ -233,7 +241,8 @@ Find customer `party_id` values via [myntos-parter](https://myntos.no/llms/skill
    Statutory checks: `purring_days_after_due >= 14`,
    `reminder_days_after_due < purring_days_after_due`, and
    `inkassovarsel_days_after_due >= purring_days_after_due + 14` (inkassoforskriften §§ 1-2,
-   1-3 and inkassoloven § 9).
+   1-3 and inkassoloven § 9). Enabling `auto_email_via_eea: true` is human-only and returns
+   `403 not_for_agent_keys` for API keys.
 3. **Preview overdue invoices due for their next step** (read-only, posts nothing):
    `GET /api/v1/companies/{company_id}/utsendelse/purreplan/forfalte`
    Show the person each invoice's `document_number`, `buyer_name`, `days_overdue`,
@@ -249,7 +258,8 @@ Find customer `party_id` values via [myntos-parter](https://myntos.no/llms/skill
      "send_emails": false
    }
    ```
-   Needs `post`; may return **202 `approval_pending`**. Archives each reminder PDF and posts
+   Needs `post` (`key_send`); always returns **202 `approval_pending`** for human approval on
+   «Godkjenning». Archives each reminder PDF and posts
    any statutory fee (`3900`) or default interest (`8050`) against `1500 Kundefordringer`.
    When `send_emails` is `true` and no explicit recipient is passed in `recipient_emails`,
    Myntos uses the last sent invoice email address or falls back to the customer's saved

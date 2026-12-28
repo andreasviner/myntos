@@ -332,7 +332,16 @@ def test_the_sample_books_give_the_figures_tt02_accepted() -> None:
         ("aaretsOverskudd", Decimal("297180.00"))
     ]
     assert nsp.rules == SMALL_COMPANY_RULES
-    assert nsp.assets == nsp.claims == Decimal("511000.00")
+    from myntos.skattemelding.naeringsspesifikasjon.types import SECTIONS
+
+    assets = sum(
+        (p.natural for p in nsp.posts if p.category.startswith("balanseverdi")), Decimal("0")
+    )
+    claims = sum(
+        (p.natural for p in nsp.posts if not p.result_side and SECTIONS[p.category].credit_side),
+        Decimal("0"),
+    )
+    assert assets == claims == Decimal("511000.00")
 
 
 def test_a_post_carries_the_accounts_behind_it() -> None:

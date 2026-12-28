@@ -412,6 +412,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     approvePaymentBatch,
     createPaymentBatch,
     downloadPain001Xml,
+    exportPain001Xml,
     getBankAccountReconciliation,
     importOcrFile,
     listOcrImports,
@@ -451,7 +452,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { createKontoavstemmingController } from '../lib/betalinger_page/kontoavstemming';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { populateCountrySelect } from '../lib/countries';
-  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { clearStatus, el, setStatus, show, triggerBlobDownload } from '../lib/dom';
   import { companyOrgnrLabel, isoDate, kontonummer, kroner, todayIso } from '../lib/format';
   import { isEnglish, t } from '../lib/i18n';
   import { openKidSettingsDialog, summarizeAccountKidSettings } from '../lib/ocr_kid_settings';
@@ -1165,7 +1166,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         }
       }
 
-      if (canExportPain001(batch)) {
+      if (canExportPain001(batch) && (batch.status !== 'godkjent' || mayWrite())) {
         const dlBtn = document.createElement('button');
         dlBtn.type = 'button';
         dlBtn.className = 'btn btn-primary btn-small';
@@ -1177,21 +1178,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           dlBtn.disabled = true;
           dlBtn.textContent = t('Genererer XML …', 'Generating XML …');
           try {
-            const blob = await downloadPain001Xml(company.id, batch.id);
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `pain001-${batch.batch_reference}.xml`;
-            a.click();
-            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-            setStatus(
-              st,
-              t(
-                `pain.001-fil for ${batch.batch_reference} lastet ned.`,
-                `pain.001 file for ${batch.batch_reference} downloaded.`,
-              ),
-              'ok',
-            );
+            const blob = batch.status === 'godkjent'
+              ? await exportPain001Xml(company.id, batch.id)
+              : await downloadPain001Xml(company.id, batch.id);
+            triggerBlobDownload(blob, `pain001-${batch.batch_reference}.xml`);
+            setStatus(st, t(`pain.001-fil for ${batch.batch_reference} lastet ned.`, `pain.001 file for ${batch.batch_reference} downloaded.`), 'ok');
             await reloadBatches();
           } catch (error) {
             setStatus(
@@ -1797,9 +1788,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   .tab-btn[aria-selected='true'] {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-fg);
+    background: var(--accent-fill);
+    border-color: var(--accent-fill);
+    color: var(--accent-fill-fg);
   }
 
   .section-sub {

@@ -97,8 +97,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
 <script>
   import { TIMELISTER_BASE_URL, api } from '../lib/api';
-  import { escapeHtml, fmtDateNo, fmtDays, fmtHours, fmtNok } from '../lib/format';
-  import { withLangParam } from '../lib/i18n';
+  import { fmtDateNo, fmtDays, fmtHours, fmtNok } from '../lib/format';
+  import { t, withLangParam } from '../lib/i18n';
   import { requirePortalContext } from '../lib/session';
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -135,12 +135,19 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
             ? `Ingen egne kommende vakter, men det ligger ${d.open_shifts_count} ledige vakter du kan ta.`
             : 'Ingen publiserte vakter de neste fire ukene.';
       } else {
-        sBox.innerHTML = d.upcoming_shifts
-          .map(
-            (s) =>
-              `<div class="mini-row"><strong class="num">${fmtDateNo(s.shift_date)} ${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)}</strong><span>${escapeHtml(s.role_label)} (${fmtHours(s.planned_hours)} t)</span></div>`,
-          )
-          .join('');
+        sBox.replaceChildren(
+          ...d.upcoming_shifts.map((s) => {
+            const row = document.createElement('div');
+            row.className = 'mini-row';
+            const when = document.createElement('strong');
+            when.className = 'num';
+            when.textContent = `${fmtDateNo(s.shift_date)} ${s.start_time}–${s.end_time}`;
+            const roleSpan = document.createElement('span');
+            roleSpan.textContent = `${s.role_label} (${fmtHours(s.planned_hours)} ${t('t', 'h')})`;
+            row.append(when, roleSpan);
+            return row;
+          }),
+        );
       }
 
       const pBox = $('dash-payslip');
@@ -148,12 +155,23 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
         pBox.textContent = 'Ingen publiserte lønnsslipper ennå.';
       } else {
         const lp = d.latest_payslip;
-        pBox.innerHTML = `
-          <div class="mini-row"><span>Periode</span><strong class="num">${escapeHtml(lp.period)}</strong></div>
-          <div class="mini-row"><span>Utbetalingsdato</span><strong class="num">${fmtDateNo(lp.payday)}</strong></div>
-          <div class="mini-row"><span>Bruttolønn</span><strong class="num">${fmtNok(lp.gross_salary)}</strong></div>
-          <div class="mini-row"><span>Utbetalt netto</span><strong class="num accent-text">${fmtNok(lp.net_pay)}</strong></div>
-        `;
+        const makeRow = (label: string, value: string, accent = false): HTMLDivElement => {
+          const row = document.createElement('div');
+          row.className = 'mini-row';
+          const lbl = document.createElement('span');
+          lbl.textContent = label;
+          const val = document.createElement('strong');
+          val.className = accent ? 'num accent-text' : 'num';
+          val.textContent = value;
+          row.append(lbl, val);
+          return row;
+        };
+        pBox.replaceChildren(
+          makeRow(t('Periode', 'Period'), lp.period),
+          makeRow(t('Utbetalingsdato', 'Payday'), fmtDateNo(lp.payday)),
+          makeRow(t('Bruttolønn', 'Gross salary'), fmtNok(lp.gross_salary)),
+          makeRow(t('Utbetalt netto', 'Net pay'), fmtNok(lp.net_pay), true),
+        );
       }
     } catch (err) {
       $('dash-loading').hidden = true;

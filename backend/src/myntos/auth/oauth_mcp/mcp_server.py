@@ -310,6 +310,11 @@ async def handle_mcp_jsonrpc(
                     "kunne ikke lagre filen akkurat nå. Prøv igjen om litt.",
                     "storage_unavailable",
                 )
+            elif isinstance(exc, TypeError):
+                result = _mcp_tool_err(
+                    "ugyldige parametere i forespørselen",
+                    "invalid_arguments",
+                )
             else:
                 err_code = (
                     error_code(type(exc))

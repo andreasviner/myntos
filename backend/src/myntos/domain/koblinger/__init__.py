@@ -1,5 +1,6 @@
 """Third-party webshop, payment-provider, and POS connectors with canonical translation."""
 
+from myntos.domain.koblinger._sync_result import SyncResult
 from myntos.domain.koblinger.adapters import (
     ADAPTERS_BY_SLUG,
     BaseConnectorAdapter,
@@ -7,6 +8,7 @@ from myntos.domain.koblinger.adapters import (
     ConnectorFieldSpec,
     ConnectorManifest,
     FieldOption,
+    connector_names,
     get_adapter,
     list_adapters,
 )
@@ -64,7 +66,6 @@ from myntos.domain.koblinger.service import (
     update_connection,
 )
 from myntos.domain.koblinger.sync import (
-    SyncResult,
     build_connector_http_client,
     ingest_canonical_events,
     process_inbound_webhook,
@@ -112,6 +113,7 @@ __all__ = [
     "book_all_ready_events",
     "book_commerce_event",
     "build_connector_http_client",
+    "connector_names",
     "create_connection",
     "delete_connection",
     "deserialize_canonical_event",

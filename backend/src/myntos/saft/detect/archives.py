@@ -18,7 +18,12 @@ from typing import BinaryIO, Final, Protocol
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
-from myntos.core.xml_safe import DeclarationRefusedError, make_safe_parser
+from myntos.core.xml_safe import (
+    DEFAULT_MAX_XML_DEPTH,
+    DeclarationRefusedError,
+    XmlDepthExceededError,
+    make_safe_parser,
+)
 from myntos.core.xml_safe import local_name as _local
 from myntos.saft import archive as export_archive
 from myntos.saft import formats, reader
@@ -158,9 +163,13 @@ def _sniff_saft_header(stream: reader.Readable) -> _SaftHeaderMeta:
     builder = ET.TreeBuilder()
     in_header = False
     header_root: ET.Element | None = None
+    depth = 0
 
     def start(tag: str, attrs: dict[str, str]) -> None:
-        nonlocal in_header, header_root
+        nonlocal in_header, header_root, depth
+        depth += 1
+        if depth > DEFAULT_MAX_XML_DEPTH:
+            raise XmlDepthExceededError(f"XML nesting depth exceeds {DEFAULT_MAX_XML_DEPTH}")
         local = _local(tag)
         if local == "Header":
             in_header = True
@@ -171,7 +180,8 @@ def _sniff_saft_header(stream: reader.Readable) -> _SaftHeaderMeta:
             raise _HeaderDoneError
 
     def end(tag: str) -> None:
-        nonlocal in_header
+        nonlocal in_header, depth
+        depth -= 1
         if in_header:
             builder.end(tag)
             if _local(tag) == "Header":
@@ -193,7 +203,15 @@ def _sniff_saft_header(stream: reader.Readable) -> _SaftHeaderMeta:
             parser.Parse(chunk, False)
     except _HeaderDoneError:
         pass
-    except (DeclarationRefusedError, expat.ExpatError, EOFError, zipfile.BadZipFile):
+    except (
+        DeclarationRefusedError,
+        expat.ExpatError,
+        EOFError,
+        zipfile.BadZipFile,
+        zlib.error,
+        RuntimeError,
+        NotImplementedError,
+    ):
         return _SaftHeaderMeta()
 
     if header_root is None:

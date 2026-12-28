@@ -45,9 +45,14 @@ const PROTECTED_TEXT_IDS = new Set([
   'chrome-user',
   'chrome-company-name',
   'chrome-company-select',
+  'week-company',
+  'mgr-company',
   'acc-name',
   'acc-email',
   'acc-company',
+  'inv-company',
+  'inv-email',
+  'new-key-secret',
   'already-signed-in-user',
 ]);
 
@@ -90,11 +95,6 @@ export function isEnglish(): boolean {
   return currentLanguage() === 'en';
 }
 
-/** BCP-47 locale for `Intl.NumberFormat` / `Intl.DateTimeFormat`. */
-export function currentLocale(): 'nb-NO' | 'en-GB' {
-  return isEnglish() ? 'en-GB' : 'nb-NO';
-}
-
 /** Choose inline copy based on the active UI language. */
 export function t(nb: string, en: string): string {
   return isEnglish() ? en : nb;
@@ -134,6 +134,7 @@ export function applyLanguageHeader(headers?: HeadersInit): HeadersInit {
 export function withLangParam(href: string, lang: AppLanguage = currentLanguage()): string {
   try {
     const url = new URL(href);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return href;
     if (lang === 'en') url.searchParams.set('lang', 'en');
     else url.searchParams.delete('lang');
     return url.toString();
@@ -314,7 +315,7 @@ function restoreElementAttrs(el: Element): void {
 }
 
 /** Translate every text node and attribute inside `root` (works on Elements & DocumentFragments). */
-export function translateSubtree(root: Node, bundle: TranslationBundle = EN_BUNDLE): void {
+function translateSubtree(root: Node, bundle: TranslationBundle = EN_BUNDLE): void {
   if (typeof document === 'undefined' || typeof Node === 'undefined') return;
   const prev = applying;
   applying = true;
@@ -484,7 +485,7 @@ function updateChromeLangAttributes(lang: AppLanguage): void {
 }
 
 /** Apply `lang` to the document DOM immediately. */
-export function applyDomLanguage(lang: AppLanguage): void {
+function applyDomLanguage(lang: AppLanguage): void {
   if (typeof document === 'undefined') return;
   updateChromeLangAttributes(lang);
   updateLanguageSwitchers(lang);

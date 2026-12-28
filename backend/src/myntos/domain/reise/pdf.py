@@ -13,9 +13,6 @@ from datetime import datetime
 from myntos.core.clock import OSLO as _OSLO
 from myntos.core.formatting import format_decimal as _fmt_dec
 from myntos.domain.faktura.pdf import (
-    BOLD as BOLD,
-)
-from myntos.domain.faktura.pdf import (
     MARGIN as MARGIN,
 )
 from myntos.domain.faktura.pdf import (
@@ -23,9 +20,6 @@ from myntos.domain.faktura.pdf import (
 )
 from myntos.domain.faktura.pdf import (
     PAGE_WIDTH as PAGE_WIDTH,
-)
-from myntos.domain.faktura.pdf import (
-    REGULAR as REGULAR,
 )
 from myntos.domain.faktura.pdf import (
     _build_pdf,

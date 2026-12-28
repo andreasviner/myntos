@@ -311,6 +311,7 @@ async def revoke_share_link(
     *,
     company: Company,
     link_id: int,
+    allowed_kind: ShareDocumentKind | None = None,
 ) -> DocumentShareLink:
     """Revoke one share link belonging to ``company`` (404 for another company)."""
     link = await db.scalar(
@@ -321,6 +322,12 @@ async def revoke_share_link(
     )
     if link is None:
         raise ShareLinkNotFoundError("finner ikke delingslenken")
+    if allowed_kind is not None and link.document_kind is not allowed_kind:
+        from myntos.domain.identity.errors import PermissionDeniedError
+
+        raise PermissionDeniedError(
+            f"role may only revoke share links for '{allowed_kind.value}' documents"
+        )
     if link.revoked_at is None:
         link.revoked_at = utc_now()
         await db.flush()
@@ -731,7 +738,7 @@ async def respond_to_public_quote(
                 "tilbudet må bekreftes med gyldig kontrollsum (expected_fingerprint). "
                 "Last inn tilbudet på nytt før du aksepterer"
             )
-        if not hmac.compare_digest(supplied_fp, current_fp):
+        if not hmac.compare_digest(supplied_fp.encode("utf-8"), current_fp.encode("utf-8")):
             raise QuoteResponseNotAllowedError(
                 "tilbudet ble endret etter at du åpnet det. Last inn siden på nytt og kontroller "
                 "innholdet før du aksepterer"

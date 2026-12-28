@@ -139,6 +139,11 @@ async def resolve_session(
 
     if now - as_utc(session.last_seen_at) > timedelta(minutes=1):
         session.last_seen_at = now
+        # At once, not when the request is over: until then the row is locked,
+        # and other requests from the same browser wait behind a slow one. On
+        # SQLite the request even waited for itself, where an ``Idempotency-Key``
+        # is claimed in a session of its own, and answered 500.
+        await db.commit()
     return session
 
 

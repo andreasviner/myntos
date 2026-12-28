@@ -1,0 +1,192 @@
+/* Styles for timelister/src/pages/godkjenning.astro (Godkjenning & team). */
+
+.tab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 1.15rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+.tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.48rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.tab-btn:hover {
+  background: var(--surface-2);
+  color: var(--fg-strong);
+}
+.tab-btn[aria-selected='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.team-week-heading {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  color: var(--fg-strong);
+}
+
+/* Flate tonale nøkkeltall inne i teamkortet (unngår nestede kort med skygge). */
+.team-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.team-stat {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: 0.75rem 0.95rem;
+}
+.team-stat .kpi-value {
+  font-size: 1.32rem;
+}
+@media (max-width: 52rem) {
+  .team-stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 26rem) {
+  .team-stat-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.no-top-margin { margin-top: 0; }
+.invite-link-box { margin-top: 0.85rem; }
+.invite-link-title { margin-bottom: 0.4rem; }
+.sub-heading { margin: 1.15rem 0 0.5rem; font-size: 0.96rem; }
+.spaced-field { margin-bottom: 0.75rem; }
+.spaced-check { margin-bottom: 0.65rem; }
+.spaced-btn { margin-top: 0.75rem; }
+
+.queue-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-top: 0.85rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+.row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+.invite-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+.invite-link-row .input {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.preset-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.preset-name-input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.preset-project-select {
+  flex: 0 1 11rem;
+  max-width: 100%;
+}
+@media (max-width: 34rem) {
+  .preset-name-input,
+  .preset-project-select {
+    flex-basis: 100%;
+  }
+}
+
+.preset-pill {
+  gap: 0.25rem;
+  padding-right: 0.35rem;
+}
+.preset-del-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.95rem;
+  line-height: 1;
+}
+.preset-del-btn:hover {
+  background: var(--surface-3);
+  color: var(--fg-strong);
+}
+
+.invite-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+@media (max-width: 58rem) {
+  .invite-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 34rem) {
+  .invite-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.two-col > * {
+  min-width: 0;
+}
+.two-col .card + .card {
+  margin-top: 0;
+}
+.member-checks {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: 0.5rem 0.7rem;
+}
+.checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.88rem;
+}
+.member-check-row {
+  display: flex;
+  padding: 0.28rem 0;
+}

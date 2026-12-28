@@ -16,26 +16,6 @@ import type { FxRevaluationKind } from './api_valuta_oppgjor';
 import { kroner } from './format';
 import { parseNorwegianNumber } from './number_parse';
 
-export interface CurrencyOption {
-  code: string;
-  label: string;
-}
-
-export const SUPPLIER_CURRENCY_OPTIONS: readonly CurrencyOption[] = [
-  { code: 'NOK', label: 'NOK (norske kroner)' },
-  { code: 'EUR', label: 'EUR (euro)' },
-  { code: 'USD', label: 'USD (amerikanske dollar)' },
-  { code: 'GBP', label: 'GBP (britiske pund)' },
-  { code: 'SEK', label: 'SEK (svenske kroner)' },
-  { code: 'DKK', label: 'DKK (danske kroner)' },
-  { code: 'CHF', label: 'CHF (sveitsiske franc)' },
-  { code: 'CAD', label: 'CAD (kanadiske dollar)' },
-  { code: 'AUD', label: 'AUD (australske dollar)' },
-  { code: 'JPY', label: 'JPY (japanske yen)' },
-  { code: 'PLN', label: 'PLN (polske zloty)' },
-  { code: 'ISK', label: 'ISK (islandske kroner)' },
-];
-
 const NB_NUMBER = new Intl.NumberFormat('nb-NO', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
@@ -214,4 +194,53 @@ export function matchingOpenInvoicesForPrepayment<
       isOpenSupplierState(inv.payment_state) &&
       Number(inv.outstanding) > 0,
   );
+}
+
+/** Whether a supplier credit note still has an open unreversed balance eligible for offset. */
+export function canOffsetCreditNote(
+  invoice: Pick<
+    SupplierInvoice,
+    'is_credit_note' | 'reversed_by_voucher_id' | 'payment_state' | 'outstanding'
+  >,
+): boolean {
+  if (!invoice.is_credit_note || invoice.reversed_by_voucher_id !== null) return false;
+  return isOpenSupplierState(invoice.payment_state) && Number(invoice.outstanding) > 0;
+}
+
+/** Open unpaid supplier invoices from the same supplier and currency eligible for offset. */
+export function matchingOpenInvoicesForCreditNote<
+  T extends Pick<
+    SupplierInvoice,
+    'id' | 'party_id' | 'currency' | 'is_credit_note' | 'reversed_by_voucher_id' | 'payment_state' | 'outstanding'
+  >,
+>(
+  creditNote: Pick<SupplierInvoice, 'id' | 'party_id' | 'currency'>,
+  invoices: ReadonlyArray<T>,
+): T[] {
+  const ccy = creditNote.currency.toUpperCase();
+  return invoices.filter(
+    (inv) =>
+      inv.id !== creditNote.id &&
+      inv.party_id === creditNote.party_id &&
+      inv.currency.toUpperCase() === ccy &&
+      !inv.is_credit_note &&
+      inv.reversed_by_voucher_id === null &&
+      isOpenSupplierState(inv.payment_state) &&
+      Number(inv.outstanding) > 0,
+  );
+}
+
+/** Return the smaller of two non-negative decimal strings without float drift (2 decimals). */
+export function minDecimalAmount(a: string, b: string): string {
+  const toOre = (raw: string): bigint => {
+    const cleaned = raw.trim().replace(',', '.');
+    const [wholePart = '0', fracPart = ''] = cleaned.split('.');
+    const whole = BigInt(wholePart.replace(/[^0-9]/g, '') || '0');
+    const frac = BigInt((fracPart.replace(/[^0-9]/g, '') + '00').slice(0, 2));
+    return whole * 100n + frac;
+  };
+  const smaller = toOre(a) <= toOre(b) ? toOre(a) : toOre(b);
+  const whole = smaller / 100n;
+  const frac = String(smaller % 100n).padStart(2, '0');
+  return `${whole}.${frac}`;
 }

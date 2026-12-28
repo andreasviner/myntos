@@ -1,6 +1,6 @@
 ---
 name: myntos-ki
-description: Myntos's own KI in a company (Løynd, plus Vertex AI EU for «Ultra»): KI chat over the company's books, the four levels «Lite», «Medium», «Smart» and «Ultra», weekly percentage quotas and monthly invoiced KI plans («KI Start», «KI Pluss», «KI Pro», «KI Ekspert»), KI billing invoices, reading a picture or PDF into text for a KI text box, the free background reading of vouchers for «Analyse», and the level choice on «Dyp KI-analyse». Use before asking for a paid level, when chatting with the books through Myntos KI, when checking the company's KI plan, weekly quota, or KI invoices, or when turning a screenshot into invoice details.
+description: Myntos's own KI in a company (Løynd, plus Vertex AI EU for «Ultra»): KI chat over the company's books, the four levels «Lite», «Medium», «Smart» and «Ultra», weekly percentage quotas and monthly invoiced KI plans («KI Start», «KI Pluss», «KI Pro», «KI Ekspert»), KI billing invoices, reading a picture or PDF into text for a KI text box, the free background reading of vouchers for «Analyse», and the level choice on «Dyp analyse» and «KI-revisor». Use before asking for a paid level, when chatting with the books through Myntos KI, when checking the company's KI plan, weekly quota, or KI invoices, or when turning a screenshot into invoice details.
 ---
 
 # KI: Myntos's own model, KI chat, levels, weekly limits, and plans
@@ -36,11 +36,13 @@ explicitly configure a custom AI backend under `/utvikler/`. Built-in KI powers 
   (myntos-kontantstrom) and an e-mail or a sentence into an invoice draft
   (myntos-faktura). It never posts anything; it proposes.
 - **Background reading for «Analyse»**: with KI on, opening «Analyse» reads
-  vouchers in the period at `free` (counts against no quota) to split costs by
-  what the money was for (myntos-analyse).
-- **«Dyp KI-analyse»**: deep written analysis reports at the chosen level.
+  vouchers in the period and the documents on them at `free` (counts against no
+  quota). Each document is read once, and its text and item lines are stored
+  and reused, so questions can be answered down to the item (myntos-analyse).
+- **«Dyp analyse»** and **«KI-revisor»**: written reports at the chosen level
+  (myntos-analyse).
 
-Every KI box, «Dyp KI-analyse», and KI chat takes a **level**:
+Every KI box, «Dyp analyse», «KI-revisor» and KI chat takes a **level**:
 
 | Level | On the page | Who gets it | Where it runs |
 | --- | --- | --- | --- |
@@ -258,7 +260,8 @@ larger share of the weekly percentage per answer than `medium`, and `ultra`
 uses more than `thinking`. The API reports only `remaining_percent` and
 `used_percent` (`0` to `100`); `remaining_percent` reaches `0` only when the
 week's quota is fully spent. `free` is unlimited and never counted, and neither is reading a digital PDF or
-a picture at `free` (`…/ki/les`), or background voucher tagging for «Analyse».
+a picture at `free` (`…/ki/les`), or the background reading of vouchers and
+documents for «Analyse».
 One request can overshoot what is left and finishes normally; the next paid
 request falls back to `free` with a notice until Monday reset.
 

@@ -258,7 +258,7 @@ class OperatorKiAnalysisStats(BaseModel):
     dropped_paragraphs: int = Field(
         description="Total prose paragraphs dropped by the number check across `dyp` reports."
     )
-    dyp_reports: int = Field(description="Total stored «Dyp KI-analyse» reports.")
+    dyp_reports: int = Field(description="Total stored «Dyp analyse» reports.")
     revisor_reports: int = Field(description="Total stored «KI-revisor» reports.")
 
 

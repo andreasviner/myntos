@@ -108,6 +108,11 @@ class FakeDocument {
   createElement(tag: string): FakeEl {
     return new FakeEl(tag, this);
   }
+  createTextNode(text: string): FakeEl {
+    const node = new FakeEl('#text', this);
+    node.textContent = text;
+    return node;
+  }
 }
 
 function makeWeekly(monHours = '0.00', tueHours = '0.00'): SelfWeeklyTimesheet {

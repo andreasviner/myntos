@@ -26,7 +26,6 @@ from myntos.core.amount_parse import (
     parse_optional_decimal,
     parse_optional_int,
     parse_strict_decimal,
-    parse_strict_int,
 )
 from myntos.domain.arsoppgjor.findings import Severity
 from myntos.domain.ledger.models import Company
@@ -125,8 +124,8 @@ def test_parse_optional_helpers_handle_empty_and_rounding() -> None:
     assert parse_optional_decimal("   ") is None
     assert parse_optional_int(None) is None
     assert parse_optional_int("") is None
-    assert parse_strict_int("1.500.000") == 1_500_000
-    assert parse_strict_int("1234,50") == 1235
+    assert parse_optional_int("1.500.000") == 1_500_000
+    assert parse_optional_int("1234,50") == 1235
     with pytest.raises(ValueError):
         parse_optional_int("abc")
 

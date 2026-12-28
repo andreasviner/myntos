@@ -52,6 +52,9 @@ const SKIP_TEXT_IDS = new Set([
   'acc-email',
   'acc-company',
   'lonn-company',
+  'vakt-company',
+  'ferie-company',
+  'utlegg-company',
   'inv-company',
   'inv-email',
   'ocr-output',
@@ -97,11 +100,6 @@ export function isEnglish(): boolean {
   return currentLanguage() === 'en';
 }
 
-/** BCP-47 locale for `Intl.NumberFormat` / `Intl.DateTimeFormat`. */
-export function currentLocale(): 'nb-NO' | 'en-GB' {
-  return isEnglish() ? 'en-GB' : 'nb-NO';
-}
-
 /** Choose inline copy based on the active UI language. */
 export function t(nb: string, en: string): string {
   return isEnglish() ? en : nb;
@@ -141,6 +139,7 @@ export function applyLanguageHeader(headers?: HeadersInit): HeadersInit {
 export function withLangParam(rawUrl: string, lang: AppLanguage = currentLanguage()): string {
   try {
     const url = new URL(rawUrl);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return rawUrl;
     if (lang === 'en') url.searchParams.set('lang', 'en');
     else url.searchParams.delete('lang');
     return url.toString();
@@ -335,7 +334,7 @@ function restoreElementAttrs(el: Element): void {
 }
 
 /** Translate every text node and attribute inside `root` (works on Elements & DocumentFragments). */
-export function translateSubtree(root: Node, bundle: TranslationBundle | null = EN_BUNDLE): void {
+function translateSubtree(root: Node, bundle: TranslationBundle | null = EN_BUNDLE): void {
   if (!bundle || typeof document === 'undefined') return;
   const prev = applying;
   applying = true;
@@ -454,16 +453,16 @@ function updateDocumentTitle(lang: AppLanguage): void {
 export function syncCrossPortalLinks(lang: AppLanguage = currentLanguage()): void {
   if (typeof document === 'undefined') return;
   const currentOrigin = typeof window !== 'undefined' ? window.location?.origin ?? '' : '';
-  const candidates = document.querySelectorAll<HTMLAnchorElement>(
-    '#link-timelister, #link-regnskap, #link-full-account, #dash-tl-btn, ' +
-      'a[href*="timelister.myntos.no"], a[href*="myntos.no"], a[href*="/api/v1/auth/"][href*="/start"]',
-  );
+  const explicitIds = new Set(['link-timelister', 'link-regnskap', 'link-full-account', 'dash-tl-btn']);
+  const candidates = document.querySelectorAll<HTMLAnchorElement>('a[href]');
   for (const link of candidates) {
     if (!link.href || link.hasAttribute('data-fb-link')) continue;
     try {
       const url = new URL(link.href);
-      // Skip same-origin internal portal navigation links unless explicitly an OAuth start link
       const isOAuthStart = /\/api\/v1\/auth\/[^/]+\/start$/.test(url.pathname);
+      const isPortalHost = url.hostname === 'myntos.no' || url.hostname === 'timelister.myntos.no';
+      const isExplicit = Boolean(link.id && explicitIds.has(link.id));
+      if (!isOAuthStart && !isPortalHost && !isExplicit) continue;
       if (!isOAuthStart && currentOrigin && url.origin === currentOrigin) continue;
       if (isOAuthStart) {
         url.searchParams.set('lang', lang);
@@ -507,7 +506,7 @@ function updateChromeLangAttributes(lang: AppLanguage): void {
 }
 
 /** Apply `lang` to the document DOM synchronously. */
-export function applyDomLanguage(lang: AppLanguage): void {
+function applyDomLanguage(lang: AppLanguage): void {
   if (typeof document === 'undefined') return;
   updateChromeLangAttributes(lang);
   updateLanguageSwitchers(lang);

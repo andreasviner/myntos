@@ -17,7 +17,6 @@ import {
   LANG_STORAGE_KEY,
   applyLanguageHeader,
   currentLanguage,
-  currentLocale,
   isEnglish,
   normalizeLanguage,
   storedLanguage,
@@ -64,7 +63,6 @@ describe('timelister i18n language detection & headers', () => {
   it('defaults safely to Norwegian Bokmål in Node without DOM globals', () => {
     expect(currentLanguage()).toBe('nb');
     expect(isEnglish()).toBe(false);
-    expect(currentLocale()).toBe('nb-NO');
     expect(storedLanguage()).toBeNull();
     expect(t('Min uke', 'My week')).toBe('Min uke');
   });
@@ -83,14 +81,12 @@ describe('timelister i18n language detection & headers', () => {
     stubLanguage('en');
     expect(currentLanguage()).toBe('en');
     expect(isEnglish()).toBe(true);
-    expect(currentLocale()).toBe('en-GB');
     expect(storedLanguage()).toBe('en');
     expect(t('Min uke', 'My week')).toBe('My week');
 
     stubLanguage('nb');
     expect(currentLanguage()).toBe('nb');
     expect(isEnglish()).toBe(false);
-    expect(currentLocale()).toBe('nb-NO');
   });
 
   it('applies Accept-Language matching the active UI language (nb or en)', () => {
@@ -186,7 +182,7 @@ describe('timelister translateText dictionary and regex coverage across all page
     expect(translateText('Godkjenning & team')).toBe('Approvals & team');
     expect(translateText('Ansattportal ↗')).toBe('Employee portal ↗');
     expect(translateText('Regnskap ↗')).toBe('Accounting ↗');
-    expect(translateText('Bytt lyst/mørkt tema')).toBe('Toggle light/dark theme');
+    expect(translateText('Bytt til mørkt tema')).toBe('Switch to dark theme');
     expect(translateText('Logg ut')).toBe('Sign out');
     expect(translateText('Du byttet selskap i en annen fane.')).toBe(
       'You switched companies in another tab.',
@@ -310,6 +306,10 @@ describe('timelister translateText dictionary and regex coverage across all page
     expect(
       translateText('Du er innlogget som kari@bedrift.no. Klikk under for å godta invitasjonen.'),
     ).toBe('You are signed in as kari@bedrift.no. Click below to accept the invitation.');
+    expect(translateText('Velg passord')).toBe('Choose password');
+    expect(translateText('Velg passord (minst 14 tegn)')).toBe(
+      'Choose password (at least 14 characters)',
+    );
     expect(translateText('16.03.2026')).toBe('16 Mar 2026');
 
     // 404.astro
@@ -385,12 +385,13 @@ describe('timelister format helpers in English vs Norwegian', () => {
     expect(translateText('Oppgi et navn på nøkkelen.')).toBe('Enter a name for the key.');
   });
 
-  it('guards against Object.prototype keys and escapes malformed dates', () => {
+  it('guards against Object.prototype keys, preserves plain-text fallback dates, and ignores non-http links', () => {
     for (const protoKey of ['constructor', 'toString', '__proto__', 'valueOf:']) {
       expect(translateText(protoKey)).toBe(protoKey);
     }
     expect(roleLabel('constructor')).toBe('constructor');
     expect(entryKindLabel('toString')).toBe('toString');
-    expect(fmtDateNo('<script>x</script>')).toBe('&lt;script&gt;x&lt;/script&gt;');
+    expect(fmtDateNo('A & B')).toBe('A & B');
+    expect(withLangParam('javascript:alert(1)', 'en')).toBe('javascript:alert(1)');
   });
 });

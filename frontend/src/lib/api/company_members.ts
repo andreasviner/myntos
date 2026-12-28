@@ -11,6 +11,8 @@ export interface Member {
   email: string;
   full_name: string;
   role: string;
+  /** Capability strings granted by the member's role in this company (never branch on `role` names). */
+  permissions?: string[];
   is_self: boolean;
   /**
    * Whether this colleague has proved through ID-porten who they are.

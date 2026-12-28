@@ -376,12 +376,15 @@ def test_myntos_dump_export_contents_sha256_isolation_and_agent_key_access(
     assert yr_resp.status_code == 200
     assert f"myntos-dump-{ORGNR}-{THIS_YEAR}-" in yr_resp.headers["content-disposition"]
 
-    # Agent key with read scope can download dump for company A, NOT company B
+    # Agent keys are refused on full company ZIP dump (human-only in browser),
+    # whether targeting their own company or another company.
     headers = agent_header(client, cid_a, scopes=("read",))
-    key_ok = client.get(f"/api/v1/companies/{cid_a}/eksport/dump", headers=headers)
-    assert key_ok.status_code == 200
+    key_refused = client.get(f"/api/v1/companies/{cid_a}/eksport/dump", headers=headers)
+    assert key_refused.status_code == 403
+    assert key_refused.json()["code"] == "not_for_agent_keys"
     key_denied = client.get(f"/api/v1/companies/{cid_b}/eksport/dump", headers=headers)
-    assert key_denied.status_code == 404
+    assert key_denied.status_code == 403
+    assert key_denied.json()["code"] == "not_for_agent_keys"
 
     # Another user without access gets 404
     register(client, "stranger-dump@example.com")

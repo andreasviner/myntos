@@ -16,7 +16,6 @@ from myntos.domain.ledger.chart import (
     OUTPUT_VAT_ACCOUNT,
     VAT_SETTLEMENT_ACCOUNT,
 )
-from myntos.domain.ledger.chart import PAYMENT_ACCOUNTS as PAYMENT_ACCOUNTS
 
 logger = logging.getLogger("myntos.domain.ledger.service")
 
@@ -27,9 +26,6 @@ logger = logging.getLogger("myntos.domain.ledger.service")
 # account marked as a bank account (a driftskreditt on 2390) is the company's
 # money too, and the overview counts it (:func:`summarise`), but no register
 # entry is paid through it.
-# PAYMENT_ACCOUNTS is re-exported directly from chart.py (same frozenset as
-# kontoplan.PAYMENT_ACCOUNTS) so importing ledger.service during a
-# kontoplan -> arsoppgjor -> service chain never triggers a circular import.
 VAT_ACCOUNTS = frozenset({OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, IMPORT_INPUT_VAT_ACCOUNT})
 #: What is owed to or by Skatteetaten now: the open terms on 2700, 2710 and
 #: 2711, and the filed ones waiting on 2740 to be paid.

@@ -200,26 +200,6 @@ def set_tax_information(
         line.credit_tax_amount = amount
 
 
-def apply_tax(line: TransactionLine, tax_code: TaxCode, on: date) -> Decimal:
-    """Attach tax information to a **basis** line and return the VAT amount.
-
-    Call this on the line carrying the net amount (the sales or cost account),
-    never on the VAT account line itself; putting ``TaxInformation`` on the
-    VAT line is the classic SAF-T exporter bug. The rate is resolved once and
-    snapshotted onto the line, so later rate changes cannot rewrite history.
-    """
-    debit = _amount_or_zero(line.debit, "line debit")
-    credit = _amount_or_zero(line.credit, "line credit")
-    basis = debit if debit > ZERO else credit
-    if basis == ZERO:
-        raise PostingError(f"line {line.record_id!r} has no amount to compute tax from")
-
-    rate = rate_on(tax_code, on)
-    amount = compute_tax(basis, rate)
-    set_tax_information(line, tax_code=tax_code, rate=rate, basis=basis, amount=amount)
-    return amount
-
-
 def totals(transaction: Transaction) -> tuple[Decimal, Decimal]:
     """Return ``(debit_total, credit_total)`` for a transaction."""
     debit = sum((_amount_or_zero(line.debit, "debit") for line in transaction.lines), start=ZERO)
@@ -466,23 +446,3 @@ def _copy_allocation(allocation: TransactionLineAnalysis) -> TransactionLineAnal
     if value is not None:
         copy.dimension_value = value
     return copy
-
-
-def derive_closing_balance(
-    *,
-    opening_debit: Decimal,
-    opening_credit: Decimal,
-    debit_total: Decimal,
-    credit_total: Decimal,
-) -> tuple[Decimal, Decimal]:
-    """Net opening balance and period movement into a closing debit/credit pair.
-
-    SAF-T wants a closing balance on every account, but storing one alongside
-    the postings creates a second source of truth that drifts. The exporter
-    calls this instead. The result is one-sided: a net debit position reports
-    ``(x, 0.00)``, a net credit position ``(0.00, x)``.
-    """
-    net = (opening_debit + debit_total) - (opening_credit + credit_total)
-    if net >= ZERO:
-        return quantize_money(net), ZERO
-    return ZERO, quantize_money(-net)

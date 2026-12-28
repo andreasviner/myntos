@@ -15,7 +15,10 @@ import { isIndexable } from './src/lib/indexing.ts';
 
 const KID_OCR_SJEKKET = '2026-12-13';
 const VOEC_SJEKKET = '2026-12-17';
+const SIKKERHET_SJEKKET = '2026-12-18';
 const LLMS_DOCS_SJEKKET = '2026-12-21';
+const PLANER_SJEKKET = '2026-12-21';
+const STATUS_SJEKKET = '2026-12-24';
 
 /**
  * Verifiable `lastmod` dates for pages backed by a dated primary-source table.
@@ -33,7 +36,10 @@ function verifiedLastmod(pathname) {
   if (pathname === '/bankpriser/') return BANKPRISER_SJEKKET;
   if (pathname === '/kid-og-ocr/') return KID_OCR_SJEKKET;
   if (pathname === '/voec-og-importmva/') return VOEC_SJEKKET;
+  if (pathname === '/sikkerhet/') return SIKKERHET_SJEKKET;
   if (pathname === '/llms/') return LLMS_DOCS_SJEKKET;
+  if (pathname === '/planer/') return PLANER_SJEKKET;
+  if (pathname === '/status/') return STATUS_SJEKKET;
   return undefined;
 }
 

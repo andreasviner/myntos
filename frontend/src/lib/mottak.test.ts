@@ -8,7 +8,6 @@ import {
   extractSenderDomainRule,
   findNextUnreadItem,
   formatByteSize,
-  formatSenderDisplay,
   incomingBadge,
   incomingBadgeTitle,
   isBulkImportActive,
@@ -19,7 +18,6 @@ import {
   parseSourceFilter,
   senderPolicyLabel,
   spamDaysRemaining,
-  spamExpiryShortLabel,
   trustBadge,
 } from './mottak';
 
@@ -116,13 +114,7 @@ describe('mottak helpers', () => {
     expect(authResultBadge(null)).toEqual({ label: 'Ikke sjekket', tone: 'muted' });
   });
 
-  it('formats sender display, domain rules, policy labels, sizes, and source query params', () => {
-    expect(
-      formatSenderDisplay({ sender_name: 'Telenor', sender_email: 'faktura@telenor.no' }),
-    ).toBe('Telenor <faktura@telenor.no>');
-    expect(
-      formatSenderDisplay({ sender_name: null, sender_email: 'faktura@telenor.no' }),
-    ).toBe('faktura@telenor.no');
+  it('formats domain rules, policy labels, sizes, and source query params', () => {
     expect(extractSenderDomainRule('Faktura@Telenor.NO')).toBe('@telenor.no');
     expect(extractSenderDomainRule('invalid')).toBeNull();
     expect(senderPolicyLabel('alle_med_varsel')).toBe('Alle med avsendervarsel');
@@ -210,9 +202,6 @@ describe('mottak helpers', () => {
 
     const now = new Date('2026-12-16T12:00:00Z');
     expect(spamDaysRemaining('2027-01-15T12:00:00Z', now)).toBe(30);
-    expect(spamExpiryShortLabel('2027-01-15T12:00:00Z', now)).toBe('Slettes om 30 dager');
-    expect(spamExpiryShortLabel('2026-12-16T18:00:00Z', now)).toBe('Slettes innen 1 dag');
-    expect(spamExpiryShortLabel(null, now)).toBe('Slettes automatisk etter 30 dager');
   });
 
   it('explains duplicate reasons and checks temporary bulk-import windows', () => {

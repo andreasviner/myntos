@@ -456,6 +456,17 @@ export function ordbokRelaterte(begrep: OrdbokBegrep, limit = 6): OrdbokBegrep[]
   return out;
 }
 
+/** Bygger en tydelig og unik sidetittel under 70 tegn for hvert begrep i ordboken. */
+export function ordbokSideTittel(b: OrdbokBegrep): string {
+  const longTitle = `${b.begrep}: enkelt forklart med eksempel | Myntos`;
+  if (longTitle.length <= 70) return longTitle;
+  const mediumTitle = `${b.begrep}: forklaring og eksempel | Myntos`;
+  if (mediumTitle.length <= 70) return mediumTitle;
+  const shortTitle = `${b.begrep} – regnskapsordbok | Myntos`;
+  if (shortTitle.length <= 70) return shortTitle;
+  return `${b.begrep} | Myntos`;
+}
+
 /** Lager en unik, konsis meta description under 170 tegn uten avkuttede setninger der første setning får plass. */
 export function ordbokMetaBeskrivelse(b: OrdbokBegrep): string {
   if (b.metaBeskrivelse) return b.metaBeskrivelse;

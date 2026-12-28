@@ -156,30 +156,47 @@ class Mailer(Protocol):
 
 
 def _header_safe(value: str) -> str:
-    """Strip anything that could start a new header line.
+    """Strip CR/LF, C0 controls, DEL, and Unicode line separators from header values.
 
     Names arrive from user input (an organization's name, a person's full name)
-    and end up in Subject and From. A CR or LF in either is how a message grows
-    recipients nobody chose.
+    and end up in Subject and From. A CR, LF, C0 control, or Unicode line
+    separator in either can inject extra headers or break MIME folding.
     """
-    return value.replace("\r", " ").replace("\n", " ").strip()
+    cleaned = "".join(
+        " " if (ord(ch) < 0x20 or ord(ch) == 0x7F or ch in "\u0085\u2028\u2029") else ch
+        for ch in value
+    )
+    return cleaned.strip()
 
 
 _FORBIDDEN_RECIPIENT_CHARS = frozenset(",;<>\"'\\()[] \t\r\n")
 
 
 def _validate_address(raw: str, *, role: str = "recipient") -> str:
+    # Reject control characters BEFORE stripping so leading/trailing CRLF or NUL
+    # cannot silently reshape a recipient header.
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        raise ValueError(f"invalid {role} email address")
     address = raw.strip()
     if (
         not address
         or len(address) > 255
-        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in address)
         or any(ch in _FORBIDDEN_RECIPIENT_CHARS for ch in address)
         or address.count("@") != 1
     ):
         raise ValueError(f"invalid {role} email address")
     local, _, domain = address.partition("@")
-    if not local or not domain or "." not in domain:
+    if (
+        not local
+        or not domain
+        or "." not in domain
+        or local.startswith(".")
+        or local.endswith(".")
+        or ".." in local
+        or domain.startswith(".")
+        or domain.endswith(".")
+        or ".." in domain
+    ):
         raise ValueError(f"invalid {role} email address")
     return address
 
@@ -388,7 +405,7 @@ def _client() -> httpx.AsyncClient:
     Its own function so tests have a seam to replace with a stub transport, and
     so the timeout is decided in exactly one place.
     """
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, trust_env=False, follow_redirects=False)
 
 
 class CloudflareMailer:

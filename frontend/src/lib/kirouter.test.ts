@@ -37,10 +37,14 @@ describe('safeRouteHref', () => {
     expect(safeRouteHref('/organisasjon/#selskap')).toBe('/organisasjon/#selskap');
   });
 
-  it('rejects external, protocol-relative, and backslash URLs', () => {
+  it('rejects external, protocol-relative, dot-segment, encoded-slash, and backslash URLs', () => {
     expect(safeRouteHref('https://evil.example/phish')).toBe('/ki/');
     expect(safeRouteHref('//evil.example/phish')).toBe('/ki/');
     expect(safeRouteHref('/\\evil.example/phish')).toBe('/ki/');
+    expect(safeRouteHref('/.//evil.example/phish')).toBe('/ki/');
+    expect(safeRouteHref('/a/..//evil.example/phish')).toBe('/ki/');
+    expect(safeRouteHref('/%2f/evil.example/phish')).toBe('/ki/');
+    expect(safeRouteHref('/%5cevil.example/phish')).toBe('/ki/');
     expect(safeRouteHref('javascript:alert(1)')).toBe('/ki/');
   });
 });

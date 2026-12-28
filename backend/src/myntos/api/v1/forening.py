@@ -70,7 +70,7 @@ class UpdateMemberRequest(BaseModel):
 class BatchDuesRequest(BaseModel):
     year: int = Field(ge=2000, le=2100)
     due_date: date | None = None
-    member_ids: list[int] | None = None
+    member_ids: list[int] | None = Field(default=None, max_length=2000)
     note: str | None = Field(default=None, max_length=500)
 
 

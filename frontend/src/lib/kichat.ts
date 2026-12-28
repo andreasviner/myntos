@@ -7,6 +7,7 @@
 import type { Chart } from './api';
 import { isoDate } from './format';
 import { currentLocale, t } from './i18n';
+import { safeInternalPath } from './links';
 
 export const CHAT_SUGGESTIONS: readonly string[] = [
   'Kan du vise en graf over inntekter og kostnader per måned i år?',
@@ -35,16 +36,9 @@ export function safeInternalMarkdownHref(rawHref: string): string | null {
   if (trimmed === '' || trimmed.includes('\\') || /[\u0000-\u001f\u007f]/.test(trimmed)) {
     return null;
   }
-  let relativePath: string | null = null;
+  let candidate: string | null = null;
   if (trimmed.startsWith('/')) {
-    if (trimmed.startsWith('//')) return null;
-    try {
-      const parsed = new URL(trimmed, 'https://myntos.invalid');
-      if (parsed.origin !== 'https://myntos.invalid') return null;
-      relativePath = `${parsed.pathname}${parsed.search}${parsed.hash}`;
-    } catch {
-      return null;
-    }
+    candidate = trimmed;
   } else if (/^https?:\/\/myntos\.no(?:\/|$)/i.test(trimmed)) {
     try {
       const parsed = new URL(trimmed);
@@ -56,32 +50,63 @@ export function safeInternalMarkdownHref(rawHref: string): string | null {
       ) {
         return null;
       }
-      relativePath = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+      candidate = `${parsed.pathname}${parsed.search}${parsed.hash}`;
     } catch {
       return null;
     }
   }
-  if (relativePath === null || !relativePath.startsWith('/') || relativePath.startsWith('//')) {
+  if (candidate === null) return null;
+  const safe = safeInternalPath(candidate);
+  if (safe === null) return null;
+
+  const rawPathname = safe.split(/[?#]/, 1)[0] ?? '';
+  let decodedPathname = rawPathname;
+  try {
+    decodedPathname = decodeURIComponent(rawPathname);
+  } catch {
     return null;
   }
-  const pathnameOnly = relativePath.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
-  if (pathnameOnly.startsWith('/llms/') || pathnameOnly.endsWith('.md')) {
+  if (decodedPathname.startsWith('//') || decodedPathname.includes('\\')) {
     return null;
   }
-  return `/${relativePath.slice(1)}`;
+  const rawLower = rawPathname.toLowerCase();
+  const decodedLower = decodedPathname.toLowerCase();
+  if (
+    rawLower.startsWith('/llms/') ||
+    rawLower.endsWith('.md') ||
+    decodedLower.startsWith('/llms/') ||
+    decodedLower.endsWith('.md')
+  ) {
+    return null;
+  }
+  return `/${safe.slice(1)}`;
 }
 
 function isUnlinkableMyntosDocHref(rawHref: string): boolean {
-  const trimmed = rawHref.trim().toLowerCase();
-  return (
-    trimmed.startsWith('/llms/') ||
-    trimmed.startsWith('https://myntos.no/llms/') ||
-    trimmed.startsWith('http://myntos.no/llms/') ||
-    ((trimmed.startsWith('/') ||
-      trimmed.startsWith('https://myntos.no/') ||
-      trimmed.startsWith('http://myntos.no/')) &&
-      (trimmed.split(/[?#]/, 1)[0] ?? '').endsWith('.md'))
-  );
+  const trimmed = rawHref.trim();
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith('/llms/') ||
+    lower.startsWith('https://myntos.no/llms/') ||
+    lower.startsWith('http://myntos.no/llms/')
+  ) {
+    return true;
+  }
+  if (
+    !lower.startsWith('/') &&
+    !lower.startsWith('https://myntos.no/') &&
+    !lower.startsWith('http://myntos.no/')
+  ) {
+    return false;
+  }
+  const pathPart = (trimmed.split(/[?#]/, 1)[0] ?? '').toLowerCase();
+  if (pathPart.endsWith('.md')) return true;
+  try {
+    const decoded = decodeURIComponent(pathPart).toLowerCase();
+    return decoded.endsWith('.md') || decoded.includes('/llms/');
+  } catch {
+    return false;
+  }
 }
 
 /**

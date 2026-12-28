@@ -1375,18 +1375,17 @@ import '../styles/skattemelding.css';
 
       const links = document.createElement('div');
       links.className = 'filing-links';
-      for (const [type, text] of DOCUMENTS) {
-        const a = link(skattemeldingDocumentUrl(company.id, filing.id, type), text);
-        a.className = 'btn-link';
-        links.append(a);
-      }
-      for (const stored of filing.documents) {
-        const a = link(
-          skattemeldingDocumentUrl(company.id, filing.id, stored.data_type),
-          stored.data_type === 'tilbakemelding' ? 'Svaret fra Skatteetaten' : stored.filename,
-        );
-        a.className = 'btn-link';
-        links.append(a);
+      if (!(current.er_enk && !mayWrite())) {
+        for (const [type, text] of DOCUMENTS) {
+          const a = link(skattemeldingDocumentUrl(company.id, filing.id, type), text);
+          a.className = 'btn-link';
+          links.append(a);
+        }
+        for (const stored of filing.documents) {
+          const a = link(skattemeldingDocumentUrl(company.id, filing.id, stored.data_type), stored.data_type === 'tilbakemelding' ? 'Svaret fra Skatteetaten' : stored.filename);
+          a.className = 'btn-link';
+          links.append(a);
+        }
       }
       const safeViewerUrl = safeExternalHttpsUrl(filing.viewer_url);
       if (safeViewerUrl !== null) {
@@ -1471,7 +1470,7 @@ import '../styles/skattemelding.css';
   const clearAsyncPoll = (): void => asyncPoller.stop();
 
   async function pollActiveJob(): Promise<void> {
-    if (activeAsyncJob === null) return;
+    if (activeAsyncJob === null || !mayWrite()) return;
     const { year: jobYear, jobId } = activeAsyncJob;
     const pollBtn = el<HTMLButtonElement>('#async-job-poll');
     pollBtn.disabled = true;

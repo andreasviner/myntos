@@ -125,15 +125,22 @@ def extract_shopify_next_url(
     if not link_header:
         return None
     for match in _LINK_PART_RE.finditer(link_header):
-        url_candidate = match.group(1).strip()
+        raw_candidate = match.group(1)
         params_part = match.group(2)
         if not _REL_NEXT_RE.search(params_part):
             continue
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_candidate):
+            raise ConnectorSyncError("Shopify returnerte en ugyldig pagineringslenke")
+        url_candidate = raw_candidate.strip()
+        if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url_candidate):
+            raise ConnectorSyncError("Shopify returnerte en ugyldig pagineringslenke")
         parsed = urlparse(url_candidate)
         if (
             parsed.scheme != "https"
             or (parsed.hostname or "").lower() != expected_domain.lower()
             or parsed.port is not None
+            or parsed.username is not None
+            or parsed.password is not None
             or parsed.path != expected_path
         ):
             raise ConnectorSyncError("Shopify returnerte en ugyldig pagineringslenke")

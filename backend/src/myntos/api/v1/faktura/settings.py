@@ -37,7 +37,7 @@ from myntos.domain.faktura.models import (
     PdfStyle,
 )
 from myntos.domain.faktura.vat import percent
-from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 
 from .helpers import _call_oslo_today, _number_series_response
@@ -103,9 +103,11 @@ async def get_faktura_logo(context: CurrentCompany, storage: Storage) -> Respons
     Used on invoice, credit note, quote, packing slip, and payment reminder PDFs
     as well as in the web company selector. Registered before
     ``/faktura/{document_id}`` so the literal ``logo`` segment never collides
-    with the integer document id parameter. Requires ``ledger:read``.
+    with the integer document id parameter. Requires ``ledger:read`` or
+    ``quotes:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    if not has_permission(context.membership.role, Permission.LEDGER_READ):
+        require_permission(context.membership.role, Permission.QUOTES_READ)
     raw, content_type = await logo_service.get_logo_bytes(storage, company=context.company)
     return file_response(
         raw,
@@ -254,19 +256,18 @@ async def preview_faktura_pdf_style(
     ``/faktura/{document_id}`` so the literal ``utseende`` segment never
     collides with integer document ids. Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     today = _call_oslo_today()
     chosen_style = stil or faktura_service.company_pdf_style_of(context.company)
     chosen_lang = spraak or ("en" if is_english() else "nb")
-    upcoming = await faktura_service.peek_next_document_number(
-        db, company=context.company, on=today
-    )
+    series = await faktura_service.get_number_series(db, company=context.company, today=today)
     sample = faktura_pdf.build_sample_document(
         context.company,
         style=chosen_style,
         language=chosen_lang,
         issue_date=today,
-        document_number=upcoming,
+        document_number=series.next_document_number,
+        prefix=series.prefix,
     )
     logo = await logo_service.load_logo(
         storage, company=context.company, layout_override=logo_utforming
@@ -344,7 +345,7 @@ async def preview_faktura_email_style(
     series. Registered before ``/faktura/{document_id}``. Requires
     ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     today = _call_oslo_today()
     chosen_style = stil or faktura_service.company_email_style_of(context.company)
     chosen_layout = (
@@ -353,15 +354,15 @@ async def preview_faktura_email_style(
         else logo_service.email_logo_layout_of(context.company)
     )
     chosen_lang = spraak or ("en" if is_english() else "nb")
-    upcoming = await faktura_service.peek_next_document_number(
-        db, company=context.company, on=today
-    )
+    series = await faktura_service.get_number_series(db, company=context.company, today=today)
+    upcoming = series.next_document_number
     primary_account = context.company.primary_bank_account
     preview_kid = (
         kid.preview_for_next(
             upcoming,
             issue_date=today,
             config=kid.config_from_bank_account(primary_account),
+            prefix=series.prefix,
         )
         if primary_account is not None and primary_account.ocr_enabled
         else None
@@ -402,12 +403,16 @@ async def get_number_series(context: CurrentCompany, db: DbSession) -> InvoiceSe
     (``year_sequence``, the default for new companies; resets each calendar
     year with configurable ``year_digits`` 2-6 and ``year_separator`` ``"-"``
     or ``""``) or continuous numbering (``sequential``, plain integers by
-    default or optional zero-padding via ``sequential_digits`` 1-6), along with
-    the exact preview of the next document number and KID and the § 5-1-3
-    minimum allowed next number for each mode. Registered before
-    ``/faktura/{document_id}``. Requires ``ledger:read``.
+    default or optional zero-padding via ``sequential_digits`` 1-6), the
+    optional custom alphanumeric ``prefix`` (e.g. ``""``, ``"INV-"``,
+    ``"FAK-"``) and whether ``can_change_prefix`` is still true (only before
+    the company's first issued invoice or credit note under
+    bokføringsforskriften § 5-1-3), along with the exact preview of the next
+    document number and numeric KID and the § 5-1-3 minimum allowed next number
+    for each mode. Registered before ``/faktura/{document_id}``. Requires
+    ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     today = _call_oslo_today()
     status_obj = await faktura_service.get_number_series(db, company=context.company, today=today)
     return _number_series_response(
@@ -426,24 +431,33 @@ async def update_number_series(
     context: CurrentCompany,
     db: DbSession,
 ) -> InvoiceSeriesResponse:
-    """Update the company's invoice numbering format, digit count, separator, or next number.
+    """Update invoice numbering format, optional prefix, digits, separator, or next number.
 
     Switches between ``year_sequence`` (leading year resetting each calendar
-    year, e.g. ``2026-0001`` or ``20260001``) and ``sequential`` (continuous
-    numbers, plain or zero-padded), optionally sets ``sequence_digits`` (2-6
-    for ``year_sequence``, 1-6 for ``sequential`` where 1 means no leading
-    zeros) and ``year_separator`` (``"-"`` or ``""`` for ``year_sequence``),
-    and optionally advances ``next_number`` forward within the chosen format
-    (and calendar ``year`` when using ``year_sequence``). Enforces
+    year, e.g. ``2026-0001``, ``20260001``, or ``INV-2026-0001``) and
+    ``sequential`` (continuous numbers, plain or zero-padded, e.g. ``1001`` or
+    ``FAK-1001``), optionally sets a custom alphanumeric ``prefix`` (trimmed
+    and uppercased; ``""`` for no prefix, or 1-8 uppercase ASCII letters/digits
+    starting with a letter and optionally ending with ``-`` such as ``"INV-"``,
+    ``"FAK-"``, ``"A-"``, or ``"INV"``; ``"TEST-"`` is reserved for practice
+    test companies), optionally sets ``sequence_digits`` (2-6 for
+    ``year_sequence``, 1-6 for ``sequential`` where 1 means no leading zeros)
+    and ``year_separator`` (``"-"`` or ``""`` for ``year_sequence``), and
+    optionally advances ``next_number`` forward within the chosen format (and
+    calendar ``year`` when using ``year_sequence``). Enforces
     bokføringsforskriften § 5-1-3: already-issued invoices and credit notes are
-    never changed, and counters can never move backwards or collide with an
-    already-issued document number. Registered before ``/faktura/{document_id}``.
+    never changed, ``prefix`` can only be changed before the company has issued
+    any invoice or credit note, and counters can never move backwards or
+    collide with an already-issued document number. Registered before
+    ``/faktura/{document_id}``.
 
-    Refusals: 409 ``number_series_conflict`` when ``next_number`` would move
-    backwards or the resulting number was already issued; 422
-    ``invalid_number_series`` for invalid bounds, invalid ``sequence_digits`` or
-    ``year_separator``, or supplying ``year``/``year_separator`` in
-    ``sequential`` mode. Requires ``ledger:write``.
+    Refusals: 409 ``number_series_conflict`` when changing ``prefix`` after
+    issuing documents, when ``next_number`` would move backwards, or when the
+    resulting number was already issued; 422 ``invalid_number_series`` for
+    invalid ``prefix`` syntax (including reserved ``TEST-``), invalid bounds,
+    invalid ``sequence_digits`` or ``year_separator``, or supplying
+    ``year``/``year_separator`` in ``sequential`` mode. Requires
+    ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     today = _call_oslo_today()
@@ -451,6 +465,7 @@ async def update_number_series(
         db,
         company=context.company,
         number_format=payload.number_format,
+        prefix=payload.prefix,
         next_number=payload.next_number,
         year=payload.year,
         sequence_digits=payload.sequence_digits,
@@ -495,12 +510,13 @@ async def next_number(
     the series, and a gap in the series is what an auditor reads as a deleted
     invoice.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     today = _call_oslo_today()
     preview_date = on or today
-    upcoming = await faktura_service.peek_next_document_number(
-        db, company=context.company, on=preview_date
+    series = await faktura_service.get_number_series(
+        db, company=context.company, today=preview_date
     )
+    upcoming = series.next_document_number
     selected_account = context.company.primary_bank_account
     if bank_account_id is not None:
         for acct in context.company.bank_accounts:
@@ -513,6 +529,7 @@ async def next_number(
             upcoming,
             issue_date=preview_date,
             config=kid.config_from_bank_account(selected_account),
+            prefix=series.prefix,
         ),
     )
 
@@ -536,7 +553,7 @@ async def get_exchange_rate(
     ``exchange_rate_unavailable`` when Norges Bank cannot be reached or has no
     published rate around ``dato``. Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     rate = await faktura_service.lookup_exchange_rate(valuta, on=dato or _call_oslo_today())
     return ExchangeRateResponse(
         currency_code=rate.currency_code,

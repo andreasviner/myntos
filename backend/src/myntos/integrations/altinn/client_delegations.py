@@ -47,7 +47,7 @@ _MAX_PAGES = 20
 
 def _client() -> httpx.AsyncClient:
     """HTTP client factory kept separate so tests can inject a stub transport."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 @dataclass(frozen=True)

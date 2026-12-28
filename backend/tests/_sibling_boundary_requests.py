@@ -156,11 +156,13 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
         "json": {"due_date": f"{THIS_YEAR}-12-31"}
     },
     ("GET", f"{_COMPANIES}/faktura/{{document_id}}/pdf"): {},
+    ("GET", f"{_COMPANIES}/faktura/{{document_id}}/pdf-med-vedlegg"): {},
     ("POST", f"{_COMPANIES}/faktura/{{document_id}}/utsted"): {},
     # A draft is no more sendable than a sibling's, but the lookup comes first;
     # the `access_point` fixture is what lets the send get as far as it.
     ("POST", f"{_COMPANIES}/faktura/{{document_id}}/send"): {},
     ("GET", f"{_COMPANIES}/faktura/{{document_id}}/forsendelse"): {},
+    ("POST", f"{_COMPANIES}/faktura/{{document_id}}/forsendelse/oppdater"): {},
     # A payment the sibling's draft could never take either; the lookup comes
     # before the refusal of a draft, and the lookup is what is being tested.
     ("POST", f"{_COMPANIES}/faktura/{{document_id}}/innbetalinger"): {
@@ -318,6 +320,13 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
         "json": {"paid_on": f"{THIS_YEAR}-01-02", "amount": "100.00"}
     },
     ("POST", f"{_COMPANIES}/leverandorfakturaer/{{supplier_invoice_id}}/reversering"): {},
+    ("GET", f"{_COMPANIES}/leverandorfakturaer/{{credit_note_id}}/avregninger"): {},
+    ("POST", f"{_COMPANIES}/leverandorfakturaer/{{credit_note_id}}/avregn"): {
+        "json": {"supplier_invoice_id": 1}
+    },
+    ("POST", f"{_COMPANIES}/leverandorfakturaer/avregninger/{{application_id}}/reversering"): {
+        "json": {"reason": "Feilført kreditnotaavregning"}
+    },
     ("PATCH", f"{_COMPANIES}/kontoplan/{{account_id}}"): {"json": {"description": "Rettet"}},
     ("DELETE", f"{_COMPANIES}/kontoplan/{{account_id}}"): {},
     # A pair that is in the published list, for a year both companies have, so
@@ -584,6 +593,7 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("DELETE", f"{_COMPANIES}/verdipapirer/formue/{{valuation_id}}"): {},
     ("DELETE", f"{_COMPANIES}/skattemelding/{{year}}/vedlegg/{{attachment_id}}"): {},
     ("GET", f"{_COMPANIES}/skattemelding/{{year}}/validering-jobb/{{job_id}}"): {},
+    ("POST", f"{_COMPANIES}/skattemelding/{{year}}/validering-jobb/{{job_id}}/oppdater"): {},
     # Waves 5-9 routes:
     ("PATCH", f"{_COMPANIES}/autopost/regler/{{rule_id}}"): {"json": {"priority": 50}},
     ("DELETE", f"{_COMPANIES}/autopost/regler/{{rule_id}}"): {},
@@ -615,16 +625,22 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/betalinger/ocr/{{ocr_file_id}}/bokfor"): {"json": {}},
     ("GET", f"{_COMPANIES}/betalinger/remittering/{{batch_id}}"): {},
     ("GET", f"{_COMPANIES}/betalinger/remittering/{{batch_id}}/pain001.xml"): {},
+    ("POST", f"{_COMPANIES}/betalinger/remittering/{{batch_id}}/eksporter-pain001"): {},
     ("POST", f"{_COMPANIES}/betalinger/remittering/{{batch_id}}/godkjenn"): {},
     ("POST", f"{_COMPANIES}/betalinger/remittering/{{batch_id}}/pain002"): {
         "files": {"file": ("pain002.xml", _PAIN002_XML, "application/xml")}
     },
     ("GET", f"{_COMPANIES}/betalinger/bankkobling/samtykke/{{consent_id}}"): {},
+    ("POST", f"{_COMPANIES}/betalinger/bankkobling/samtykke/{{consent_id}}/oppdater"): {},
     ("PATCH", f"{_COMPANIES}/betalinger/bankkobling/samtykke/{{consent_id}}/autosynk"): {
         "json": {"auto_sync_enabled": False}
     },
     ("DELETE", f"{_COMPANIES}/betalinger/bankkobling/samtykke/{{consent_id}}"): {},
     ("GET", f"{_COMPANIES}/betalinger/bankkobling/kontoer/{{connected_account_id}}/saldo"): {},
+    (
+        "POST",
+        f"{_COMPANIES}/betalinger/bankkobling/kontoer/{{connected_account_id}}/saldo/oppdater",
+    ): {},
     (
         "POST",
         f"{_COMPANIES}/betalinger/bankkobling/kontoer/{{connected_account_id}}/registrer-bankkonto",
@@ -633,10 +649,15 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
         "GET",
         f"{_COMPANIES}/betalinger/bankkobling/kontoer/{{connected_account_id}}/transaksjoner/{{transaction_id}}/detaljer",
     ): {},
+    (
+        "POST",
+        f"{_COMPANIES}/betalinger/bankkobling/kontoer/{{connected_account_id}}/transaksjoner/{{transaction_id}}/detaljer/oppdater",
+    ): {},
     ("POST", f"{_COMPANIES}/betalinger/bankkobling/kontoer/{{connected_account_id}}/synkroniser"): {
         "json": {}
     },
     ("GET", f"{_COMPANIES}/betalinger/bankkobling/betalinger/{{instruction_id}}"): {},
+    ("POST", f"{_COMPANIES}/betalinger/bankkobling/betalinger/{{instruction_id}}/oppdater"): {},
     (
         "GET",
         f"{_COMPANIES}/betalinger/bankkobling/betalinger/{{instruction_id}}/kvittering.pdf",
@@ -855,6 +876,12 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
         "json": {"naering_code": "01.110", "kommune_number": "0301"}
     },
     ("POST", f"{_COMPANIES}/utvidet/toll/{{declaration_id}}/bokfor"): {"json": {}},
+    ("PUT", f"{_COMPANIES}/utvidet/toll/{{declaration_id}}/grunnlag"): {
+        "json": {"import_charges_nok": "0"}
+    },
+    ("POST", f"{_COMPANIES}/utvidet/toll/{{declaration_id}}/reverser"): {
+        "json": {"explanation": "Reverseres av feil selskap"}
+    },
     ("DELETE", f"{_COMPANIES}/vaktplan/allokeringer/{{allocation_id}}"): {},
     ("POST", f"{_COMPANIES}/vaktplan/bytter/{{swap_id}}/behandle"): {"json": {"approve": False}},
     ("PATCH", f"{_COMPANIES}/vaktplan/vakter/{{shift_id}}"): {

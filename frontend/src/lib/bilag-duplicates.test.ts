@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { DuplicateDocumentMatch } from './api';
 import {
   duplicateRowConfirmMessage,
-  duplicateVoucherHref,
   duplicateVoucherSummary,
   duplicateWarningHeading,
   groupDuplicateFiles,
@@ -106,8 +105,20 @@ describe('duplicate warning helpers', () => {
     delete (globalThis as unknown as { window?: unknown }).window;
   });
 
-  it('detects backend duplicate warning sentences in both nb and en', () => {
-    const m = match({ voucher_no: '2026-0014' });
+  it('detects backend duplicate warning sentences in both nb and en (prefixed and legacy)', () => {
+    const m = match({ voucher_no: '2026-0014', journal_id: 'BET' });
+    expect(
+      isDuplicateWarningLine(
+        '«faktura.pdf» er kanskje allerede lastet opp (bilag BET 2026-0014, 11.12.2026: Strøm).',
+        [m],
+      ),
+    ).toBe(true);
+    expect(
+      isDuplicateWarningLine(
+        '"faktura.pdf" may already have been uploaded (voucher BET 2026-0014, 2026-12-11: Power).',
+        [m],
+      ),
+    ).toBe(true);
     expect(
       isDuplicateWarningLine(
         '«faktura.pdf» er kanskje allerede lastet opp (bilag 2026-0014, 11.12.2026: Strøm).',
@@ -123,13 +134,12 @@ describe('duplicate warning helpers', () => {
     expect(isDuplicateWarningLine('Selskapet er ikke mva-registrert.', [m])).toBe(false);
   });
 
-  it('formats Norwegian and English headings, summaries, links, and row confirmations', () => {
+  it('formats Norwegian and English headings, summaries, and row confirmations', () => {
     const m = match();
     expect(duplicateWarningHeading(1)).toBe('Denne filen er kanskje allerede lastet opp');
     expect(duplicateWarningHeading(2)).toBe('Disse filene er kanskje allerede lastet opp');
-    expect(duplicateVoucherSummary(m)).toContain('Bilag 2026-0014');
+    expect(duplicateVoucherSummary(m)).toContain('Bilag BET 2026-0014');
     expect(duplicateVoucherSummary(m)).toContain('Strømregning november');
-    expect(duplicateVoucherHref(m)).toBe('/bilag/?aar=2026&sok=2026-0014');
 
     const nbConfirm = duplicateRowConfirmMessage([
       { file: null, filename: 'faktura.pdf', matches: [m] },
@@ -141,7 +151,7 @@ describe('duplicate warning helpers', () => {
     mockLang('en');
     expect(duplicateWarningHeading(1)).toBe('This file may already have been uploaded');
     expect(duplicateWarningHeading(2)).toBe('These files may already have been uploaded');
-    expect(duplicateVoucherSummary(m)).toContain('Voucher 2026-0014');
+    expect(duplicateVoucherSummary(m)).toContain('Voucher BET 2026-0014');
     const enConfirm = duplicateRowConfirmMessage([
       { file: null, filename: 'faktura.pdf', matches: [m] },
     ]);

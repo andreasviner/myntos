@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   CAR_FUEL_TYPE_OPTIONS,
-  EKOM_ANNUAL_CAP_2026,
   EKOM_MONTHLY_CAP_2026,
   FIRMABIL_2027_DRIVETRAIN_SURCHARGES,
   FIRMABIL_2027_LIST_PRICE_RATE,
@@ -15,13 +14,11 @@ import {
   contractTypeLabel,
   deductionKindLabel,
   estimateFirmabilMonthly,
-  estimateFirmabilMonthly2026,
   payCodeCategoryLabel,
 } from './hr';
 
 describe('Norwegian naturalytelser helpers (2025-2027)', () => {
   it('matches statutory EKOM and firmabil constants', () => {
-    expect(EKOM_ANNUAL_CAP_2026).toBe(4392);
     expect(EKOM_MONTHLY_CAP_2026).toBe(366);
     expect(FIRMABIL_BRACKET_2025).toBe(362300);
     expect(FIRMABIL_BRACKET_2026).toBe(370300);
@@ -41,15 +38,15 @@ describe('Norwegian naturalytelser helpers (2025-2027)', () => {
   });
 
   it('computes 2025-2026 firmabil monthly taxable value across brackets and 3-year age rule', () => {
-    expect(estimateFirmabilMonthly2026(300000, 2025, 2026)).toBe('7500.00');
+    expect(estimateFirmabilMonthly(300000, 2025, 2026)).toBe('7500.00');
     // 2026 bracket 370 300: (370 300 * 0.30 + 129 700 * 0.20) / 12 = 137 030 / 12 = 11 419.17
-    expect(estimateFirmabilMonthly2026(500000, 2025, 2026)).toBe('11419.17');
+    expect(estimateFirmabilMonthly(500000, 2025, 2026)).toBe('11419.17');
     // 2025 bracket 362 300: (362 300 * 0.30 + 137 700 * 0.20) / 12 = 136 230 / 12 = 11 352.50
-    expect(estimateFirmabilMonthly2026(500000, 2024, 2025)).toBe('11352.50');
+    expect(estimateFirmabilMonthly(500000, 2024, 2025)).toBe('11352.50');
     // Older than 3 years per 1 Jan 2026 (2022 -> 75 % of 400 000 = 300 000 -> 7 500 kr/mo)
-    expect(estimateFirmabilMonthly2026(400000, 2022, 2026)).toBe('7500.00');
-    expect(estimateFirmabilMonthly2026(0)).toBeNull();
-    expect(estimateFirmabilMonthly2026(-100)).toBeNull();
+    expect(estimateFirmabilMonthly(400000, 2022, 2026)).toBe('7500.00');
+    expect(estimateFirmabilMonthly(0)).toBeNull();
+    expect(estimateFirmabilMonthly(-100)).toBeNull();
   });
 
   it('computes 2027+ two-part firmabil model across drivetrains and >3-year rule without guessing', () => {

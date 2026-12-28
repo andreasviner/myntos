@@ -142,7 +142,7 @@ class CreateQuoteRequest(BaseModel):
     document_discount_amount: Decimal = Field(default=Decimal("0"), ge=0)
     intro_text: str | None = Field(default=None, max_length=4000)
     terms_text: str | None = Field(default=None, max_length=4000)
-    lines: list[QuoteLinePayload] = Field(default_factory=list)
+    lines: list[QuoteLinePayload] = Field(default_factory=list, max_length=500)
 
 
 class UpdateQuoteRequest(BaseModel):
@@ -164,7 +164,7 @@ class UpdateQuoteRequest(BaseModel):
     document_discount_amount: Decimal | None = Field(default=None, ge=0)
     intro_text: str | None = Field(default=None, max_length=4000)
     terms_text: str | None = Field(default=None, max_length=4000)
-    lines: list[QuoteLinePayload] | None = None
+    lines: list[QuoteLinePayload] | None = Field(default=None, max_length=500)
 
 
 class QuoteStatusRequest(BaseModel):
@@ -265,12 +265,15 @@ async def list_tilbud(
     quote_status: Annotated[QuoteStatus | None, Query(alias="status")] = None,
     kind: Annotated[QuoteKind | None, Query()] = None,
     sok: Annotated[str | None, Query(max_length=120)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[QuoteResponse]:
     """List quotes (tilbud) and order confirmations (ordrebekreftelse) for the company.
 
     Quotes and order confirmations are pre-sale commercial offers and post nothing
     to the general ledger. Results are ordered newest first with exact Decimal
     VAT subtotals and totals matching the sales invoice engine to the øre.
+    Paginate with ``limit`` (1 to 500, default 100) and ``offset``.
 
     Optional query filters: ``status`` (``utkast``, ``sendt``, ``akseptert``,
     ``avslatt``, ``utlopt``, or ``fakturert``; ``utlopt`` also matches open quotes
@@ -278,9 +281,9 @@ async def list_tilbud(
     ``ordrebekreftelse``), and ``sok`` (case-insensitive substring match against
     quote number, customer name, orgnr, reference, or intro text).
 
-    Requires ``ledger:read``.
+    Requires ``quotes:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.QUOTES_READ)
     items = await tilbud_service.list_quotes(
         db,
         company=context.company,
@@ -288,7 +291,7 @@ async def list_tilbud(
         kind=kind,
         search=sok,
     )
-    return [_quote_response(item) for item in items]
+    return [_quote_response(item) for item in items[offset : offset + limit]]
 
 
 @router.post(
@@ -321,9 +324,9 @@ async def create_tilbud(
     Refusals: 404 ``party_not_found`` or ``product_not_found`` if a referenced id
     does not belong to this company; 422 ``invalid_quote`` if customer, dates,
     discounts, language, VAT code, income account, or line values are invalid.
-    Requires ``ledger:write``.
+    Requires ``quotes:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.QUOTES_WRITE)
     quote = await tilbud_service.create_quote(
         db,
         company=context.company,
@@ -356,9 +359,9 @@ async def get_tilbud(quote_id: int, context: CurrentCompany, db: DbSession) -> Q
     """Fetch a single quote (tilbud) or order confirmation (ordrebekreftelse) with lines and totals.
 
     Refusals: 404 ``quote_not_found`` when the id does not belong to this company.
-    Requires ``ledger:read``.
+    Requires ``quotes:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.QUOTES_READ)
     quote = await tilbud_service.get_quote(db, company=context.company, quote_id=quote_id)
     return _quote_response(quote)
 
@@ -386,9 +389,9 @@ async def update_tilbud(
     Refusals: 404 ``quote_not_found`` (or ``party_not_found`` / ``product_not_found``);
     409 ``quote_not_editable`` once status is ``akseptert`` or ``fakturert``;
     422 ``invalid_quote`` on invalid dates, discounts, language, VAT codes, or line values.
-    Requires ``ledger:write``.
+    Requires ``quotes:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.QUOTES_WRITE)
     fields = payload.model_fields_set
     quote = await tilbud_service.update_quote(
         db,
@@ -462,9 +465,9 @@ async def delete_tilbud(quote_id: int, context: CurrentCompany, db: DbSession) -
     cannot be deleted so commercial history stays intact.
 
     Refusals: 404 ``quote_not_found`` when not in this company; 409
-    ``quote_not_deletable`` when status is not ``utkast``. Requires ``ledger:write``.
+    ``quote_not_deletable`` when status is not ``utkast``. Requires ``quotes:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.QUOTES_WRITE)
     await tilbud_service.delete_quote(db, company=context.company, quote_id=quote_id)
 
 
@@ -493,9 +496,9 @@ async def update_tilbud_status(
 
     Refusals: 404 ``quote_not_found``; 409 ``invalid_quote_transition`` when the
     transition is disallowed from the current status (for example once ``fakturert``
-    or when promoting a declined quote). Requires ``ledger:write``.
+    or when promoting a declined quote). Requires ``quotes:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.QUOTES_WRITE)
     quote = await tilbud_service.transition_status(
         db,
         company=context.company,
@@ -530,9 +533,9 @@ async def convert_tilbud_to_faktura(
     Refusals: 404 ``quote_not_found``; 409 ``quote_already_invoiced`` if this
     quote was already converted; 409 ``invalid_quote_transition`` if the quote is
     declined (``avslatt``); 422 ``invalid_quote`` if the quote has no lines.
-    Requires ``ledger:write``.
+    Requires ``invoices:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     opts = payload or ConvertQuoteRequest()
     quote, draft = await tilbud_service.convert_to_invoice(
         db,
@@ -569,9 +572,9 @@ async def download_tilbud_pdf(
     intro text, and terms.
 
     Refusals: 404 ``quote_not_found`` when the id does not belong to this company.
-    Requires ``ledger:read``.
+    Requires ``quotes:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.QUOTES_READ)
     quote = await tilbud_service.get_quote(db, company=context.company, quote_id=quote_id)
     logo = await logo_service.load_logo(storage, company=context.company)
     pdf_bytes = tilbud_pdf.render(quote, context.company, logo=logo)

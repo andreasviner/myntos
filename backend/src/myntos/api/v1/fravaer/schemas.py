@@ -246,9 +246,11 @@ class NavPartialDayItem(BaseModel):
 
 class NavOmsorgspengerInfoInput(BaseModel):
     har_utbetalt_pliktige_dager: bool = True
-    fravaer_hele_dagen_perioder: list[NavDatePeriodItem] = Field(default_factory=list)
-    fravaer_deler_av_dager: list[NavPartialDayItem] = Field(default_factory=list)
-    trukket_perioder: list[NavDatePeriodItem] = Field(default_factory=list)
+    fravaer_hele_dagen_perioder: list[NavDatePeriodItem] = Field(
+        default_factory=list, max_length=200
+    )
+    fravaer_deler_av_dager: list[NavPartialDayItem] = Field(default_factory=list, max_length=200)
+    trukket_perioder: list[NavDatePeriodItem] = Field(default_factory=list, max_length=200)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -318,9 +320,9 @@ class CreateInntektsmeldingRequest(BaseModel):
     contact_name: str | None = Field(default=None, max_length=120)
     contact_phone: str | None = Field(default=None, max_length=32)
     aarsak_innsending: str = Field(default="Ny", max_length=16)
-    endring_aarsaker: list[NavEndringAarsakItem] | None = None
-    naturalytelser: list[NavNaturalytelseItem] | None = None
-    refusjon_endringer: list[NavRefusjonEndringItem] | None = None
+    endring_aarsaker: list[NavEndringAarsakItem] | None = Field(default=None, max_length=50)
+    naturalytelser: list[NavNaturalytelseItem] | None = Field(default=None, max_length=50)
+    refusjon_endringer: list[NavRefusjonEndringItem] | None = Field(default=None, max_length=50)
 
 
 class UpdateInntektsmeldingRequest(BaseModel):
@@ -338,9 +340,9 @@ class UpdateInntektsmeldingRequest(BaseModel):
     contact_name: str | None = Field(default=None, max_length=120)
     contact_phone: str | None = Field(default=None, max_length=32)
     aarsak_innsending: str | None = Field(default=None, max_length=16)
-    endring_aarsaker: list[NavEndringAarsakItem] | None = None
-    naturalytelser: list[NavNaturalytelseItem] | None = None
-    refusjon_endringer: list[NavRefusjonEndringItem] | None = None
+    endring_aarsaker: list[NavEndringAarsakItem] | None = Field(default=None, max_length=50)
+    naturalytelser: list[NavNaturalytelseItem] | None = Field(default=None, max_length=50)
+    refusjon_endringer: list[NavRefusjonEndringItem] | None = Field(default=None, max_length=50)
 
 
 class NavLpsStatusResponse(BaseModel):
@@ -395,7 +397,7 @@ class NavForespoerselListResponse(BaseModel):
 
 
 class SyncNavForespoerslerRequest(BaseModel):
-    api_families: list[str] | None = None
+    api_families: list[str] | None = Field(default=None, max_length=16)
     fom: date | None = None
     tom: date | None = None
 
@@ -490,7 +492,7 @@ class SubmitNavInntektsmeldingRequest(BaseModel):
     contact_name: str | None = Field(default=None, max_length=120)
     contact_phone: str | None = Field(default=None, max_length=32)
     aarsak_innsending: str | None = Field(default=None, max_length=16)
-    endring_aarsaker: list[NavEndringAarsakItem] | None = None
-    naturalytelser: list[NavNaturalytelseItem] | None = None
-    refusjon_endringer: list[NavRefusjonEndringItem] | None = None
+    endring_aarsaker: list[NavEndringAarsakItem] | None = Field(default=None, max_length=50)
+    naturalytelser: list[NavNaturalytelseItem] | None = Field(default=None, max_length=50)
+    refusjon_endringer: list[NavRefusjonEndringItem] | None = Field(default=None, max_length=50)
     omsorgspenger_info: NavOmsorgspengerInfoInput | None = None

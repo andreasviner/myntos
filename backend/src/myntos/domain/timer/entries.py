@@ -145,6 +145,8 @@ async def list_time_entries(
     date_to: date | None = None,
     unbilled_only: bool = False,
     billable_only: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[TimeEntry]:
     """List time entries for ``company``, newest date first."""
     from .service import _validate_entry_kind, get_project
@@ -171,7 +173,12 @@ async def list_time_entries(
         query = query.where(TimeEntry.invoiced_document_id.is_(None))
     if billable_only:
         query = query.where(TimeEntry.billable.is_(True))
-    return list(await db.scalars(query.order_by(TimeEntry.worked_on.desc(), TimeEntry.id.desc())))
+    ordered = query.order_by(TimeEntry.worked_on.desc(), TimeEntry.id.desc())
+    if offset > 0:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        ordered = ordered.limit(limit)
+    return list(await db.scalars(ordered))
 
 
 async def create_time_entry(

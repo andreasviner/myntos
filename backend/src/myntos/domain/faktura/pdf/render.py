@@ -443,6 +443,7 @@ def build_sample_document(
     language: str = DEFAULT_LANGUAGE,
     issue_date: date,
     document_number: str | None = None,
+    prefix: str = "",
 ) -> SalesDocument:
     """Construct an unsaved sample invoice for previewing a PDF visual style.
 
@@ -466,6 +467,7 @@ def build_sample_document(
             doc_no,
             issue_date=issue_date,
             config=faktura_kid.config_from_bank_account(primary_account),
+            prefix=prefix,
         )
 
     vat_registered = bool(company.vat_registered) and not company.is_private

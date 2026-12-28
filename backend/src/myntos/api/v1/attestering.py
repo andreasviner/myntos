@@ -46,6 +46,8 @@ from myntos.domain.attestering.service import (
     RuleView,
 )
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.errors import PermissionDeniedError
+from myntos.domain.identity.models import OrganizationRole
 from myntos.domain.notifications import service as notifications_service
 
 router = APIRouter(tags=["attestering"])
@@ -319,6 +321,11 @@ async def create_approval_rule(
     404.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    if (
+        payload.required_role is RequiredApproverRole.OWNER
+        and context.membership.role is not OrganizationRole.OWNER
+    ):
+        raise PermissionDeniedError("only owners can manage owner-only approval rules")
     rule = await attestering_service.create_rule(
         db,
         context.company,
@@ -362,6 +369,14 @@ async def update_approval_rule(
     company, or 422 ``invalid_approval`` for invalid ranges or references.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    existing = await attestering_service.get_rule_row(
+        db, company=context.company, rule_id=attestering_rule_id
+    )
+    if (
+        existing.required_role == RequiredApproverRole.OWNER.value
+        or payload.required_role is RequiredApproverRole.OWNER
+    ) and context.membership.role is not OrganizationRole.OWNER:
+        raise PermissionDeniedError("only owners can manage owner-only approval rules")
     fields = payload.model_fields_set
     updated = await attestering_service.update_rule(
         db,
@@ -414,6 +429,14 @@ async def delete_approval_rule(
     this company.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    existing = await attestering_service.get_rule_row(
+        db, company=context.company, rule_id=attestering_rule_id
+    )
+    if (
+        existing.required_role == RequiredApproverRole.OWNER.value
+        and context.membership.role is not OrganizationRole.OWNER
+    ):
+        raise PermissionDeniedError("only owners can manage owner-only approval rules")
     await attestering_service.delete_rule(db, context.company, attestering_rule_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

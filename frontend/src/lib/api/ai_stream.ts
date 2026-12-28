@@ -12,15 +12,14 @@
 
 import { reportClientError } from '../clienterrors';
 import { t } from '../i18n';
-import { activeCompanyId } from '../tenant';
 import {
   API_BASE_URL,
   ApiError,
+  assertActiveCompany,
   assertCompanyScope,
   companyInPath,
   messageFrom,
   withLanguageInit,
-  WrongCompanyError,
 } from './core';
 import type { DocumentRead, InvoiceSuggestion, SuggestionAnswer } from './bilag_ai';
 import type { FakturaDraft } from './faktura';
@@ -58,16 +57,7 @@ export async function streamAiEndpoint<TResult>(
   options: { resultEvents?: readonly string[] } = {},
 ): Promise<TResult> {
   const scope = companyInPath(path);
-  const active = activeCompanyId();
-  if (scope !== null && active !== null && scope !== active) {
-    const err = new WrongCompanyError(
-      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-      active,
-      scope,
-    );
-    reportClientError('wrong_company', err);
-    throw err;
-  }
+  if (scope !== null) assertActiveCompany(scope);
 
   let response: Response;
   try {

@@ -15,6 +15,7 @@ import {
   type RemovedAttachmentInfo,
   type SettlementRow,
   type SupplierAttachment,
+  type SupplierCreditNoteApplication,
   type SupplierInvoiceFilter,
   type SupplierInvoiceLine,
   type SupplierInvoiceLinePayload,
@@ -83,6 +84,7 @@ export interface SupplierInvoiceFx {
   lines: SupplierInvoiceLineFx[];
   attachments: SupplierAttachment[];
   removed_attachments?: RemovedAttachmentInfo[];
+  credit_note_applications?: SupplierCreditNoteApplication[];
 }
 
 export interface SupplierInvoiceListFx {
@@ -105,6 +107,7 @@ export interface CreateSupplierInvoiceFxPayload {
   exchange_rate?: string | null;
   exchange_rate_date?: string | null;
   is_credit_note?: boolean;
+  allow_duplicate?: boolean;
   description?: string | null;
   lines: SupplierInvoiceLinePayload[];
 }

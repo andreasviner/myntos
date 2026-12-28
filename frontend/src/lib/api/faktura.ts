@@ -1,3 +1,4 @@
+import type { BookingContextPayload } from './cashflow';
 import { json, request } from './core';
 import type { KiLevel } from './ki';
 
@@ -171,6 +172,8 @@ export interface Faktura {
   /** Whether issuing assigns that KID from the invoice number. */
   payment_reference_auto: boolean;
   note: string | null;
+  /** Strictly internal human note («Internt notat»); never shown on customer PDF or EHF. */
+  internal_note?: string | null;
   reverse_charge: boolean;
   document_discount_percent?: string;
   document_discount_amount?: string;
@@ -306,6 +309,8 @@ export interface FakturaPayload {
    */
   bank_account_id?: number | null;
   note?: string | null;
+  internal_note?: string | null;
+  booking_context?: BookingContextPayload | null;
   reverse_charge?: boolean;
   document_discount_percent?: string;
   document_discount_amount?: string;
@@ -336,20 +341,6 @@ export interface DraftedLine {
   tax_code: string;
   discount_percent?: string | null;
   income_account_number?: string | null;
-}
-
-export interface LineDraft {
-  /**
-   * Empty whenever nothing usable came back: no key, no answer, or an answer
-   * we could not read. All three are ordinary outcomes, and `warnings` says
-   * which one happened.
-   */
-  lines: DraftedLine[];
-  warnings: string[];
-  /** Structured follow-up questions/confirmations rendered generically by every KI surface. */
-  clarifications?: DraftClarification[];
-  /** The KI level that answered, or null when no model was asked. */
-  ki_level?: KiLevel | null;
 }
 
 /**
@@ -478,6 +469,9 @@ export interface FakturaDraft {
   clarifications?: DraftClarification[];
   /** The KI level that answered, or null when no model was asked. */
   ki_level?: KiLevel | null;
+  /** Concrete model ID and checkpoint revision that actually answered. */
+  ki_model?: string | null;
+  ki_model_revision?: string | null;
 }
 
 /** The number and KID the next issued invoice would get. Reserves nothing. */
@@ -538,6 +532,8 @@ export type InvoiceYearSeparator = '-' | '';
 /** Company invoice numbering configuration, preview, and § 5-1-3 bounds. */
 export interface InvoiceNumberSeries {
   number_format: InvoiceNumberFormat;
+  prefix?: string;
+  can_change_prefix?: boolean;
   sequence_digits: number;
   year_digits: number;
   year_separator: InvoiceYearSeparator;
@@ -559,6 +555,7 @@ export interface InvoiceNumberSeries {
 
 export interface UpdateInvoiceNumberSeriesPayload {
   number_format?: InvoiceNumberFormat;
+  prefix?: string;
   next_number?: number;
   year?: number;
   sequence_digits?: number;

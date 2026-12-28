@@ -237,12 +237,16 @@ async def build_regnskap_dump(
     company: Company,
     year: int | None = None,
     exported_at: datetime | None = None,
+    include_unmasked_fnr_filings: bool = True,
 ) -> RegnskapDump:
     """Assemble a complete portable ``regnskap-dump`` v1.0 ZIP for ``company``.
 
     Every database query filters explicitly on ``company.id`` so another
     company's vouchers, attachments, invoices, bank statements, filings, or
-    imported documents can never enter the archive.
+    imported documents can never enter the archive. When
+    ``include_unmasked_fnr_filings`` is ``False``, raw-fødselsnummer filing XMLs
+    (``a02.xml``, RF-1086 ``underskjema_*``, and ENK ``skattemelding`` files)
+    are omitted from the archive.
     """
     moment = exported_at or utc_now()
     zip_time = _zip_datetime(moment)
@@ -313,7 +317,13 @@ async def build_regnskap_dump(
             )
 
             # 12-13. Statutory filings, previously imported documents, and company logo
-            await _export_filings(db, storage, writer, company=company)
+            await _export_filings(
+                db,
+                storage,
+                writer,
+                company=company,
+                include_unmasked_fnr_filings=include_unmasked_fnr_filings,
+            )
             logo_arc = await _export_imported_docs_and_logo(db, storage, writer, company=company)
 
             # 14. Company & fiscal years metadata

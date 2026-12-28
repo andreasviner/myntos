@@ -23,7 +23,7 @@ import hmac
 import io
 import json
 import zipfile
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -67,7 +67,7 @@ from myntos.domain.mva import melding as mva_melding
 from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.mva.periods import PeriodType, Termin
 from myntos.domain.skatt_ekstra import fiskeri
-from myntos.integrations import norgesbank, ztl
+from myntos.integrations import norgesbank, ztl, ztl_service
 from myntos.integrations.nav import foreldrepenger as nav_fp
 from myntos.integrations.nav import sif as nav_sif
 from myntos.integrations.ztl_service import sync as ztl_sync_service
@@ -812,6 +812,8 @@ async def test_ztl_sync_converts_foreign_currency_booked_balance_to_nok(
         raise norgesbank.RateUnavailableError("no rate")
 
     monkeypatch.setattr(norgesbank, "rate_for", fake_rate_for)
+    # The balance is only true for the day it is fetched, which here is the statement's last day.
+    monkeypatch.setattr(ztl_service, "utc_now", lambda: datetime(2026, 4, 20, 10, tzinfo=UTC))
 
     class _FakeZtlClient(ztl.ZtlClient):
         async def list_supported_banks(

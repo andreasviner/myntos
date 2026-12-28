@@ -102,6 +102,8 @@ async def list_rebill_expenses(
     company: Company,
     project_id: int | None = None,
     unbilled_only: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[ProjectRebillExpense]:
     """List project outlays marked for re-invoicing, newest first."""
     from .service import get_project
@@ -116,7 +118,12 @@ async def list_rebill_expenses(
         query = query.where(ProjectRebillExpense.project_id == project_id)
     if unbilled_only:
         query = query.where(ProjectRebillExpense.invoiced_document_id.is_(None))
-    return list(await db.scalars(query.order_by(ProjectRebillExpense.id.desc())))
+    ordered = query.order_by(ProjectRebillExpense.id.desc())
+    if offset > 0:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        ordered = ordered.limit(limit)
+    return list(await db.scalars(ordered))
 
 
 async def create_rebill_expense(

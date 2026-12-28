@@ -5,7 +5,7 @@
  * right above the «Bokfør» button without adding interactive noise.
  */
 
-import { normaliseAmount } from './amount';
+import { formatOreBigInt, normaliseAmount } from './amount';
 import type { CompanyCatalogue, TaxCode } from './api';
 import { kroner } from './format';
 import { t } from './i18n';
@@ -78,11 +78,7 @@ function decimalToScaledBigInt(decimal: string, scale: number): bigint | null {
 }
 
 function oreToDecimal(ore: bigint): string {
-  const negative = ore < 0n;
-  const abs = negative ? -ore : ore;
-  const whole = abs / 100n;
-  const cents = (abs % 100n).toString().padStart(2, '0');
-  return `${negative ? '-' : ''}${whole}.${cents}`;
+  return formatOreBigInt(ore);
 }
 
 /**

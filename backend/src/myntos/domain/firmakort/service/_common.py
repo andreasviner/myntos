@@ -53,8 +53,7 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 from myntos.domain.ledger.posting import ORE, ZERO
-from myntos.domain.lonn.errors import EmployeeNotFoundError
-from myntos.domain.lonn.models import Employee
+from myntos.domain.lonn.service.employees import resolve_employee_id as _resolve_employee_id
 
 KORT_JOURNAL_ID = "KORT"
 KORT_JOURNAL_DESCRIPTION = "Firmakort"
@@ -65,7 +64,6 @@ CARD_LIABILITY_DEFAULT_DESCRIPTION = "Kredittkortgjeld"
 
 MAX_CARD_NAME = 120
 MAX_HOLDER_NAME = 160
-MAX_DESCRIPTION = 500
 MIN_EXPLANATION = 10
 
 # Deductible domestic input VAT codes + reverse-charge foreign service/goods codes + "0".
@@ -296,19 +294,6 @@ async def _ensure_liability_account(
     return existing
 
 
-async def _resolve_employee_id(
-    db: AsyncSession, company: Company, employee_id: int | None
-) -> int | None:
-    if employee_id is None:
-        return None
-    found = await db.scalar(
-        select(Employee.id).where(Employee.id == employee_id, Employee.company_id == company.id)
-    )
-    if found is None:
-        raise EmployeeNotFoundError("finner ikke den ansatte i dette selskapet")
-    return int(found)
-
-
 async def _kort_journal(db: AsyncSession, company: Company) -> Journal:
     journal = await db.scalar(
         select(Journal).where(
@@ -496,7 +481,6 @@ __all__ = [
     "KORT_JOURNAL_ID",
     "KORT_JOURNAL_TYPE",
     "MAX_CARD_NAME",
-    "MAX_DESCRIPTION",
     "MAX_EXPLANATION",
     "MAX_HOLDER_NAME",
     "MIN_EXPLANATION",

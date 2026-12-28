@@ -194,6 +194,8 @@ async def sign_in_with_provider(
             # the account was never theirs until now: see the docstring.
             user.email_verified_at = now
             user.password_hash = None
+            user.failed_login_attempts = 0
+            user.locked_until = None
             await db.execute(delete(UserIdentity).where(UserIdentity.user_id == user.id))
             # Purge all non-federated credentials so a squatter on an unverified
             # email cannot retain TOTP, biometric, passkey, or OAuth login paths.

@@ -16,7 +16,7 @@ import {
   type SalesInvoiceImportMode,
   type SalesInvoiceSpreadsheetImportResponse,
 } from '../api_skatt_ekstra';
-import { el, setStatus, show } from '../dom';
+import { el, setStatus, show, triggerBlobDownload } from '../dom';
 import { fileSize, isoDate, kroner } from '../format';
 import { canInCompany } from '../session';
 
@@ -52,17 +52,6 @@ function formatMoney(amount: string, currency: string): string {
   const num = Number(amount);
   if (!Number.isFinite(num)) return `${amount} ${currency}`;
   return `${num.toLocaleString('nb-NO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
-}
-
-function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function mountSpreadsheetImport(getCompany: () => Company): SpreadsheetImportController {

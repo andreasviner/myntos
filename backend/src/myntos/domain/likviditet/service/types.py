@@ -7,14 +7,13 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
-from zoneinfo import ZoneInfo
 
+from myntos.core.clock import OSLO, oslo_today
 from myntos.core.formatting import format_kroner
 from myntos.domain.bank.payment_models import BankConsentStatus
 from myntos.domain.ledger.posting import ZERO, quantize_money
 
-_OSLO = ZoneInfo("Europe/Oslo")
-
+_OSLO = OSLO
 MIN_HORIZON_DAYS = 7
 MAX_HORIZON_DAYS = 365
 DEFAULT_HORIZON_DAYS = 90
@@ -109,9 +108,13 @@ class CashAccountBalance:
 
 @dataclass(frozen=True)
 class LiveBankAccountSnapshot:
-    """Latest cached PSD2 real-time balance snapshot for one active connected account."""
+    """Latest stored balance for one bank account that is connected to the bank.
 
-    connected_account_id: int
+    ``connected_account_id`` and ``consent_status`` belong to PSD2, and are ``None`` for an
+    account a direct bank connection delivers for.
+    """
+
+    connected_account_id: int | None
     name: str | None
     account: str | None
     currency: str
@@ -119,7 +122,10 @@ class LiveBankAccountSnapshot:
     available_balance: Decimal | None
     balance_fetched_at: datetime | None
     last_synced_at: datetime | None
-    consent_status: str
+    consent_status: str | None
+    #: The day the balance is true for.
+    balance_date: date | None = None
+    bank_account_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -202,9 +208,7 @@ class CashForecast:
     provisional_years: tuple[int, ...] = ()
 
 
-def today_in_norway() -> date:
-    """Current calendar date in Europe/Oslo."""
-    return datetime.now(_OSLO).date()
+today_in_norway = oslo_today
 
 
 def _to_decimal(value: object) -> Decimal:

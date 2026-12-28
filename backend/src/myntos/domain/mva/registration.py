@@ -47,10 +47,20 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 from myntos.domain.ledger.vatstatus import effective_registered_from
+from myntos.domain.mva import registration_diagnostics as reg_diag
 from myntos.domain.mva import tilbakegaaende as retro_domain
 from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.mva.errors import InvalidAdjustmentError
 from myntos.domain.mva.periods import PeriodType, UnknownPeriodError, parse_period_type
+from myntos.domain.mva.registration_diagnostics import (
+    ExcludedIncomeBucket as ExcludedIncomeBucket,
+)
+from myntos.domain.mva.registration_diagnostics import (
+    format_kr as _format_kr,
+)
+from myntos.domain.mva.registration_diagnostics import (
+    is_threshold_taxable_line as _is_threshold_taxable_line,
+)
 
 ZERO = Decimal("0.00")
 _ONE = Decimal("1")
@@ -112,25 +122,6 @@ def _progress_percent(turnover: Decimal, threshold: Decimal) -> int:
         return 0
     raw = (turnover / threshold * _HUNDRED).quantize(_ONE, rounding=ROUND_HALF_UP)
     return min(100, max(0, int(raw)))
-
-
-def _format_kr(amount: Decimal, *, en: bool = False) -> str:
-    whole = int(amount.quantize(_ONE, rounding=ROUND_HALF_UP))
-    if en:
-        return f"{whole:,} NOK"
-    return f"{whole:,}".replace(",", " ") + " kr"
-
-
-def _is_threshold_taxable_line(account_number: str, tax_code: str | None) -> bool:
-    """Whether a revenue line counts toward the statutory 50 000 / 140 000 kr threshold.
-
-    Under merverdiavgiftsloven § 2-1 første ledd, taxable turnover (3000-3099) and
-    zero-rated turnover within the VAT Act (3100-3199, including exports and
-    ordinary pre-registration sales) count toward the threshold. Sales outside the
-    VAT Act (kap. 3 unntatt, booked to 3200-3299 or coded with SAF-T code 6) and
-    other non-turnover income (3300-3999) do not count.
-    """
-    return ("3000" <= str(account_number) < "3200") and (tax_code != "6")
 
 
 def _document_taxable_net_and_nok(doc: SalesDocument) -> tuple[Decimal, Decimal]:
@@ -200,6 +191,16 @@ class VatThresholdSnapshot:
     draft_invoices_total: Decimal
     projected_with_drafts: Decimal
     draft_would_cross: bool
+    booked_taxable_turnover_12m: Decimal = ZERO
+    total_taxable_turnover_12m: Decimal = ZERO
+    excluded_income_breakdown: tuple[ExcludedIncomeBucket, ...] = ()
+    external_prior_turnover_amount: Decimal | None = None
+    external_prior_turnover_as_of: date | None = None
+    external_prior_turnover_note: str | None = None
+    external_prior_turnover_applied: Decimal = ZERO
+    includes_external_prior_turnover: bool = False
+    external_prior_turnover_expired: bool = False
+    external_prior_turnover_disclaimer: str | None = None
 
 
 @dataclass(frozen=True)
@@ -302,11 +303,15 @@ async def compute_threshold_snapshot(
         await db.execute(
             select(
                 Transaction.id,
+                Transaction.transaction_id,
                 Transaction.gl_posting_date,
                 Account.account_number,
+                Account.description,
+                Journal.journal_id,
                 TransactionLine.credit,
                 TransactionLine.debit,
                 TaxCode.code,
+                TaxCode.standard_tax_code,
             )
             .join(Journal, Journal.id == Transaction.journal_id)
             .join(TransactionLine, TransactionLine.transaction_pk == Transaction.id)
@@ -326,35 +331,51 @@ async def compute_threshold_snapshot(
         )
     ).all()
 
-    # Aggregate net revenue per posted voucher chronologically so a multi-line
-    # invoice or voucher is evaluated as a single event when identifying the crossing.
-    taxable_by_tx: dict[int, tuple[date, Decimal]] = {}
-    excluded_total = ZERO
-    for tx_pk, posting_date, acc_num, credit_val, debit_val, tax_code_str in rows:
-        net = Decimal(credit_val or ZERO) - Decimal(debit_val or ZERO)
-        if net == ZERO:
-            continue
-        if _is_threshold_taxable_line(acc_num, tax_code_str):
-            tx_id = int(tx_pk)
-            if tx_id in taxable_by_tx:
-                prev_date, prev_amt = taxable_by_tx[tx_id]
-                taxable_by_tx[tx_id] = (prev_date, prev_amt + net)
-            else:
-                taxable_by_tx[tx_id] = (posting_date, net)
-        else:
-            excluded_total += net
+    en = is_english()
+    external_state = reg_diag.evaluate_external_prior_turnover(
+        company,
+        window_start=window_start,
+        window_end=window_end,
+        threshold_amount=threshold,
+        en=en,
+    )
+    revenue_rows = [
+        reg_diag.RevenueLineRow(
+            transaction_id=int(tx_pk),
+            voucher_number=str(voucher_no),
+            posting_date=posting_date,
+            account_number=str(acc_num),
+            account_name=str(acc_desc),
+            journal_code=str(journal_code),
+            credit=Decimal(credit_val or ZERO),
+            debit=Decimal(debit_val or ZERO),
+            tax_code=None if tax_code_str is None else str(tax_code_str),
+            standard_tax_code=None if std_tax_code is None else str(std_tax_code),
+        )
+        for (
+            tx_pk,
+            voucher_no,
+            posting_date,
+            acc_num,
+            acc_desc,
+            journal_code,
+            credit_val,
+            debit_val,
+            tax_code_str,
+            std_tax_code,
+        ) in rows
+    ]
+    computed = reg_diag.compute_turnover_and_crossing(
+        revenue_rows,
+        threshold=threshold,
+        external_state=external_state,
+        en=en,
+    )
 
-    running = ZERO
-    crossed_on: date | None = None
-    crossing_voucher_id: int | None = None
-    for tx_id, (posting_date, net_amt) in taxable_by_tx.items():
-        running += net_amt
-        if crossed_on is None and running > threshold:
-            crossed_on = posting_date
-            crossing_voucher_id = tx_id
-
-    turnover = max(ZERO, running)
-    excluded_income = max(ZERO, excluded_total)
+    turnover = computed.total_taxable_turnover_12m
+    excluded_income = computed.excluded_income_12m
+    crossed_on = computed.crossed_on
+    crossing_voucher_id = computed.crossing_voucher_id
     remaining = max(ZERO, threshold - turnover)
     progress = _progress_percent(turnover, threshold)
 
@@ -433,6 +454,16 @@ async def compute_threshold_snapshot(
         draft_invoices_total=draft_total,
         projected_with_drafts=projected,
         draft_would_cross=draft_would_cross,
+        booked_taxable_turnover_12m=computed.booked_taxable_turnover_12m,
+        total_taxable_turnover_12m=computed.total_taxable_turnover_12m,
+        excluded_income_breakdown=computed.excluded_income_breakdown,
+        external_prior_turnover_amount=external_state.amount,
+        external_prior_turnover_as_of=external_state.as_of,
+        external_prior_turnover_note=external_state.note,
+        external_prior_turnover_applied=external_state.applied_amount,
+        includes_external_prior_turnover=external_state.included,
+        external_prior_turnover_expired=external_state.expired,
+        external_prior_turnover_disclaimer=external_state.disclaimer,
     )
 
 

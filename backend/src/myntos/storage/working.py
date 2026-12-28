@@ -268,7 +268,9 @@ class R2WorkingStore:
         self._bucket = bucket
         self._endpoint = httpx.URL(endpoint_url.rstrip("/"))
         # Injectable so the tests can drive a transport instead of the network.
-        self._client = client or httpx.AsyncClient(timeout=TIMEOUT)
+        self._client = client or httpx.AsyncClient(
+            timeout=TIMEOUT, trust_env=False, follow_redirects=False
+        )
         self._sync_transport = sync_transport
         self._cipher = cipher
 
@@ -406,7 +408,12 @@ class R2WorkingStore:
     def open(self, key: str) -> BinaryIO:
         validated = validate_key(key)
         url, headers = self._request("GET", validated)
-        client = httpx.Client(timeout=TIMEOUT, transport=self._sync_transport)
+        client = httpx.Client(
+            timeout=TIMEOUT,
+            transport=self._sync_transport,
+            trust_env=False,
+            follow_redirects=False,
+        )
         try:
             response = client.send(client.build_request("GET", url, headers=headers), stream=True)
         except httpx.HTTPError as error:
@@ -435,7 +442,12 @@ class R2WorkingStore:
         # file first would put it in /tmp, which on the production host is
         # memory (PrivateTmp on tmpfs), so it is read in ranges instead.
         validated = validate_key(key)
-        client = httpx.Client(timeout=TIMEOUT, transport=self._sync_transport)
+        client = httpx.Client(
+            timeout=TIMEOUT,
+            transport=self._sync_transport,
+            trust_env=False,
+            follow_redirects=False,
+        )
         try:
             url, headers = self._request("HEAD", validated)
             try:

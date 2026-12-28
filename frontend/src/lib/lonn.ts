@@ -161,11 +161,6 @@ export const VARIABLE_LINE_KIND_OPTIONS: ReadonlyArray<{
   { code: 'trekk', label: 'Trekk i lønn', usesHoursRate: false, defaultFeriepenger: true },
 ];
 
-export function variableLineKindLabel(kind: string): string {
-  const found = VARIABLE_LINE_KIND_OPTIONS.find((item) => item.code === kind);
-  return found ? found.label : kind;
-}
-
 export const NAV_REFUND_KIND_OPTIONS: ReadonlyArray<{
   code: 'sykepenger' | 'foreldrepenger' | 'pleiepenger';
   label: string;

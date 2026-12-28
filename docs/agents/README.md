@@ -90,6 +90,7 @@ search this folder for the old label.
 | `myntos-tilbud` | Quotes (`tilbud`) and order confirmations (`ordrebekreftelse`) with product picker, discounts, Norwegian/English PDFs with company logo, lifecycle tracking, and 1-click conversion to draft invoices |
 | `myntos-crm` | CRM and sales pipeline (`salgspipeline`): contact persons, deal stages, weighted pipeline forecast, and follow-up activities |
 | `myntos-timer` | Time tracking, employee `timelister`, live `stempling`, approval, flexitime, payroll transfer, and full project accounting (`prosjektregnskap`, fixed-price `a-konto`, WIP and profitability) |
+| `myntos-timelister-ansatt` | Self-scoped employee `timelister` (`timelister.myntos.no`, zero-books `ansatt` role): allowed projects without rates, inline Mon–Sun weekly grid, Norwegian holidays, pause/resume stopwatch, copy previous week, period submission, and non-financial CSV export |
 | `myntos-vaktplan` | Shift scheduling and capacity (`vaktplan og kapasitet`): weekly rosters, publishing, shift swaps, and project resource allocations |
 | `myntos-purring` | Payment reminders (`betalingspåminnelse`), formal `purring`, `inkassovarsel`, statutory `forsinkelsesrente`, and bad-debt write-offs (`tap på fordring`, 7830) |
 | `myntos-leverandorfaktura` | Unpaid NOK and foreign-currency supplier invoices and credit notes on 2400, agio/disagio settlement, year-end FX revaluation (`valutavurdering`), due dates, partial and full payments, reversals |
@@ -280,7 +281,7 @@ features in the order a person does.
 | `saf-t` | `/saft/` | `myntos-saft` |
 | `company-and-access` | `/klienter/`, `/byraa/`, `/organisasjon/`, `/slett-selskap/`, `/datadeling/`, `/databehandleravtale/` | `myntos-selskap`, `myntos-byraa`, `myntos-koblinger` |
 | `ai` | `/api/`, `/llms/`, `/ki/`, `/ki/selvhosting/`, `/utvikler/`, `/oauth-godkjenn/`, `/godkjenning/`, `/webhooks/`, the KI part of `/organisasjon/` and «Integrasjoner» there, the «KI-nivå» under every KI box | `myntos-ki`, `myntos-godkjenning`, `myntos-connect`, `myntos-integrasjon` |
-| `your-account` | `/konto/`, `/bytt-til-epost/` | – |
+| `your-account` | `/konto/`, `/bytt-til-epost/`, `/bekreft-epostbytte/` | – |
 | `feedback` | `/tilbakemelding/`, `/status/`, `/sikkerhet/`, and the «Si fra» link on `/funksjoner/` | `myntos-tilbakemelding`, `myntos-connect` |
 
 A new page goes into the area whose menu it sits under, or starts a new area,

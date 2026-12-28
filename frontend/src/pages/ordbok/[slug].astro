@@ -5,6 +5,7 @@ import {
   ordbokKategorier,
   ordbokMetaBeskrivelse,
   ordbokRelaterte,
+  ordbokSideTittel,
   type OrdbokBegrep,
 } from '../../data/ordbok';
 import { ordbokUtdypning } from '../../data/ordbok_utdypning';
@@ -51,7 +52,7 @@ const schema = [
 ---
 
 <BaseLayout
-  title={`${begrep.begrep} – ordbok | Myntos`}
+  title={ordbokSideTittel(begrep)}
   description={ordbokMetaBeskrivelse(begrep)}
   width="narrow"
   schema={schema}

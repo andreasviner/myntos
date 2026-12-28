@@ -1,70 +1,66 @@
 ---
 title: Delete stored KI analysis data
-description: How an owner or administrator deletes all stored KI analysis data for a company using «Slett KI-analysene» under «Lagrede KI-analyser» at the bottom of the «Analyse» page in Myntos, without touching the books. Use when someone asks how to erase saved KI summaries, tags, deep analysis reports, KI-revisor reports or dismissed findings, or how to remove stored KI data after switching KI off.
+description: How an owner or administrator deletes everything Myntos's KI has stored about a company with «Slett KI-analysene» under «Lagrede KI-analyser» at the bottom of the «Analyse» page in Myntos, without touching the books. Use when someone asks how to erase what KI has read from documents, labels, «Dyp analyse» and «KI-revisor» reports or dismissed findings, or how to remove stored KI data after switching KI off.
 pages: /analyse/
 skill: myntos-analyse
 ---
 
 # Delete stored KI analysis data
 
-When KI is switched on, Myntos stores short voucher summaries, tags, finished
-«Dyp KI-analyse» and «KI-revisor» reports, dismissed findings and run history
-for that company in Myntos's database in the EEA so vouchers do not have to be
-read again. Switching KI off stops all new reading and hides the KI features,
-but leaves what was already stored intact until an owner or administrator
-deletes it.
+With KI on, Myntos stores what KI has read so nothing has to be read twice:
+the text and item lines from documents, a short summary and labels for each
+voucher, finished reports, and what people have marked as right. It is kept in
+Myntos's database in the EEA. Switching KI off stops new reading but deletes
+nothing.
 
-At the bottom of **«Analyse»** (`https://myntos.no/analyse/`), the
-**«Lagrede KI-analyser»** card lets an owner or administrator permanently delete
-all stored KI analysis data for the company. **Nothing in the ledger or bilag
-archive is changed or deleted.**
+«Slett KI-analysene» at the bottom of «Analyse» (`https://myntos.no/analyse/`)
+deletes all of it for the company. **The books and the vouchers with their
+documents are not touched.**
 
 ## They might ask
 
 - «Hvordan sletter jeg KI-analysene til selskapet?»
 - «Hva skjer med lagrede KI-data når jeg slår av KI?»
-- «Kan jeg slette lagrede KI-revisor-rapporter og merker uten å slette regnskapet?»
+- «Hva lagrer KI om kvitteringene våre?»
 - «Hvor finner jeg knappen «Slett KI-analysene»?»
 
 ## Before they start
 
-- Role: **«Eier»** or **«Administrator»** (requires company management access).
-  A person with «Medlem» or «Leser» does not see the «Lagrede KI-analyser» card.
-- If they do not want Myntos to re-read vouchers the next time someone opens
-  «Analyse», switch KI off first under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos»
-  (`https://myntos.no/organisasjon/#ki`):
-  [Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md).
+- Role: «Eier» or «Administrator». Others do not see the card.
+- If the vouchers should not be read again, switch KI off first
+  ([Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md)).
+  The button works with KI off too.
+- It cannot be undone. Corrections people have made to what KI read are
+  deleted as well.
 
 ## Steps
 
-1. Open **«Analyse»** in the top menu (`https://myntos.no/analyse/`).
-2. Scroll to the bottom card **«Lagrede KI-analyser»**.
-3. Press **«Slett KI-analysene»**. A confirmation box appears explaining that
-   deletion cannot be undone and that the books are not changed.
-4. Press **«Bekreft sletting»** to delete (or **«Avbryt»** to keep everything).
-5. Myntos stops any active KI analysis runs for the company and deletes every
-   stored voucher summary, tag, deep analysis report, KI-revisor report,
-   dismissed finding and analysis run for this company.
+1. Open «Analyse» and scroll to «Lagrede KI-analyser» at the bottom.
+2. Press «Slett KI-analysene».
+3. The page asks «Sikker? Det kan ikke angres, men regnskapet er uendret.»
+   Press «Ja, slett alt», or «Avbryt» to keep everything.
+4. «Alle lagrede KI-analyser er slettet. Regnskapet er uendret.» means it is
+   done. An analysis that was running is stopped.
 
 ## If something stops them
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| The «Lagrede KI-analyser» card is not on the page | Their role is «Medlem» or «Leser» | Ask an «Eier» or «Administrator» of the company to delete the KI analyses |
-| «Det var ingen lagrede KI-analyser å slette.» | There were no stored KI analysis rows for this company | Nothing more to do |
-| Bilag are read again after deleting | KI is still switched on for the company | Switch KI off under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`) before or after deleting |
+| No «Lagrede KI-analyser» on the page | Their role is «Medlem» or «Leser» | Ask an owner or administrator |
+| «Det var ingen lagrede KI-analyser å slette.» | Nothing was stored | Nothing more to do |
+| Vouchers are read again afterwards | KI is still on for the company | Switch KI off under «Innstillinger for selskapet» → «Tilpasning» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`), then delete again |
 
 ## Good to know
 
-- Deleting KI analyses only affects the selected company. Other companies in the
-  same organisation are untouched.
-- No posted vouchers, invoices, attachments or statutory filings are affected.
-- An AI agent with an API key cannot delete KI analysis data; only an owner or
-  administrator can do this in the web app.
+- Topics under «Temaene deres» are kept. They are the company's own words, and
+  are deleted one by one under «Endre temaene».
+- Findings marked «Dette er riktig» can come back, since that is deleted too.
+- KI chats are not part of this. They are deleted one by one on the «KI» page.
+- Only the chosen company is affected.
+- An AI agent with a key cannot do this. Only a person on the website can.
 
 ## Related
 
 - [Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md)
-- [See how the business is going, month by month](https://myntos.no/llms/help/analysis/see-income-and-costs.md)
-- [Run a deep KI analysis of a period](https://myntos.no/llms/help/analysis/run-a-deep-ki-analysis.md)
-- [Run the KI-revisor review of a period](https://myntos.no/llms/help/analysis/run-the-ki-revisor.md)
+- [What Myntos's own KI does](https://myntos.no/llms/help/ai/what-myntos-ki-does.md)
+- [See income and costs, and ask what you spent](https://myntos.no/llms/help/analysis/see-income-and-costs.md)

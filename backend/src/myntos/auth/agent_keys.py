@@ -42,9 +42,6 @@ from myntos.auth.agent_key_limits import (
     RateLimitState as RateLimitState,
 )
 from myntos.auth.agent_key_limits import (
-    _refusals as _refusals,
-)
-from myntos.auth.agent_key_limits import (
     _requests as _requests,
 )
 from myntos.auth.agent_key_limits import (
@@ -599,6 +596,7 @@ async def refresh(
     # were just minted by a concurrent refresh of the same token within the
     # 30-second parallel-retry grace window.
     grace_cutoff = now - REFRESH_REUSE_GRACE
+    retired_at = grace_cutoff - timedelta(seconds=1)
     await db.execute(
         update(AgentToken)
         .where(
@@ -608,7 +606,9 @@ async def refresh(
             AgentToken.used_at.is_(None),
             AgentToken.created_at < grace_cutoff,
         )
-        .values(used_at=now)
+        # Stamp past REFRESH_REUSE_GRACE so replaying a retired stale sibling
+        # immediately triggers reuse detection instead of opening a fresh 30 s grace window.
+        .values(used_at=retired_at)
         .execution_options(synchronize_session=False)
     )
     note_use(key, client, now)
@@ -647,7 +647,9 @@ class KeyAccess:
     company_name: str
 
 
-async def resolve_access_token(db: AsyncSession, token: str) -> KeyAccess:
+async def resolve_access_token(
+    db: AsyncSession, token: str, *, record_use: bool = True
+) -> KeyAccess:
     """The live key behind an access token, or a refusal that says what to do.
 
     One round trip for the token, the key, the person, the company switch and
@@ -713,7 +715,8 @@ async def resolve_access_token(db: AsyncSession, token: str) -> KeyAccess:
             "selskapet har slått av nøkler for KI-agenter og API. Bare en eier eller "
             "administrator kan slå dem på igjen."
         )
-    note_use(key, None, now)
+    if record_use:
+        note_use(key, None, now)
     return KeyAccess(key=key, user=user, role=role, company_name=company_name)
 
 

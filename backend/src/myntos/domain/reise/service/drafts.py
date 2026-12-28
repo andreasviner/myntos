@@ -9,8 +9,7 @@ from myntos.core.clock import as_utc
 from myntos.domain.ledger.chart import NO_VAT_CODE, TRAVEL_NON_REPORTABLE_ACCOUNT
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ORE, ZERO
-from myntos.domain.lonn.errors import EmployeeNotFoundError
-from myntos.domain.lonn.models import Employee
+from myntos.domain.lonn.service import employees as lonn_employees
 from myntos.domain.reise import autopass as autopass_parser
 from myntos.domain.reise.errors import (
     ClaimNotDeletableError,
@@ -98,23 +97,14 @@ async def _has_open_attestering(db: AsyncSession, company: Company, claim_id: in
 
 
 async def _next_claim_number(db: AsyncSession, company: Company) -> int:
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     highest = await db.scalar(
         select(func.max(TravelClaim.claim_number)).where(TravelClaim.company_id == company.id)
     )
     return int(highest or 0) + 1
 
 
-async def _resolve_employee_id(
-    db: AsyncSession, company: Company, employee_id: int | None
-) -> int | None:
-    if employee_id is None:
-        return None
-    found = await db.scalar(
-        select(Employee.id).where(Employee.id == employee_id, Employee.company_id == company.id)
-    )
-    if found is None:
-        raise EmployeeNotFoundError("finner ikke den ansatte i dette selskapet")
-    return int(found)
+_resolve_employee_id = lonn_employees.resolve_employee_id
 
 
 async def create_claim(
@@ -342,6 +332,11 @@ async def import_autopass_csv(
         raise ClaimNotEditableError(
             "bare utkast kan motta AutoPASS-import. Et godkjent eller bokført krav kan ikke endres"
         )
+    if await _has_open_attestering(db, company, claim.id):
+        raise ClaimNotEditableError(
+            "kravet ligger til attestering og kan ikke endres før forespørselen er trukket "
+            "tilbake eller avvist"
+        )
     if ClaimType(claim.claim_type) is ClaimType.KJOREBOK:
         raise InvalidTravelClaimError(
             "ENK kjørebok inneholder bare kjørelinjer. Opprett en reiseregning eller "
@@ -481,6 +476,9 @@ async def append_kjoring_trip(
         return claim
 
     if company_is_enk:
+        # Lock Company before TravelClaim and order TravelClaim ASC so ENK trip
+        # logging follows the same lock order as payroll drafts (Company -> TravelClaim ASC).
+        await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
         month_name = _NB_MONTHS[data.occurred_on.month]
         monthly_title = f"Kjørebok - {month_name} {data.occurred_on.year}"
         existing_rows = list(
@@ -492,11 +490,11 @@ async def append_kjoring_trip(
                     TravelClaim.status == ClaimStatus.UTKAST.value,
                     TravelClaim.title == monthly_title,
                 )
-                .order_by(TravelClaim.id.desc())
+                .order_by(TravelClaim.id.asc())
                 .with_for_update()
             )
         )
-        for existing in existing_rows:
+        for existing in reversed(existing_rows):
             if not await _has_open_attestering(db, company, existing.id):
                 accounts = await _company_accounts(db, company)
                 next_line_no = max((item.line_no for item in existing.items), default=0) + 1
@@ -560,6 +558,11 @@ async def delete_claim(db: AsyncSession, *, company: Company, claim_id: int) -> 
         raise ClaimNotDeletableError(
             "et bokført, utbetalt eller reversert krav kan ikke slettes (bokføringsloven). "
             "Bruk reversering hvis bokføringen var feil"
+        )
+    if await _has_open_attestering(db, company, claim.id):
+        raise ClaimNotDeletableError(
+            "kravet ligger til attestering og kan ikke slettes før forespørselen er trukket "
+            "tilbake eller avvist"
         )
     await db.delete(claim)
     await db.flush()

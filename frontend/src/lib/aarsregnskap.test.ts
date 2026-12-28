@@ -9,7 +9,6 @@ import {
   formatBoardMembersText,
   formatWholeKr,
   isAarsregnskapStatusFinal,
-  isSubmitted,
   parseBoardMembersText,
   parseWholeKrInput,
   submissionReadinessText,
@@ -43,13 +42,10 @@ describe('status labels and workflow predicates', () => {
     expect(documentTypeLabel('kvittering_pdf')).toBe('Kvittering fra Altinn (PDF)');
   });
 
-  it('distinguishes filings waiting for signature from submitted filings', () => {
+  it('identifies filings waiting for signature', () => {
     expect(awaitingSignature({ status: 'laast' })).toBe(true);
     expect(awaitingSignature({ status: 'klargjort' })).toBe(true);
     expect(awaitingSignature({ status: 'signert' })).toBe(false);
-    expect(isSubmitted({ status: 'signert' })).toBe(true);
-    expect(isSubmitted({ status: 'mottatt' })).toBe(true);
-    expect(isSubmitted({ status: 'laast' })).toBe(false);
   });
 });
 

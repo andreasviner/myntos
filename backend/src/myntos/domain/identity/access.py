@@ -70,8 +70,38 @@ class Permission(enum.StrEnum):
     # with context restricted strictly to the caller's own hours, shifts,
     # vacation, payslips, and allowed project names (never books or colleagues).
     EMPLOYEE_KI = "employee:ki"
+    # Pre-sales quote and order confirmation capabilities, kept distinct from
+    # ledger:read/write so a salesperson can draft, edit, and send quotes and
+    # order confirmations, manage customers, and pick products without ever
+    # seeing invoices, suppliers, bank accounts, payroll, or the books.
+    QUOTES_READ = "quotes:read"
+    QUOTES_WRITE = "quotes:write"
+    # Outgoing sales invoicing capabilities, kept distinct from ledger:read/write
+    # so a sales/invoicing role can issue invoices, credit notes, reminders,
+    # recurring invoices, and maintain products without seeing general ledger
+    # vouchers, bank balances, payment booking, suppliers, payroll, or settings.
+    INVOICES_READ = "invoices:read"
+    INVOICES_WRITE = "invoices:write"
+    CUSTOMERS_READ = "customers:read"
+    CUSTOMERS_WRITE = "customers:write"
+    PRODUCTS_READ = "products:read"
+    PRODUCTS_WRITE = "products:write"
 
 
+_TILBUD: frozenset[Permission] = frozenset(
+    {
+        Permission.QUOTES_READ,
+        Permission.QUOTES_WRITE,
+        Permission.CUSTOMERS_READ,
+        Permission.CUSTOMERS_WRITE,
+        Permission.PRODUCTS_READ,
+    }
+)
+_FAKTURA: frozenset[Permission] = _TILBUD | {
+    Permission.INVOICES_READ,
+    Permission.INVOICES_WRITE,
+    Permission.PRODUCTS_WRITE,
+}
 _EMPLOYEE: frozenset[Permission] = frozenset(
     {
         Permission.TIME_SELF_READ,
@@ -87,6 +117,10 @@ _REVISOR: frozenset[Permission] = frozenset(
         Permission.ORGANIZATION_READ,
         Permission.MEMBER_READ,
         Permission.LEDGER_READ,
+        Permission.INVOICES_READ,
+        Permission.QUOTES_READ,
+        Permission.CUSTOMERS_READ,
+        Permission.PRODUCTS_READ,
     }
 )
 _VIEWER: frozenset[Permission] = _REVISOR | {
@@ -96,15 +130,21 @@ _VIEWER: frozenset[Permission] = _REVISOR | {
 }
 _MEMBER: frozenset[Permission] = _VIEWER | {
     Permission.LEDGER_WRITE,
+    Permission.INVOICES_WRITE,
+    Permission.QUOTES_WRITE,
+    Permission.CUSTOMERS_WRITE,
+    Permission.PRODUCTS_WRITE,
     Permission.TIME_SELF_WRITE,
     Permission.EMPLOYEE_SELF_WRITE,
     Permission.EMPLOYEE_KI,
 }
-_ADMIN: frozenset[Permission] = _MEMBER | {
-    Permission.ORGANIZATION_MANAGE,
-    Permission.MEMBER_MANAGE,
+_REGNSKAPSFORER: frozenset[Permission] = _MEMBER | {
     Permission.LEDGER_CLOSE,
     Permission.LEDGER_CHART,
+}
+_ADMIN: frozenset[Permission] = _REGNSKAPSFORER | {
+    Permission.ORGANIZATION_MANAGE,
+    Permission.MEMBER_MANAGE,
 }
 _OWNER: frozenset[Permission] = _ADMIN | {
     Permission.ORGANIZATION_DELETE,
@@ -115,10 +155,13 @@ _OWNER: frozenset[Permission] = _ADMIN | {
 ROLE_PERMISSIONS: Mapping[OrganizationRole, frozenset[Permission]] = {
     OrganizationRole.OWNER: _OWNER,
     OrganizationRole.ADMIN: _ADMIN,
+    OrganizationRole.REGNSKAPSFORER: _REGNSKAPSFORER,
     OrganizationRole.MEMBER: _MEMBER,
     OrganizationRole.VIEWER: _VIEWER,
     OrganizationRole.REVISOR: _REVISOR,
     OrganizationRole.EMPLOYEE: _EMPLOYEE,
+    OrganizationRole.FAKTURA: _FAKTURA,
+    OrganizationRole.TILBUD: _TILBUD,
 }
 
 

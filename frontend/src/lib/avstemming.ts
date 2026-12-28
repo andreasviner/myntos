@@ -13,7 +13,6 @@ import type {
   ReconciliationCheckStatus,
   ReconciliationSummary,
   RegisterCheckItem,
-  RegisterWarningSeverity,
   SettlementDirection,
 } from './api';
 import { normaliseAmount } from './amount';
@@ -37,17 +36,6 @@ export function reconciliationStatusBadge(status: ReconciliationCheckStatus): St
       return { label: 'Mangler grunnlag', tone: 'warn' };
     case 'ikke_relevant':
       return { label: 'Ikke relevant', tone: 'muted' };
-  }
-}
-
-export function warningSeverityTone(severity: RegisterWarningSeverity): BadgeTone {
-  switch (severity) {
-    case 'kritisk':
-      return 'error';
-    case 'hoy':
-      return 'warn';
-    case 'info':
-      return 'muted';
   }
 }
 

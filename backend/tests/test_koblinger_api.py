@@ -97,11 +97,11 @@ def test_catalog_crud_secret_redaction_rotate_and_delete(client: TestClient) -> 
     company = _create_company(client)
     cid = company["id"]
 
-    # Catalog lists all 8 providers dynamically
+    # Catalog lists all 9 providers dynamically
     cat = client.get(f"/api/v1/companies/{cid}/koblinger/katalog")
     assert cat.status_code == 200, cat.text
     providers = cat.json()["providers"]
-    assert len(providers) == 8
+    assert len(providers) == 9
     assert {p["slug"] for p in providers} == {
         "stripe",
         "shopify",
@@ -110,6 +110,7 @@ def test_catalog_crud_secret_redaction_rotate_and_delete(client: TestClient) -> 
         "klarna",
         "zettle",
         "sumup",
+        "folio",
         "generic_webhook",
     }
 

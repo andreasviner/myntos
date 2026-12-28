@@ -10,6 +10,11 @@
 {$MYNTOS_SITE_ADDRESS::80} {
 	encode zstd gzip
 
+	# Ensure every HTTPS response (including proxied API/well-known routes)
+	# carries HSTS without duplicating headers already set by the backend.
+	@siteHttps protocol https
+	header @siteHttps ?Strict-Transport-Security "max-age=31536000"
+
 	# Proxy backend API calls on the same origin (zero CORS or cookie-domain setup).
 	handle /api/v1/* {
 		reverse_proxy backend:8000
@@ -44,18 +49,21 @@
 			Cross-Origin-Resource-Policy "same-site"
 		}
 		header @http {
-			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'"
+			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; connect-src 'self' https://challenges.cloudflare.com; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; worker-src 'none'"
 		}
 		header @https {
 			Strict-Transport-Security "max-age=31536000"
-			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; upgrade-insecure-requests"
+			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; connect-src 'self' https://challenges.cloudflare.com; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; worker-src 'none'; upgrade-insecure-requests"
 		}
 		@hashedAsset {
 			path /_astro/*
 			file
 		}
 		header @hashedAsset Cache-Control "public, max-age=31536000, immutable"
-		try_files {path} {path}/ =404
+		# Let file_server resolve directory index.html, issue 308 trailing-slash
+		# redirects (e.g. /logg-inn -> /logg-inn/), and emit 404 to handle_errors.
+		# Avoid `try_files {path} {path}/ =404`: Caddy v2.11.9's file matcher
+		# strips the trailing slash on `/` after path.Clean, causing GET / to 404.
 		file_server
 	}
 
@@ -72,11 +80,11 @@
 			Cross-Origin-Resource-Policy "same-site"
 		}
 		header @httpErr {
-			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'"
+			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; connect-src 'self' https://challenges.cloudflare.com; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; worker-src 'none'"
 		}
 		header @httpsErr {
 			Strict-Transport-Security "max-age=31536000"
-			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; upgrade-insecure-requests"
+			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; connect-src 'self' https://challenges.cloudflare.com; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; worker-src 'none'; upgrade-insecure-requests"
 		}
 		@404 expression {err.status_code} == 404
 		handle @404 {

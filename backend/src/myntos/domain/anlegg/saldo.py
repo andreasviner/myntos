@@ -95,10 +95,6 @@ def opening_key(row: FixedAssetOpening) -> str:
     return row.saldogruppe
 
 
-def group_of(key: str) -> Saldogruppe:
-    return Saldogruppe(key.split(":", 1)[0])
-
-
 def grant_deducted(asset: FixedAsset) -> Decimal:
     """The grant that comes off the cost (§ 14-42 annet ledd a), or nothing."""
     return asset.grant if asset.grant_reduces_cost else ZERO

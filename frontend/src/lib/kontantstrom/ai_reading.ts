@@ -556,6 +556,9 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     const typedText = ctx.descriptionBox.value.trim();
     const isTextOnly = ctx.chosen.length === 0;
     if (isTextOnly && typedText === '') return;
+    if ((isTextOnly || keepDescription) && typedText !== '') {
+      ctx.userPromptText = typedText;
+    }
     ctx.reads += 1;
     const read = ctx.reads;
     ctx.readingId = null;
@@ -736,6 +739,7 @@ export function createAiReading(ctx: KontantstromContext): AiReadingController {
     if (ctx.chosen.length > 0) {
       if (ctx.readingId !== null && newSentence()) {
         ctx.readWith = ctx.descriptionBox.value;
+        ctx.userPromptText = ctx.descriptionBox.value.trim();
         void continueReading('description');
         return;
       }

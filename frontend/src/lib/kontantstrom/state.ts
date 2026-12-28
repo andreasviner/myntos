@@ -50,12 +50,14 @@ export const REVERSAL_PREFIX = /^(?:Refusjon|Kreditnota): /;
  * whether it answered well. "Regnet om" means neither: the document gave a
  * total in another currency and we multiplied it by a published Norges Bank
  * rate, which is the one proposal here that can be checked against a table.
+ * "Som sist" is what the books say: the category this counterparty always had.
  */
 export const SOURCE_LABEL: Record<FieldSource, string> = {
   dokument: 'Fra bilaget',
   ki: 'Foreslått av KI',
   beregnet: 'Regnet om',
   bank: 'Fra banken',
+  tidligere: 'Som sist',
 };
 
 export interface LineValues {
@@ -165,6 +167,8 @@ export interface KontantstromContext {
   paymentMethodSelect: HTMLSelectElement;
   partialVatDetails: HTMLDetailsElement;
   vatAmountInput: HTMLInputElement;
+  internalNoteDetails: HTMLDetailsElement;
+  internalNoteInput: HTMLTextAreaElement;
   taxReverseHint: HTMLSpanElement;
   accountSelect: HTMLSelectElement;
   partyInput: HTMLInputElement;
@@ -263,6 +267,7 @@ export interface KontantstromContext {
   reads: number;
   written: string;
   readWith: string;
+  userPromptText: string;
   ownDescription: boolean;
   answers: SuggestionAnswer[];
   readingId: string | null;
@@ -310,6 +315,8 @@ export function createKontantstromContext(): KontantstromContext {
     paymentMethodSelect: el<HTMLSelectElement>('#payment-method-select'),
     partialVatDetails: el<HTMLDetailsElement>('#partial-vat-details'),
     vatAmountInput: el<HTMLInputElement>('#vat-amount-input'),
+    internalNoteDetails: el<HTMLDetailsElement>('#internal-note-details'),
+    internalNoteInput: el<HTMLTextAreaElement>('#internal-note-input'),
     taxReverseHint: el<HTMLSpanElement>('#tax-reverse-hint'),
     accountSelect: el<HTMLSelectElement>('#account-select'),
     partyInput: el<HTMLInputElement>('#party-input'),
@@ -407,6 +414,7 @@ export function createKontantstromContext(): KontantstromContext {
     reads: 0,
     written: '',
     readWith: '',
+    userPromptText: '',
     ownDescription: false,
     answers: [],
     readingId: null,

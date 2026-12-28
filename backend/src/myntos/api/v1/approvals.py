@@ -69,13 +69,7 @@ from myntos.api.v1.approvals_render import (
     id_porten_purpose as _id_porten_purpose,
 )
 from myntos.api.v1.approvals_schemas import (
-    ApprovalFileResponse as ApprovalFileResponse,
-)
-from myntos.api.v1.approvals_schemas import (
     ApprovalResponse as ApprovalResponse,
-)
-from myntos.api.v1.approvals_schemas import (
-    ApprovalState as ApprovalState,
 )
 from myntos.api.v1.approvals_schemas import (
     ApproveRequest as ApproveRequest,
@@ -636,6 +630,7 @@ async def approve(
         update(AgentApproval)
         .where(
             AgentApproval.id == approval.id,
+            AgentApproval.company_id == context.company.id,
             AgentApproval.status == AgentApprovalStatus.PENDING,
         )
         .values(
@@ -677,6 +672,7 @@ async def approve(
                     update(AgentApproval)
                     .where(
                         AgentApproval.id == claimed.replay.approval_id,
+                        AgentApproval.company_id == claimed.company_id,
                         AgentApproval.status == AgentApprovalStatus.RUNNING,
                     )
                     .values(
@@ -704,7 +700,10 @@ async def approve(
 
     await db.execute(
         update(AgentApproval)
-        .where(AgentApproval.id == claimed.replay.approval_id)
+        .where(
+            AgentApproval.id == claimed.replay.approval_id,
+            AgentApproval.company_id == claimed.company_id,
+        )
         .values(
             status=AgentApprovalStatus.DONE if outcome.ok else AgentApprovalStatus.FAILED,
             result_status=outcome.status,

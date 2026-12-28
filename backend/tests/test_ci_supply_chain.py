@@ -53,19 +53,21 @@ EXPECTED_ECOSYSTEMS: frozenset[tuple[str, str]] = frozenset(
 )
 
 VALID_INTERVALS = frozenset({"daily", "weekly", "monthly"})
-VALID_GROUP_KEYS = frozenset(
+VALID_MULTI_GROUP_KEYS = frozenset(
     {
-        "applies-to",
+        "assignees",
+        "commit-message",
         "dependency-type",
-        "group-by",
-        "patterns",
         "exclude-patterns",
+        "labels",
+        "milestone",
+        "open-pull-requests-limit",
+        "pull-request-branch-name",
+        "schedule",
+        "target-branch",
         "update-types",
     }
 )
-VALID_GROUP_APPLIES_TO = frozenset({"version-updates", "security-updates"})
-VALID_GROUP_BY = frozenset({"dependency-name"})
-VALID_GROUP_UPDATE_TYPES = frozenset({"major", "minor", "patch"})
 VALID_IGNORE_KEYS = frozenset({"dependency-name", "versions", "update-types"})
 VALID_IGNORE_UPDATE_TYPES = frozenset(
     {
@@ -118,114 +120,107 @@ def _updates_by_key(data: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any
     return by_key
 
 
-def test_dependabot_covers_active_ecosystems_and_groups_minor_patch() -> None:
-    """Every active ecosystem must group minor/patch version updates and cap open PRs."""
+def test_dependabot_consolidates_all_ecosystems_into_one_pr() -> None:
+    """Every active ecosystem must join one multi-ecosystem group and skip noisy majors."""
     data = _load_dependabot()
     assert data.get("version") == 2
+
+    multi_groups = data.get("multi-ecosystem-groups")
+    assert isinstance(multi_groups, dict) and len(multi_groups) == 1, (
+        "Define exactly one top-level multi-ecosystem-groups entry so Dependabot opens "
+        "a single consolidated PR instead of flooding the repository with per-ecosystem PRs"
+    )
+    ((group_name, group_cfg),) = multi_groups.items()
+    assert isinstance(group_name, str) and group_name
+    assert isinstance(group_cfg, dict)
+    unknown_group_keys = set(group_cfg) - VALID_MULTI_GROUP_KEYS
+    assert not unknown_group_keys, (
+        f"multi-ecosystem-groups.{group_name}: unknown keys {unknown_group_keys}"
+    )
+    schedule = group_cfg.get("schedule")
+    assert isinstance(schedule, dict), f"multi-ecosystem-groups.{group_name}: missing schedule"
+    interval = schedule.get("interval")
+    assert interval in VALID_INTERVALS, (
+        f"multi-ecosystem-groups.{group_name}: invalid schedule interval {interval!r}"
+    )
+    if interval != "weekly":
+        assert "day" not in schedule, (
+            f"multi-ecosystem-groups.{group_name}: schedule.day is only valid when "
+            "schedule.interval is 'weekly'"
+        )
+    # Do not filter multi-ecosystem-groups by update-types: Docker @sha256 digest
+    # refreshes carry no semver update-type and would be dropped; ignore majors instead.
+    assert "update-types" not in group_cfg, (
+        f"multi-ecosystem-groups.{group_name}: omit update-types and ignore semver-major "
+        "per ecosystem so Docker digest updates remain in the single PR"
+    )
 
     by_key = _updates_by_key(data)
     assert set(by_key) == EXPECTED_ECOSYSTEMS
 
     for key, entry in by_key.items():
-        schedule = entry.get("schedule")
-        assert isinstance(schedule, dict), f"{key}: missing schedule"
-        interval = schedule.get("interval")
-        assert interval in VALID_INTERVALS, f"{key}: invalid schedule interval"
-        if interval != "weekly":
-            assert "day" not in schedule, (
-                f"{key}: schedule.day is only valid when schedule.interval is 'weekly'"
-            )
-
-        limit = entry.get("open-pull-requests-limit")
-        assert isinstance(limit, int) and 1 <= limit <= 5, (
-            f"{key}: open-pull-requests-limit must be between 1 and 5, got {limit!r}"
+        assert entry.get("multi-ecosystem-group") == group_name, (
+            f"{key}: must set multi-ecosystem-group: {group_name!r} so all ecosystems share one PR"
         )
-
-        groups = entry.get("groups")
-        assert isinstance(groups, dict) and groups, (
-            f"{key}: must define Dependabot groups to avoid flooding PRs"
+        assert "schedule" not in entry, (
+            f"{key}: omit per-entry schedule when using multi-ecosystem-group"
         )
-        has_minor_patch_group = False
-        for group_name, cfg in groups.items():
-            assert isinstance(cfg, dict), f"{key}.{group_name}: group must be a mapping"
-            unknown_keys = set(cfg) - VALID_GROUP_KEYS
-            assert not unknown_keys, f"{key}.{group_name}: unknown keys {unknown_keys}"
-
-            applies_to = cfg.get("applies-to", "version-updates")
-            assert applies_to in VALID_GROUP_APPLIES_TO, (
-                f"{key}.{group_name}: invalid applies-to {applies_to!r}"
-            )
-
-            if "group-by" in cfg:
-                assert cfg["group-by"] in VALID_GROUP_BY, (
-                    f"{key}.{group_name}: invalid group-by {cfg['group-by']!r}"
-                )
-
-            update_types = cfg.get("update-types")
-            assert isinstance(update_types, list) and update_types, (
-                f"{key}.{group_name}: must specify update-types"
-            )
-            assert set(update_types) <= VALID_GROUP_UPDATE_TYPES, (
-                f"{key}.{group_name}: invalid update-types {update_types!r}"
-            )
-
-            patterns = cfg.get("patterns")
-            assert isinstance(patterns, list) and patterns, (
-                f"{key}.{group_name}: must specify patterns"
-            )
-
-            if (
-                applies_to == "version-updates"
-                and "*" in patterns
-                and {"minor", "patch"} <= set(update_types)
-                and "major" not in update_types
-            ):
-                has_minor_patch_group = True
-
-        assert has_minor_patch_group, (
-            f"{key}: must include a version-updates group bundling '*' minor and patch updates "
-            "(without mixing in major upgrades)"
+        assert "groups" not in entry, (
+            f"{key}: omit per-entry groups when using multi-ecosystem-group"
+        )
+        patterns = entry.get("patterns")
+        assert isinstance(patterns, list) and "*" in patterns, (
+            f"{key}: multi-ecosystem-group entries must specify patterns: ['*']"
         )
 
         ignores = entry.get("ignore", [])
-        assert isinstance(ignores, list), f"{key}: ignore must be a list"
+        assert isinstance(ignores, list) and ignores, (
+            f"{key}: must ignore semver-major updates so breaking upgrades do not enter the PR"
+        )
+        ignores_wildcard_major = False
         for rule in ignores:
             assert isinstance(rule, dict), f"{key}: ignore entry must be a mapping"
             unknown_ignore_keys = set(rule) - VALID_IGNORE_KEYS
             assert not unknown_ignore_keys, f"{key}: unknown ignore keys {unknown_ignore_keys}"
-            assert isinstance(rule.get("dependency-name"), str) and rule["dependency-name"]
+            dep_name = rule.get("dependency-name")
+            assert isinstance(dep_name, str) and dep_name
             if "update-types" in rule:
                 ignore_types = rule["update-types"]
                 assert isinstance(ignore_types, list) and ignore_types
                 assert set(ignore_types) <= VALID_IGNORE_UPDATE_TYPES, (
                     f"{key}: invalid ignore update-types {ignore_types!r}"
                 )
+                if dep_name == "*" and "version-update:semver-major" in ignore_types:
+                    ignores_wildcard_major = True
+        assert ignores_wildcard_major, (
+            f"{key}: must ignore dependency-name '*' for version-update:semver-major"
+        )
 
 
 def test_dependabot_respects_python_upper_bounds_and_docker_runtime_pins() -> None:
     """Block Dependabot from widening pyproject.toml caps or jumping Docker runtimes."""
-    by_key = _updates_by_key(_load_dependabot())
+    data = _load_dependabot()
+    by_key = _updates_by_key(data)
 
     # Without lockfile-only, Dependabot widens upper caps such as ``anyio<4.15``
     # or ``starlette<1.4`` in backend/pyproject.toml and opens broken PRs.
     uv_entry = by_key[("uv", "/backend")]
     assert uv_entry.get("versioning-strategy") == "lockfile-only"
 
-    # Python 3.12 -> 3.15 is a semver-minor jump, so both major and minor must be ignored.
+    # Keep both Dockerfiles in one consolidated docker entry and block Python minor jumps
+    # (3.12 -> 3.15 is a semver-minor jump, so both major via '*' and python minor are ignored).
+    docker_entries = [u for u in data["updates"] if u.get("package-ecosystem") == "docker"]
+    assert len(docker_entries) == 1, (
+        "Combine /backend and /frontend into one docker `directories:` entry"
+    )
+    assert set(_entry_directories(docker_entries[0])) == {"/backend", "/frontend"}
+
     backend_docker_ignores = {
         rule["dependency-name"]: set(rule.get("update-types", []))
         for rule in by_key[("docker", "/backend")].get("ignore", [])
     }
-    assert {"version-update:semver-major", "version-update:semver-minor"} <= (
-        backend_docker_ignores.get("python", set())
-    )
-
-    frontend_docker_ignores = {
-        rule["dependency-name"]: set(rule.get("update-types", []))
-        for rule in by_key[("docker", "/frontend")].get("ignore", [])
-    }
-    assert "version-update:semver-major" in frontend_docker_ignores.get("node", set())
-    assert "version-update:semver-major" in frontend_docker_ignores.get("caddy", set())
+    assert "version-update:semver-major" in backend_docker_ignores.get("*", set())
+    assert "version-update:semver-minor" in backend_docker_ignores.get("python", set())
 
 
 def test_dockerfiles_pin_base_images_by_sha256_digest() -> None:
@@ -318,7 +313,7 @@ def test_all_three_portals_pin_the_same_astro_version() -> None:
 
 
 def test_dependabot_groups_astro_across_all_three_portals() -> None:
-    """Dependabot must bump Astro across all 3 portals together instead of opening failing PRs."""
+    """Dependabot must bump all 3 portals together in the shared multi-ecosystem PR."""
     data = _load_dependabot()
     updates = data["updates"]
     npm_entries = [u for u in updates if u.get("package-ecosystem") == "npm"]
@@ -328,18 +323,8 @@ def test_dependabot_groups_astro_across_all_three_portals() -> None:
     )
     entry = npm_entries[0]
     assert set(_entry_directories(entry)) == set(PORTAL_DIRECTORIES)
-    groups = entry.get("groups", {})
-    has_cross_portal_astro_minor = any(
-        cfg.get("group-by") == "dependency-name"
-        and "astro" in (cfg.get("patterns") or [])
-        and {"minor", "patch"} <= set(cfg.get("update-types") or [])
-        for cfg in groups.values()
-        if isinstance(cfg, dict)
-    )
-    assert has_cross_portal_astro_minor, (
-        "npm entry must define a `group-by: dependency-name` group covering `astro` minor/patch "
-        "updates across all three portals"
-    )
+    assert entry.get("multi-ecosystem-group") in data.get("multi-ecosystem-groups", {})
+    assert "*" in (entry.get("patterns") or [])
 
 
 def test_frontend_dockerfile_installs_ca_certificates_for_workerd() -> None:

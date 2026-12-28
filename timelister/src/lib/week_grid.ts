@@ -22,7 +22,6 @@ import {
 } from './api';
 import {
   entryKindLabel,
-  escapeHtml,
   fmtShortDateNo,
   formatDuration,
   formatGridCellDuration,
@@ -76,7 +75,7 @@ function cellCoordKey(rowKey: string, workedOn: string): string {
 }
 
 /** Group weekly entries + pending draft rows into displayable project/activity rows. */
-export function buildGridRows(
+function buildGridRows(
   weekly: SelfWeeklyTimesheet,
   projects: readonly SelfProject[],
   draftRows: readonly GridRow[],
@@ -242,22 +241,53 @@ function shouldPreserveLiveInputValue(
   return isFocused || isDirty;
 }
 
+function populateRowLabelCell(td: HTMLTableCellElement, row: GridRow): void {
+  const projDiv = document.createElement('div');
+  projDiv.className = 'row-proj';
+  projDiv.setAttribute('data-no-translate', '');
+  projDiv.textContent = `${row.project_code} · ${row.project_name}`;
+
+  const metaDiv = document.createElement('div');
+  metaDiv.className = 'row-meta';
+  const actSpan = document.createElement('span');
+  actSpan.setAttribute('data-no-translate', '');
+  actSpan.textContent = row.activity;
+  const suffix = `${entryKindLabel(row.entry_kind)}${row.billable ? '' : t(' · Ikke fakturerbar', ' · Non-billable')}`;
+  metaDiv.appendChild(actSpan);
+  metaDiv.appendChild(document.createTextNode(` · ${suffix}`));
+
+  td.replaceChildren(projDiv, metaDiv);
+}
+
 /** Render the weekly grid header, editable day cells, row sums, and daily/weekly totals. */
 export function renderWeekGrid(params: RenderWeekGridParams): void {
   const { companyId, weekly, projects, draftRows, lockedWeek } = params;
 
-  params.headRow.innerHTML =
-    `<th class="sticky-col">${escapeHtml(t('Prosjekt / aktivitet', 'Project / activity'))}</th>` +
-    weekly.days
-      .map(
-        (d, idx) =>
-          `<th class="day-col ${d.is_public_holiday ? 'is-holiday' : ''}" title="${escapeHtml(d.holiday_name ?? '')}">
-            <div>${weekdayShort(idx)}</div>
-            <div class="day-sub">${fmtShortDateNo(d.worked_on)}${d.is_public_holiday ? ' ★' : ''}</div>
-          </th>`,
-      )
-      .join('') +
-    `<th class="num">${escapeHtml(t('Sum', 'Total'))}</th>`;
+  const headCells: HTMLTableCellElement[] = [];
+  const stickyTh = document.createElement('th');
+  stickyTh.className = 'sticky-col';
+  stickyTh.textContent = t('Prosjekt / aktivitet', 'Project / activity');
+  headCells.push(stickyTh);
+
+  weekly.days.forEach((d, idx) => {
+    const th = document.createElement('th');
+    th.className = `day-col${d.is_public_holiday ? ' is-holiday' : ''}`;
+    th.title = d.holiday_name ?? '';
+    const dayName = document.createElement('div');
+    dayName.textContent = weekdayShort(idx);
+    const daySub = document.createElement('div');
+    daySub.className = 'day-sub';
+    daySub.textContent = `${fmtShortDateNo(d.worked_on)}${d.is_public_holiday ? ' ★' : ''}`;
+    th.appendChild(dayName);
+    th.appendChild(daySub);
+    headCells.push(th);
+  });
+
+  const sumTh = document.createElement('th');
+  sumTh.className = 'num';
+  sumTh.textContent = t('Sum', 'Total');
+  headCells.push(sumTh);
+  params.headRow.replaceChildren(...headCells);
 
   const rows = buildGridRows(weekly, projects, draftRows);
   const sameWeekContext =
@@ -297,19 +327,14 @@ export function renderWeekGrid(params: RenderWeekGridParams): void {
     tr.dataset.rowKey = row.key;
     let rowTotalSeconds = 0;
 
-    const labelHtml = `
-      <div class="row-proj" data-no-translate>${escapeHtml(row.project_code)} · ${escapeHtml(row.project_name)}</div>
-      <div class="row-meta"><span data-no-translate>${escapeHtml(row.activity)}</span> · ${escapeHtml(entryKindLabel(row.entry_kind))}${row.billable ? '' : escapeHtml(t(' · Ikke fakturerbar', ' · Non-billable'))}</div>
-    `;
-
     if (!existingTr) {
       const labelTd = document.createElement('td');
       labelTd.className = 'sticky-col';
-      labelTd.innerHTML = labelHtml;
+      populateRowLabelCell(labelTd, row);
       tr.appendChild(labelTd);
     } else {
       const labelTd = existingTr.firstElementChild as HTMLTableCellElement | null;
-      if (labelTd) labelTd.innerHTML = labelHtml;
+      if (labelTd) populateRowLabelCell(labelTd, row);
     }
 
     for (const [dayIdx, day] of weekly.days.entries()) {
@@ -404,13 +429,30 @@ export function renderWeekGrid(params: RenderWeekGridParams): void {
     weekly.total_worked_duration_seconds,
     weekly.total_worked_hours,
   );
-  params.footRow.innerHTML =
-    `<td class="sticky-col"><strong>${escapeHtml(t('Sum per dag', 'Daily total'))}</strong></td>` +
-    weekly.days
-      .map((d) => {
-        const daySec = resolveDurationSeconds(d.total_worked_duration_seconds, d.total_worked_hours);
-        return `<td class="day-total num"><strong>${escapeHtml(formatDuration(daySec))}</strong></td>`;
-      })
-      .join('') +
-    `<td class="num row-sum-cell"><strong>${escapeHtml(formatDuration(weekTotalSeconds))}</strong></td>`;
+  const footCells: HTMLTableCellElement[] = [];
+  const footLabel = document.createElement('td');
+  footLabel.className = 'sticky-col';
+  const footLabelStrong = document.createElement('strong');
+  footLabelStrong.textContent = t('Sum per dag', 'Daily total');
+  footLabel.appendChild(footLabelStrong);
+  footCells.push(footLabel);
+
+  for (const d of weekly.days) {
+    const daySec = resolveDurationSeconds(d.total_worked_duration_seconds, d.total_worked_hours);
+    const td = document.createElement('td');
+    td.className = 'day-total num';
+    const strong = document.createElement('strong');
+    strong.textContent = formatDuration(daySec);
+    td.appendChild(strong);
+    footCells.push(td);
+  }
+
+  const totalTd = document.createElement('td');
+  totalTd.className = 'num row-sum-cell';
+  const totalStrong = document.createElement('strong');
+  totalStrong.textContent = formatDuration(weekTotalSeconds);
+  totalTd.appendChild(totalStrong);
+  footCells.push(totalTd);
+
+  params.footRow.replaceChildren(...footCells);
 }

@@ -49,6 +49,7 @@ from myntos.api.v1.bank_payments_schemas import (
     BankAccountMappingResponse,
     BankConsentResponse,
     CreatePaymentBatchRequest,
+    ExportPain001Request,
     InitiateConsentRequest,
     ManualPaymentItemRequest,
     OcrImportResponse,
@@ -69,15 +70,16 @@ from myntos.api.v1.bank_payments_schemas import (
 from myntos.domain.bank import ocr as ocr_service
 from myntos.domain.bank import pain001 as pain001_service
 from myntos.domain.bank import service as bank_service
+from myntos.domain.bank.errors import PaymentBatchStateError
 from myntos.domain.bank.payment_models import (
     PaymentBatchStatus,
     PaymentItemKind,
 )
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
-from myntos.domain.identity.access import Permission, has_permission, require_permission
+from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError
 from myntos.domain.ledger.test_company import require_non_test_company
-from myntos.integrations import open_banking, ztl, ztl_service
+from myntos.integrations import open_banking, ztl_service
 
 router = APIRouter(tags=["betalinger"])
 
@@ -537,7 +539,7 @@ async def approve_payment_batch(
     human financial control under rule 5. When ``require_two_person_approval`` is enabled on
     the batch, the approving user must be a different person than the user who created the
     batch (409 ``self_approval_forbidden``). Refusals: 404 ``payment_batch_not_found``; 409
-    ``payment_batch_state`` or ``self_approval_forbidden``. Needs ``ledger:write``.
+    ``payment_batch_state`` or ``self_approval_forbidden``. Needs ``organization:manage``.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     batch = await pain001_service.approve_payment_batch(
@@ -546,68 +548,89 @@ async def approve_payment_batch(
     return _batch_response(batch)
 
 
-@router.get(
-    "/companies/{company_id}/betalinger/remittering/{batch_id}/pain001.xml",
-    summary="Download the ISO 20022 pain.001.001.03 XML payment file for an approved batch",
-    openapi_extra=KEY_READ,
+@router.post(
+    "/companies/{company_id}/betalinger/remittering/{batch_id}/eksporter-pain001",
+    summary="Export an approved payment batch to ISO 20022 pain.001.001.03 XML (human-only)",
 )
-async def export_payment_batch_pain001(
+async def export_payment_batch_pain001_post(
     batch_id: int,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
+    payload: ExportPain001Request | None = None,
     confirm_channel_switch: Annotated[
         bool,
         Query(
             description=(
                 "Explicitly confirm exporting a pain.001 XML file even if this batch "
                 "was already sent via PSD2 (or an item is already on its way out via "
-                "another channel). Requires human login with ledger:write."
+                "another channel)."
             )
         ),
     ] = False,
 ) -> Response:
-    """Generate and download the ISO 20022 ``pain.001.001.03`` (``CstmrCdtTrfInitn``) XML
-    file for an approved payment batch as an attachment.
+    """Export an approved ISO 20022 ``pain.001.001.03`` (``CstmrCdtTrfInitn``) XML file,
+    transitioning ``godkjent`` -> ``eksportert`` and recording ``exported_at``,
+    ``exported_by_user_id``, and ``pain001_sha256``.
 
-    Refuses draft (``utkast``), rejected (``avvist``), and PSD2-sent batches with 409
-    ``payment_batch_state`` unless ``confirm_channel_switch=true`` is passed explicitly by
-    a logged-in human with ``ledger:write``. The first download of a ``godkjent`` batch
-    requires ``ledger:write`` and records ``status="eksportert"``, ``exported_at``, and
-    ``pain001_sha256``; subsequent downloads of an already-exported file for audit work
-    with ``ledger:read``.
+    **Strictly human-only (no agent/integration keys)** and ``POST``-only so cross-site
+    top-level ``GET`` navigations cannot trigger batch export or channel-switch overrides.
+    Calling on an already-exported batch returns the XML idempotently. Refusals: 404
+    ``payment_batch_not_found``; 409 ``payment_batch_state``. Needs ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    can_write = has_permission(context.membership.role, Permission.LEDGER_WRITE)
-    if confirm_channel_switch:
-        if context.agent_key is not None:
-            raise NotForAgentKeysError(
-                "en API-nøkkel kan ikke bekrefte kanalbytte for en betalingsbunt"
-            )
-        if not can_write:
-            require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    # Never mutate payment-batch state on a read-only GET/KEY_READ agent call,
-    # and never let an agent key download an unexported approved payment XML
-    # without recording the export audit trail (status="eksportert", exported_at).
-    can_mark_exported = context.agent_key is None and can_write
-    existing = await pain001_service.get_payment_batch(
-        db, company=context.company, batch_id=batch_id
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    confirm = confirm_channel_switch or (
+        payload.confirm_channel_switch if payload is not None else False
     )
-    if existing.status == PaymentBatchStatus.GODKJENT.value:
-        if context.agent_key is not None:
-            raise NotForAgentKeysError(
-                "første nedlasting av en godkjent pain.001-betalingsfil "
-                "må gjøres av en person i Myntos"
-            )
-        if not can_write:
-            require_permission(context.membership.role, Permission.LEDGER_WRITE)
     batch, xml_bytes = await pain001_service.export_payment_batch_pain001(
         db,
         company=context.company,
         batch_id=batch_id,
         user_id=user.id,
-        mark_exported=can_mark_exported,
-        confirm_channel_switch=confirm_channel_switch,
+        mark_exported=True,
+        confirm_channel_switch=confirm,
+    )
+    return file_response(
+        xml_bytes,
+        media_type="application/xml",
+        filename=f"pain001-{batch.batch_reference}.xml",
+        disposition="attachment",
+        fallback="pain001.xml",
+    )
+
+
+@router.get(
+    "/companies/{company_id}/betalinger/remittering/{batch_id}/pain001.xml",
+    summary="Re-download the ISO 20022 pain.001.001.03 XML file for an already-exported batch",
+    openapi_extra=KEY_READ,
+)
+async def download_payment_batch_pain001(
+    batch_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+) -> Response:
+    """Read-only re-download of the ISO 20022 ``pain.001.001.03`` XML file for a batch
+    that has already been exported via ``POST .../eksporter-pain001``.
+
+    Strictly read-only (never changes batch status or accepts channel-switch overrides).
+    Refuses unexported ``godkjent``, draft (``utkast``), rejected (``avvist``), and
+    PSD2-only batches with 409 ``payment_batch_state``. Needs ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    existing = await pain001_service.get_payment_batch(
+        db, company=context.company, batch_id=batch_id
+    )
+    if existing.status == PaymentBatchStatus.GODKJENT.value:
+        raise PaymentBatchStateError(
+            "betalingsbunten er ikke eksportert som pain.001 ennå; eksporter den først i Myntos"
+        )
+    batch, xml_bytes = await pain001_service.export_payment_batch_pain001(
+        db,
+        company=context.company,
+        batch_id=batch_id,
+        user_id=None,
+        mark_exported=False,
+        confirm_channel_switch=False,
     )
     return file_response(
         xml_bytes,
@@ -681,7 +704,7 @@ async def get_open_banking_status(
     return OpenBankingStatusResponse(
         company_id=context.company.id,
         any_configured=any(p.configured for p in providers),
-        ztl_environment=ztl.resolve_environment(),
+        ztl_environment=open_banking.resolve_environment(),
         plan_allowed=plan_access.allowed,
         paid_plan_required=plan_access.paid_plan_required,
         plan_message=_localize_open_banking_message(plan_access.message),
@@ -744,26 +767,7 @@ async def initiate_open_banking_consent(
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     require_non_test_company(context.company, feature="Automatisk bankkobling (PSD2)")
-    if payload.provider == "ztl" and payload.bic:
-        consent, health, sca = await ztl_service.create_ztl_consent(
-            db,
-            company=context.company,
-            bic=payload.bic,
-            bank_user_id=payload.bank_user_id or "",
-            redirect_uri=payload.redirect_uri,
-            psu=ztl_api.extract_psu(request),
-            country_code=payload.country_code,
-            bank_branch=payload.bank_branch,
-            usage=payload.usage,
-            bank_account_id=payload.bank_account_id,
-            valid_days=payload.valid_days,
-            preferred_sca_method=payload.preferred_sca_method,
-            organization_number_override=payload.organization_number_override,
-            user_id=user.id,
-        )
-        return _consent_response(consent, health, sca=sca)
-
-    consent, health = await open_banking.initiate_company_consent(
+    consent, health, sca = await open_banking.initiate_company_consent_flow(
         db,
         company=context.company,
         provider_code=payload.provider,
@@ -771,5 +775,13 @@ async def initiate_open_banking_consent(
         bank_account_id=payload.bank_account_id,
         valid_days=payload.valid_days,
         user_id=user.id,
+        bic=payload.bic,
+        bank_user_id=payload.bank_user_id,
+        psu=ztl_api.extract_psu(request),
+        country_code=payload.country_code,
+        bank_branch=payload.bank_branch,
+        usage=payload.usage,
+        preferred_sca_method=payload.preferred_sca_method,
+        organization_number_override=payload.organization_number_override,
     )
-    return _consent_response(consent, health)
+    return _consent_response(consent, health, sca=sca)

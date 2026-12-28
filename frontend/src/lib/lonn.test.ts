@@ -31,7 +31,6 @@ import {
   parseStandingExtraTaxMinPercent,
   payrollRunStatusMeta,
   validateEmploymentDraft,
-  variableLineKindLabel,
 } from './lonn';
 
 describe('payroll display helpers', () => {
@@ -92,13 +91,7 @@ describe('payroll display helpers', () => {
     expect(BANK_KID_WARNING).toContain('SALARY');
   });
 
-  it('labels variable wage line kinds and NAV refund statuses', () => {
-    expect(variableLineKindLabel('timelonn')).toBe('Timelønn');
-    expect(variableLineKindLabel('overtid')).toBe('Overtid');
-    expect(variableLineKindLabel('provisjon')).toBe('Provisjon');
-    expect(variableLineKindLabel('styrehonorar')).toContain('Styrehonorar');
-    expect(variableLineKindLabel('frilanser')).toContain('Frilanser');
-    expect(variableLineKindLabel('kaar')).toContain('Kår');
+  it('labels NAV refund kinds and statuses', () => {
     expect(navRefundKindLabel('sykepenger')).toBe('Sykepenger');
     expect(navRefundKindLabel('foreldrepenger')).toBe('Foreldrepenger');
     expect(navRefundStatusMeta('bokfort')).toEqual({

@@ -36,6 +36,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from xml.parsers import expat
 
 from myntos.core import xml_safe
+from myntos.saft.reader import ZipMemberTooLargeError, read_zip_member_bounded
 from myntos.skattemelding import codes
 from myntos.skattemelding.errors import InvalidSkattemeldingImportError
 
@@ -150,22 +151,18 @@ def _read_zip_member_bounded(
         raise InvalidSkattemeldingImportError(
             "De opplastede filene er for store (maks 25 MB utpakket)."
         )
-    chunks: list[bytes] = []
-    read_total = 0
     try:
-        with zf.open(info) as stream:
-            while chunk := stream.read(_ZIP_CHUNK_BYTES):
-                read_total += len(chunk)
-                if read_total > remaining_bytes:
-                    raise InvalidSkattemeldingImportError(
-                        "De opplastede filene er for store (maks 25 MB utpakket)."
-                    )
-                chunks.append(chunk)
+        return read_zip_member_bounded(
+            zf, info, max_bytes=remaining_bytes, chunk_size=_ZIP_CHUNK_BYTES
+        )
+    except ZipMemberTooLargeError as err:
+        raise InvalidSkattemeldingImportError(
+            "De opplastede filene er for store (maks 25 MB utpakket)."
+        ) from err
     except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError) as err:
         raise InvalidSkattemeldingImportError(
             f"Kunne ikke pakke ut «{info.filename}» fra ZIP-arkivet «{archive_name}»."
         ) from err
-    return b"".join(chunks)
 
 
 def _find_child(parent: ET.Element, name: str) -> ET.Element | None:

@@ -116,7 +116,7 @@ async def _find_duplicate_reason(
     if invoice_date is not None:
         matching_tx_rows = (
             await db.execute(
-                select(Transaction, Party)
+                select(Transaction, Party, Journal.journal_id)
                 .join(Journal, Journal.id == Transaction.journal_id)
                 .join(TransactionLine, TransactionLine.transaction_pk == Transaction.id)
                 .join(Party, Party.id == TransactionLine.party_id)
@@ -132,7 +132,7 @@ async def _find_duplicate_reason(
             )
         ).all()
         if matching_tx_rows:
-            cand_pks = [tx.id for tx, _ in matching_tx_rows]
+            cand_pks = [tx.id for tx, _, _ in matching_tx_rows]
             rev_cand = set(
                 await db.scalars(
                     select(Transaction.reverses_transaction_pk)
@@ -146,9 +146,12 @@ async def _find_duplicate_reason(
             settlement_accounts = frozenset(
                 {BANK_ACCOUNT, CASH_ACCOUNT, CREDIT_CARD_ACCOUNT, PAYABLES_ACCOUNT}
             )
-            for tx, party in matching_tx_rows:
+            for tx, party, journal_code in matching_tx_rows:
                 if tx.id in rev_cand or not _same_supplier(party):
                     continue
+                tx_ref = (
+                    f"{journal_code} {tx.transaction_id}" if journal_code else tx.transaction_id
+                )
                 if (
                     norm_num
                     and tx.source_document_id
@@ -156,11 +159,11 @@ async def _find_duplicate_reason(
                 ):
                     if is_en:
                         return (
-                            f"Possible duplicate: voucher {tx.transaction_id} with document "
+                            f"Possible duplicate: voucher {tx_ref} with document "
                             f"number {tx.source_document_id} from {party.name} is already booked"
                         )
                     return (
-                        f"Mulig duplikat: bilag {tx.transaction_id} med dokumentnummer "
+                        f"Mulig duplikat: bilag {tx_ref} med dokumentnummer "
                         f"{tx.source_document_id} fra {party.name} er allerede bokført"
                     )
                 tx_line_rows = (
@@ -193,12 +196,12 @@ async def _find_duplicate_reason(
                 if tx_total == amount_nok:
                     if is_en:
                         return (
-                            f"Possible duplicate: voucher {tx.transaction_id} for "
+                            f"Possible duplicate: voucher {tx_ref} for "
                             f"{_kr(amount_nok)} NOK dated {invoice_date.isoformat()} from "
                             f"{party.name} is already booked"
                         )
                     return (
-                        f"Mulig duplikat: bilag {tx.transaction_id} på {_kr(amount_nok)} kr "
+                        f"Mulig duplikat: bilag {tx_ref} på {_kr(amount_nok)} kr "
                         f"datert {invoice_date.isoformat()} fra {party.name} er allerede bokført"
                     )
 

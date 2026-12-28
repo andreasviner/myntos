@@ -337,11 +337,15 @@ asynchronous validation job with Skatteetaten and returns HTTP **202** with
 `job_id`, `status`, `payload_bytes`, and `poll_url`:
 
 - `GET /api/v1/companies/{company_id}/skattemelding/{year}/validering-jobb/{job_id}`:
-  poll the asynchronous validation job (uses an active ID-porten login or, for
-  an AS with `systembruker_approved: true`, Maskinporten systembruker; needs
-  `post` and waits for the person's approval like `kontroll`). Once `status` is
-  `"completed"`, `filing` holds the validated or rejected `SkattemeldingFiling`
-  ready for step 4.
+  read the stored status of the asynchronous validation job from the database
+  (`read` scope, zero external calls). Once `status` is `"completed"`, `filing`
+  holds the validated or rejected `SkattemeldingFiling` ready for step 4.
+- `POST /api/v1/companies/{company_id}/skattemelding/{year}/validering-jobb/{job_id}/oppdater`:
+  poll Skatteetaten live for an update on the asynchronous validation job
+  (`poll_url` points here; uses an active ID-porten login or, for an AS with
+  `systembruker_approved: true`, Maskinporten systembruker; needs `post`
+  (`key_send`, `id_porten=True`) and always waits for the person's approval
+  with `202 approval_pending`).
 
 ### 4. After the check and the filing
 
@@ -368,7 +372,9 @@ type beginning `mangler` on an accepted check are values Skatteetaten filled
 in itself (sums, results), which is expected: Myntos never sends what
 Skatteetaten derives. Say so if the person asks.
 
-The documents, each an XML download:
+The documents, each an XML download (AS filings only; ENK archived XMLs carry
+unmasked owner `fødselsnummer` and are human-only `ledger:write`, returning
+`403 not_for_agent_keys` for API keys):
 `GET /api/v1/companies/{company_id}/skattemelding/innsendinger/{filing_id}/dokument?type=naeringsspesifikasjon`
 (or `type=skattemelding`, `type=forespoersel` for the envelope as sent,
 `type=validering` for the check's answer, and `type=tilbakemelding` for

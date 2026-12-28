@@ -54,6 +54,25 @@ differently (Skatteetaten's `example_files/melding/mvakode*.xml` show each):
 | Inngående (deductions) | 1, 11, 13, 12 (fish purchase), **14, 15 (VAT paid at the border, on a tollpass)** | `merverdiavgift` only, **negative**; no `grunnlag`, no `sats` |
 | Omvendt avgiftsplikt | 81–85 (goods import), 86–89 (services from abroad), 91, 92 (klimakvoter and gold bought) | an output line with `grunnlag`, `sats` and positive amount, **plus** an input line with the same amount negated when the code carries deduction (81, 83, 86, 88, 91). 82, 84, 87, 89, 92 report the output line alone; 85 is zero-rated |
 
+**The basis for 81–85 is the value plus duty and charges.** Mval. § 4-11:
+statistical value (rubrikk 46) plus everything in rubrikk 47. Freight to Norway
+is normally inside the value (vareførselsloven § 6-10), so it is never added. Until
+migration `a1b2c3d4e571` Myntos calculated from the value alone and kept «frakt og
+toll» as one amount, which nobody can split afterwards. Such a declaration has no
+basis until the person says how much is duty (`domain/skatt_ekstra/toll/basis.py`).
+Tolletaten's own file (`toll/overview.py`) has the value and the sum of charges,
+but no basis and no rate. For a company that was not VAT-registered on the date,
+that sum also contains the import VAT it paid at the border.
+
+**A declaration is corrected by reversing it** (`domain/skatt_ekstra/toll/booking.py`),
+on its own date, so the correction lands in the term the VAT belongs to and a filed
+term needs a new melding only when the basis or the code changes. Duty and freight go
+on 2400 with the supplier who is owed, or wait on 2990. Until December 2026 they went
+on 2400 with nobody on the line. `toll/followup.py` finds those that are left, and stays
+silent when a payment on 2400 without a supplier may have settled one. It never claims
+that an old declaration under 82 or 84 has too little VAT: with duty and freight as one
+amount, the books cannot tell.
+
 **33 is 12 %, 32 is fish.** Myntos seeded 32 as "lav sats (12 %)" until
 migration `e1cb264f0c44`, which renames that row to 33 in place (its id, and so
 every posting under it, is unchanged). A 12 % sale reported under 32 fails

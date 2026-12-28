@@ -67,6 +67,20 @@ async def get_employee(db: AsyncSession, company: Company, employee_id: int) -> 
     return emp
 
 
+async def resolve_employee_id(
+    db: AsyncSession, company: Company, employee_id: int | None
+) -> int | None:
+    """Verify an optional ``employee_id`` belongs to ``company`` (404 across companies)."""
+    if employee_id is None:
+        return None
+    found = await db.scalar(
+        select(Employee.id).where(Employee.id == employee_id, Employee.company_id == company.id)
+    )
+    if found is None:
+        raise EmployeeNotFoundError("finner ikke den ansatte i dette selskapet")
+    return int(found)
+
+
 async def create_employee(
     db: AsyncSession,
     *,

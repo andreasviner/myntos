@@ -17,7 +17,7 @@ from myntos.api.deps import (
     key_send,
     key_write,
 )
-from myntos.api.files import file_response
+from myntos.api.files import file_response, read_upload_capped
 from myntos.auth import rate_limit
 from myntos.core.doc_mail import (
     DocumentMailNotConfiguredError,
@@ -29,8 +29,8 @@ from myntos.domain.faktura import pakkseddel as pakkseddel_pdf
 from myntos.domain.faktura import portal as portal_service
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.portal_models import DocumentEmailKind, ShareDocumentKind
-from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.identity.errors import EmailVerificationRequiredError
+from myntos.domain.identity.access import Permission, has_permission, require_permission
+from myntos.domain.identity.errors import EmailVerificationRequiredError, PermissionDeniedError
 from myntos.domain.ledger.test_company import require_non_test_company
 from myntos.domain.tilbud import service as tilbud_service
 
@@ -48,22 +48,6 @@ from .schemas import (
 
 router = APIRouter(tags=["utsendelse"])
 logger = logging.getLogger(__name__)
-
-_UPLOAD_CHUNK_BYTES = 64 * 1024
-
-
-async def _read_upload_capped(upload: UploadFile, *, max_bytes: int) -> bytes:
-    """Read at most ``max_bytes + 1`` bytes in chunks so oversized files never slurp RAM."""
-    limit = max_bytes + 1
-    chunks: list[bytes] = []
-    total = 0
-    while total < limit:
-        chunk = await upload.read(min(_UPLOAD_CHUNK_BYTES, limit - total))
-        if not chunk:
-            break
-        chunks.append(chunk)
-        total += len(chunk)
-    return b"".join(chunks)
 
 
 # --- Company Routes: Share Links --------------------------------------------------------
@@ -95,9 +79,12 @@ async def create_delingslenke(
 
     Refusals: 404 ``invoice_not_found`` or ``quote_not_found`` if the target does not belong
     to this company; 422 ``invalid_portal_request`` for draft invoices or invalid expiry days.
-    Requires ``ledger:write``.
+    Requires ``ledger:write`` (or ``quotes:write`` when ``document_kind`` is ``tilbud``).
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    if payload.document_kind is ShareDocumentKind.TILBUD:
+        require_permission(context.membership.role, Permission.QUOTES_WRITE)
+    else:
+        require_permission(context.membership.role, Permission.INVOICES_WRITE)
     link, raw_token, portal_url = await portal_service.create_share_link(
         db,
         company=context.company,
@@ -141,13 +128,18 @@ async def list_delingslenker(
 
     Raw tokens are never stored or returned again after initial creation. Filter optionally
     by ``document_kind`` (``faktura`` or ``tilbud``), ``sales_document_id``, ``quote_id``,
-    or ``include_revoked``. Requires ``ledger:read``.
+    or ``include_revoked``. Requires ``ledger:read`` (or ``quotes:read`` for ``tilbud`` links).
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    effective_kind = document_kind
+    if not has_permission(context.membership.role, Permission.INVOICES_READ):
+        require_permission(context.membership.role, Permission.QUOTES_READ)
+        if document_kind is ShareDocumentKind.FAKTURA or sales_document_id is not None:
+            raise PermissionDeniedError("role lacks permission to read invoice share links")
+        effective_kind = ShareDocumentKind.TILBUD
     items = await portal_service.list_share_links(
         db,
         company=context.company,
-        document_kind=document_kind,
+        document_kind=effective_kind,
         sales_document_id=sales_document_id,
         quote_id=quote_id,
         include_revoked=include_revoked,
@@ -172,10 +164,17 @@ async def revoke_delingslenke(
     the read-receipt audit trail intact.
 
     Refusals: 404 ``share_link_not_found`` if ``link_id`` does not belong to this company.
-    Requires ``ledger:write``.
+    Requires ``ledger:write`` (or ``quotes:write`` for ``tilbud`` links).
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    await portal_service.revoke_share_link(db, company=context.company, link_id=link_id)
+    can_write_invoices = has_permission(context.membership.role, Permission.INVOICES_WRITE)
+    if not can_write_invoices:
+        require_permission(context.membership.role, Permission.QUOTES_WRITE)
+    await portal_service.revoke_share_link(
+        db,
+        company=context.company,
+        link_id=link_id,
+        allowed_kind=None if can_write_invoices else ShareDocumentKind.TILBUD,
+    )
 
 
 # --- Company Routes: EEA Outbound Document Email ----------------------------------------
@@ -191,9 +190,11 @@ async def get_epost_status(context: CurrentCompany) -> EeaEmailStatusResponse:
     TLS/STARTTLS or EEA HTTP relay) is configured for sending invoices, quotes, and reminders.
 
     Myntos strictly separates accounting document email from Cloudflare account mail so
-    bookkeeping data never leaves the EEA. Never exposes credentials. Requires ``ledger:read``.
+    bookkeeping data never leaves the EEA. Never exposes credentials. Requires ``ledger:read``
+    or ``quotes:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    if not has_permission(context.membership.role, Permission.INVOICES_READ):
+        require_permission(context.membership.role, Permission.QUOTES_READ)
     if getattr(context.company, "is_test", False):
         return EeaEmailStatusResponse(
             company_id=context.company.id,
@@ -250,9 +251,15 @@ async def send_dokument_epost(
     their own email address; 429 ``document_email_rate_limited`` when send rate limits are
     exceeded; 404 when the referenced document is not in this company; 422
     ``invalid_portal_request`` for draft invoices or invalid recipient email addresses.
-    Requires ``ledger:write``.
+    Requires ``ledger:write`` (or ``quotes:write`` when ``document_kind`` is ``tilbud``).
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    email_kind = DocumentEmailKind(payload.document_kind)
+    if email_kind is DocumentEmailKind.TILBUD:
+        require_permission(context.membership.role, Permission.QUOTES_WRITE)
+    elif email_kind in (DocumentEmailKind.FAKTURA, DocumentEmailKind.PURRING):
+        require_permission(context.membership.role, Permission.INVOICES_WRITE)
+    else:
+        require_permission(context.membership.role, Permission.LEDGER_WRITE)
     require_non_test_company(context.company, feature="Utsending av dokument på e-post")
     if not is_eea_doc_mail_configured():
         logger.warning(
@@ -310,11 +317,34 @@ async def list_epost_logg(
     """List the outbound document email audit trail (epostlogg) for the company, newest first.
 
     Shows recipient address, subject, document type/reference id, delivery status (``sendt``
-    or ``feilet``), error message on failure, and timestamp. Requires ``ledger:read``.
+    or ``feilet``), error message on failure, and timestamp. Requires ``ledger:read`` (or
+    ``quotes:read`` for ``tilbud`` email logs).
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    effective_kind = document_kind
+    allowed_kinds: tuple[DocumentEmailKind, ...] | None = None
+    if not has_permission(context.membership.role, Permission.LEDGER_READ):
+        if has_permission(context.membership.role, Permission.INVOICES_READ):
+            sales_kinds = (
+                DocumentEmailKind.FAKTURA,
+                DocumentEmailKind.TILBUD,
+                DocumentEmailKind.PURRING,
+            )
+            if document_kind is not None and document_kind not in sales_kinds:
+                raise PermissionDeniedError(
+                    "role lacks permission to read payroll or deadline email logs"
+                )
+            allowed_kinds = sales_kinds
+        else:
+            require_permission(context.membership.role, Permission.QUOTES_READ)
+            if document_kind is not None and document_kind is not DocumentEmailKind.TILBUD:
+                raise PermissionDeniedError("role lacks permission to read invoice email logs")
+            effective_kind = DocumentEmailKind.TILBUD
     logs = await portal_service.list_document_email_logs(
-        db, company=context.company, document_kind=document_kind, limit=limit
+        db,
+        company=context.company,
+        document_kind=effective_kind,
+        allowed_kinds=allowed_kinds,
+        limit=limit,
     )
     return [_email_log_response(item) for item in logs]
 
@@ -344,7 +374,7 @@ async def download_faktura_pakkseddel(
     Refusals: 404 ``invoice_not_found`` if ``document_id`` does not belong to this company.
     Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     document = await faktura_service.get_document(
         db, company=context.company, document_pk=document_id
     )
@@ -376,9 +406,9 @@ async def download_tilbud_pakkseddel(
     signature block. Pass ``vis_priser=true`` to include net prices.
 
     Refusals: 404 ``quote_not_found`` if ``quote_id`` does not belong to this company.
-    Requires ``ledger:read``.
+    Requires ``quotes:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.QUOTES_READ)
     quote = await tilbud_service.get_quote(db, company=context.company, quote_id=quote_id)
     logo = await logo_service.load_logo(storage, company=context.company)
     pdf_bytes = pakkseddel_pdf.render_for_quote(
@@ -417,7 +447,7 @@ async def list_faktura_vedlegg(
     ``invoice_not_found`` when ``document_id`` does not belong to this company.
     Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     items = await portal_service.list_extra_attachments(
         db, company=context.company, document_pk=document_id
     )
@@ -455,8 +485,8 @@ async def upload_faktura_vedlegg(
     ``invalid_invoice_attachment`` for empty, oversized, or unsupported files.
     Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    raw = await _read_upload_capped(file, max_bytes=portal_service.MAX_EXTRA_ATTACHMENT_BYTES)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
+    raw = await read_upload_capped(file, max_bytes=portal_service.MAX_EXTRA_ATTACHMENT_BYTES)
     attachment = await portal_service.upload_extra_attachment(
         db,
         storage,
@@ -488,7 +518,7 @@ async def download_faktura_vedlegg(
     CSP). Refusals: 404 ``invoice_not_found`` or ``invoice_extra_attachment_not_found``.
     Requires ``ledger:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     content, attachment = await portal_service.get_extra_attachment_bytes(
         db,
         storage,
@@ -525,7 +555,7 @@ async def delete_faktura_vedlegg(
     Refusals: 404 ``invoice_not_found`` or ``invoice_extra_attachment_not_found``;
     409 ``locked_ehf_attachment``. Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     await portal_service.delete_extra_attachment(
         db,
         storage,

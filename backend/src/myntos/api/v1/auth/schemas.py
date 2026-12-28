@@ -127,16 +127,18 @@ class LoginRequest(BaseModel):
 
 
 class TotpChallengeResponse(BaseModel):
-    """Returned by ``POST /auth/login`` when the account requires a TOTP code.
+    """Returned by ``POST /auth/login`` when the account requires a second factor.
 
     No session cookie is issued yet. The caller submits ``challenge_token`` and
-    a 6-digit authenticator code (or single-use recovery code) to
+    a 6-digit code (from an authenticator app when ``method == "totp"``, or
+    from the sign-in email when ``method == "email"``) to
     ``POST /api/v1/auth/login/totp`` before ``expires_at``.
     """
 
     totp_required: Literal[True] = True
     challenge_token: str
     expires_at: datetime
+    method: Literal["totp", "email"] = "totp"
 
 
 class TotpLoginRequest(BaseModel):
@@ -206,6 +208,12 @@ class ProvidersResponse(BaseModel):
 
 class EmailTokenRequest(BaseModel):
     token: str = Field(min_length=1, max_length=256)
+
+
+class EmailChangeConfirmResponse(BaseModel):
+    """Confirmed new email address after redeeming a single-use change link."""
+
+    email: EmailStr
 
 
 class ForgotPasswordRequest(BaseModel):

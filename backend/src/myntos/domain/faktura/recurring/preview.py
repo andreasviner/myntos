@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core import doc_mail
@@ -30,6 +31,7 @@ from myntos.domain.faktura.errors import NotACustomerError
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
     DEFAULT_PAYMENT_TERM_DAYS,
+    DocumentSeries,
     DocumentType,
     InvoiceStatus,
     PdfStyle,
@@ -330,7 +332,18 @@ async def build_preview_document(
         kid_cfg = (
             kid.config_from_bank_account(effective_bank) if effective_bank is not None else None
         )
-        preview_kid = kid.preview_for_next(upcoming_number, issue_date=issue_for, config=kid_cfg)
+        series_prefix = (
+            await db.scalar(
+                select(DocumentSeries.prefix).where(DocumentSeries.company_id == company.id)
+            )
+            or ""
+        )
+        preview_kid = kid.preview_for_next(
+            upcoming_number,
+            issue_date=issue_for,
+            config=kid_cfg,
+            prefix=series_prefix,
+        )
 
     resolved_buyer_is_business = (
         bool(party.orgnr) if spec.buyer_is_business is None else bool(spec.buyer_is_business)

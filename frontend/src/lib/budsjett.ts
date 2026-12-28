@@ -7,7 +7,7 @@
  * IEEE-754 floats.
  */
 
-import { normaliseAmount } from './amount';
+import { formatOreBigInt, parseDecimalToOreBigInt } from './amount';
 import type { EligibleBudgetAccount, VarianceFigure } from './api';
 import { kroner } from './format';
 
@@ -28,24 +28,12 @@ export const MONTH_LONG_NB = [
 
 /** Parse a user-typed or backend decimal string into exact integer øre. */
 export function toOre(raw: string): bigint | null {
-  const norm = normaliseAmount(raw, 2);
-  if (norm === null) return null;
-  const negative = norm.startsWith('-');
-  const unsigned = negative ? norm.slice(1) : norm;
-  const [wholePart = '0', fracPart = ''] = unsigned.split('.');
-  const fracPadded = (fracPart + '00').slice(0, 2);
-  const magnitude = BigInt(wholePart) * 100n + BigInt(fracPadded);
-  return negative && magnitude !== 0n ? -magnitude : magnitude;
+  return parseDecimalToOreBigInt(raw, { emptyAsZero: true });
 }
 
 /** Format exact integer øre as a canonical 2-decimal API string (e.g. "1234.50"). */
 export function fromOre(ore: bigint): string {
-  const negative = ore < 0n;
-  const abs = negative ? -ore : ore;
-  const whole = abs / 100n;
-  const frac = abs % 100n;
-  const fracStr = frac.toString().padStart(2, '0');
-  return `${negative ? '-' : ''}${whole}.${fracStr}`;
+  return formatOreBigInt(ore);
 }
 
 /**

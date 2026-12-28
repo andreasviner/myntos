@@ -1,0 +1,707 @@
+/*
+ * Styles for Klientoversikt (/klienter/), including the client portfolio table,
+ * Altinn 3 delegated clients section, and collapsed-by-default multi-client
+ * API key management section + batch creation dialog.
+ *
+ * Scoped under `.klienter` and `.klient-nokler-dialog` so dynamically created
+ * DOM rows match reliably without leaking onto other pages.
+ */
+
+.klienter,
+#klienter-visning {
+  display: grid;
+  gap: 1.25rem;
+}
+#klienter-visning > .card {
+  margin-top: 0;
+}
+
+.klienter-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.klienter-head h1 {
+  margin: 0.25rem 0 0.45rem;
+  font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+}
+.klienter-ingress {
+  margin: 0;
+  color: var(--muted);
+  max-width: 44rem;
+}
+.klienter-head-handlinger {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* --- Oppsummeringsfliser ------------------------------------------------ */
+
+.klienter-fliser {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.85rem;
+}
+.klienter-fliser > .klienter-flis {
+  display: grid;
+  gap: 0.25rem;
+  padding: 1rem 1.1rem;
+  margin-top: 0;
+}
+.klienter-flis-etikett {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.klienter-flis-tall {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-strong);
+  line-height: 1.15;
+}
+.klienter-flis[data-tone='fare'] {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+}
+.klienter-flis[data-tone='fare'] .klienter-flis-tall {
+  color: var(--danger);
+}
+.klienter-flis[data-tone='varsel'] {
+  border-color: color-mix(in srgb, var(--gold) 35%, var(--border));
+  background: var(--gold-soft);
+}
+.klienter-flis[data-tone='varsel'] .klienter-flis-tall {
+  color: var(--gold);
+}
+
+/* --- Søk, filterpiller og sortering ------------------------------------- */
+
+.klienter-verktoy {
+  display: grid;
+  gap: 0.85rem;
+}
+.klienter-verktoy-rad {
+  display: grid;
+  grid-template-columns: minmax(14rem, 1fr) minmax(12rem, 16rem);
+  gap: 0.85rem;
+  align-items: end;
+}
+.klienter-verktoy-rad .field {
+  margin-bottom: 0;
+}
+@media (max-width: 640px) {
+  .klienter-verktoy-rad {
+    grid-template-columns: 1fr;
+  }
+}
+.klienter-filtre {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.klienter-pille {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg);
+  border-radius: 999px;
+  padding: 0.35rem 0.8rem;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.klienter-pille:hover {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+.klienter-pille[aria-pressed='true'] {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--accent-fill-fg);
+}
+
+/* --- Klienttabellen ----------------------------------------------------- */
+
+.klienter-tabell-kort {
+  display: grid;
+  gap: 0.85rem;
+}
+.klienter-tabell-topp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.klienter-tabell-topp h2,
+.klienter-altinn h2,
+.klienter-nokler h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+.klienter-antall {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.klienter-tabell td,
+.klienter-altinn-tabell td,
+.klienter-nokler-tabell td {
+  vertical-align: top;
+}
+
+.klient-identitet {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+.klient-identitet-tekst {
+  min-width: 0;
+}
+.klient-avatar {
+  flex: none;
+  width: 2.1rem;
+  height: 2.1rem;
+  margin-top: 0.1rem;
+  border-radius: 7px;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+.klient-avatar.has-logo {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  padding: 2px;
+}
+.klient-avatar.has-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.klient-avatar.is-initials {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
+}
+.klient-navn {
+  font-weight: 650;
+  color: var(--fg-strong);
+  display: block;
+}
+.klient-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  margin-top: 0.2rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.klient-psd2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.45rem;
+  margin-top: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.klient-merke {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.48rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.klient-merke[data-tone='ok'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.klient-merke[data-tone='varsel'] {
+  background: var(--gold-soft);
+  border-color: color-mix(in srgb, var(--gold) 35%, var(--border));
+  color: var(--gold);
+}
+.klient-merke[data-tone='fare'] {
+  background: var(--danger-bg);
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+.klient-merke[data-tone='revisor'] {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+  color: var(--fg-strong);
+}
+.klient-merke[data-tone='sandkasse'] {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  border-style: dashed;
+  color: var(--fg);
+}
+
+.klient-frist-tittel {
+  display: block;
+  font-weight: 550;
+  color: var(--fg-strong);
+}
+.klient-frist-dato {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.15rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.klient-under {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.klient-tall {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+.klient-handlinger {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+}
+.klient-snarveier {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.klient-snarveier .btn-link {
+  font-size: 0.82rem;
+  font-weight: 550;
+  text-decoration: none;
+}
+.klient-snarveier .btn-link:hover,
+.klient-snarveier .btn-link:focus-visible {
+  text-decoration: underline;
+}
+.klient-sep {
+  color: var(--faint);
+  user-select: none;
+}
+
+/* --- Altinn-klienter ---------------------------------------------------- */
+
+.klienter-altinn {
+  display: grid;
+  gap: 0.9rem;
+}
+.klienter-altinn-topp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.85rem;
+}
+.klienter-altinn-topp .card-hint {
+  margin: 0.3rem 0 0;
+  max-width: 44rem;
+}
+.klienter-altinn-knapper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+/* --- API-nøkler på tvers av klienter (sammenfoldet som standard) -------- */
+
+.klienter-nokler {
+  display: grid;
+  gap: 0.9rem;
+}
+.klienter-nokler-topp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.85rem;
+}
+.klienter-nokler-topp .card-hint {
+  margin: 0.3rem 0 0;
+  max-width: 46rem;
+}
+.klienter-nokler-knapper {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.klienter-nokler-innhold {
+  display: grid;
+  gap: 0.9rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+.klienter-nokler-orientering {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 0.95rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+.klienter-nokler-orientering p {
+  margin: 0;
+  max-width: 46rem;
+}
+.klienter-nokler-oppsummering {
+  margin: 0;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-strong);
+  font-weight: 550;
+}
+.klienter-nokler-verktoy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+.klienter-nokler-sok {
+  flex: 1 1 16rem;
+  margin-bottom: 0;
+}
+.klienter-nokler-handlingrad {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.klienter-nokler-samlet-stopp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.6rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 0.84rem;
+}
+.klienter-nokler-samlet-stopp-etikett {
+  color: var(--muted);
+  font-weight: 550;
+}
+.klienter-nokler-bekreft-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.75rem 0.95rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--danger-line);
+  background: var(--danger-bg);
+  font-size: 0.88rem;
+}
+.klienter-nokler-bekreft-bar p {
+  margin: 0;
+  color: var(--fg-strong);
+}
+
+.klient-nokler-valg {
+  width: 2.25rem;
+  text-align: center;
+}
+.klient-nokler-valg input[type='checkbox'] {
+  width: 1.05rem;
+  height: 1.05rem;
+  margin-top: 0.15rem;
+  cursor: pointer;
+}
+.klient-nokler-valg input[type='checkbox']:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.klient-nokler-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+.klient-nokkel-rad {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.klient-nokkel-info {
+  min-width: 0;
+  display: grid;
+  gap: 0.12rem;
+}
+.klient-nokkel-topp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.klient-nokkel-navn {
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--fg-strong);
+}
+.klient-nokkel-meta {
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.klient-nokler-historikk {
+  margin-top: 0.45rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.klient-nokler-historikk summary {
+  cursor: pointer;
+  user-select: none;
+}
+.klient-nokler-historikk .klient-nokler-liste {
+  margin-top: 0.45rem;
+}
+
+/* --- Dialog: Opprett nøkler for flere klienter -------------------------- */
+
+.klient-nokler-dialog {
+  width: min(42rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 1.5rem 1.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  overflow-y: auto;
+}
+.klient-nokler-dialog::backdrop {
+  background: rgb(6 19 16 / 48%);
+}
+.klient-nokler-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.85rem;
+}
+.klient-nokler-dialog-head h3 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.klient-nokler-dialog-lukk {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--fg);
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--radius-small);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  flex: none;
+}
+.klient-nokler-dialog-lukk:hover {
+  background: var(--surface-3);
+}
+.klient-nokler-dialog-skjema,
+.klient-nokler-dialog-resultat {
+  display: grid;
+  gap: 0.95rem;
+}
+.klient-nokler-valgte-boks {
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.88rem;
+}
+.klient-nokler-valgte-boks p {
+  margin: 0;
+}
+.klient-nokler-samtykke {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-small);
+  border: 1px solid color-mix(in srgb, var(--gold) 40%, var(--border));
+  background: var(--gold-soft);
+  font-size: 0.88rem;
+}
+.klient-nokler-samtykke p,
+.klient-nokler-samtykke ul {
+  margin: 0;
+}
+.klient-nokler-samtykke ul {
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.25rem;
+}
+.klient-nokler-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+.klient-nokler-check input[type='checkbox'] {
+  width: auto;
+  margin-top: 0.22rem;
+}
+.klient-nokler-rettigheter {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: 0.85rem 1rem;
+  margin: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+.klient-nokler-rettigheter legend {
+  font-weight: 600;
+  padding: 0 0.35rem;
+}
+.klient-nokler-rett {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+.klient-nokler-rett > div:first-child {
+  flex: 1 1 16rem;
+}
+.klient-nokler-rett strong {
+  display: block;
+  font-size: 0.92rem;
+}
+.klient-nokler-fast {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.klient-nokler-valg-radio {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.75rem;
+  align-items: center;
+  font-size: 0.86rem;
+}
+.klient-nokler-valg-radio label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  cursor: pointer;
+}
+.klient-nokler-valg-radio input[type='radio'] {
+  width: auto;
+}
+.klient-nokler-advarsel {
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 0.88rem;
+}
+.klient-nokler-dialog-handlinger {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+}
+.klient-nokler-utstedt-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+  max-height: 18rem;
+  overflow-y: auto;
+}
+.klient-nokler-utstedt-rad {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.klient-nokler-utstedt-kode {
+  font-family: var(--font-numeric);
+  font-size: 0.8rem;
+  word-break: break-all;
+  color: var(--fg-strong);
+}
+.klient-nokler-eksempel {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.klient-nokler-eksempel pre {
+  margin: 0.5rem 0 0;
+  padding: 0.75rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+  font-size: 0.78rem;
+  font-family: var(--font-numeric);
+  color: var(--fg-strong);
+}
+
+@media (max-width: 640px) {
+  .klient-nokler-dialog {
+    padding: 1.15rem 1.1rem;
+  }
+}

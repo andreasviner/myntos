@@ -45,6 +45,9 @@ export { requestProposal, resetFormFieldsVisibility, revealFormFields };
 
 export function resetForm(ctx: FakturaContext): void {
   ctx.state.editing = null;
+  ctx.state.lastAiProposal = null;
+  ctx.state.lastAiPromptText = '';
+  ctx.state.aiChoices = [];
   ctx.dom.form.reset();
   ctx.state.inheritedReference = null;
   ctx.state.inheritedOrderReference = null;
@@ -58,6 +61,7 @@ export function resetForm(ctx: FakturaContext): void {
   ctx.dom.fillCard.open = true;
   resetFormFieldsVisibility(ctx);
   ctx.dom.noteDetails.open = false;
+  ctx.dom.internalNoteDetails.open = false;
   ctx.dom.advancedDetails.open = false;
   ctx.dom.advancedLogoDisclosure.open = false;
   setStatus(ctx.dom.advancedLogoStatus, '');
@@ -91,6 +95,7 @@ export function resetForm(ctx: FakturaContext): void {
   setChecked(ctx.dom, 'payment_reference_auto', Boolean(ctx.actions.selectedBankAccount()?.ocr_enabled));
   ctx.actions.renderKid();
   ctx.actions.updateNoteSummary();
+  ctx.actions.updateInternalNoteSummary();
   ctx.actions.updateAdvancedSummary();
   ctx.state.draftAttachments = [];
   ctx.state.pendingAttachments = [];
@@ -226,6 +231,9 @@ export function loadIntoForm(ctx: FakturaContext, document_: Faktura): void {
   ctx.actions.closeDetail();
   ctx.actions.closeRedate();
   ctx.state.editing = document_;
+  ctx.state.lastAiProposal = null;
+  ctx.state.lastAiPromptText = '';
+  ctx.state.aiChoices = [];
   ctx.state.registered = null;
   // Det et lagret utkast sier, er utkastets, og boksen øverst fyller bare
   // inn tomme felt i det.
@@ -270,6 +278,8 @@ export function loadIntoForm(ctx: FakturaContext, document_: Faktura): void {
   ctx.state.inheritedOrderReference = null;
   setField(ctx.dom, 'note', document_.note ?? '');
   ctx.dom.noteDetails.open = (document_.note ?? '').trim() !== '';
+  setField(ctx.dom, 'internal_note', document_.internal_note ?? '');
+  ctx.dom.internalNoteDetails.open = (document_.internal_note ?? '').trim() !== '';
   ctx.dom.advancedDetails.open = false;
   ctx.state.buyerEditOpen = false;
   ctx.state.buyerSearchOpen = false;
@@ -337,6 +347,7 @@ export function loadIntoForm(ctx: FakturaContext, document_: Faktura): void {
   ctx.actions.renderDraftAttachments();
   ctx.actions.updateBuyerContext();
   ctx.actions.updateNoteSummary();
+  ctx.actions.updateInternalNoteSummary();
   ctx.actions.updateAdvancedSummary();
   ctx.actions.activateTab('ny');
   revealFormFields(ctx);
@@ -583,6 +594,8 @@ export function bindDraftEvents(ctx: FakturaContext): void {
           ctx.actions.updateBuyerContext();
         } else if (name === 'note') {
           ctx.actions.updateNoteSummary();
+        } else if (name === 'internal_note') {
+          ctx.actions.updateInternalNoteSummary();
         } else if (
           name === 'delivery_place' ||
           name === 'order_reference' ||

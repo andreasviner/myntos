@@ -91,7 +91,7 @@ async def oauth_register_dynamic_client(request: Request, db: DbSession) -> Resp
     rate_limit.check_oauth_dcr_rate_limit(request)
     try:
         raw_body = await request.json()
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         return _oauth_error_response(
             status_code=status.HTTP_400_BAD_REQUEST,
             oauth_error="invalid_client_metadata",
@@ -327,7 +327,7 @@ async def _parse_oauth_token_request(request: Request) -> OAuthTokenRequest | JS
     else:
         try:
             parsed_json = await request.json()
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
             return _oauth_error_response(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 oauth_error="invalid_request",

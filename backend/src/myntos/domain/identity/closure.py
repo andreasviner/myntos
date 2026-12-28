@@ -39,7 +39,6 @@ import logging
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,7 +50,7 @@ from myntos.aarsregnskap.models import AarsregnskapFiling, AarsregnskapFilingDoc
 from myntos.aksjonaer.models import AksjonaerFiling, AksjonaerFilingDocument
 from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
 from myntos.auth.oauth_models import OAuthAuthCode
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
 from myntos.domain.avtaler.models import PropertyLease
 from myntos.domain.bank.models import BankStatementFile
 from myntos.domain.bank.payment_models import (
@@ -59,7 +58,6 @@ from myntos.domain.bank.payment_models import (
     BankConsentStatus,
     BankOnboarding,
     OcrImportFile,
-    OpenBankingProviderCode,
     PaymentBatch,
 )
 from myntos.domain.bilag.models import Attachment
@@ -92,10 +90,11 @@ from myntos.domain.identity.models import (
     OrganizationRole,
 )
 from myntos.domain.koblinger.models import CommerceConnection
-from myntos.domain.lager.models import PurchaseOrder
+from myntos.domain.lager.models import PurchaseOrder, StockMovement
 from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company, Journal, Party, Transaction, TransactionLine
 from myntos.domain.leverandor.models import (
+    SupplierCreditNoteApplication,
     SupplierInvoice,
     SupplierPrepayment,
     SupplierPrepaymentApplication,
@@ -138,17 +137,11 @@ logger = logging.getLogger(__name__)
 #: covers everything Myntos holds. Unchanged by lov 19. juni 2026 nr. 39.
 RETENTION_YEARS = 5
 
-_OSLO = ZoneInfo("Europe/Oslo")
-
-
-def today_in_norway() -> date:
-    """The date in Norway, which is the date the financial year is reckoned in.
-
-    Not the UTC date: a company deleted at half past midnight on 1 January,
-    Norwegian time, has entered something in the new year, and UTC would
-    still say the old one and end its retention a year early.
-    """
-    return utc_now().astimezone(_OSLO).date()
+# The date in Norway, which is the date the financial year is reckoned in.
+# Not the UTC date: a company deleted at half past midnight on 1 January,
+# Norwegian time, has entered something in the new year, and UTC would
+# still say the old one and end its retention a year early.
+today_in_norway = oslo_today
 
 
 class ClosureOutcome(StrEnum):
@@ -261,47 +254,6 @@ async def plan_closure(
     )
 
 
-async def _cancel_ztl_subscription_best_effort(db: AsyncSession, company_id: int) -> None:
-    """Stop per-company ZTL billing when closing a company, without ever blocking closure.
-
-    Only runs when ZTL credentials are configured and the company has an
-    ``Accepted`` ZTL onboarding. Any remote or transport failure is logged
-    without PII, organisation numbers, or secrets so company closure always
-    succeeds cleanly.
-    """
-    from myntos.integrations import ztl
-
-    if ztl.resolve_credentials() is None:
-        return
-    accepted = list(
-        await db.scalars(
-            select(BankOnboarding).where(
-                BankOnboarding.company_id == company_id,
-                BankOnboarding.provider == OpenBankingProviderCode.ZTL.value,
-                BankOnboarding.status == "Accepted",
-            )
-        )
-    )
-    if not accepted:
-        return
-    seen_targets: set[tuple[str, str]] = set()
-    for onboarding in accepted:
-        cc = (onboarding.country_code or "NO").strip().upper()
-        orgnr = (onboarding.organization_number or "").strip()
-        if not orgnr or (cc, orgnr) in seen_targets:
-            continue
-        seen_targets.add((cc, orgnr))
-        try:
-            await ztl.ZTL_CLIENT.cancel_company_subscription(
-                country_code=cc, organization_number=orgnr
-            )
-        except Exception:
-            logger.warning(
-                "Could not cancel ZTL subscription while closing company_id=%s",
-                company_id,
-            )
-
-
 async def close_company(
     db: AsyncSession,
     company: Company,
@@ -331,14 +283,20 @@ async def close_company(
     # as in the erasure: the commit at the end must not chase deleted rows.
     await db.flush()
     if not getattr(company, "is_test", False):
-        await _cancel_ztl_subscription_best_effort(db, company.id)
+        from myntos.integrations import open_banking
+
+        await open_banking.cancel_company_subscriptions(db, company.id)
 
     if plan.outcome is ClosureOutcome.DELETED:
-        storage_keys = await purge_company_now(db, company.id)
+        from myntos.domain.identity import pitr_ledger
+
+        deleted_company_id = company.id
+        storage_keys = await purge_company_now(db, deleted_company_id)
         db.expunge(company)
         if storage is not None:
             for key in storage_keys:
                 await storage.delete(key)
+        pitr_ledger.schedule_company_purge(db, company_id=deleted_company_id, storage=storage)
         return plan
 
     from myntos.auth import idempotency
@@ -431,7 +389,6 @@ async def close_company(
         update(BankOnboarding)
         .where(
             BankOnboarding.company_id == company.id,
-            BankOnboarding.provider == OpenBankingProviderCode.ZTL.value,
             BankOnboarding.status == "Accepted",
         )
         .values(status="Cancelled", updated_at=now_closed)
@@ -768,9 +725,14 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
         delete(SalesDocument).where(documents, SalesDocument.credits_document_pk.is_not(None))
     )
     await db.execute(delete(SalesDocument).where(documents))
-    # Supplier prepayments and their applications reference supplier invoices,
-    # parties, and KJOP vouchers via RESTRICT, so they go before SupplierInvoice
-    # and Transaction.
+    # Supplier prepayments, their applications, and offset credit notes reference
+    # supplier invoices, parties, and KJOP vouchers via RESTRICT, so they go before
+    # SupplierInvoice and Transaction.
+    await db.execute(
+        delete(SupplierCreditNoteApplication).where(
+            SupplierCreditNoteApplication.company_id == company_id
+        )
+    )
     await db.execute(
         delete(SupplierPrepaymentApplication).where(
             SupplierPrepaymentApplication.company_id == company_id
@@ -825,10 +787,12 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
             Transaction.journal_id.in_(select(Journal.id).where(Journal.company_id == company_id))
         )
     )
-    # Recurring templates, purchase orders, and property leases reference Party
-    # (and Warehouse) via RESTRICT, so they go before Party / Company.
+    # Recurring templates, purchase orders, stock movements, and property leases
+    # reference Party, Warehouse, or Product via RESTRICT, so they go before
+    # Party / Company.
     await db.execute(delete(RecurringInvoice).where(RecurringInvoice.company_id == company_id))
     await db.execute(delete(PurchaseOrder).where(PurchaseOrder.company_id == company_id))
+    await db.execute(delete(StockMovement).where(StockMovement.company_id == company_id))
     await db.execute(delete(PropertyLease).where(PropertyLease.company_id == company_id))
     await db.execute(delete(Party).where(Party.company_id == company_id))
     organization_id = await db.scalar(

@@ -41,6 +41,7 @@ from myntos.domain.produkter.models import Product
 
 
 async def _next_po_number(db: AsyncSession, company: Company) -> int:
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     highest = await db.scalar(
         select(func.max(PurchaseOrder.po_number)).where(PurchaseOrder.company_id == company.id)
     )
@@ -245,6 +246,9 @@ async def receive_purchase_order(
     created_by_user_id: int | None = None,
 ) -> tuple[PurchaseOrder, list[StockMovement]]:
     """Record goods receipt (varemottak) for a purchase order and create ``mottak`` movements."""
+    # Serialize inventory writers per company (Company -> PurchaseOrder) so
+    # concurrent goods receipt cannot race with perform_stocktake / transfer_stock.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     await db.execute(
         select(PurchaseOrder.id)
         .where(PurchaseOrder.id == po_id, PurchaseOrder.company_id == company.id)

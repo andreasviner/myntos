@@ -278,6 +278,7 @@ export function createFileDuplicates(ctx: KontantstromContext): FileDuplicatesCo
     ctx.actions.dropQuestions();
     ctx.written = '';
     ctx.readWith = '';
+    ctx.userPromptText = '';
     ctx.ownDescription = false;
   }
 

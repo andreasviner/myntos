@@ -176,11 +176,45 @@ export function renderChatActionCard(
     card.append(warnList);
   }
 
+  const attachableFiles = !proposal.executed ? (proposal.attachable_files ?? []) : [];
+  let attachBox: HTMLDivElement | null = null;
+  let attachCheckbox: HTMLInputElement | null = null;
+
+  if (attachableFiles.length > 0) {
+    attachBox = document.createElement('div');
+    attachBox.className = 'chat-action-attach-box';
+    const label = document.createElement('label');
+    label.className = 'chat-action-attach-check';
+    attachCheckbox = document.createElement('input');
+    attachCheckbox.type = 'checkbox';
+    attachCheckbox.checked = true;
+    const textSpan = document.createElement('span');
+    textSpan.textContent = t(
+      'Legg ved opplastede filer som bilagsdokumentasjon',
+      'Attach uploaded files as voucher documentation',
+    );
+    label.append(attachCheckbox, textSpan);
+
+    const fileList = document.createElement('ul');
+    fileList.className = 'chat-action-attach-files';
+    for (const file of attachableFiles) {
+      const li = document.createElement('li');
+      li.textContent = file.filename;
+      li.setAttribute('data-no-translate', '');
+      fileList.append(li);
+    }
+    attachBox.append(label, fileList);
+    card.append(attachBox);
+  }
+
   const isVoucherAction =
     proposal.action_type === 'utkast_manuelt_bilag' ||
     proposal.action_type === 'utkast_kontantstrom';
   const filesToAttach =
-    !proposal.executed && isVoucherAction && proposal.action_id !== null
+    !proposal.executed &&
+    attachableFiles.length === 0 &&
+    isVoucherAction &&
+    proposal.action_id !== null
       ? (host.pendingVoucherFiles.get(proposal.action_id) ?? [])
       : [];
   let filesNote: HTMLParagraphElement | null = null;
@@ -195,6 +229,11 @@ export function renderChatActionCard(
     card.append(filesNote);
   }
 
+  const attachWarnBox = document.createElement('ul');
+  attachWarnBox.className = 'chat-action-attach-warnings';
+  attachWarnBox.hidden = true;
+  card.append(attachWarnBox);
+
   const errBox = document.createElement('p');
   errBox.className = 'chat-action-err';
   errBox.hidden = true;
@@ -208,7 +247,9 @@ export function renderChatActionCard(
     resultLabel: string | null,
     resultUrl: string | null,
     attachedCount = 0,
+    attachedFilenames: string[] = [],
   ): void => {
+    if (attachBox !== null) show(attachBox, false);
     if (filesNote !== null) show(filesNote, false);
     foot.replaceChildren();
     statePill.dataset.done = 'true';
@@ -216,12 +257,13 @@ export function renderChatActionCard(
     const note = document.createElement('span');
     note.className = 'chat-action-done-note';
     const baseLabel = resultLabel ?? doneStateLabel;
+    const totalAttached = attachedFilenames.length > 0 ? attachedFilenames.length : attachedCount;
     note.textContent =
-      attachedCount > 0
+      totalAttached > 0
         ? `${baseLabel} · ${
-            attachedCount === 1
-              ? t('vedlegg lagret', 'attachment saved')
-              : t(`${attachedCount} vedlegg lagret`, `${attachedCount} attachments saved`)
+            totalAttached === 1
+              ? t('1 vedlegg arkivert', '1 attachment archived')
+              : t(`${totalAttached} vedlegg arkivert`, `${totalAttached} attachments archived`)
           }`
         : baseLabel;
     foot.append(note);
@@ -271,6 +313,8 @@ export function renderChatActionCard(
       if (threadId === null && host.ensureThread === undefined) return;
       errBox.hidden = true;
       errBox.textContent = '';
+      attachWarnBox.hidden = true;
+      attachWarnBox.replaceChildren();
       confirmBtn.disabled = true;
       confirmBtn.textContent =
         proposal.action_type === 'reverser_bilag'
@@ -287,12 +331,27 @@ export function renderChatActionCard(
           confirmBtn.textContent = actionConfirmButtonLabel(proposal.action_type);
           return;
         }
+        const shouldAttachServerFiles =
+          attachCheckbox !== null ? attachCheckbox.checked : true;
+        const attachmentPayload =
+          attachableFiles.length > 0
+            ? {
+                attach_chat_files: shouldAttachServerFiles,
+                ...(shouldAttachServerFiles
+                  ? { attachment_ids: attachableFiles.map((f) => f.attachment_id) }
+                  : {}),
+              }
+            : {};
         const res = await executeKiChatAction(
           current.id,
           threadId,
           proposal.action_id !== null
-            ? { action_id: proposal.action_id }
-            : { action_type: proposal.action_type, payload: proposal.payload },
+            ? { action_id: proposal.action_id, ...attachmentPayload }
+            : {
+                action_type: proposal.action_type,
+                payload: proposal.payload,
+                ...attachmentPayload,
+              },
         );
         proposal.executed = true;
         proposal.result_kind = res.result_kind;
@@ -300,9 +359,11 @@ export function renderChatActionCard(
         proposal.result_label = res.result_label;
         proposal.result_url = res.result_url;
 
-        let attachedCount = 0;
+        const serverArchived = res.attached_documents ?? [];
+        let attachedCount = serverArchived.length;
         const failedNames: string[] = [];
         if (
+          attachableFiles.length === 0 &&
           filesToAttach.length > 0 &&
           (res.result_kind === 'manuelt_bilag' || res.result_kind === 'kontantstrom')
         ) {
@@ -320,9 +381,29 @@ export function renderChatActionCard(
           });
           if (proposal.action_id !== null) host.pendingVoucherFiles.delete(proposal.action_id);
           host.clearThreadVoucherFiles();
+        } else if (proposal.action_id !== null) {
+          host.pendingVoucherFiles.delete(proposal.action_id);
+          host.clearThreadVoucherFiles();
         }
 
-        renderExecutedFoot(res.result_kind, res.result_label, res.result_url, attachedCount);
+        renderExecutedFoot(
+          res.result_kind,
+          res.result_label,
+          res.result_url,
+          attachedCount,
+          serverArchived.map((d) => d.filename),
+        );
+        const warnings = res.attachment_warnings ?? [];
+        if (warnings.length > 0) {
+          attachWarnBox.replaceChildren(
+            ...warnings.map((w) => {
+              const li = document.createElement('li');
+              li.textContent = w;
+              return li;
+            }),
+          );
+          attachWarnBox.hidden = false;
+        }
         if (failedNames.length > 0) {
           const joined = failedNames.join(', ');
           errBox.textContent = t(

@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import oslo_today, utc_now
+from myntos.domain._sql import ilike_pattern
 from myntos.domain.crm.errors import (
     CrmActivityNotFoundError,
     CrmContactNotFoundError,
@@ -191,13 +192,13 @@ async def list_contacts(
         query = query.where(PartyContact.party_id == party_id)
     term = _clean_text(search, max_len=120)
     if term is not None:
-        pattern = f"%{term}%"
+        pattern = ilike_pattern(term)
         query = query.where(
             or_(
-                PartyContact.full_name.ilike(pattern),
-                PartyContact.role_title.ilike(pattern),
-                PartyContact.email.ilike(pattern),
-                PartyContact.phone.ilike(pattern),
+                PartyContact.full_name.ilike(pattern, escape="\\"),
+                PartyContact.role_title.ilike(pattern, escape="\\"),
+                PartyContact.email.ilike(pattern, escape="\\"),
+                PartyContact.phone.ilike(pattern, escape="\\"),
             )
         )
     rows = await db.scalars(
@@ -335,8 +336,13 @@ async def list_deals(
         query = query.where(CrmDeal.party_id == party_id)
     term = _clean_text(search, max_len=120)
     if term is not None:
-        pattern = f"%{term}%"
-        query = query.where(or_(CrmDeal.title.ilike(pattern), CrmDeal.notes.ilike(pattern)))
+        pattern = ilike_pattern(term)
+        query = query.where(
+            or_(
+                CrmDeal.title.ilike(pattern, escape="\\"),
+                CrmDeal.notes.ilike(pattern, escape="\\"),
+            )
+        )
     rows = await db.scalars(query.order_by(CrmDeal.updated_at.desc(), CrmDeal.id.desc()))
     return list(rows)
 

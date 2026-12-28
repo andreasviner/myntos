@@ -151,7 +151,8 @@ registration and access, which cannot be done from a repository.
             Skatteetaten's date wins over the computed one (`kilde: "skatteetaten"`
             vs `"beregnet"`, recording `opprinnelig_frist` if moved), with
             graceful fallback when no systembruker exists or access is missing
-            (skatteetaten.md)
+            (skatteetaten.md). Client rewritten to the published spec 2026-12-24;
+            not yet tried against Skatteetaten
       - [x] **Krav og betalinger** (**built 2026-11-29**,
             `integrations/skatteetaten/krav.py`, `domain/skatt/krav.py`,
             `GET …/skatt/krav-og-betalinger`, `/meldinger/`): what the company
@@ -160,7 +161,9 @@ registration and access, which cannot be done from a repository.
             and 45. Shown strictly to that company via its Altinn 3
             systembruker (`skatteetaten:kravogbetalinger`), with an honest
             pilot notice and structured status while Skatteetaten's production
-            pilot restricts lookups to Lindeman Technologies AS
+            pilot restricts lookups to Lindeman Technologies AS. Client
+            rewritten to the published spec 2026-12-24, with an incomplete
+            answer shown as incomplete; not yet tried against Skatteetaten
       - [x] **Payroll and a-melding**, FEATURES.md 14 (**built 2026-11-29**,
             `domain/lonn/`, `amelding/`, `integrations/skatteetaten/skattekort.py`
             & `integrations/skatteetaten/amelding/`, `/lonn/`, `/amelding/`, migration `e9b4c7a12f80`):

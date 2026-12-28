@@ -414,6 +414,7 @@ async def accept_invitation(
         privileged = invitation.role in {
             OrganizationRole.OWNER,
             OrganizationRole.ADMIN,
+            OrganizationRole.REGNSKAPSFORER,
             OrganizationRole.REVISOR,
         }
         if privileged or await is_bankid_account(db, user.id):

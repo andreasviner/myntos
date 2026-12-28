@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Path, Query, Response
 
 from myntos.api.deps import (
     KEY_READ,
@@ -184,7 +184,7 @@ async def download_liquidation_protocol_pdf(
     openapi_extra=KEY_READ,
 )
 async def get_standalone_yearend_status(
-    year: int,
+    year: Annotated[int, Path(ge=2000, le=2100)],
     context: CurrentCompany,
     db: DbSession,
 ) -> StandaloneYearEndResponse:

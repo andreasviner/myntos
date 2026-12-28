@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.models import Company
 from myntos.domain.skatt_ekstra.errors import InvalidCustomsDeclarationError
 from myntos.domain.skatt_ekstra.models import CustomsDeclaration
@@ -27,6 +29,36 @@ from myntos.domain.skatt_ekstra.toll.types import (
 
 logger = logging.getLogger(__name__)
 
+# The amounts of each declaration number already met in this file or pull.
+SeenAmounts = tuple[Decimal, Decimal, Decimal | None]
+
+
+def _amounts(item: ParsedCustomsRow) -> SeenAmounts:
+    return (item.customs_value_nok, item.freight_duty_nok, item.vat_basis_nok)
+
+
+def _row_result(
+    row_number: int,
+    item: ParsedCustomsRow,
+    *,
+    status: str,
+    message: str,
+    declaration_id: int | None = None,
+) -> CustomsImportRowResult:
+    return CustomsImportRowResult(
+        row_number=row_number,
+        declaration_number=item.declaration_number,
+        status=status,
+        message=message,
+        declaration_id=declaration_id,
+        mva_code=item.mva_code,
+        customs_value_nok=item.customs_value_nok,
+        vat_amount_nok=item.vat_amount_nok,
+        freight_duty_nok=item.freight_duty_nok,
+        import_charges_nok=item.import_charges_nok,
+        vat_basis_nok=item.vat_basis_nok,
+    )
+
 
 async def _apply_parsed_items(
     db: AsyncSession,
@@ -34,7 +66,7 @@ async def _apply_parsed_items(
     company: Company,
     parsed_items: list[tuple[int, ParsedCustomsRow | _SkippedCustomsRow | str]],
     existing_numbers: set[str],
-    seen_numbers: set[str],
+    seen: dict[str, SeenAmounts],
     dry_run: bool,
     created_by_user_id: int | None,
     row_offset: int = 0,
@@ -71,33 +103,46 @@ async def _apply_parsed_items(
             )
             continue
 
-        if item.declaration_number in existing_numbers or item.declaration_number in seen_numbers:
+        if item.charges_include_vat_if_unregistered and not vatstatus.registered_on(
+            company, item.declaration_date
+        ):
             skipped_count += 1
             results.append(
-                CustomsImportRowResult(
-                    row_number=row_no,
-                    declaration_number=item.declaration_number,
-                    status="skipped_duplicate",
-                    message="deklarasjonsnummeret finnes allerede",
-                    mva_code=item.mva_code,
-                    customs_value_nok=item.customs_value_nok,
-                    vat_amount_nok=item.vat_amount_nok,
+                _row_result(
+                    row_no,
+                    item,
+                    status="skipped_other",
+                    message=(
+                        "selskapet var ikke mva-registrert på datoen. Da ble mva betalt ved "
+                        "innførselen, og den skal ikke føres med kode 81 til 85"
+                    ),
                 )
             )
             continue
 
-        seen_numbers.add(item.declaration_number)
+        # The same declaration again, typically once per invoice reference. Never added up.
+        first = seen.get(item.declaration_number)
+        if first is not None or item.declaration_number in existing_numbers:
+            skipped_count += 1
+            results.append(
+                _row_result(
+                    row_no,
+                    item,
+                    status="skipped_duplicate",
+                    message=(
+                        "deklarasjonsnummeret finnes allerede"
+                        if first is None or first == _amounts(item)
+                        else "deklarasjonsnummeret står flere ganger med ulike beløp. Bare den "
+                        "første linjen er tatt med, så kontroller mva-grunnlaget"
+                    ),
+                )
+            )
+            continue
+
+        seen[item.declaration_number] = _amounts(item)
         if dry_run:
             results.append(
-                CustomsImportRowResult(
-                    row_number=row_no,
-                    declaration_number=item.declaration_number,
-                    status="preview",
-                    message="klar for import",
-                    mva_code=item.mva_code,
-                    customs_value_nok=item.customs_value_nok,
-                    vat_amount_nok=item.vat_amount_nok,
-                )
+                _row_result(row_no, item, status="preview", message=item.note or "klar for import")
             )
             continue
 
@@ -111,20 +156,19 @@ async def _apply_parsed_items(
             customs_value_nok=item.customs_value_nok,
             mva_code=item.mva_code,
             freight_duty_nok=item.freight_duty_nok,
+            import_charges_nok=item.import_charges_nok,
+            vat_basis_nok=item.vat_basis_nok if item.vat_basis_given else None,
             created_by_user_id=created_by_user_id,
         )
         existing_numbers.add(created.declaration_number)
         imported_count += 1
         results.append(
-            CustomsImportRowResult(
-                row_number=row_no,
-                declaration_number=created.declaration_number,
+            _row_result(
+                row_no,
+                item,
                 status="imported",
-                message="registrert",
+                message=item.note or "registrert",
                 declaration_id=created.id,
-                mva_code=created.mva_code,
-                customs_value_nok=created.customs_value_nok,
-                vat_amount_nok=created.vat_amount_nok,
             )
         )
 
@@ -173,13 +217,12 @@ async def import_declarations(
             )
         )
     )
-    seen_in_file: set[str] = set()
     results, imported_count, skipped_count, error_count = await _apply_parsed_items(
         db,
         company=company,
         parsed_items=all_parsed,
         existing_numbers=existing_numbers,
-        seen_numbers=seen_in_file,
+        seen={},
         dry_run=dry_run,
         created_by_user_id=created_by_user_id,
     )

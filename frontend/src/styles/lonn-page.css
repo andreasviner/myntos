@@ -59,9 +59,9 @@
   border-color: var(--border-strong);
 }
 .lonn-page .lonn-tab[aria-selected='true'] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--accent-fill-fg);
 }
 .lonn-page .notice {
   padding: 0.85rem 1rem;
@@ -84,11 +84,6 @@
 }
 .lonn-page .notice-info {
   background: var(--bg-tint);
-}
-.lonn-page .notice-sub {
-  display: block;
-  margin-top: 0.35rem;
-  color: var(--fg);
 }
 .lonn-page .card {
   border: 1px solid var(--card-border);
@@ -555,7 +550,7 @@
   left: 0;
   right: 0;
   top: calc(100% + 0.25rem);
-  z-index: 30;
+  z-index: 25;
   max-height: 15rem;
   overflow-y: auto;
   margin: 0;
@@ -564,9 +559,7 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-small);
   background: var(--surface);
-  box-shadow:
-    0 4px 12px rgb(10 26 22 / 8%),
-    0 18px 36px -16px rgb(10 26 22 / 22%);
+  box-shadow: var(--shadow-lifted);
 }
 .lonn-page .occ-option {
   display: flex;

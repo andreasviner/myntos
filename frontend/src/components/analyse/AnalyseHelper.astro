@@ -1,0 +1,71 @@
+---
+/**
+ * En av de to hjelperne: «Dyp analyse» eller «KI-revisor», med periode (alltid
+ * inkludert «All tid»), KI-nivå, start og framdrift. Drives av `lib/analyse_page/helpers.ts`.
+ */
+import { myntLeserBok, myntMedLupe } from '../../lib/analyse_mynt_art';
+import KiLevelPicker from '../KiLevelPicker.astro';
+
+interface Props {
+  kind: 'dyp' | 'revisor';
+}
+
+const { kind } = Astro.props;
+const scene = kind === 'dyp' ? myntMedLupe() : myntLeserBok();
+---
+
+<article class="card an-helper" id={`an-helper-${kind}`} aria-labelledby={`an-helper-${kind}-title`}>
+  <div class="an-helper-top">
+    <div class="an-helper-scene" data-mynt-scene aria-hidden="true"><Fragment set:html={scene} /></div>
+    <div class="an-helper-text">
+      {
+        kind === 'dyp' ? (
+          <>
+            <h3 id="an-helper-dyp-title">Dyp analyse</h3>
+            <p>Ser etter mønstre, faste kostnader og endringer i perioden, og sier hva som kan være verdt å følge opp.</p>
+          </>
+        ) : (
+          <>
+            <h3 id="an-helper-revisor-title">KI-revisor</h3>
+            <p>Går gjennom regnskapet område for område, og viser hva som er kontrollert, hva dere bør se på, og hva den ikke kunne kontrollere.</p>
+            <p class="an-helper-safe">Den endrer ingenting i regnskapet.</p>
+          </>
+        )
+      }
+    </div>
+  </div>
+
+  <div class="an-helper-foot">
+    {/* Holder plassen til vi vet om KI er på og hva nivåene koster. */}
+    <div class="an-helper-controls" data-placeholder aria-hidden="true">
+      <span class="skeleton" style="--skeleton-width: 14rem; height: 2.5rem"></span>
+      <span class="skeleton" style="--skeleton-width: 18rem; height: 2.5rem"></span>
+      <span class="skeleton" style="--skeleton-width: 11rem; height: 2.6rem"></span>
+    </div>
+
+    <div class="an-helper-controls" data-ready hidden>
+      <div class="an-helper-row">
+        <label class="an-helper-period">
+          <span>Periode</span>
+          <select></select>
+        </label>
+        <KiLevelPicker id={`analyse-${kind}`} />
+      </div>
+      <p class="card-hint" data-cost data-no-translate hidden></p>
+      <div class="an-helper-cta">
+        <button type="button" class="btn btn-primary" data-start>
+          {kind === 'dyp' ? 'Start dyp analyse' : 'Start KI-revisor'}
+        </button>
+      </div>
+    </div>
+
+    <div class="an-helper-working" data-working hidden>
+      <div class="an-helper-progress" data-progress></div>
+      <button type="button" class="btn btn-ghost btn-small" data-cancel>Avbryt</button>
+    </div>
+
+    <div class="an-notices" data-notices hidden></div>
+    <p class="status" data-status role="status" hidden></p>
+    {kind === 'revisor' && <p class="an-auditor-note" data-auditor-note data-no-translate />}
+  </div>
+</article>

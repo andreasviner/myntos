@@ -168,38 +168,19 @@ def _default_weekly_hours_for_employee(employee: Employee) -> Decimal:
     return _DEFAULT_WEEKLY_HOURS
 
 
-def _day_flex_delta(
-    *,
-    normal_hours: Decimal,
-    avspasering_hours: Decimal,
-    expected_hours: Decimal,
-) -> Decimal:
-    """Compute one day's contribution to the employee's flexitime bank.
-
-    Paid overtime (``overtid_50``, ``overtid_100``, ``kveld_helg``) is settled
-    in payroll and never added to flexitime. When normal hours are logged on a
-    workday, surplus/deficit relative to ``expected_hours`` drives flexitime
-    without double-counting explicit ``avspasering`` covering the same deficit.
-    """
-    if normal_hours > ZERO:
-        base_delta = normal_hours - expected_hours
-        if avspasering_hours > ZERO:
-            if base_delta < ZERO:
-                return _q2(min(base_delta, -avspasering_hours))
-            return _q2(base_delta - avspasering_hours)
-        return _q2(base_delta)
-    if avspasering_hours > ZERO:
-        return _q2(-avspasering_hours)
-    return ZERO
-
-
 def _day_flex_delta_seconds(
     *,
     normal_seconds: int,
     avspasering_seconds: int,
     expected_seconds: int,
 ) -> int:
-    """Exact integer-second equivalent of :func:`_day_flex_delta`."""
+    """Compute one day's flexitime contribution in exact integer seconds.
+
+    Paid overtime (``overtid_50``, ``overtid_100``, ``kveld_helg``) is settled
+    in payroll and never added to flexitime. When normal hours are logged on a
+    workday, surplus/deficit relative to ``expected_seconds`` drives flexitime
+    without double-counting explicit ``avspasering`` covering the same deficit.
+    """
     if normal_seconds > 0:
         base_delta = normal_seconds - expected_seconds
         if avspasering_seconds > 0:

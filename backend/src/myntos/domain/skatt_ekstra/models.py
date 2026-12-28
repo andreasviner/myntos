@@ -21,6 +21,7 @@ from sqlalchemy import (
     Numeric,
     String,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -53,6 +54,12 @@ class CustomsDeclaration(Base):
             "customs_value_nok >= 0 AND vat_amount_nok >= 0 AND freight_duty_nok >= 0",
             name="amounts_non_neg",
         ),
+        CheckConstraint(
+            "import_charges_nok IS NULL OR "
+            "(import_charges_nok >= 0 AND import_charges_nok <= freight_duty_nok)",
+            name="charges_within_total",
+        ),
+        CheckConstraint("vat_basis_nok IS NULL OR vat_basis_nok >= 0", name="basis_non_neg"),
         Index("ix_customs_decl_co_date", "company_id", "declaration_date"),
     )
 
@@ -68,8 +75,18 @@ class CustomsDeclaration(Base):
     customs_value_nok: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
     mva_code: Mapped[str] = mapped_column(String(8), nullable=False)
     vat_amount_nok: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    # Everything that can be booked as a cost next to the VAT: duty, other charges and freight.
     freight_duty_nok: Mapped[Decimal] = mapped_column(
         MONEY, nullable=False, default=Decimal("0.00")
+    )
+    # The share of it that is duty and other charges due at import, which belongs in the VAT basis
+    # (mval. § 4-11). NULL: one mixed amount, and nobody has said how much of it is duty.
+    import_charges_nok: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    # What the import VAT is calculated from. NULL until the share above is known.
+    vat_basis_nok: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    # The file or the person gave the whole basis, so nothing is added to it.
+    vat_basis_given: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="registrert")
     transaction_pk: Mapped[int | None] = mapped_column(

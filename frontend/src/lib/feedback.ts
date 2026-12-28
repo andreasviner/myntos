@@ -52,12 +52,35 @@ export interface Prefill {
   kind: FeedbackKind | null;
   text: string | null;
   page: string | null;
+  context: string | null;
   reference: string | null;
 }
+
+/** Matches backend `PAGE_LENGTH` in `myntos.domain.feedback.models`. */
+const MAX_FEEDBACK_PAGE_LENGTH = 300;
 
 function nonEmpty(value: string | null): string | null {
   const trimmed = value?.trim() ?? '';
   return trimmed === '' ? null : trimmed;
+}
+
+/**
+ * Append hidden debugging context (for example an analysis run id) to the
+ * submitted `page` field without showing it in the visible form inputs.
+ */
+export function feedbackPageWithContext(
+  page: string | null,
+  context: string | null,
+): string | null {
+  const cleanPage = nonEmpty(page);
+  const cleanContext = nonEmpty(context);
+  if (cleanContext === null) return cleanPage;
+  if (cleanPage === null) return cleanContext.slice(0, MAX_FEEDBACK_PAGE_LENGTH);
+  const suffix = ` · ${cleanContext}`;
+  if (cleanPage.endsWith(suffix)) return cleanPage.slice(0, MAX_FEEDBACK_PAGE_LENGTH);
+  const maxBase = Math.max(0, MAX_FEEDBACK_PAGE_LENGTH - suffix.length);
+  if (maxBase === 0) return cleanContext.slice(0, MAX_FEEDBACK_PAGE_LENGTH);
+  return `${cleanPage.slice(0, maxBase).trimEnd()}${suffix}`;
 }
 
 /** What a `#type=…&tekst=…&side=…` or `#ref=…` fragment asks the page to show. */
@@ -67,6 +90,7 @@ export function prefillFromFragment(hash: string): Prefill {
     kind: kindFromWord(params.get('type')),
     text: nonEmpty(params.get('tekst')),
     page: nonEmpty(params.get('side')),
+    context: nonEmpty(params.get('kontekst')),
     reference: nonEmpty(params.get('ref')),
   };
 }
@@ -74,10 +98,12 @@ export function prefillFromFragment(hash: string): Prefill {
 /** The link that opens the form filled in. What an AI without a key hands a person. */
 export function feedbackLink(
   base: string,
-  fields: { kind: FeedbackKind; text: string; page?: string | null },
+  fields: { kind: FeedbackKind; text?: string; page?: string | null; context?: string | null },
 ): string {
-  const params = new URLSearchParams({ type: fields.kind, tekst: fields.text });
+  const params = new URLSearchParams({ type: fields.kind });
+  if (fields.text !== undefined && fields.text !== '') params.set('tekst', fields.text);
   if (fields.page) params.set('side', fields.page);
+  if (fields.context) params.set('kontekst', fields.context);
   return `${base.replace(/\/$/, '')}/tilbakemelding/#${params.toString()}`;
 }
 

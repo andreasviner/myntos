@@ -177,7 +177,6 @@ const EXACT: Record<string, string> = {
   'Jeg kan åpne Manuelt bilag med forslag til posteringer klart til gjennomgang. Ingenting bokføres før du godkjenner.':
     'I can open Manual voucher with suggested journal lines ready for review. Nothing is posted until you approve.',
   'Lukk svar': 'Close answer',
-  Lukk: 'Close',
   'Kommer du fra et annet regnskapsprogram?': 'Switching from another accounting program?',
   'Last opp SAF-T-filene fra Tripletex, Fiken, PowerOffice eller et annet program. Myntos henter kontoene, kundene og leverandørene, inngående balanse og bilagene, også for tidligere år, og gjør jobben på serveren mens du gjør noe annet.':
     'Upload your SAF-T files from Tripletex, Fiken, PowerOffice, or another program. Myntos imports accounts, customers and suppliers, opening balances, and vouchers, including prior years, in the background on the server while you get on with other work.',
@@ -238,7 +237,6 @@ const EXACT: Record<string, string> = {
   'Skjul meldingen': 'Hide this message',
 
   // Dynamic dashboard JS strings
-  'Tenker …': 'Thinking …',
   'Skriv hva du vil ha hjelp med først.': 'Write what you need help with first.',
   'Vi fikk ikke tolket forespørselen. Prøv igjen.':
     'We could not interpret your request. Please try again.',
@@ -274,12 +272,7 @@ const EXACT: Record<string, string> = {
 
   // Dynamic KiInput strings (dashboard & shared AI box)
   'Ukekvoten i KI-planen er brukt opp.': 'Your AI plan weekly quota is used up.',
-  'Krever KI Pro eller KI Ekspert.': 'Requires AI Pro or AI Expert.',
-  'Om KI-nivåene': 'About AI levels',
   'Bytt plan': 'Switch plan',
-  'Se KI-planene': 'See AI plans',
-  'Velg en ny plan': 'Choose a new plan',
-  'Medium, Smart og Ultra krever en KI-plan.': 'Medium, Smart, and Ultra require an AI plan.',
   'Vi fant ingen tekst i bildene. Skriv det inn selv.':
     'No text was found in the images. Enter it yourself.',
   'Vi fant ingen tekst i bildet. Skriv det inn selv.':
@@ -292,7 +285,6 @@ const EXACT: Record<string, string> = {
     'Text from the images has been inserted. Review it before sending.',
   'Teksten fra bildet er lagt inn. Se over den før du sender.':
     'Text from the image has been inserted. Review it before sending.',
-  'Vi fikk ikke lest bildet.': 'Could not read the image.',
 
   // --- HomeAiAgentsSection (ChatGPT, Claude, Gemini & MCP on /) ---
   'Velg KI-assistent for eksempelvisning': 'Choose AI assistant for example preview',
@@ -407,14 +399,6 @@ const PATTERNS: readonly PatternRule[] = [
       `Nothing has been posted after ${enDay(day)}, and the VAT deadline for that period has passed. Current VAT cannot be calculated because filings and payments since then have not been posted. Import the rest from your previous program, or record the payments and upload your bank statement under Bank reconciliation.`,
   },
   {
-    pattern: /^om (\d+) dager$/,
-    replace: 'in $1 days',
-  },
-  {
-    pattern: /^(\d+) dager siden$/,
-    replace: '$1 days ago',
-  },
-  {
     pattern: /^Alle frister, (\d+) over fristen →$/,
     replace: 'All deadlines, $1 overdue →',
   },
@@ -431,26 +415,6 @@ const PATTERNS: readonly PatternRule[] = [
     replace: (_m, amount) => `Out: ${enKr(amount)}`,
   },
   // --- Shared KiInput dynamic patterns (dashboard) ---
-  {
-    pattern: /^Leser bilde (\d+) av (\d+) \((.+)\) …$/,
-    replace: 'Reading image $1 of $2 ($3) …',
-  },
-  {
-    pattern: /^Leser (.+) …$/,
-    replace: 'Reading $1 …',
-  },
-  {
-    pattern:
-      /^Teksten fra bildene er lagt inn, men ett bilde hadde ingen lesbar tekst\. Se over før du sender\.$/,
-    replace:
-      'Text from the images has been inserted, but one image had no readable text. Review before sending.',
-  },
-  {
-    pattern:
-      /^Teksten fra bildene er lagt inn, men (\d+) bilder hadde ingen lesbar tekst\. Se over før du sender\.$/,
-    replace:
-      'Text from the images has been inserted, but $1 images had no readable text. Review before sending.',
-  },
   {
     pattern: /^Bruker (din egen Løynd-nøkkel|egen KI-backend) for (.+)\.$/,
     replace: (_m, src, levels) =>

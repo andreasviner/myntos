@@ -23,16 +23,23 @@ from myntos.domain.ledger.posting import (
     PostingError,
     TaxRateNotFoundError,
     UnbalancedEntryError,
-    apply_tax,
     assert_mutable,
     build_reversal,
     compute_tax,
-    derive_closing_balance,
     post,
     rate_on,
+    set_tax_information,
     totals,
     validate,
 )
+
+
+def _apply_tax(tx_line: TransactionLine, tax_code: TaxCode, on: date) -> Decimal:
+    basis = tx_line.debit if tx_line.debit > Decimal("0.00") else tx_line.credit
+    rate = rate_on(tax_code, on)
+    amount = compute_tax(basis, rate)
+    set_tax_information(tx_line, tax_code=tax_code, rate=rate, basis=basis, amount=amount)
+    return amount
 
 
 def kr(amount: str) -> Decimal:
@@ -271,7 +278,7 @@ def test_compute_tax_rounds_half_up_to_ore() -> None:
 
 def test_apply_tax_puts_the_amount_on_the_lines_own_side() -> None:
     sale = line("2", credit="10000.00")
-    amount = apply_tax(sale, mva_code(), date(2026, 8, 1))
+    amount = _apply_tax(sale, mva_code(), date(2026, 8, 1))
     assert amount == kr("2500.00")
     assert sale.credit_tax_amount == kr("2500.00")
     # 0.00 rather than NULL: SAF-T requires both elements once TaxInformation
@@ -285,7 +292,7 @@ def test_apply_tax_snapshots_the_rate() -> None:
     """Changing the rate table later must not rewrite a posted line."""
     code = mva_code()
     sale = line("2", credit="10000.00")
-    apply_tax(sale, code, date(2026, 8, 1))
+    _apply_tax(sale, code, date(2026, 8, 1))
 
     code.rates.append(TaxRate(valid_from=date(2026, 9, 1), rate=Decimal("0.300000")))
 
@@ -298,7 +305,7 @@ def test_realistic_sales_voucher_with_vat_balances() -> None:
     revenue = line("2", credit="10000.00", account_id=3000)
     output_vat = line("3", credit="2500.00", account_id=2700)
 
-    apply_tax(revenue, mva_code(), date(2026, 8, 1))
+    _apply_tax(revenue, mva_code(), date(2026, 8, 1))
 
     transaction = make_transaction(receivable, revenue, output_vat)
     post(transaction)
@@ -366,7 +373,7 @@ def test_a_line_is_allocated_in_full_once_per_dimension() -> None:
 
 def test_reversal_swaps_every_side() -> None:
     revenue = line("2", credit="10000.00", account_id=3000)
-    apply_tax(revenue, mva_code(), date(2026, 8, 1))
+    _apply_tax(revenue, mva_code(), date(2026, 8, 1))
     original = make_transaction(line("1", debit="10000.00", account_id=1500), revenue)
     post(original)
 
@@ -421,24 +428,3 @@ def test_a_draft_is_edited_not_reversed() -> None:
             period=9,
             financial_year=2026,
         )
-
-
-# --- Closing balances ----------------------------------------------------
-
-
-def test_closing_balance_nets_to_one_side() -> None:
-    assert derive_closing_balance(
-        opening_debit=kr("1000.00"),
-        opening_credit=kr("0.00"),
-        debit_total=kr("500.00"),
-        credit_total=kr("200.00"),
-    ) == (kr("1300.00"), kr("0.00"))
-
-
-def test_closing_balance_flips_when_credits_dominate() -> None:
-    assert derive_closing_balance(
-        opening_debit=kr("0.00"),
-        opening_credit=kr("100.00"),
-        debit_total=kr("50.00"),
-        credit_total=kr("500.00"),
-    ) == (kr("0.00"), kr("550.00"))

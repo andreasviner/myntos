@@ -356,9 +356,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     cursor: pointer;
   }
   .tab-btn[aria-selected='true'] {
-    background: var(--accent);
-    color: var(--accent-fg);
-    border-color: var(--accent);
+    background: var(--accent-fill);
+    color: var(--accent-fill-fg);
+    border-color: var(--accent-fill);
   }
   .card {
     border: 1px solid var(--card-border);
@@ -529,7 +529,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type ChecklistItemResult,
     type ChecklistKind,
     type CompanyContract,
-    type ContractKind,
   } from '../lib/api_spesial';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { refreshAfterWrite, refreshSafely, refreshFailedNotice } from '../lib/async_guards';

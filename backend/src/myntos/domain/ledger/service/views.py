@@ -10,6 +10,7 @@ from decimal import Decimal
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.domain._sql import ilike_pattern
 from myntos.domain.identity.models import AgentKey, User
 from myntos.domain.ledger import cashflow, dimensions
 from myntos.domain.ledger.cashflow import CashFlowDirection
@@ -595,12 +596,12 @@ async def list_cash_flows(
             .exists()
         )
     if search is not None and search.strip():
-        pattern = f"%{search.strip()}%"
+        pattern = ilike_pattern(search.strip())
         query = query.where(
             or_(
-                Transaction.description.ilike(pattern),
-                Transaction.transaction_id.ilike(pattern),
-                Transaction.source_document_id.ilike(pattern),
+                Transaction.description.ilike(pattern, escape="\\"),
+                Transaction.transaction_id.ilike(pattern, escape="\\"),
+                Transaction.source_document_id.ilike(pattern, escape="\\"),
             )
         )
     needs_post_filter = direction is not None or not include_reversed

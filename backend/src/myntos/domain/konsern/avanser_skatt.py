@@ -31,6 +31,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 from xml.etree import ElementTree as ET
 
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.domain.konsern.errors import InvalidKonsernDataError
 from myntos.domain.ledger.posting import quantize_money
 
@@ -98,8 +99,8 @@ def _dec(raw: Any, *, field: str, default: Decimal | None = None) -> Decimal:
         val = Decimal(str(raw).strip().replace(",", "."))
     except (InvalidOperation, ValueError) as exc:
         raise InvalidKonsernDataError(f"{field} må være et gyldig desimaltall") from exc
-    if not val.is_finite():
-        raise InvalidKonsernDataError(f"{field} må være et endelig tall")
+    if not val.is_finite() or abs(val.adjusted()) > 15:
+        raise InvalidKonsernDataError(f"{field} må være et endelig tall innenfor tillatt område")
     return val
 
 
@@ -767,8 +768,8 @@ def render_rf1321_xml(
     ET.SubElement(leveranse, "inntektsaar").text = str(financial_year)
 
     oppgavegiver = ET.SubElement(leveranse, "oppgavegiver")
-    ET.SubElement(oppgavegiver, "organisasjonsnummer").text = company_orgnr
-    ET.SubElement(oppgavegiver, "navn").text = company_name
+    ET.SubElement(oppgavegiver, "organisasjonsnummer").text = strip_illegal_xml_chars(company_orgnr)
+    ET.SubElement(oppgavegiver, "navn").text = strip_illegal_xml_chars(company_name)
 
     mottakere = ET.SubElement(leveranse, "mottakere")
     total_whole_kr = 0
@@ -777,10 +778,10 @@ def render_rf1321_xml(
         total_whole_kr += whole_kr
         mottaker = ET.SubElement(mottakere, "mottaker")
         if row.orgnr:
-            ET.SubElement(mottaker, "organisasjonsnummer").text = row.orgnr
-        ET.SubElement(mottaker, "navn").text = row.name
+            ET.SubElement(mottaker, "organisasjonsnummer").text = strip_illegal_xml_chars(row.orgnr)
+        ET.SubElement(mottaker, "navn").text = strip_illegal_xml_chars(row.name)
         if row.address:
-            ET.SubElement(mottaker, "adresse").text = row.address
+            ET.SubElement(mottaker, "adresse").text = strip_illegal_xml_chars(row.address)
         ET.SubElement(mottaker, "utbetaltBeloepEksMva").text = str(whole_kr)
         ET.SubElement(mottaker, "antallBilag").text = str(row.voucher_count)
 

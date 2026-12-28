@@ -47,6 +47,8 @@ async def list_registreringer(
     til: Annotated[date | None, Query()] = None,
     ufakturert_only: Annotated[bool, Query()] = False,
     billable_only: Annotated[bool, Query()] = False,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[TimeEntryResponse]:
     """List time entries (timeregistreringer) for the company, newest date first.
 
@@ -55,6 +57,7 @@ async def list_registreringer(
     ``overtid_50``, ``overtid_100``, ``kveld_helg``, ``avspasering``), date
     range ``fra`` / ``til`` (ISO ``YYYY-MM-DD``), ``ufakturert_only=true``
     (entries not yet linked to an invoice), and ``billable_only=true``.
+    Paginate with ``limit`` (1 to 500, default 100) and ``offset``.
     Requires ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
@@ -68,6 +71,8 @@ async def list_registreringer(
         date_to=til,
         unbilled_only=ufakturert_only,
         billable_only=billable_only,
+        limit=limit,
+        offset=offset,
     )
     names = await timer_service.resolve_user_names(db, [item.user_id for item in entries])
     return [_entry_response(item, names) for item in entries]
@@ -226,13 +231,16 @@ async def list_viderefakturering(
     db: DbSession,
     project_id: Annotated[int | None, Query()] = None,
     ufakturert_only: Annotated[bool, Query()] = False,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[RebillExpenseResponse]:
     """List project outlays marked for re-invoicing (viderefakturering).
 
     Each item includes ``cost_amount``, ``markup_percent``, the computed
     ``billable_amount`` ex VAT, ``tax_code``, optional ``transaction_pk``
     pointing at the underlying ledger voucher, and ``invoiced_document_id``
-    once billed. Requires ``ledger:read``.
+    once billed. Paginate with ``limit`` (1 to 500, default 100) and
+    ``offset``. Requires ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     items = await timer_service.list_rebill_expenses(
@@ -240,6 +248,8 @@ async def list_viderefakturering(
         company=context.company,
         project_id=project_id,
         unbilled_only=ufakturert_only,
+        limit=limit,
+        offset=offset,
     )
     return [_expense_response(item) for item in items]
 

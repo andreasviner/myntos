@@ -40,9 +40,12 @@ import '../styles/legal-personvern.css';
  * 2026), skrevet ut fra frontend/src/lib/kiinput.ts og frontend/src/lib/analyse.ts;
  * ordlyden må gjennomgås av eieren før publisering. Det samme gjelder dagen Mynt
  * sist vinket (`myntos.mynt-vinket`, 23. desember 2026), skrevet ut fra
- * frontend/src/lib/mynt_overview.ts.
+ * frontend/src/lib/mynt_overview.ts. Det samme gjelder at dokumentene på bilagene leses og
+ * lagres for «Analyse» (24. desember 2026), og den tekniske loggen over KI-arbeid i
+ * bakgrunnen (25. desember 2026), skrevet ut fra Analyse-modulen i `myntos-ki`;
+ * ordlyden må gjennomgås av eieren før publisering.
  */
-const oppdatert = '23. desember 2026';
+const oppdatert = '25. desember 2026';
 
 const grunnlag = PERSONVERN_GRUNNLAG;
 
@@ -291,9 +294,10 @@ const toc = [
       etter at feilen sist skjedde.
     </li>
     <li>
-      <strong>Anonyme KI-spørsmål:</strong> spørsmål stilt i Myntos sine KI-bokser lagres kun i
-      maskert og anonym form (uten bruker, selskap, IP-adresse, navn, kontaktopplysninger eller
-      beløp) for å forbedre tjenesten, og slettes automatisk etter 30 dager.
+      <strong>Anonyme KI-spørsmål:</strong> spørsmål stilt i Myntos sine KI-bokser og på «Analyse»
+      lagres kun i maskert og anonym form (uten bruker, selskap, IP-adresse, navn,
+      kontaktopplysninger eller beløp) for å forbedre tjenesten, og slettes automatisk etter 30
+      dager.
     </li>
     <li>
       <strong>Øktopplysninger (IP og nettleser):</strong> beholdes en periode etter utlogging
@@ -314,11 +318,19 @@ const toc = [
       hvis navnet ditt uansett blir stående på noe du har ført.
     </li>
     <li>
-      <strong>KI-analysene (sammendrag og merker per bilag, rapporter fra «Dyp KI-analyse» og «KI-revisor», og avviste funn):</strong>
-      lagres i databasen vår i EØS så lenge selskapet finnes i Myntos, og slettes sammen med
-      selskapet og bilagene når selskapet slettes for godt. Når KI er slått av for selskapet, leses
-      ingen nye bilag, «Dyp KI-analyse» og «KI-revisor» kan ikke startes, og ingenting av det som er
+      <strong>KI-analysene (sammendrag og merker per bilag, det som er lest fra dokumentene, rapporter fra «Dyp analyse» og «KI-revisor», og avviste funn):</strong>
+      lagres i databasen vår i EØS så lenge selskapet finnes i Myntos, eller til en administrator
+      sletter dem med «Slett KI-analysene» på «Analyse». De slettes også sammen med selskapet og
+      bilagene når selskapet slettes for godt. Når KI er slått av for selskapet, leses
+      ingen nye bilag, «Dyp analyse» og «KI-revisor» kan ikke startes, og ingenting av det som er
       lagret brukes på «Analyse».
+    </li>
+    <li>
+      <strong>Teknisk logg over KI-arbeid i bakgrunnen:</strong> hvilket steg, hvor lang tid det
+      tok, hvilken modell, eventuell feilkode og dokumentets interne nummer, knyttet til selskapets
+      kjøring, men aldri innhold. Slettes automatisk etter 30 dager, og med en gang hvis en
+      administrator sletter KI-analysene. Hva slags kjøring det var, når den gikk og hvordan den
+      endte, lagres sammen med KI-analysene.
     </li>
     <li>
       <strong>Tekniske innloggingsforsøk og utløpte invitasjoner:</strong> kortlevde, og ryddes

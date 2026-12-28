@@ -102,6 +102,7 @@ export async function loadRouteBundle(pathname: string): Promise<TranslationBund
     path === '/glemt-passord/' ||
     path === '/nytt-passord/' ||
     path === '/bekreft-epost/' ||
+    path === '/bekreft-epostbytte/' ||
     path === '/frigjor-epost/' ||
     path === '/bytt-til-epost/' ||
     path === '/fullfor-registrering/' ||

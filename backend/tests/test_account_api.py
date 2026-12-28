@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from myntos.auth.devices import describe_device
 from myntos.core.clock import utc_now
-from tests.conftest import PASSWORD, join_company, register, write
+from tests.conftest import PASSWORD, join_company, login_with_password, register, write
 from tests.test_cashflow_api import PDF_BYTES, create_company, listing, record, upload
 
 KARI = "kari@example.no"
@@ -58,9 +58,11 @@ def bearer(client: TestClient, email: str, *, user_agent: str = "testclient") ->
     A bearer token rather than the cookie, so one test client can hold several
     sessions, for several people, without each sign-in replacing the last.
     """
-    response = client.post(
-        "/api/v1/auth/login",
-        json={"email": email, "password": PASSWORD, "issue_bearer_token": True},
+    response = login_with_password(
+        client,
+        email,
+        PASSWORD,
+        issue_bearer_token=True,
         headers={"User-Agent": user_agent},
     )
     assert response.status_code == 200, response.text
@@ -69,9 +71,7 @@ def bearer(client: TestClient, email: str, *, user_agent: str = "testclient") ->
 
 def sign_in(client: TestClient, email: str) -> None:
     write(client, "POST", "/api/v1/auth/logout")
-    response = write(
-        client, "POST", "/api/v1/auth/login", json={"email": email, "password": PASSWORD}
-    )
+    response = login_with_password(client, email, PASSWORD)
     assert response.status_code == 200, response.text
 
 

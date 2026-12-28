@@ -153,7 +153,7 @@ async def rate_for(currency_code: str, *, on: date) -> Rate:
     code = currency_code.upper()
     if code == "NOK":
         return Rate(currency_code="NOK", quoted_on=on, kroner_per_unit=Decimal(1))
-    if len(code) != 3 or not code.isalpha():
+    if len(code) != 3 or not code.isascii() or not code.isalpha():
         raise RateUnavailableError(f"{currency_code} er ikke en valutakode")
 
     cached = _CACHE.get((code, on))
@@ -167,7 +167,9 @@ async def rate_for(currency_code: str, *, on: date) -> Rate:
         "locale": "en",
     }
     try:
-        async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
+        async with httpx.AsyncClient(
+            timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False
+        ) as client:
             response = await client.get(f"{BASE_URL}/B.{code}.NOK.SP", params=params)
             # 404 is Norges Bank's answer for a currency it does not quote, and
             # is no more of an error here than an empty window is.

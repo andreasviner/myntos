@@ -1743,15 +1743,14 @@ def test_as_kontroll_async_poll_and_hent_fjoraret_use_systembruker_without_id_po
     assert started.status_code == 202, started.text
     assert started.json()["job_id"] == async_job_id
 
-    poll_one = client.get(
-        f"/api/v1/companies/{company['id']}/skattemelding/{LAST_YEAR}/validering-jobb/{async_job_id}"
+    poll_url = (
+        f"/api/v1/companies/{company['id']}/skattemelding/{LAST_YEAR}"
+        f"/validering-jobb/{async_job_id}/oppdater"
     )
+    poll_one = write(client, "POST", poll_url)
     assert poll_one.status_code == 200, poll_one.text
     assert poll_one.json()["status"] == "running"
-
-    poll_two = client.get(
-        f"/api/v1/companies/{company['id']}/skattemelding/{LAST_YEAR}/validering-jobb/{async_job_id}"
-    )
+    poll_two = write(client, "POST", poll_url)
     assert poll_two.status_code == 200, poll_two.text
     assert poll_two.json()["status"] == "completed"
     assert poll_two.json()["filing"]["status"] == "validert"
@@ -1878,12 +1877,11 @@ def test_as_without_systembruker_and_enk_with_systembruker_still_require_id_port
         ).status_code
         == 409
     )
-    assert (
-        client.get(
-            f"/api/v1/companies/{as_company['id']}/skattemelding/{LAST_YEAR}/validering-jobb/{as_job}"
-        ).status_code
-        == 409
+    as_poll = (
+        f"/api/v1/companies/{as_company['id']}/skattemelding/{LAST_YEAR}"
+        f"/validering-jobb/{as_job}/oppdater"
     )
+    assert write(client, "POST", as_poll).status_code == 409
 
     # ENK even WITH approved systembruker: all three endpoints require ID-porten (409).
     enk_job = insert_skattemelding_validation_job(client, enk["id"], year=LAST_YEAR)
@@ -1905,10 +1903,9 @@ def test_as_without_systembruker_and_enk_with_systembruker_still_require_id_port
         ).status_code
         == 409
     )
-    assert (
-        client.get(
-            f"/api/v1/companies/{enk['id']}/skattemelding/{LAST_YEAR}/validering-jobb/{enk_job}"
-        ).status_code
-        == 409
+    enk_poll = (
+        f"/api/v1/companies/{enk['id']}/skattemelding/{LAST_YEAR}"
+        f"/validering-jobb/{enk_job}/oppdater"
     )
+    assert write(client, "POST", enk_poll).status_code == 409
     assert provider.calls == []

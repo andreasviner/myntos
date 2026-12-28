@@ -72,18 +72,6 @@ from myntos.saft.archive import unique_arcname as _unique_arcname
 from myntos.saft.check import Severity
 from myntos.saft.models import ImportedDocument
 from myntos.saft.section_7_5 import (
-    CONTENT_WIDTH as CONTENT_WIDTH,
-)
-from myntos.saft.section_7_5 import (
-    RIGHT_X as RIGHT_X,
-)
-from myntos.saft.section_7_5 import (
-    _address_lines as _address_lines,
-)
-from myntos.saft.section_7_5 import (
-    _section_7_5_blocks as _section_7_5_blocks,
-)
-from myntos.saft.section_7_5 import (
     render_section_7_5_pdf as render_section_7_5_pdf,
 )
 from myntos.saft.section_7_5 import (
@@ -158,12 +146,17 @@ async def build_complete_export(
     company: Company,
     exported_by: User,
     exported_at: datetime | None = None,
+    include_unmasked_fnr_filings: bool = True,
 ) -> CompleteExport:
     """Assemble the complete repatriation ZIP for ``company``.
 
     Every database query filters explicitly on ``company.id`` so another
     company's vouchers, attachments, invoices, bank statements, filings, or
-    imported documents can never enter the archive.
+    imported documents can never enter the archive. When
+    ``include_unmasked_fnr_filings`` is ``False``, raw-fødselsnummer filing XMLs
+    (``a02.xml``, RF-1086 ``underskjema_*``, and ENK ``skattemelding`` files)
+    are omitted so read-only callers lacking ``LEDGER_WRITE`` never receive
+    unmasked national IDs.
     """
     moment = exported_at or utc_now()
     zip_time = _zip_datetime(moment)
@@ -494,6 +487,7 @@ async def build_complete_export(
                         )
                         warnings.append(f"Mangler MVA-dokument id {mva_doc.id}.")
 
+            is_enk_company = (company.organisation_form or "").strip().upper() == "ENK"
             skatt_filings = list(
                 await db.scalars(
                     select(SkattemeldingFiling)
@@ -503,6 +497,14 @@ async def build_complete_export(
                 )
             )
             for skatt_filing in skatt_filings:
+                is_enk_filing = is_enk_company or (
+                    isinstance(skatt_filing.answers, dict)
+                    and "naeringstype" in skatt_filing.answers
+                )
+                if is_enk_filing and not include_unmasked_fnr_filings:
+                    # ENK skattemelding XML/validation/receipts carry the owner's
+                    # unmasked 11-digit fødselsnummer and personal tax prefill.
+                    continue
                 prefix = f"innleveringer/skattemelding/{skatt_filing.year}-id{skatt_filing.id}"
                 if skatt_filing.request_xml:
                     add_bytes(
@@ -556,6 +558,12 @@ async def build_complete_export(
                         section="innleveringer",
                     )
                 for rf_doc in rf1086_filing.documents:
+                    if not include_unmasked_fnr_filings and (
+                        rf_doc.document_type.lower().startswith("underskjema")
+                        or rf_doc.filename.lower().startswith("underskjema")
+                    ):
+                        # RF-1086-U underskjema XMLs contain unmasked shareholder fnr.
+                        continue
                     safe_type = sanitise_filename(rf_doc.document_type)
                     safe_name = sanitise_filename(rf_doc.filename)
                     target = f"{prefix}/{safe_type}_{safe_name}"
@@ -597,6 +605,12 @@ async def build_complete_export(
                         section="innleveringer",
                     )
                 for aars_doc in aars_filing.documents:
+                    if not include_unmasked_fnr_filings and (
+                        aars_doc.document_type.lower() == "signatur_json"
+                        or "signatur" in aars_doc.filename.lower()
+                    ):
+                        # Signature JSON holds unmasked 11-digit board personNumber.
+                        continue
                     safe_type = sanitise_filename(aars_doc.document_type)
                     safe_name = sanitise_filename(aars_doc.filename)
                     target = f"{prefix}/{safe_type}_{safe_name}"
@@ -660,7 +674,7 @@ async def build_complete_export(
             )
             for am_sub in amelding_subs:
                 prefix = f"innleveringer/amelding/{am_sub.period}-id{am_sub.id}"
-                if am_sub.a02_xml_storage_key:
+                if include_unmasked_fnr_filings and am_sub.a02_xml_storage_key:
                     content, missing_note = await _load_or_missing(
                         storage,
                         am_sub.a02_xml_storage_key,
@@ -675,7 +689,7 @@ async def build_complete_export(
                             section="innleveringer",
                         )
                         warnings.append(f"Mangler A02 XML for a-melding id {am_sub.id}.")
-                if am_sub.a03_storage_key:
+                if include_unmasked_fnr_filings and am_sub.a03_storage_key:
                     content, missing_note = await _load_or_missing(
                         storage,
                         am_sub.a03_storage_key,

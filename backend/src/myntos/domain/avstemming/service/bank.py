@@ -176,17 +176,17 @@ async def _check_bank(
     if not include_psd2:
         stmt_query = stmt_query.join(
             BankStatementFile, BankStatementFile.id == BankStatement.file_id
-        ).where(BankStatementFile.camt_version != "ztl-v2")
+        ).where(BankStatementFile.camt_version.notin_(open_banking.psd2_statement_formats()))
     statements = list(
         await db.scalars(
-            stmt_query.options(selectinload(BankStatement.bank_account)).order_by(
-                BankStatement.to_date.desc(), BankStatement.id.desc()
-            )
+            stmt_query.options(
+                selectinload(BankStatement.bank_account), selectinload(BankStatement.file)
+            ).order_by(BankStatement.to_date.desc(), BankStatement.id.desc())
         )
     )
     latest_per_account: dict[int, BankStatement] = {}
     for stmt in statements:
-        if not stmt.has_verified_balance:
+        if not bank_service.has_known_balance(stmt):
             continue
         latest_per_account.setdefault(stmt.bank_account_id, stmt)
 
@@ -199,7 +199,7 @@ async def _check_bank(
         unmatched_query = (
             unmatched_query.join(BankStatement, BankStatement.id == BankStatementLine.statement_id)
             .join(BankStatementFile, BankStatementFile.id == BankStatement.file_id)
-            .where(BankStatementFile.camt_version != "ztl-v2")
+            .where(BankStatementFile.camt_version.notin_(open_banking.psd2_statement_formats()))
         )
     unmatched_rows = list(
         await db.scalars(
@@ -301,12 +301,12 @@ async def _check_bank(
         missing_issues: list[str] = []
         if has_unverified_statements:
             summary_text = (
-                f"{len(statements)} CSV-kontoutskrift(er) uten bekreftet saldokolonne er importert "
+                f"{len(statements)} kontoutskrift(er) uten bekreftet saldo er importert "
                 f"per {as_of:%d.%m.%Y}. Hovedbok {accounts_label} viser {_fmt_nok(gl_bank_total)}."
             )
             missing_issues.append(
-                "Importerte CSV-kontoutskrifter mangler bekreftet sluttbeholdning. Importer en "
-                "camt.053-fil, en CSV-fil med saldokolonne eller koble banken med PSD2 for å "
+                "De importerte kontoutskriftene mangler bekreftet sluttbeholdning. Importer en "
+                "camt.053-fil eller en CSV-fil med saldokolonne, eller koble til banken, for å "
                 "dokumentere banksaldoen."
             )
             if unmatched_count > 0:
@@ -320,8 +320,8 @@ async def _check_bank(
                 f"Hovedbok {accounts_label} viser {_fmt_nok(gl_bank_total)}."
             )
             missing_issues.append(
-                "Last opp camt.053- eller CSV-kontoutskrift fra banken (eller koble banken med "
-                "PSD2) for å dokumentere banksaldoen."
+                "Last opp camt.053- eller CSV-kontoutskrift fra banken (eller koble til banken) "
+                "for å dokumentere banksaldoen."
             )
         check = ReconciliationCheck(
             code="bank",

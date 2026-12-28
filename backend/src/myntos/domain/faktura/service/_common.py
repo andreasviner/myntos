@@ -132,17 +132,18 @@ async def list_documents(
     if to_date is not None:
         query = query.where(SalesDocument.issue_date <= to_date)
     if search is not None and search.strip():
-        pattern = f"%{search.strip()}%"
+        escaped = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
         query = query.where(
             or_(
-                SalesDocument.document_number.ilike(pattern),
-                SalesDocument.buyer_name.ilike(pattern),
-                SalesDocument.buyer_orgnr.ilike(pattern),
-                SalesDocument.payment_reference.ilike(pattern),
-                SalesDocument.buyer_reference.ilike(pattern),
-                SalesDocument.order_reference.ilike(pattern),
-                SalesDocument.sales_order_reference.ilike(pattern),
-                SalesDocument.project_reference.ilike(pattern),
+                SalesDocument.document_number.ilike(pattern, escape="\\"),
+                SalesDocument.buyer_name.ilike(pattern, escape="\\"),
+                SalesDocument.buyer_orgnr.ilike(pattern, escape="\\"),
+                SalesDocument.payment_reference.ilike(pattern, escape="\\"),
+                SalesDocument.buyer_reference.ilike(pattern, escape="\\"),
+                SalesDocument.order_reference.ilike(pattern, escape="\\"),
+                SalesDocument.sales_order_reference.ilike(pattern, escape="\\"),
+                SalesDocument.project_reference.ilike(pattern, escape="\\"),
             )
         )
     query = query.order_by(SalesDocument.id.desc())
@@ -184,18 +185,6 @@ async def credit_summaries(
         )
         for invoice_id, cn_list in grouped.items()
     }
-
-
-async def credited_by(db: AsyncSession, document_pks: Sequence[int]) -> dict[int, int]:
-    """``{invoice id: latest credit note id}`` for the given documents."""
-    if not document_pks:
-        return {}
-    rows = await db.execute(
-        select(SalesDocument.credits_document_pk, SalesDocument.id)
-        .where(SalesDocument.credits_document_pk.in_(document_pks))
-        .order_by(SalesDocument.id)
-    )
-    return {credited: note for credited, note in rows if credited is not None}
 
 
 def _assert_draft(document: SalesDocument) -> None:

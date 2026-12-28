@@ -91,8 +91,8 @@ export function renderCompactDraftCard(
   if (options.invoiceEmail?.trim()) {
     bannerWarnings.push(
       t(
-        `Faktura-e-post fra teksten: ${options.invoiceEmail.trim()} (oppgis ved eventuell e-postutsending).`,
-        `Invoice email from text: ${options.invoiceEmail.trim()} (enter if sending by email).`,
+        `Faktura-e-post: ${options.invoiceEmail.trim()} (brukes ved e-postutsending).`,
+        `Invoice email: ${options.invoiceEmail.trim()} (used when sending by email).`,
       ),
     );
   }

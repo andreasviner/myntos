@@ -8,7 +8,7 @@
  * strings straight through to `lib/charts.ts`.
  */
 
-import { normaliseAmount } from './amount';
+import { formatOreBigInt, parseOreBigInt } from './amount';
 import type {
   CashForecast,
   CashForecastCategory,
@@ -46,23 +46,12 @@ const MONTHS_NB = [
 
 /** Parse a backend decimal string into exact integer øre (BigInt). */
 export function parseOre(raw: string): bigint {
-  const norm = normaliseAmount(raw, 2);
-  if (norm === null) return 0n;
-  const negative = norm.startsWith('-');
-  const unsigned = negative ? norm.slice(1) : norm;
-  const [wholePart = '0', fracPart = ''] = unsigned.split('.');
-  const fracPadded = (fracPart + '00').slice(0, 2);
-  const magnitude = BigInt(wholePart) * 100n + BigInt(fracPadded);
-  return negative && magnitude !== 0n ? -magnitude : magnitude;
+  return parseOreBigInt(raw);
 }
 
 /** Format integer øre back to a canonical 2-decimal string (e.g. "-1250.50"). */
 export function formatOre(ore: bigint): string {
-  const negative = ore < 0n;
-  const abs = negative ? -ore : ore;
-  const whole = abs / 100n;
-  const frac = (abs % 100n).toString().padStart(2, '0');
-  return `${negative ? '-' : ''}${whole}.${frac}`;
+  return formatOreBigInt(ore);
 }
 
 /** Format a signed monetary amount with an explicit + prefix when strictly positive. */
@@ -100,16 +89,6 @@ export function filterEventsByCategory(
   return events.filter((ev) => ev.category === category);
 }
 
-/** Group chronological events by YYYY-MM month with exact øre subtotals. */
-export interface EventMonthBucket {
-  period: string;
-  label: string;
-  inflows: string;
-  outflows: string;
-  net: string;
-  events: CashForecastEvent[];
-}
-
 export function monthLabel(period: string): string {
   const match = /^(\d{4})-(\d{2})$/.exec(period);
   if (match === null) return period;
@@ -117,40 +96,6 @@ export function monthLabel(period: string): string {
   const idx = Number(match[2]) - 1;
   const name = MONTHS_NB[idx];
   return name !== undefined ? `${name} ${year}` : period;
-}
-
-export function groupEventsByMonth(events: readonly CashForecastEvent[]): EventMonthBucket[] {
-  const order: string[] = [];
-  const buckets = new Map<
-    string,
-    { inflows: bigint; outflows: bigint; events: CashForecastEvent[] }
-  >();
-
-  for (const ev of events) {
-    const period = ev.event_date.slice(0, 7);
-    let bucket = buckets.get(period);
-    if (bucket === undefined) {
-      bucket = { inflows: 0n, outflows: 0n, events: [] };
-      buckets.set(period, bucket);
-      order.push(period);
-    }
-    const ore = parseOre(ev.amount);
-    if (ore >= 0n) bucket.inflows += ore;
-    else bucket.outflows += -ore;
-    bucket.events.push(ev);
-  }
-
-  return order.map((period) => {
-    const bucket = buckets.get(period)!;
-    return {
-      period,
-      label: monthLabel(period),
-      inflows: formatOre(bucket.inflows),
-      outflows: formatOre(bucket.outflows),
-      net: formatOre(bucket.inflows - bucket.outflows),
-      events: bucket.events,
-    };
-  });
 }
 
 /** Select the active timeline points for the chosen granularity. */

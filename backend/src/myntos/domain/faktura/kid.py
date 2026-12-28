@@ -97,6 +97,35 @@ DEFAULT_OPAQUE_LENGTH = 10
 MAX_LENGTH = 25
 
 _DIGITS = re.compile(r"\d+")
+_TEST_PREFIX_RE = re.compile(r"^\s*TEST-", re.ASCII)
+_PREFIX_BEFORE_YEAR = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,7}?(?=(?:19|20)\d{2}-\d+$)", re.ASCII)
+_PREFIX_WITH_HYPHEN = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,7}-", re.ASCII)
+_PREFIX_ALPHA = re.compile(r"^[A-Za-z]{1,8}(?=\d)", re.ASCII)
+
+
+def _strip_alphanumeric_prefix(document_number: str, *, prefix: str = "") -> str:
+    """Strip an optional leading ``TEST-`` and/or custom prefix like ``INV-``, ``INV``, or ``B2B1``.
+
+    Uses the company's configured ``prefix`` first when supplied so digit-bearing
+    non-hyphen prefixes (e.g. ``B2B1`` + ``0001``) never leak digits into KIDs.
+    Fallback stripping stops before a 4-digit year (``(?:19|20)\\d{2}-\\d+$``) so
+    non-hyphen yearly numbers such as ``INV2026-0001`` keep their year intact and
+    cannot collide with ``INV2027-0001``.
+    """
+    core = _TEST_PREFIX_RE.sub("", document_number, count=1).strip()
+    clean_prefix = prefix.strip()
+    if clean_prefix and core.upper().startswith(clean_prefix.upper()):
+        candidate = core[len(clean_prefix) :]
+        if _DIGITS.search(candidate):
+            return candidate
+    if core and not core[0].isdigit():
+        for pattern in (_PREFIX_BEFORE_YEAR, _PREFIX_WITH_HYPHEN, _PREFIX_ALPHA):
+            match = pattern.match(core)
+            if match is not None:
+                candidate = core[match.end() :]
+                if _DIGITS.search(candidate):
+                    return candidate
+    return core or document_number
 
 
 @dataclass(frozen=True)
@@ -398,6 +427,7 @@ def build(
     kid_format: KidFormat = DEFAULT_KID_FORMAT,
     kid_length: int | None = None,
     modulus: KidModulus = DEFAULT_KID_MODULUS,
+    prefix: str = "",
 ) -> str:
     """Build a complete KID according to the chosen format, fixed/variable length, and modulus.
 
@@ -421,7 +451,8 @@ def build(
             length=cfg.effective_length or DEFAULT_OPAQUE_LENGTH,
             modulus=cfg.modulus,
         )
-    number = _digits_of(document_number).lstrip("0") or "0"
+    core_number = _strip_alphanumeric_prefix(document_number, prefix=prefix)
+    number = _digits_of(core_number).lstrip("0") or "0"
 
     if cfg.kid_format == "dato_faktura":
         date_prefix = issue_date.strftime("%Y%m%d")
@@ -434,11 +465,25 @@ def build(
         prefix_len = len(date_prefix)
     elif cfg.kid_format == "aar_faktura":
         year_prefix = issue_date.strftime("%Y")
-        # Avoid repeating the year when using yearly invoice numbers like "2026-0001".
-        year_sep_match = re.match(rf"^\s*{re.escape(year_prefix)}\D+(\d+)\s*$", document_number)
-        year_number = (
-            year_sep_match.group(1).lstrip("0") or "0" if year_sep_match is not None else number
+        # Avoid repeating the year when using yearly invoice numbers like
+        # "2026-0001", "INV-2026-0001", "INV2026-0001", or unseparated
+        # "20260001" / "F20260001" (year_separator="").
+        year_sep_match = re.match(
+            rf"^\s*(?:[A-Za-z][A-Za-z0-9]{{0,7}})?{re.escape(year_prefix)}\D+(\d+)\s*$",
+            core_number,
         )
+        if year_sep_match is not None:
+            year_number = year_sep_match.group(1).lstrip("0") or "0"
+        else:
+            stripped_core = core_number.strip()
+            if (
+                stripped_core.isdigit()
+                and len(stripped_core) >= 6
+                and stripped_core.startswith(year_prefix)
+            ):
+                year_number = stripped_core[len(year_prefix) :].lstrip("0") or "0"
+            else:
+                year_number = number
         if cfg.kid_length is None:
             max_number_digits = MAX_LENGTH - 1 - len(year_prefix)
             base = year_prefix + year_number[-max_number_digits:]
@@ -492,6 +537,7 @@ def for_document_number(
     *,
     issue_date: date,
     config: KidConfig | None = None,
+    prefix: str = "",
 ) -> str:
     """The KID an invoice numbered ``document_number`` issued on ``issue_date`` gets.
 
@@ -509,6 +555,7 @@ def for_document_number(
         kid_format=cfg.kid_format,
         kid_length=cfg.kid_length,
         modulus=cfg.modulus,
+        prefix=prefix,
     )
 
 
@@ -517,6 +564,7 @@ def preview_for_next(
     *,
     issue_date: date,
     config: KidConfig | None = None,
+    prefix: str = "",
 ) -> str:
     """The KID the next invoice would get if issued on ``issue_date``.
 
@@ -533,4 +581,5 @@ def preview_for_next(
         kid_format=cfg.kid_format,
         kid_length=cfg.kid_length,
         modulus=cfg.modulus,
+        prefix=prefix,
     )

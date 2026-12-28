@@ -124,18 +124,50 @@ describe('ansatt api client', () => {
     expect(reports).toContain('api_unexpected_5xx');
   });
 
-  it('blocks requestBlob on wrong company and returns Blob on valid response', async () => {
+  it('blocks requestBlob on wrong company, validates expectedContentType, and coerces active MIME types', async () => {
     setActiveCompany(makeCompany(7));
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(new Uint8Array([37, 80, 68, 70]), { status: 200 })),
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('html-mismatch')) {
+          return new Response('<html>not a pdf</html>', {
+            status: 200,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          });
+        }
+        if (url.includes('svg-active')) {
+          return new Response('<svg/>', {
+            status: 200,
+            headers: { 'Content-Type': 'image/svg+xml' },
+          });
+        }
+        return new Response(new Uint8Array([37, 80, 68, 70]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/pdf; charset=binary' },
+        });
+      }),
     );
 
     await expect(requestBlob('/api/v1/companies/8/min-lonn/slipp/1/pdf')).rejects.toBeInstanceOf(
       WrongCompanyError,
     );
-    const blob = await requestBlob('/api/v1/companies/7/min-lonn/slipp/1/pdf');
+    await expect(
+      requestBlob('/api/v1/companies/7/min-lonn/slipp/1/pdf?html-mismatch=1', {
+        expectedContentType: 'application/pdf',
+      }),
+    ).rejects.toMatchObject({ name: 'ApiError', code: 'invalid_content_type' });
+    const blob = await requestBlob('/api/v1/companies/7/min-lonn/slipp/1/pdf', {
+      expectedContentType: 'application/pdf',
+    });
     expect(blob.size).toBe(4);
+    expect(blob.type).toBe('application/pdf');
+
+    // Without expectedContentType, scriptable MIME types are downgraded to octet-stream
+    const coercedHtml = await requestBlob('/api/v1/companies/7/min-lonn/slipp/1/pdf?html-mismatch=1');
+    expect(coercedHtml.type).toBe('application/octet-stream');
+    const coercedSvg = await requestBlob('/api/v1/companies/7/min-lonn/slipp/1/pdf?svg-active=1');
+    expect(coercedSvg.type).toBe('application/octet-stream');
   });
 
   it('parses CRLF SSE streams, flushes trailing frames, handles corrupt JSON, and detects truncation', async () => {

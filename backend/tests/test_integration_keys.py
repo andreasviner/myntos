@@ -576,4 +576,5 @@ def test_exactly_the_invoicing_routes_are_open_to_integrations() -> None:
         ("GET", company + "/peppol/mottaker"),
         ("POST", invoice + "/send"),
         ("GET", invoice + "/forsendelse"),
+        ("POST", invoice + "/forsendelse/oppdater"),
     }

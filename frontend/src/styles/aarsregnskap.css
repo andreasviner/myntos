@@ -181,9 +181,9 @@
   border-color: var(--border-strong);
 }
 .aarsregnskap-page .tab-btn[aria-selected='true'] {
-  background: var(--accent);
-  color: var(--accent-fg);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  color: var(--accent-fill-fg);
+  border-color: var(--accent-fill);
 }
 .aarsregnskap-page .tab-btn:focus-visible {
   outline: 2px solid var(--accent);

@@ -156,6 +156,7 @@ def microsoft_well_known(tenant: str) -> str:
 # Idura's ``identityscheme`` for Norwegian BankID, in both of its documented
 # token examples (https://docs.idura.app/verify/e-ids/norwegian-bankid/).
 IDURA_NORWEGIAN_BANKID = "nobankid-oidc"
+_DEFAULT_BANKID_ACR = "urn:grn:authn:no:bankid:substantial"
 
 
 def bankid_issuer(configured: str) -> str:
@@ -201,28 +202,36 @@ def bankid_profile(claims: dict[str, Any]) -> OidcProfile:
     if scheme is not None and scheme != IDURA_NORWEGIAN_BANKID:
         raise OidcError(f"the broker authenticated with '{scheme}', not Norwegian BankID")
 
-    expected_acr = get_settings().bankid_acr_values.strip()
-    if expected_acr:
-        for claim_name in ("acr", "authenticationtype"):
-            actual = claims.get(claim_name)
-            if actual is None:
-                continue
-            if not isinstance(actual, str) or not (
-                actual == expected_acr or actual.startswith(f"{expected_acr}:")
-            ):
-                raise OidcError(
-                    f"the broker authenticated with {claim_name}='{actual}', "
-                    f"which does not satisfy '{expected_acr}'"
-                )
+    expected_acr = get_settings().bankid_acr_values.strip() or _DEFAULT_BANKID_ACR
+    for claim_name in ("acr", "authenticationtype"):
+        actual = claims.get(claim_name)
+        if actual is None:
+            continue
+        if not isinstance(actual, str) or not (
+            actual == expected_acr or actual.startswith(f"{expected_acr}:")
+        ):
+            raise OidcError(
+                f"the broker authenticated with {claim_name}='{actual}', "
+                f"which does not satisfy '{expected_acr}'"
+            )
 
     auth_time = claims.get("auth_time")
     if auth_time is not None:
+        import math
+
         from myntos.core.clock import utc_now
 
         if not isinstance(auth_time, (int, float)) or isinstance(auth_time, bool):
             raise OidcError("id_token auth_time is invalid")
-        if utc_now().timestamp() - float(auth_time) > 600:
-            raise OidcError("id_token auth_time is stale for a fresh BankID authentication")
+        ts = float(auth_time)
+        if not math.isfinite(ts):
+            raise OidcError("id_token auth_time is invalid")
+        age = utc_now().timestamp() - ts
+        if age < -300 or age > 600:
+            raise OidcError(
+                "id_token auth_time is outside the acceptable freshness window "
+                "for a BankID authentication"
+            )
 
     if "socialno" in claims:
         logger.warning(
@@ -352,7 +361,7 @@ def _build(provider: IdentityProvider, settings: Settings) -> ProviderConfig | N
             client_secret=secret,
             signing_key=_bankid_key(settings),
             authorization_params={
-                "acr_values": settings.bankid_acr_values.strip(),
+                "acr_values": settings.bankid_acr_values.strip() or _DEFAULT_BANKID_ACR,
                 # A real BankID authentication every time, never a broker
                 # session reused silently. Deleting an account without a
                 # password trusts a login from the last ten minutes as proof

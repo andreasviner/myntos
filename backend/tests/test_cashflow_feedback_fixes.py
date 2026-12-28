@@ -585,3 +585,88 @@ def test_new_company_auto_opens_representation_and_gift_accounts(
     created = next(a for a in after["accounts"] if a["number"] == account_number)
     assert expected_name_part in created["description"]
     assert created["is_active"] is True
+
+
+def test_privatuttak_blocked_on_supplier_invoice_bank_rule_and_csv_import_for_as(
+    client: TestClient,
+) -> None:
+    """AS companies cannot bypass the privatuttak block via AP, bank rules, or CSV import."""
+    org_id = _org_id(client, "privatuttak-secondary@example.no")
+    as_company = _create_company(
+        client,
+        org_id,
+        orgnr="910000004",
+        name="Sekundær AS",
+        organisation_form="AS",
+    )
+    cid = as_company["id"]
+
+    sup = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/parties",
+        json={"party_type": "leverandor", "name": "Leverandør AS"},
+    )
+    assert sup.status_code == 201, sup.text
+    supplier_id = sup.json()["id"]
+
+    # 1. Supplier invoice onto 2400 with privatuttak -> 422 cash_flow_type_not_allowed.
+    ap_res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/leverandorfakturaer",
+        json={
+            "party_id": supplier_id,
+            "invoice_number": "PRIV-1",
+            "invoice_date": f"{THIS_YEAR}-05-01",
+            "due_date": f"{THIS_YEAR}-05-15",
+            "lines": [
+                {"type_code": "privatuttak", "gross_amount": "1000.00", "tax_code": "0"},
+            ],
+        },
+    )
+    assert ap_res.status_code == 422, ap_res.text
+    assert ap_res.json()["code"] == "cash_flow_type_not_allowed"
+
+    # 2. Bank rule with privatuttak -> 422 cash_flow_type_not_allowed.
+    rule_res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/bank/regler",
+        json={
+            "name": "Privatuttak til eier",
+            "direction": "ut",
+            "match_text": "Overføring eier",
+            "type_code": "privatuttak",
+            "tax_code": "0",
+        },
+    )
+    assert rule_res.status_code == 422, rule_res.text
+    assert rule_res.json()["code"] == "cash_flow_type_not_allowed"
+
+    # 3. Cashflow CSV import preview explains AS legal form rather than "deactivated account".
+    csv_bytes = (
+        f"dato;retning;kategori;belop_inkl_mva;mva_kode;beskrivelse\n"
+        f"{THIS_YEAR}-05-02;Ut;privatuttak;1000,00;0;Uttak\n"
+    ).encode()
+    imp_res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/cashflow/import/kontroll",
+        files=[("file", ("import.csv", csv_bytes, "text/csv"))],
+    )
+    assert imp_res.status_code == 200, imp_res.text
+    rows = imp_res.json()["rows"]
+    assert len(rows) == 1
+    assert rows[0]["status"] == "error"
+    assert "privatkonto (2060)" in rows[0]["message"]
+    assert "deaktivert" not in rows[0]["message"]
+
+
+def test_meta_errors_catalog_includes_product_has_stock_movements(client: TestClient) -> None:
+    """GET /api/v1/meta/errors publishes product_has_stock_movements (HTTP 409)."""
+    res = client.get("/api/v1/meta/errors")
+    assert res.status_code == 200, res.text
+    by_code = {item["code"]: item for item in res.json()["errors"]}
+    assert "product_has_stock_movements" in by_code
+    assert by_code["product_has_stock_movements"]["http_status"] == 409

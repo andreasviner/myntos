@@ -27,6 +27,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,6 +38,7 @@ from myntos.aksjonaer import service as aksjonaer_service
 from myntos.aksjonaer.models import AksjonaerFiling
 from myntos.amelding import builder as amelding_builder
 from myntos.amelding.models import AmeldingSubmission
+from myntos.auth._approval_fingerprints_ops import compute_ops_snapshots
 from myntos.domain.faktura.models import InvoiceReminder, InvoiceStatus, SalesDocument
 from myntos.domain.faktura.portal_models import AutoPurringPlan
 from myntos.domain.identity.models import User
@@ -63,6 +65,42 @@ def _str(value: Any) -> str | None:
     if value is None:
         return None
     return str(value)
+
+
+_INT_ADAPTER: TypeAdapter[int] = TypeAdapter(int)
+_BOOL_ADAPTER: TypeAdapter[bool] = TypeAdapter(bool)
+
+
+def coerce_body_int(raw: Any) -> int | None:
+    """Coerce JSON body integers identically to Pydantic v2 lax ``int`` validation.
+
+    Delegates directly to :class:`pydantic.TypeAdapter` so long zero-padded
+    strings, integral decimals, booleans, and non-canonical forms accepted by
+    FastAPI request schemas can never diverge from TOCTOU fingerprinting or
+    «Gjelder» card target resolution.
+    """
+    if raw is None:
+        return None
+    try:
+        return _INT_ADAPTER.validate_python(raw)
+    except (ValidationError, ValueError, TypeError):
+        return None
+
+
+def coerce_body_positive_int(raw: Any) -> int | None:
+    """Coerce a JSON body value to a strictly positive ``int`` (or ``None``)."""
+    value = coerce_body_int(raw)
+    return value if value is not None and value > 0 else None
+
+
+def coerce_body_bool(raw: Any) -> bool | None:
+    """Coerce JSON body booleans identically to Pydantic v2 lax ``bool`` validation."""
+    if raw is None:
+        return None
+    try:
+        return _BOOL_ADAPTER.validate_python(raw)
+    except (ValidationError, ValueError, TypeError):
+        return None
 
 
 def _json_safe(value: Any) -> Any:
@@ -119,12 +157,10 @@ async def _mva_body_snapshot(
     is_handled_error: Callable[[Exception], bool],
 ) -> list[dict[str, Any]]:
     """Snapshot the computed MVA melding for the target ``(aar, termin, naering)`` only."""
-    aar = parsed.get("aar")
-    termin_idx = parsed.get("termin")
+    aar = coerce_body_int(parsed.get("aar"))
+    termin_idx = coerce_body_int(parsed.get("termin"))
     naering_code = parsed.get("naering")
-    if not (isinstance(aar, int) and not isinstance(aar, bool)):
-        return []
-    if not (isinstance(termin_idx, int) and not isinstance(termin_idx, bool)):
+    if aar is None or termin_idx is None:
         return []
     naering_arg = naering_code if isinstance(naering_code, str) else None
     try:
@@ -190,14 +226,9 @@ async def _amelding_body_snapshot(
     is_handled_error: Callable[[Exception], bool],
 ) -> list[dict[str, Any]]:
     """Snapshot the complete computed A-melding payload (employments, incomes, tax, AGA)."""
-    year = parsed.get("year")
-    month = parsed.get("month")
-    if not (
-        isinstance(year, int)
-        and not isinstance(year, bool)
-        and isinstance(month, int)
-        and not isinstance(month, bool)
-    ):
+    year = coerce_body_int(parsed.get("year"))
+    month = coerce_body_int(parsed.get("month"))
+    if year is None or month is None:
         return []
     try:
         payload = await amelding_builder.build_amelding(
@@ -252,8 +283,8 @@ async def _aarsregnskap_body_snapshot(
     is_handled_error: Callable[[Exception], bool],
 ) -> list[dict[str, Any]]:
     """Snapshot the full computed annual accounts (statements, notes, mappings, comparatives)."""
-    aar = parsed.get("aar")
-    if not (isinstance(aar, int) and not isinstance(aar, bool)):
+    aar = coerce_body_int(parsed.get("aar"))
+    if aar is None:
         return []
     try:
         computed = await aarsregnskap_service.build_computed(db, company, aar)
@@ -311,11 +342,10 @@ async def _skattemelding_body_snapshot(
     is_handled_error: Callable[[Exception], bool],
 ) -> list[dict[str, Any]]:
     """Snapshot the computed tax return (næringsspesifikasjon, formue, grunnlag) for ``aar``."""
-    aar = parsed.get("aar")
-    if not (isinstance(aar, int) and not isinstance(aar, bool)):
+    aar = coerce_body_int(parsed.get("aar"))
+    if aar is None:
         return []
-    revisor_answer = parsed.get("revisor")
-    auditor_answer = revisor_answer if isinstance(revisor_answer, bool) else None
+    auditor_answer = coerce_body_bool(parsed.get("revisor"))
     grunnlag = await db.scalar(
         select(SkattemeldingGrunnlag).where(
             SkattemeldingGrunnlag.company_id == company.id,
@@ -409,15 +439,10 @@ async def _aksjonaer_body_snapshot(
     is_handled_error: Callable[[Exception], bool],
 ) -> list[dict[str, Any]]:
     """Snapshot the full computed RF-1086 register (opening holdings, events, capital, contacts)."""
-    aar = parsed.get("aar")
-    if not (isinstance(aar, int) and not isinstance(aar, bool)):
+    aar = coerce_body_int(parsed.get("aar"))
+    if aar is None:
         return []
-    raw_class_id = parsed.get("share_class_id")
-    share_class_id = (
-        raw_class_id
-        if isinstance(raw_class_id, int) and not isinstance(raw_class_id, bool)
-        else None
-    )
+    share_class_id = coerce_body_int(parsed.get("share_class_id"))
     contact_email = (
         (parsed.get("contact_email") if isinstance(parsed.get("contact_email"), str) else None)
         or company.email
@@ -571,23 +596,49 @@ async def compute_body_snapshots(
     snap_sales_document: SnapshotFn,
     snap_quote: SnapshotFn,
     snap_reminder: SnapshotFn,
+    snap_bank_line: SnapshotFn,
+    snap_timesheet_period: SnapshotFn,
+    snap_voucher: SnapshotFn,
+    snap_incoming_mail: SnapshotFn,
     is_handled_error: Callable[[Exception], bool],
 ) -> list[dict[str, Any]]:
-    """Snapshot mutable DB state referenced via JSON body on outbound send routes."""
+    """Snapshot mutable DB state referenced via JSON body (or implicit batch) on mutating routes."""
+    parsed: dict[str, Any]
     if not body:
-        return []
-    try:
-        parsed: Any = json.loads(body)
-    except ValueError:
-        return []
-    if not isinstance(parsed, dict):
-        return []
+        parsed = {}
+    else:
+        try:
+            raw_parsed: Any = json.loads(body)
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            return []
+        if not isinstance(raw_parsed, dict):
+            return []
+        parsed = raw_parsed
 
     normalized = path.rstrip("/")
+    ops = await compute_ops_snapshots(
+        db,
+        company,
+        normalized,
+        parsed,
+        snap_bank_line=snap_bank_line,
+        snap_timesheet_period=snap_timesheet_period,
+        snap_voucher=snap_voucher,
+        snap_incoming_mail=snap_incoming_mail,
+        coerce_int=coerce_body_int,
+        coerce_positive_int=coerce_body_positive_int,
+        json_safe=_json_safe,
+        is_handled_error=is_handled_error,
+    )
+    if ops:
+        return ops
+
+    if not body:
+        return []
     if normalized.endswith("/utsendelse/epost/send"):
         kind = str(parsed.get("document_kind") or "").strip().lower()
-        ref_id = parsed.get("document_ref_id")
-        if not isinstance(ref_id, int) or isinstance(ref_id, bool) or ref_id <= 0:
+        ref_id = coerce_body_positive_int(parsed.get("document_ref_id"))
+        if ref_id is None:
             return []
         snappers: dict[str, SnapshotFn] = {
             "faktura": snap_sales_document,
@@ -607,10 +658,16 @@ async def compute_body_snapshots(
 
     if normalized.endswith("/utsendelse/delingslenker"):
         kind = str(parsed.get("document_kind") or "").strip().lower()
-        doc_id = parsed.get("sales_document_id") if kind == "faktura" else parsed.get("quote_id")
-        if not isinstance(doc_id, int) or isinstance(doc_id, bool) or doc_id <= 0:
+        if kind == "faktura":
+            doc_id = coerce_body_positive_int(parsed.get("sales_document_id"))
+            target_fn = snap_sales_document
+        elif kind == "tilbud":
+            doc_id = coerce_body_positive_int(parsed.get("quote_id"))
+            target_fn = snap_quote
+        else:
             return []
-        target_fn = snap_sales_document if kind == "faktura" else snap_quote
+        if doc_id is None:
+            return []
         try:
             return [await target_fn(db, company, path, doc_id)]
         except Exception as exc:
@@ -647,13 +704,14 @@ async def compute_body_snapshots(
         target_docs: list[dict[str, Any]] = []
         if isinstance(doc_ids, list) and doc_ids:
             for raw_id in doc_ids:
-                if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id > 0:
+                coerced_id = coerce_body_positive_int(raw_id)
+                if coerced_id is not None:
                     try:
-                        target_docs.append(await snap_sales_document(db, company, path, raw_id))
+                        target_docs.append(await snap_sales_document(db, company, path, coerced_id))
                     except Exception as exc:
                         if not is_handled_error(exc):
                             raise
-                        target_docs.append({"document_id": raw_id, "missing": True})
+                        target_docs.append({"document_id": coerced_id, "missing": True})
         else:
             issued_docs = list(
                 await db.scalars(

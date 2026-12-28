@@ -1,0 +1,128 @@
+---
+interface Props {
+  compact?: boolean;
+}
+const { compact = false } = Astro.props;
+---
+
+{/* Proaktive fristpåminnelser på e-post (EEA post.myntos.no).
+    Brukes både på /konto/ og kompakt på /frister/ ved siden av .ics-kalenderlenken. */}
+<section
+  class:list={['card', 'deadline-email-card', { 'deadline-email-compact': compact }]}
+  id="fristpaminnelser-epost"
+  aria-labelledby="deadline-email-heading"
+>
+  <div class="deadline-email-head">
+    <div>
+      <h2 class="card-title" id="deadline-email-heading">Fristpåminnelser på e-post</h2>
+      <p class="card-hint">
+        Få påminnelser før lovpålagte frister for selskaper du har tilgang til. Sendes bare for
+        oppgaver som ikke er levert ennå, via EØS-tjenesten <code>post.myntos.no</code>, og hver
+        e-post har avmelding med ett klikk.
+      </p>
+    </div>
+    <span class="badge" id="deadline-email-badge" data-active="false">Av</span>
+  </div>
+
+  <p class="card-hint deadline-email-unconfigured" id="deadline-email-unconfigured" hidden>
+    Utsending av fristpåminnelser på e-post er ikke satt opp på denne installasjonen ennå. Valgene
+    dine lagres likevel til tjenesten blir aktivert.
+  </p>
+
+  <p class="status" id="deadline-email-status" hidden></p>
+
+  <label class="deadline-email-toggle">
+    <input type="checkbox" id="deadline-email-enabled" />
+    <span>Send fristpåminnelser på e-post</span>
+  </label>
+
+  <fieldset class="deadline-email-stages" id="deadline-email-stages-wrap" hidden>
+    <legend class="deadline-email-legend">Når vil du bli påminnet?</legend>
+    <div class="deadline-email-stage-grid">
+      <label class="deadline-email-stage">
+        <input type="checkbox" name="deadline-email-stage" value="reminder_7d" />
+        <span>7 dager før</span>
+      </label>
+      <label class="deadline-email-stage">
+        <input type="checkbox" name="deadline-email-stage" value="reminder_24h" />
+        <span>Kvelden før</span>
+      </label>
+      <label class="deadline-email-stage">
+        <input type="checkbox" name="deadline-email-stage" value="reminder_6h" />
+        <span>6 timer før</span>
+      </label>
+      <label class="deadline-email-stage">
+        <input type="checkbox" name="deadline-email-stage" value="deliverable" />
+        <span>Når oppgaven kan leveres</span>
+      </label>
+    </div>
+  </fieldset>
+</section>
+
+<style>
+  .deadline-email-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .deadline-email-compact {
+    margin-top: 1.25rem;
+  }
+  .deadline-email-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .deadline-email-head .card-hint {
+    max-width: 44rem;
+    margin-bottom: 0;
+  }
+  #deadline-email-badge[data-active='true'] {
+    background: var(--accent-soft);
+    color: var(--positive);
+  }
+  .deadline-email-unconfigured {
+    margin: 0;
+    padding: 0.6rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .deadline-email-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    font-weight: 600;
+    cursor: pointer;
+    min-height: 2.25rem;
+  }
+  .deadline-email-stages {
+    margin: 0;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .deadline-email-legend {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 0 0.25rem;
+  }
+  .deadline-email-stage-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.45rem 1rem;
+    margin-top: 0.25rem;
+  }
+  .deadline-email-stage {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.92rem;
+    cursor: pointer;
+    min-height: 2rem;
+  }
+</style>

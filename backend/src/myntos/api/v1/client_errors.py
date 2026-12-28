@@ -262,18 +262,22 @@ def _sanitize_frames(raw: object, *, page: str) -> list[dict[str, Any]]:
     return frames
 
 
-def _is_anonymous_document_line_one_injection(
-    *, kind: str, frames: list[dict[str, Any]], page: str
-) -> bool:
-    """Drop WKWebView / extension line-1 document-URL injections even from cached tabs.
+def _is_unowned_web_unhandled_error(*, kind: str, frames: list[dict[str, Any]], page: str) -> bool:
+    """Drop opaque frameless or line-1 document-URL injections even from cached tabs.
 
-    Mirrors ``isAnonymousDocumentLineOneInjection`` in ``frontend/src/lib/clienterrors.ts``:
-    Astro renders all post-listener inline scripts starting on line 2+, so an
-    ``unhandled_error`` whose sole frame is ``<page>:1`` in ``<anonymous>`` or
-    ``<global>`` comes from host WebView ``evaluateJavaScript`` bridges or browser
-    extensions rather than first-party code.
+    All bundled first-party web code lives under ``/_astro/`` and every
+    executable inline ``<script is:inline>`` runs inside a named
+    ``myntosInline*`` function starting on line 2+. An ``unhandled_error`` with
+    zero first-party frames (e.g. iOS ``WKWebView`` ``WKUserScript`` /
+    ``evaluateJavaScript``, extension ``eval`` / ``<anonymous>`` / ``VM*``
+    scripts) or a sole ``<page>:1`` ``<anonymous>``/``<global>`` frame comes
+    from host/extension injections rather than Myntos code.
     """
-    if kind != "unhandled_error" or len(frames) != 1:
+    if kind != "unhandled_error":
+        return False
+    if len(frames) == 0:
+        return True
+    if len(frames) != 1:
         return False
     frame = frames[0]
     return (
@@ -313,7 +317,7 @@ async def report_client_error(request: Request) -> Response:
 
     try:
         payload: object = json.loads(raw_body)
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return Response(status_code=status.HTTP_400_BAD_REQUEST)
 
     if not isinstance(payload, dict):
@@ -339,7 +343,7 @@ async def report_client_error(request: Request) -> Response:
     exception_name = _sanitize_exception(payload.get("exception"))
     frames = _sanitize_frames(payload.get("frames"), page=page)
 
-    if app_name in _WEB_APPS and _is_anonymous_document_line_one_injection(
+    if app_name in _WEB_APPS and _is_unowned_web_unhandled_error(
         kind=kind, frames=frames, page=page
     ):
         return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -599,8 +599,10 @@ def _setup_ready_account(
         headers=req_headers,
     )
     assert ob.status_code == 201, ob.text
-    poll_ob = client.get(
-        f"/api/v1/companies/{company_id}/betalinger/bankkobling/onboarding?oppdater=true",
+    poll_ob = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/betalinger/bankkobling/onboarding/oppdater",
         headers=req_headers,
     )
     assert poll_ob.status_code == 200
@@ -624,8 +626,10 @@ def _setup_ready_account(
     consent_id = consent.json()["id"]
 
     fake_ztl.consent_status = "VALID"
-    polled = client.get(
-        f"/api/v1/companies/{company_id}/betalinger/bankkobling/samtykke/{consent_id}?oppdater=true",
+    polled = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/betalinger/bankkobling/samtykke/{consent_id}/oppdater",
         headers=req_headers,
     )
     assert polled.status_code == 200, polled.text

@@ -71,11 +71,6 @@ export function awaitingSignature(filing: Pick<AarsregnskapFiling, 'status'>): b
   return filing.status === 'laast' || filing.status === 'klargjort';
 }
 
-/** Whether a filing has been legally signed and submitted to Regnskapsregisteret. */
-export function isSubmitted(filing: Pick<AarsregnskapFiling, 'status'>): boolean {
-  return filing.status === 'signert' || filing.status === 'mottatt';
-}
-
 /** True once an Altinn status poll has reached a final state (receipt received or failed/rejected). */
 export function isAarsregnskapStatusFinal(status: string): boolean {
   return status === 'mottatt' || status === 'avvist' || status === 'feilet';

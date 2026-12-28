@@ -21,6 +21,7 @@ from myntos.api.deps import (
     Storage,
     clear_session_cookie,
 )
+from myntos.api.v1 import account_profile
 from myntos.api.v1.account_schemas import (
     AccountPreferencesRequest,
     AccountPreferencesResponse,
@@ -115,6 +116,7 @@ _notify_security_event = notify_security_event
 
 
 router = APIRouter(prefix="/account", tags=["account"])
+router.include_router(account_profile.router)
 
 
 @router.patch("/preferences")
@@ -208,13 +210,17 @@ async def end_session(
 
 @router.post("/sessions/revoke-others", status_code=status.HTTP_204_NO_CONTENT)
 async def end_other_sessions(user: CurrentUser, session: CurrentSession, db: DbSession) -> None:
-    """Sign out everywhere except here.
+    """Sign out everywhere except here, and cancel any pending email-change links.
 
     The one in hand is spared because the person pressing the button is the
     one who should still be signed in afterwards; "everywhere including here"
-    is the sign-out button followed by this one.
+    is the sign-out button followed by this one. Retiring pending email-change
+    tokens ensures that a passwordless account (Google/Microsoft/Apple) acting
+    on an email-change alert also neutralises any link started from a hijacked
+    device.
     """
     await revoke_all_sessions(db, user.id, except_session_id=session.id)
+    await email_tokens.retire_pending_email_changes(db, user.id)
     await db.commit()
 
 

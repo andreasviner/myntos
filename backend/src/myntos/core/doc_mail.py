@@ -40,6 +40,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from email.headerregistry import Address
 from email.message import EmailMessage
+from email.policy import default as default_email_policy
 from email.utils import formatdate, getaddresses, make_msgid
 from typing import Literal
 from urllib.parse import urlparse
@@ -52,8 +53,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.core.brand import brand_name
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, active_env_files
-from myntos.core.mail_guard import non_deliverable_reason
-from myntos.domain.faktura.portal_errors import InvalidPortalRequestError
+from myntos.core.mail import _header_safe as _header_safe
+from myntos.core.mail import _validate_address
+from myntos.core.mail_guard import (
+    is_recipient_suppressed,
+    non_deliverable_reason,
+    record_recipient_bounce,
+)
 from myntos.domain.faktura.portal_models import (
     DocumentEmailKind,
     DocumentEmailLog,
@@ -276,42 +282,13 @@ def log_eea_doc_mail_startup_status(settings: EeaDocMailSettings | None = None) 
         logger.info("EEA document mail transport not configured (provider=none)")
 
 
-def _header_safe(value: str) -> str:
-    """Strip CR/LF, C0 controls, and Unicode line separators so input never injects MIME headers."""
-    cleaned = "".join(
-        " " if (ord(ch) < 0x20 or ord(ch) == 0x7F or ch in "\u0085\u2028\u2029") else ch
-        for ch in value
-    )
-    return cleaned.strip()
-
-
-_FORBIDDEN_EMAIL_CHARS = frozenset(",;<>\"'\\()[] \t\r\n")
-
-
 def _validate_email_address(address: str, *, field_label: str = "mottakeradressen") -> str:
-    # Reject control characters BEFORE stripping so leading/trailing CRLF or NUL
-    # cannot silently reshape a recipient header.
-    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in address):
-        raise InvalidPortalRequestError(f"{field_label} er ikke en gyldig e-postadresse")
-    raw = address.strip()
-    if not raw or len(raw) > 255:
-        raise InvalidPortalRequestError(f"{field_label} er ikke en gyldig e-postadresse")
-    if any(ch in _FORBIDDEN_EMAIL_CHARS for ch in raw) or raw.count("@") != 1:
-        raise InvalidPortalRequestError(f"{field_label} er ikke en gyldig e-postadresse")
-    local, _, domain = raw.partition("@")
-    if (
-        not local
-        or not domain
-        or "." not in domain
-        or local.startswith(".")
-        or local.endswith(".")
-        or ".." in local
-        or domain.startswith(".")
-        or domain.endswith(".")
-        or ".." in domain
-    ):
-        raise InvalidPortalRequestError(f"{field_label} er ikke en gyldig e-postadresse")
-    return raw
+    try:
+        return _validate_address(address, role=field_label)
+    except ValueError as err:
+        from myntos.domain.faktura.portal_errors import InvalidPortalRequestError
+
+        raise InvalidPortalRequestError(f"{field_label} er ikke en gyldig e-postadresse") from err
 
 
 def build_document_mime_message(
@@ -326,6 +303,7 @@ def build_document_mime_message(
     bcc_email: str | None = None,
     attachments: Sequence[DocumentAttachment] = (),
     inline_images: Sequence[InlineImage] = (),
+    max_line_length: int | None = None,
 ) -> EmailMessage:
     """Compose an RFC 5322 MIME message with optional HTML alternative and attachments.
 
@@ -342,7 +320,11 @@ def build_document_mime_message(
             clean_bcc = candidate
 
     local, _, domain = clean_sender.partition("@")
-    message = EmailMessage()
+    message = (
+        EmailMessage(policy=default_email_policy.clone(max_line_length=max_line_length))
+        if max_line_length is not None
+        else EmailMessage()
+    )
     message["From"] = Address(_header_safe(sender_name) or brand_name(), local, domain)
     message["To"] = Address(addr_spec=clean_recipient)
     if clean_bcc is not None:
@@ -535,7 +517,11 @@ def _deliver_smtp(
 
 def _http_client(timeout_seconds: float) -> httpx.AsyncClient:
     """Seam for unit tests to substitute an ``httpx.MockTransport``."""
-    return httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds, connect=5.0))
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(timeout_seconds, connect=5.0),
+        trust_env=False,
+        follow_redirects=False,
+    )
 
 
 async def _deliver_http(
@@ -774,6 +760,8 @@ async def send_document_email(
             clean_bcc = candidate
     clean_subject = _header_safe(subject)[:255]
     if not clean_subject:
+        from myntos.domain.faktura.portal_errors import InvalidPortalRequestError
+
         raise InvalidPortalRequestError("emnefeltet kan ikke være tomt")
 
     sender_email = (
@@ -803,107 +791,128 @@ async def send_document_email(
     sent = False
     partial_refusals = 0
     started = time.monotonic()
-    try:
-        if provider == "smtp":
-            refused = await asyncio.to_thread(_deliver_smtp, message, resolved)
-            if refused:
-                partial_refusals = len(refused)
-                refused_lower = {addr.lower(): (code, msg) for addr, (code, msg) in refused.items()}
-                refused_codes = sorted({code for code, _ in refused.values()})
-                logger.warning(
-                    "EEA document email partially refused via smtp: company_id=%s kind=%s "
-                    "ref=%s refused_count=%d smtp_codes=%s has_bcc=%s message_id=%s",
-                    company_id,
-                    kind.value,
-                    document_ref_id,
-                    partial_refusals,
-                    refused_codes,
-                    clean_bcc is not None,
-                    message["Message-ID"],
-                )
-                if clean_recipient.lower() in refused_lower:
-                    rc_code, _ = refused_lower[clean_recipient.lower()]
-                    error_text = f"Mottakeradressen ble avvist av posttjeneren (SMTP {rc_code})"
-                    sent = False
-                else:
-                    # Primary customer address succeeded; only the optional BCC was refused.
-                    sent = True
-                    if clean_bcc is not None and clean_bcc.lower() in refused_lower:
-                        bcc_code, _ = refused_lower[clean_bcc.lower()]
-                        error_text = (
-                            f"Sendt til kunden, men blindkopi (BCC) ble avvist (SMTP {bcc_code})"
-                        )
-            else:
-                sent = True
-        else:
-            await _deliver_http(
-                message=message,
-                sender_email=sender_email,
-                recipient_email=clean_recipient,
-                reply_to=clean_reply_to,
-                bcc_email=clean_bcc,
-                subject=clean_subject,
-                text_body=text_body,
-                html_body=html_body,
-                attachments=attachments,
-                inline_images=inline_images,
-                settings=resolved,
-            )
-            sent = True
-        duration_ms = round((time.monotonic() - started) * 1000)
-        logger.info(
-            "EEA document email %s via %s: company_id=%s kind=%s ref=%s "
-            "duration_ms=%d attachments=%d inline_images=%d has_bcc=%s has_reply_to=%s "
-            "partial_refusals=%d message_id=%s",
-            "sent" if sent else "failed_primary_refused",
-            provider,
+    if is_recipient_suppressed(clean_recipient):
+        logger.warning(
+            "EEA document email suppressed (recent bounce): company_id=%s kind=%s ref=%s",
             company_id,
             kind.value,
             document_ref_id,
-            duration_ms,
-            len(attachments),
-            len(inline_images),
-            clean_bcc is not None,
-            clean_reply_to is not None,
-            partial_refusals,
-            message["Message-ID"],
         )
-    except (OSError, smtplib.SMTPException, httpx.HTTPError, RuntimeError) as exc:
-        duration_ms = round((time.monotonic() - started) * 1000)
-        category, stage, status_code, include_exc_info, summary = _classify_delivery_failure(
-            exc, provider=provider
+        error_text = (
+            "Mottakeradressen er midlertidig sperret etter tidligere permanent retur (bounce)."
         )
-        root_exc = exc.cause if isinstance(exc, _SmtpStageError) else exc
-        error_text = summary[:500]
-        if include_exc_info:
-            logger.error(
-                "EEA document email failed via %s: company_id=%s kind=%s ref=%s "
-                "category=%s stage=%s status_code=%s duration_ms=%d error_type=%s",
+    else:
+        try:
+            if provider == "smtp":
+                refused = await asyncio.to_thread(_deliver_smtp, message, resolved)
+                if refused:
+                    partial_refusals = len(refused)
+                    refused_lower = {
+                        addr.lower(): (code, msg) for addr, (code, msg) in refused.items()
+                    }
+                    for addr, (code, _msg) in refused.items():
+                        if isinstance(code, int) and 500 <= code < 600:
+                            record_recipient_bounce(addr)
+                    refused_codes = sorted({code for code, _ in refused.values()})
+                    logger.warning(
+                        "EEA document email partially refused via smtp: company_id=%s kind=%s "
+                        "ref=%s refused_count=%d smtp_codes=%s has_bcc=%s message_id=%s",
+                        company_id,
+                        kind.value,
+                        document_ref_id,
+                        partial_refusals,
+                        refused_codes,
+                        clean_bcc is not None,
+                        message["Message-ID"],
+                    )
+                    if clean_recipient.lower() in refused_lower:
+                        rc_code, _ = refused_lower[clean_recipient.lower()]
+                        error_text = f"Mottakeradressen ble avvist av posttjeneren (SMTP {rc_code})"
+                        sent = False
+                    else:
+                        # Primary customer address succeeded; only the optional BCC was refused.
+                        sent = True
+                        if clean_bcc is not None and clean_bcc.lower() in refused_lower:
+                            bcc_code, _ = refused_lower[clean_bcc.lower()]
+                            error_text = (
+                                "Sendt til kunden, men blindkopi (BCC) ble avvist "
+                                f"(SMTP {bcc_code})"
+                            )
+                else:
+                    sent = True
+            else:
+                await _deliver_http(
+                    message=message,
+                    sender_email=sender_email,
+                    recipient_email=clean_recipient,
+                    reply_to=clean_reply_to,
+                    bcc_email=clean_bcc,
+                    subject=clean_subject,
+                    text_body=text_body,
+                    html_body=html_body,
+                    attachments=attachments,
+                    inline_images=inline_images,
+                    settings=resolved,
+                )
+                sent = True
+            duration_ms = round((time.monotonic() - started) * 1000)
+            logger.info(
+                "EEA document email %s via %s: company_id=%s kind=%s ref=%s "
+                "duration_ms=%d attachments=%d inline_images=%d has_bcc=%s has_reply_to=%s "
+                "partial_refusals=%d message_id=%s",
+                "sent" if sent else "failed_primary_refused",
                 provider,
                 company_id,
                 kind.value,
                 document_ref_id,
-                category,
-                stage,
-                status_code,
                 duration_ms,
-                type(root_exc).__name__,
-                exc_info=root_exc,
+                len(attachments),
+                len(inline_images),
+                clean_bcc is not None,
+                clean_reply_to is not None,
+                partial_refusals,
+                message["Message-ID"],
             )
-        else:
-            logger.error(
-                "EEA document email failed via %s: company_id=%s kind=%s ref=%s "
-                "category=%s stage=%s status_code=%s duration_ms=%d error_type=%s",
-                provider,
-                company_id,
-                kind.value,
-                document_ref_id,
-                category,
-                stage,
-                status_code,
-                duration_ms,
-                type(root_exc).__name__,
+        except (OSError, smtplib.SMTPException, httpx.HTTPError, RuntimeError) as exc:
+            duration_ms = round((time.monotonic() - started) * 1000)
+            category, stage, status_code, include_exc_info, summary = _classify_delivery_failure(
+                exc, provider=provider
             )
+            root_exc = exc.cause if isinstance(exc, _SmtpStageError) else exc
+            if isinstance(root_exc, smtplib.SMTPRecipientsRefused):
+                for addr, (code, _msg) in root_exc.recipients.items():
+                    if isinstance(code, int) and 500 <= code < 600:
+                        record_recipient_bounce(addr)
+            error_text = summary[:500]
+            if include_exc_info:
+                logger.error(
+                    "EEA document email failed via %s: company_id=%s kind=%s ref=%s "
+                    "category=%s stage=%s status_code=%s duration_ms=%d error_type=%s",
+                    provider,
+                    company_id,
+                    kind.value,
+                    document_ref_id,
+                    category,
+                    stage,
+                    status_code,
+                    duration_ms,
+                    type(root_exc).__name__,
+                    exc_info=root_exc,
+                )
+            else:
+                logger.error(
+                    "EEA document email failed via %s: company_id=%s kind=%s ref=%s "
+                    "category=%s stage=%s status_code=%s duration_ms=%d error_type=%s",
+                    provider,
+                    company_id,
+                    kind.value,
+                    document_ref_id,
+                    category,
+                    stage,
+                    status_code,
+                    duration_ms,
+                    type(root_exc).__name__,
+                )
 
     log_row = DocumentEmailLog(
         company_id=company_id,
@@ -925,3 +934,11 @@ async def send_document_email(
         error=error_text,
         partial_refusals=partial_refusals,
     )
+
+
+from myntos.core.doc_mail_reminders import (  # noqa: E402
+    EeaReminderMailResult as EeaReminderMailResult,
+)
+from myntos.core.doc_mail_reminders import (  # noqa: E402
+    send_eea_reminder_email as send_eea_reminder_email,
+)

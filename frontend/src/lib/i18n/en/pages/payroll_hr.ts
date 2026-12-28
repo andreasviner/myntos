@@ -295,7 +295,6 @@ const EXACT: Record<string, string> = {
   'Avbryt forhåndsvisning': 'Cancel preview',
   'Gå til ansatte og lønn →': 'Go to employees and payroll →',
   'Ingen endring': 'No change',
-  Ny: 'New',
   Eksisterer: 'Exists',
   'Ugyldig fnr': 'Invalid national ID',
   'Ingen arbeidsforhold': 'No employments',
@@ -333,7 +332,6 @@ const EXACT: Record<string, string> = {
   'Oppdater status (A03)': 'Refresh status (A03)',
   'Godkjent (A03)': 'Accepted (A03)',
   'Bekreftet i A07': 'Confirmed in A07',
-  'Sendt fra et annet program': 'Submitted from another program',
   'Merking angret': 'Mark withdrawn',
   'Angre merking': 'Withdraw mark',
   'Angre merking av a-melding': 'Withdraw A-melding mark',
@@ -843,7 +841,6 @@ const EXACT: Record<string, string> = {
   'Skatteetaten krever 9-sifret virksomhetsnummer før a-melding kan sendes.':
     'Skatteetaten requires a 9-digit sub-unit organisation number before A-melding can be submitted.',
   'Åpne lønnsinnstillinger →': 'Open payroll settings →',
-  Lønnskjøringer: 'Payroll runs',
   'Forhåndsvis beregning og bilag før du oppretter utkast og bokfører. Bokførte lønnskjøringer kan ikke slettes eller endres, men kan reverseres med skriftlig begrunnelse.':
     'Preview calculations and journal entries before creating a draft and posting. Posted payroll runs cannot be deleted or edited, but can be reversed with a written reason.',
   'Ny lønnskjøring': 'New payroll run',
@@ -1429,7 +1426,6 @@ const EXACT: Record<string, string> = {
   Linjetype: 'Line type',
   'Oslo kontor': 'Oslo office',
   'Drammen kunde': 'Client site',
-  Til: 'To',
   Passasjerer: 'Passengers',
   'Reg.nr (valgfritt)': 'Reg. no. (optional)',
   'Innland (Norge)': 'Domestic (Norway)',
@@ -1494,7 +1490,6 @@ const EXACT: Record<string, string> = {
     'Reason for reversal (at least 10 characters, saved on the voucher)',
   'Begrunnelsen må være minst 10 tegn.':
     'The reason must be at least 10 characters.',
-  'Bekreft bokføring': 'Confirm posting',
   'Bekreft utbetaling': 'Confirm payout',
   Bokføringsbilag: 'Posting voucher',
   Bokføringsdato: 'Posting date',
@@ -1621,7 +1616,6 @@ const EXACT: Record<string, string> = {
   'Prosjektlønnsomhet og WIP': 'Project profitability & WIP',
   'Inkluder underprosjekter': 'Include sub-projects',
   'A-konto fakturaer (fastpris)': 'On-account invoices (fixed price)',
-  Andel: 'Share',
   Timeregistreringer: 'Time entries',
   'Filtrer etter prosjekt': 'Filter by project',
   'Vis kun ufakturerte': 'Show unbilled only',
@@ -1731,7 +1725,6 @@ const EXACT: Record<string, string> = {
   // =========================================================================
   // /vaktplan/: Shifts & capacity
   // =========================================================================
-  'Lønn og ansatte': 'Payroll & employees',
   'Sett opp ukentlige vaktplaner med estimert bemanningskostnad, håndter forespørsler om vaktbytte, og planlegg konsulentkapasitet på tvers av prosjekter med varsel ved overbooking.':
     'Build weekly shift schedules with estimated staffing cost, handle shift swap requests, and plan consultant capacity across projects with overbooking alerts.',
   'Henter vaktplan og kapasitetsoversikt …':
@@ -1826,7 +1819,6 @@ const EXACT: Record<string, string> = {
   'Diettkostnad, ikke opplysningspliktig (faktisk mat på reise)':
     'Meal expense, non-reportable (actual meals on travel)',
   'Reisekostnad, opplysningspliktig': 'Travel expense, reportable',
-  'Bilgodtgjørelse, opplysningspliktig': 'Mileage allowance, reportable',
   'mangler underenhet': 'missing sub-unit',
 
   // --- /lonn/ year-to-date feriepenger adjustment ---

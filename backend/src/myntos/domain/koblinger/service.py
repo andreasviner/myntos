@@ -411,6 +411,12 @@ async def update_connection(
     else:
         merged_creds = dict(existing_creds)
         merged_creds.update(incoming_creds)
+        if _norm_endpoint_value(old_cfg.get("account_number")) != _norm_endpoint_value(
+            normalized_cfg.get("account_number")
+        ):
+            # Switching or clearing a bank account filter should re-pull the initial window
+            # for newly included accounts instead of only resuming from the previous cursor.
+            conn.sync_cursor = None
 
     clean_creds, clean_cfg = adapter.validate_inputs(
         auth_mode=AuthMode(conn.auth_mode),

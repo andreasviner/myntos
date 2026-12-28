@@ -197,6 +197,16 @@ def rules_for(year: int) -> YearRules | None:
     return found
 
 
+#: § 14-40 before the income year 2024, when LOV-2023-12-20-98 doubled it.
+_CAPITALISATION_LIMIT_BEFORE_2024 = Decimal("15000.00")
+
+
+def capitalisation_limit(year: int) -> Decimal:
+    """The cost from which a lasting asset has to be capitalised, also for years without rules."""
+    rules = rules_for(year)
+    return rules.capitalisation_limit if rules is not None else _CAPITALISATION_LIMIT_BEFORE_2024
+
+
 def earliest_year() -> int:
     return _YEARS[0].from_year
 

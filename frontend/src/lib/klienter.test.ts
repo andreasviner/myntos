@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ClientOverviewRow } from './api';
 import {
-  clientPsd2Badges,
+  clientBankBadges,
   filterClients,
   formatDelegatedAccess,
   formatOpenItems,
@@ -49,6 +49,7 @@ describe('ROLE_LABELS and roleLabel', () => {
     expect(roleLabel('admin')).toBe('Administrator');
     expect(roleLabel('member')).toBe('Medlem');
     expect(roleLabel('viewer')).toBe('Leser');
+    expect(roleLabel('tilbud')).toBe('Tilbud og ordre');
   });
 
   it('falls back to raw string for unknown role codes', () => {
@@ -204,9 +205,9 @@ describe('summarizeClients and formatting helpers', () => {
   });
 
   it('builds calm PSD2 badges for connected accounts, consent warnings, and pending BankID payments', () => {
-    expect(clientPsd2Badges({})).toEqual([]);
+    expect(clientBankBadges({})).toEqual([]);
     expect(
-      clientPsd2Badges({
+      clientBankBadges({
         psd2_connected_accounts: 2,
         psd2_consent_status: 'utlop_snart',
         psd2_consent_expires_at: '2026-12-20T00:00:00+00:00',
@@ -218,7 +219,7 @@ describe('summarizeClients and formatting helpers', () => {
       { label: '1 betaling venter på BankID', tone: 'varsel' },
     ]);
     expect(
-      clientPsd2Badges({
+      clientBankBadges({
         psd2_connected_accounts: 1,
         psd2_consent_status: 'utlopt',
         psd2_pending_payments_count: 3,
@@ -227,6 +228,16 @@ describe('summarizeClients and formatting helpers', () => {
       { label: '1 bankkonto (PSD2)', tone: 'ok' },
       { label: 'Banksamtykke utløpt', tone: 'fare' },
       { label: '3 betalinger venter på BankID', tone: 'varsel' },
+    ]);
+  });
+
+  it('counts accounts from a direct bank connection beside PSD2', () => {
+    expect(clientBankBadges({ direct_bank_accounts: 1 })).toEqual([
+      { label: '1 bankkonto (direkte tilkobling)', tone: 'ok' },
+    ]);
+    expect(clientBankBadges({ psd2_connected_accounts: 1, direct_bank_accounts: 2 })).toEqual([
+      { label: '1 bankkonto (PSD2)', tone: 'ok' },
+      { label: '2 bankkontoer (direkte tilkobling)', tone: 'ok' },
     ]);
   });
 });

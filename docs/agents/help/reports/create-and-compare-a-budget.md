@@ -77,6 +77,6 @@ charts, variance tables, and PDF/CSV exports.
 ## Related
 
 - [See the accounts for every year](https://myntos.no/llms/help/reports/see-the-accounts-for-every-year.md)
-- [See how the business is going, month by month](https://myntos.no/llms/help/analysis/see-income-and-costs.md)
+- [See income and costs, and ask what you spent](https://myntos.no/llms/help/analysis/see-income-and-costs.md)
 - An agent with a key can manage budgets and read variances through the API:
   [myntos-budsjett](https://myntos.no/llms/skills/myntos-budsjett.md)

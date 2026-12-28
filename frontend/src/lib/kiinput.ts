@@ -653,16 +653,13 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
               );
               return;
             }
-            entry.filename =
-              read.filename && read.filename.trim() !== '' ? read.filename : entry.filename;
-            entry.contentType =
-              read.content_type && read.content_type.trim() !== ''
-                ? read.content_type
-                : entry.contentType;
+            entry.filename = read.filename?.trim() || entry.filename;
+            entry.contentType = read.content_type?.trim() || entry.contentType;
             entry.pageCount = read.page_count ?? null;
             entry.text = cleanedText;
             entry.charCount = cleanedText.length;
             entry.truncated = Boolean(read.truncated);
+            entry.workingAttachmentId = read.working_attachment_id ?? null;
             entry.status = 'ready';
             ctxBox.render();
             if (entry.truncated) {

@@ -14,6 +14,7 @@ from myntos.api.deps import (
     can_see_psd2,
     key_post,
 )
+from myntos.api.files import read_upload_capped
 from myntos.api.v1.bank.helpers import _line_response, _parse_dimension_ids_form
 from myntos.api.v1.bank.schemas import (
     BookIncomingEhfFromLineRequest,
@@ -172,7 +173,7 @@ async def create_from_line_with_attachments(
     dim_ids = _parse_dimension_ids_form(dimension_value_ids)
     uploads: list[tuple[str | None, bytes]] = []
     for upload in files:
-        raw = await upload.read(MAX_ATTACHMENT_BYTES + 1)
+        raw = await read_upload_capped(upload, max_bytes=MAX_ATTACHMENT_BYTES)
         uploads.append((upload.filename, raw))
     cleaned_type = (type_code or "").strip() or None
     cleaned_tax = (tax_code or "").strip() or None

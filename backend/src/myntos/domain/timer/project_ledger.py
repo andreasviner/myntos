@@ -261,6 +261,9 @@ async def count_project_linked_documents(
     travel_count = await db.scalar(
         select(func.count())
         .select_from(TravelClaimItem)
-        .where(TravelClaimItem.project_id == project_id)
+        .where(
+            TravelClaimItem.company_id == company.id,
+            TravelClaimItem.project_id == project_id,
+        )
     )
     return int(inv_count or 0) + int(rec_count or 0) + int(travel_count or 0)

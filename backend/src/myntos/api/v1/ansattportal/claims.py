@@ -16,6 +16,7 @@ from myntos.api.deps import (
     Storage,
     key_write,
 )
+from myntos.api.files import read_upload_capped
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.reise import rates as reise_rates
@@ -34,22 +35,6 @@ from .schemas import (
 )
 
 router = APIRouter()
-
-_UPLOAD_CHUNK_BYTES = 64 * 1024
-
-
-async def _read_upload_capped(upload: UploadFile, *, max_bytes: int) -> bytes:
-    """Read at most ``max_bytes + 1`` bytes in chunks so oversized files never slurp RAM."""
-    limit = max_bytes + 1
-    chunks: list[bytes] = []
-    total = 0
-    while total < limit:
-        chunk = await upload.read(min(_UPLOAD_CHUNK_BYTES, limit - total))
-        if not chunk:
-            break
-        chunks.append(chunk)
-        total += len(chunk)
-    return b"".join(chunks)
 
 
 @router.get(
@@ -245,7 +230,7 @@ async def delete_own_claim(
     "/companies/{company_id}/ansatt/utlegg/{claim_id}/vedlegg",
     status_code=status.HTTP_201_CREATED,
     summary="Attach receipt to own booked expense or travel claim",
-    openapi_extra=key_write("legge ved kvittering på eget utlegg"),
+    openapi_extra=key_write("legge ved kvittering på eget utlegg", always_approve=True),
 )
 async def attach_own_claim_receipt(
     claim_id: int,
@@ -267,7 +252,7 @@ async def attach_own_claim_receipt(
     claim = await reise_service.get_claim_row(db, company=context.company, claim_id=claim_id)
     if not _is_own_claim(claim, user_id=user.id, own_emp_id=emp_id):
         raise TravelClaimNotFoundError("finner ikke utlegget eller reiseregningen")
-    content = await _read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
+    content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
     attachment = await reise_service.attach_receipt(
         db,
         storage,

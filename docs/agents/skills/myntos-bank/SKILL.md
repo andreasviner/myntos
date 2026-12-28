@@ -1,19 +1,22 @@
 ---
 name: myntos-bank
-description: Import a Norwegian company's bank statement (kontoutskrift, either ISO 20022 camt.053 XML or a bank CSV export) into Myntos, preview and map CSV columns, see which movements on the account are explained by a posted voucher and which are not, confirm or remove a match, set up and confirm per-company bank rules (bankregler), post a voucher or composite multi-line entry (sammensatt bilag) directly from a bank line, and settle one or multiple customer or supplier invoices from a single bank line. Use when the person talks about the bank, bankavstemming, bankregler, a statement file (camt.053 or CSV), settling several invoices on one transfer, splitting a farm or Vipps settlement from the bank line, or asks what is missing from the books.
+description: Import a Norwegian company's bank statement (kontoutskrift: ISO 20022 camt.053 XML, bank CSV export, digital PDF bank statement, or direct Folio API v2 / PSD2 sync) into Myntos, preview and map CSV or PDF rows, see which movements on the account are explained by a posted voucher and which are not, confirm or remove a match, set up and confirm per-company bank rules (bankregler), post a voucher or composite multi-line entry (sammensatt bilag) directly from a bank line, and settle one or multiple customer or supplier invoices from a single bank line. Use when the person talks about the bank, bankavstemming, bankregler, a statement file (camt.053, CSV, or PDF), Folio API sync, settling several invoices on one transfer, splitting a farm or Vipps settlement from the bank line, or asks what is missing from the books.
 ---
 
 # Bank: statements and reconciliation
 
 A bank statement (kontoutskrift) is the bank's own record of every movement
-of money on one of the company's accounts. Myntos gets it in three ways:
+of money on one of the company's accounts. Myntos gets it in five ways:
 automatically from the bank when Open Banking / PSD2 is connected (see
-`myntos-betalinger`), as an ISO 20022 `camt.053` XML file, or as a bank CSV
+`myntos-betalinger`), through a **direct bank connection** (0 kr via
+`/organisasjon/#tilkoblinger` -> «Bank», Folio is the first one,
+`camt_version: "folio-v2"`, see `myntos-koblinger`), as an ISO 20022 `camt.053` XML file (0 kr), as a bank CSV
 export (DNB, SpareBank 1, Nordea, Sbanken, Handelsbanken, Folio, Danske Bank,
-Bulder, Revolut, Wise, or generic CSV). Myntos archives the statement file and
-sets each movement (a bank line; the page calls them «bevegelser») beside the
-vouchers (bilag) already posted. Each line is then either explained by an entry
-in the books («avstemt», reconciled) or visibly not («ikke avstemt»). That
+Bulder, Revolut, Wise, or generic CSV, 0 kr), or as a **digital PDF bank
+statement** (`camt_version: "pdf-v1"`, 0 kr). Myntos archives the statement
+file and sets each movement (a bank line; the page calls them «bevegelser»)
+beside the vouchers (bilag) already posted. Each line is then either explained
+by an entry in the books («avstemt», reconciled) or visibly not («ikke avstemt»). That
 comparison is bankavstemming, bank reconciliation, and it is how a person finds
 the payments nobody has entered yet.
 
@@ -26,7 +29,8 @@ primary documentation and has no delete.
 
 ## When the person says
 
-- «Her er kontoutskriften fra banken» / «last opp denne camt-filen» / «importer denne CSV-filen fra banken»
+- «Her er kontoutskriften fra banken» / «last opp denne camt-filen» / «importer denne CSV-filen fra banken» / «importer denne PDF-kontoutskriften»
+- «Kan vi synkronisere Folio-kontoen direkte inn i Bankavstemming?»
 - «Stemmer regnskapet med banken?»
 - «Hva mangler i regnskapet?» / «hvilke betalinger er ikke ført?»
 - «Den betalingen på 1 250 kroner er kvitteringen fra Kontorland»
@@ -55,9 +59,11 @@ a key back to the person.
   `psd2_payment` and `connected_account_id` omitted until PSD2 access is
   enabled).
   Confirming or removing a match and creating, editing or deleting bank rules
-  need `write`. Importing a statement, posting a voucher (single, composite or
-  from bank rules) and registering a line as payment of one or several invoices
-  need `post`, because none of them can be undone. `GET /api/v1/agent/me`
+  need `write` (PDF and CSV previews use `KEY_PREVIEW` and store nothing).
+  Importing a `camt.053`, CSV, or previewed PDF bank statement
+  (`POST .../bank/pdf`), posting a voucher (single, composite or from bank
+  rules) and registering a line as payment of one or several invoices need
+  `post`, because none of them can be undone. `GET /api/v1/agent/me`
   lists in `scopes` what you may do directly and in `approval_scopes` what you
   may do only once the person approves each request.
 - The person's own role still applies: anything that writes needs «Medlem» or
@@ -102,7 +108,7 @@ a key back to the person.
    | `smart_suggestion` | Built-in deterministic proposal for routine bank/card fees (`bankgebyr`, account `7770`, VAT `0`) or bank interest (`renteinntekt` `8050` / `rentekostnad` `8150`, VAT `0`) when no stronger match or user bank rule won (`kind`, `type_code`, `type_label`, `tax_code`, `description`, `reason`, `no_receipt_required`) |
    | `refund_hint` | Advisory note when an unmatched outgoing card purchase and incoming refund of the exact same amount and merchant appear on the same bank account within 45 days (`paired_line_id`, `paired_booking_date`, `paired_description`, `role`: `refusjon` or `opprinnelig_kjop`) |
    | `psd2_payment` | Present when the line's `end_to_end_id` matches a PSD2 payment instruction initiated in Myntos (`instruction_id`, `kind`, `status`, `creditor_name`, `amount`, `currency`, `cost_amount`, `cost_currency`, `exchange_rate`, `supplier_invoice_id`, `payroll_run_id`, `mva_filing_id`, `payment_batch_id`, `settled_transaction_pk`, `can_book`) |
-   | `connected_account_id` | Present when the line belongs to an actively connected PSD2 account and carries a `bank_reference`, allowing extended ASPSP metadata lookup via `GET .../betalinger/bankkobling/kontoer/{connected_account_id}/transaksjoner/{transaction_id}/detaljer` |
+   | `connected_account_id` | Present when the line belongs to an actively connected PSD2 account and carries a `bank_reference`, allowing stored extended ASPSP metadata reads via `GET .../betalinger/bankkobling/kontoer/{connected_account_id}/transaksjoner/{transaction_id}/detaljer` (DB/archive-only) or live bank refresh via `POST .../detaljer/oppdater` (`write`, 60-second cooldown) |
 
 2. `GET /api/v1/companies/{company_id}/bank/kontoutskrifter`: the statements
    imported so far, latest period first (optional `limit` and `offset` for
@@ -120,12 +126,17 @@ a key back to the person.
 
 1. Get the file. If the company has an active PSD2 bank connection, Myntos
    fetches statements from the bank automatically (in the background and when
-   opening `/bank/`; see `myntos-betalinger`). For manual import, use either
-   ISO 20022 `camt.053` XML (below) or a CSV export (next section); PDF and
-   Excel files cannot be imported directly, nor can `camt.052` (an intraday
-   report) or `camt.054` (single notifications without balances). If the person
-   needs help getting the file, point them at
-   [Get a camt.053 file from the bank](https://myntos.no/llms/help/bank/get-a-camt053-file-from-the-bank.md).
+   opening `/bank/`; see `myntos-betalinger`). A bank listed under «Bank» on
+   `/organisasjon/#tilkoblinger` can be connected directly at 0 kr with the
+   company's own key, so booked movements sync into `/bank/` (see
+   `myntos-koblinger`; for Folio the key is made at
+   `https://app.folio.no/til/api-tilgang`). For manual file import, use ISO 20022 `camt.053`
+   XML (below), a CSV export, or a **digital PDF bank statement** (following
+   sections). Excel workbooks (`.xlsx`/`.xls`) should be saved as CSV first,
+   and `camt.052` (intraday report) and `camt.054` (single notifications
+   without balances) are refused. If the person needs help getting the file,
+   point them at
+   [Get a camt.053, CSV or PDF bank statement](https://myntos.no/llms/help/bank/get-a-camt053-file-from-the-bank.md).
 2. Check that the account is the company's: `GET /api/v1/companies/{company_id}`
    lists `bank_accounts`. A statement for an account not on that list is
    refused, and a key cannot add an account (see the end). If it is missing,
@@ -186,6 +197,48 @@ agreements without `camt.053`.
    `camt.053`, with `camt_version: "csv-v1"`.
 5. Tell the person how many new movements arrived and whether the CSV carried a
    verified closing balance, then continue with "See where things stand".
+
+### Preview and import a PDF bank statement
+
+Use this when the bank provides a digital PDF bank statement
+(«PDF-kontoutskrift») rather than `camt.053` or CSV (for example DNB,
+SpareBank 1, Nordea, Sbanken, Folio, or other Norwegian banks). Scanned
+image-only PDFs without a text layer and password-protected PDFs are refused.
+
+1. List the company's registered accounts with
+   `GET /api/v1/companies/{company_id}` (`bank_accounts`) so you can verify
+   which account the PDF belongs to.
+2. Preview first (stores nothing, `KEY_PREVIEW`, needs `ledger:write`):
+   `POST /api/v1/companies/{company_id}/bank/pdf/forhandsvis` as
+   `multipart/form-data` with `file` (valid `%PDF-`, max 25 MB), and optional
+   `filename`, `bank_account_id`, `skip_existing_matches` (default `true`,
+   deduplicates against existing `camt.053`, CSV, Folio, PSD2, and PDF lines),
+   and `exchange_rate` for supported foreign currencies.
+   - Runs deterministic Norwegian bank parsers first and checks exact `Decimal`
+     balance arithmetic (`has_verified_balance` is `true` only when opening +
+     signed movements == closing to the exact øre).
+   - When deterministic parsing finds zero rows or fails the balance check and
+     `company.ki_enabled` is `true`, falls back to structured KI extraction
+     (`extraction_method: "ai_assisted"`) with a verification warning.
+3. Show the person the preview: `detected_bank`, `account_number` /
+   `suggested_bank_account_id`, `period` (`from_date` to `to_date`),
+   `total_rows`, `new_rows`, `overlap_skipped_rows`, `has_verified_balance`
+   (plus `opening_balance` / `closing_balance`), `extraction_method`, any
+   `warnings`, and the extracted `transactions`. Wait for an explicit yes on
+   both the target bank account and the extracted rows. **Archiving a bank
+   statement is append-only and cannot be deleted afterwards.**
+4. Import: `POST /api/v1/companies/{company_id}/bank/pdf` as
+   `multipart/form-data` with `file`, `bank_account_id` (required unless the
+   PDF contains an 11-digit account number already registered on this company),
+   and optional `filename`, `transactions_json` (JSON array of reviewed/edited
+   rows), `opening_balance`, `closing_balance`, `skip_existing_matches`, and
+   `exchange_rate`. Needs `post` (`ledger:write`); may answer 202
+   `approval_pending` (see myntos-godkjenning). Recomputes
+   `has_verified_balance` strictly server-side, archives the original PDF
+   byte-for-byte with `camt_version: "pdf-v1"`, and returns `ImportResponse`
+   (idempotent on `(company_id, sha256)`).
+5. Tell the person how many new movements arrived and whether the closing
+   balance verified, then continue with "See where things stand".
 
 ### Match a line to a voucher already posted
 
@@ -609,7 +662,7 @@ and is fit to show the person, and `code`, which is what to branch on.
 | Status and code | Means | Do |
 | --- | --- | --- |
 | 202 `approval_pending` | Not a refusal: the request waits for the person, and nothing has happened yet | Do not resend. Tell the person it waits for them under «Godkjenning» in Myntos (myntos-godkjenning) |
-| 422 `invalid_bank_statement` | Not a readable camt.053 or CSV file: a PDF or Excel file, camt.052 or camt.054, broken XML, missing CSV date/amount columns, an empty file, invalid dates/amounts, or a foreign account | Show `detail`; for camt.053 ask for a fresh XML download, or for CSV adjust `mapping_json` and preview again |
+| 422 `invalid_bank_statement` | Not a readable camt.053, CSV, or digital PDF file: a scanned/image-only or password-protected PDF, Excel file, camt.052 or camt.054, broken XML, missing CSV date/amount columns, an empty file, invalid dates/amounts, invalid `transactions_json`, or a foreign account | Show `detail`; for camt.053 ask for a fresh XML download, for CSV adjust `mapping_json` and preview again, or for scanned/protected PDF ask for a digital PDF, CSV, or camt.053 |
 | 422 `unbalanced_bank_statement` | The camt.053 file's own arithmetic does not hold: opening balance plus the entries is not the closing balance, or the bank's totals disagree with the entries. The file is cut short or edited | Nothing was imported. Ask for a fresh download |
 | 422 `unsupported_statement_currency` | An unsupported ISO currency, mixed currencies inside one CSV file, or a missing Norges Bank rate | Supply `exchange_rate` for a supported foreign currency, or split mixed currencies into one file per currency |
 | 422 `unknown_statement_account` | The file is for an account not registered on this company | Compare with `bank_accounts`. Either it is another company's file, or the person adds the account in Myntos first (see the end) |

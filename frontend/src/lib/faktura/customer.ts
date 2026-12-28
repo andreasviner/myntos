@@ -189,6 +189,17 @@ export function updateNoteSummary(ctx: FakturaContext): void {
   ctx.dom.noteSummary.textContent = firstLine.length > 56 ? `${firstLine.slice(0, 55)}…` : firstLine;
 }
 
+export function updateInternalNoteSummary(ctx: FakturaContext): void {
+  const text = value(ctx.dom.form, 'internal_note');
+  if (text === '') {
+    ctx.dom.internalNoteSummary.textContent = t('Kun for dere', 'Internal only');
+    return;
+  }
+  const firstLine = text.split(/\r?\n/).find((line) => line.trim() !== '')?.trim() ?? '';
+  ctx.dom.internalNoteSummary.textContent =
+    firstLine.length > 56 ? `${firstLine.slice(0, 55)}…` : firstLine;
+}
+
 export function updateAdvancedSummary(ctx: FakturaContext): void {
   const summary = summarizeAdvancedSettings({
     deliveryPlace: value(ctx.dom.form, 'delivery_place'),

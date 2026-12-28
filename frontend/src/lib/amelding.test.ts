@@ -7,7 +7,6 @@ import {
   formatA07Period,
   hasDiscrepancy,
   incomeDescriptionLabel,
-  incomeFordelLabel,
   isAmeldingA03Resolved,
   periodFromHash,
   reconciliationSourceLabel,
@@ -69,8 +68,6 @@ describe('A-melding helpers', () => {
     expect(incomeDescriptionLabel('reiseKostUtenOvernatting')).toBe('Diett uten overnatting');
     expect(incomeDescriptionLabel('reiseNattillegg')).toBe('Ulegitimert nattillegg');
     expect(incomeDescriptionLabel('trekkILoennForFerie')).toBe('Trekk i lønn for ferie');
-    expect(incomeFordelLabel('utgiftsgodtgjoerelse')).toBe('Utgiftsgodtgjørelse');
-    expect(incomeFordelLabel('kontantytelse')).toBe('Kontantytelse');
   });
 
   it('formats A07 period ranges clearly in Norwegian Bokmål', () => {

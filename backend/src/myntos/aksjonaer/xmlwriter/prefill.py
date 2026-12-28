@@ -22,6 +22,7 @@ from myntos.aksjonaer.codes import (
 from myntos.aksjonaer.errors import InvalidAksjonaerDataError
 from myntos.aksjonaer.xmlwriter.common import _ZERO
 from myntos.core import xml_safe
+from myntos.saft.reader import ZipMemberTooLargeError, read_zip_member_bounded
 
 logger = logging.getLogger(__name__)
 
@@ -183,13 +184,15 @@ def _split_skjema_roots(xml_source: str | bytes) -> list[ET.Element]:
         cleaned = xml_source.lstrip("\ufeff").strip()
         if not cleaned:
             return []
-        encoded_xml = re.sub(
-            r'(<\?xml[^>]*encoding\s*=\s*["\'])([^"\']+)(["\'])',
+        head, tail = cleaned[:256], cleaned[256:]
+        head = re.sub(
+            r'(<\?xml[^>?]{0,200}encoding\s*=\s*["\'])([^"\']{1,64})(["\'])',
             r"\g<1>UTF-8\g<3>",
-            cleaned,
+            head,
             count=1,
             flags=re.IGNORECASE,
-        ).encode("utf-8")
+        )
+        encoded_xml = (head + tail).encode("utf-8")
         try:
             return [xml_safe.parse_xml_bytes(encoded_xml)]
         except xml_safe.DeclarationRefusedError as err:
@@ -199,7 +202,7 @@ def _split_skjema_roots(xml_source: str | bytes) -> list[ET.Element]:
         except (expat.ExpatError, ET.ParseError):
             pass
 
-    body = re.sub(r"<\?xml[^>]*\?>", "", cleaned, flags=re.IGNORECASE).strip()
+    body = re.sub(r"<\?xml[^>?]{0,200}\?>", "", cleaned, flags=re.IGNORECASE).strip()
     if not body:
         return []
     try:
@@ -227,22 +230,18 @@ def _read_zip_member_bounded(
         )
     if info.file_size > remaining_bytes:
         raise InvalidAksjonaerDataError("De opplastede filene er for store (maks 25 MB utpakket).")
-    chunks: list[bytes] = []
-    read_total = 0
     try:
-        with zf.open(info) as stream:
-            while chunk := stream.read(_ZIP_CHUNK_BYTES):
-                read_total += len(chunk)
-                if read_total > remaining_bytes:
-                    raise InvalidAksjonaerDataError(
-                        "De opplastede filene er for store (maks 25 MB utpakket)."
-                    )
-                chunks.append(chunk)
+        return read_zip_member_bounded(
+            zf, info, max_bytes=remaining_bytes, chunk_size=_ZIP_CHUNK_BYTES
+        )
+    except ZipMemberTooLargeError as err:
+        raise InvalidAksjonaerDataError(
+            "De opplastede filene er for store (maks 25 MB utpakket)."
+        ) from err
     except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError) as err:
         raise InvalidAksjonaerDataError(
             f"Filen «{archive_name}» kunne ikke pakkes ut som et gyldig ZIP-arkiv."
         ) from err
-    return b"".join(chunks)
 
 
 def extract_xml_documents_from_uploads(

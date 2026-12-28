@@ -38,6 +38,7 @@ from myntos.domain.ledger.models import Company
 from myntos.storage.base import DocumentStorage
 
 from .delivery import dispatch_recurring_ehf as _dispatch_recurring_ehf
+from .delivery import effective_recipient_email as _effective_recipient_email
 from .delivery import plan_delivery_channels as _plan_delivery_channels
 from .placeholders import advance_date, format_skipped_periods_note, render_placeholders
 from .preview import expand_template_lines
@@ -526,7 +527,7 @@ async def execute_template(
     await db.flush()
     run_id = run.id
     issued_id = issued.id
-    recipient_email = template.recipient_email
+    recipient_email = _effective_recipient_email(template)
     bcc_email = (
         (template.bcc_email or "").strip()
         or (getattr(company, "invoice_bcc_email", None) or "").strip()

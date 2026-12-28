@@ -77,6 +77,10 @@ export function classifyAppViewLink(
     return { kind: 'delink' };
   }
 
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { kind: 'delink' };
+  }
+
   const isSameSite =
     parsed.origin === baseOrigin ||
     parsed.hostname === 'myntos.no' ||

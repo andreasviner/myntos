@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -233,6 +233,7 @@ async def _check_tax(
     *,
     year: int,
     as_of: date,
+    today: date,
     tax_balances: skatt_booking.TaxBalancesSnapshot,
     include_skatteetaten: bool,
 ) -> tuple[ReconciliationCheck, TaxCheckDetails]:
@@ -244,11 +245,16 @@ async def _check_tax(
 
     krav: KravOversikt | None = None
     if include_skatteetaten:
+        # Stay within Skatteetaten's 365-inclusive-day payment window even in leap years.
+        krav_from = min(
+            as_of,
+            max(date(year, 1, 1), as_of - timedelta(days=krav_service.MAX_RANGE_DAYS - 1)),
+        )
         krav = await krav_service.fetch_for_company(
             db,
             company=company,
-            today=as_of,
-            fra_dato=date(year, 1, 1),
+            today=today,
+            fra_dato=krav_from,
             til_dato=as_of,
         )
 
@@ -258,34 +264,40 @@ async def _check_tax(
         DetailMetric("Netto skattebalanse (2500 - 2540)", _fmt_nok(net_tax_gl), net_tax_gl),
     ]
     issues: list[str] = []
+    # Zero open claims in an incomplete answer is not a tax account in order.
+    incomplete = krav is not None and krav.tilgjengelig and not krav.aapne_krav_komplett
+    # Skatteetaten gives the open claims as they stand now, for no other date.
+    is_past = as_of < today
+    dated = f" Kravene er slik de står i dag, ikke per {as_of:%d.%m.%Y}." if is_past else ""
 
     if krav is not None:
         if krav.tilgjengelig:
+            suffix = " (ikke fullstendig)" if incomplete else ""
             metrics.extend(
                 [
                     DetailMetric(
-                        "Skatteetaten utestående krav",
+                        f"Skatteetaten utestående krav{suffix}",
                         _fmt_nok(krav.sum_utestaaende),
                         krav.sum_utestaaende,
                     ),
                     DetailMetric(
-                        "Skatteetaten forfalt",
+                        f"Skatteetaten forfalt{suffix}",
                         _fmt_nok(krav.sum_forfalt),
                         krav.sum_forfalt,
                     ),
                     DetailMetric(
-                        "Skatteetaten til gode",
+                        f"Skatteetaten til gode{suffix}",
                         _fmt_nok(krav.sum_tilgode),
                         krav.sum_tilgode,
                     ),
                     DetailMetric(
-                        "Skatteetaten netto saldo",
+                        f"Skatteetaten netto saldo{suffix}",
                         _fmt_nok(krav.netto_saldo),
                         krav.netto_saldo,
                     ),
                 ]
             )
-        elif krav.status_melding:
+        if krav.status_melding and (incomplete or not krav.tilgjengelig):
             issues.append(krav.status_melding)
 
     status: CheckStatus
@@ -306,7 +318,7 @@ async def _check_tax(
             status = "mangler_grunnlag"
             summary = krav.status_melding or "Klarte ikke å hente krav fra Skatteetaten."
         elif krav is not None and krav.tilgjengelig:
-            reference_balance = krav.netto_saldo
+            reference_balance = None if incomplete else krav.netto_saldo
             if krav.sum_forfalt > ZERO:
                 status = "avvik"
                 issue = (
@@ -314,12 +326,15 @@ async def _check_tax(
                     "(inkluderer eventuelle mva- og avgiftskrav)."
                 )
                 issues.append(issue)
-                summary = issue
+                summary = f"{issue}{dated}"
+            elif incomplete:
+                status = "mangler_grunnlag"
+                summary = krav.status_melding or "Oversikten fra Skatteetaten er ikke fullstendig."
             else:
                 status = "avstemt"
                 summary = (
                     "Ingen selskapsskatt på 2500/2540 (ENK), og Skatteetaten viser ingen "
-                    "forfalte krav."
+                    f"forfalte krav.{dated}"
                 )
         else:
             status = "ikke_relevant"
@@ -341,8 +356,9 @@ async def _check_tax(
             krav.status_melding or "Klarte ikke å hente åpne krav fra Skatteetaten akkurat nå."
         )
     elif krav is not None and krav.tilgjengelig:
-        reference_balance = krav.netto_saldo
-        diff = (net_tax_gl - krav.netto_saldo).quantize(ORE)
+        reference_balance = None if incomplete else krav.netto_saldo
+        if not incomplete and not is_past:
+            diff = (net_tax_gl - krav.netto_saldo).quantize(ORE)
         if krav.sum_forfalt > ZERO:
             status = "avvik"
             issue = (
@@ -350,12 +366,16 @@ async def _check_tax(
                 f"(utestående totalt {_fmt_nok(krav.sum_utestaaende)})."
             )
             issues.append(issue)
-            summary = issue
+            summary = f"{issue}{dated}"
+        elif incomplete:
+            status = "mangler_grunnlag"
+            summary = krav.status_melding or "Oversikten fra Skatteetaten er ikke fullstendig."
         else:
             status = "avstemt"
             summary = (
                 f"Hovedbok viser 2500: {_fmt_nok(bal_2500)}, 2540: {_fmt_nok(bal_2540)}. "
                 f"Skatteetaten viser {_fmt_nok(krav.netto_saldo)} netto uten forfalte krav."
+                f"{dated}"
             )
     else:
         status = "avstemt"

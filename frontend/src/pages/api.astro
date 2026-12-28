@@ -14,6 +14,7 @@ import '../styles/api-portal.css';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
 import { API_BASE_URL } from '../lib/api';
+import { safeJsonForScript } from '../lib/links';
 
 const openApiUrl = `${API_BASE_URL}/api/v1/openapi.json`;
 const prodOpenApiUrl = 'https://api.myntos.no/api/v1/openapi.json';
@@ -738,7 +739,7 @@ uvx openapi-python-client generate --url {prodOpenApiUrl}</code></pre>
     type="application/json"
     id="api-portal-config"
     is:inline
-    set:html={JSON.stringify({ apiBase: API_BASE_URL, openApiUrl }).replace(/</g, '\\u003c')}
+    set:html={safeJsonForScript({ apiBase: API_BASE_URL, openApiUrl })}
   />
 </BaseLayout>
 

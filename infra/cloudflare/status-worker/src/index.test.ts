@@ -35,14 +35,22 @@ describe('myntos-status-monitor worker', () => {
     const optRes = await worker.fetch(new Request('https://status.myntos.no/status.json', { method: 'OPTIONS' }), env);
     expect(optRes.status).toBe(204);
     expect(optRes.headers.get('Access-Control-Allow-Origin')).toBe('https://myntos.no');
+    expect(optRes.headers.get('Strict-Transport-Security')).toBe('max-age=31536000');
+    expect(optRes.headers.get('X-Frame-Options')).toBe('DENY');
     expect(optRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(optRes.headers.get('Content-Security-Policy')).toBe("default-src 'none'; frame-ancestors 'none'");
 
     const postRes = await worker.fetch(new Request('https://status.myntos.no/status.json', { method: 'POST' }), env);
     expect(postRes.status).toBe(405);
+    expect(postRes.headers.get('Allow')).toBe('GET, HEAD, OPTIONS');
 
     const healthRes = await worker.fetch(new Request('https://status.myntos.no/healthz'), env);
     expect(healthRes.status).toBe(200);
     expect(await healthRes.text()).toBe('ok');
+
+    const headHealth = await worker.fetch(new Request('https://status.myntos.no/healthz', { method: 'HEAD' }), env);
+    expect(headHealth.status).toBe(200);
+    expect(await headHealth.text()).toBe('');
 
     const notFound = await worker.fetch(new Request('https://status.myntos.no/unknown'), env);
     expect(notFound.status).toBe(404);
@@ -174,5 +182,87 @@ describe('myntos-status-monitor worker', () => {
     expect(payload.active_incidents).toEqual([{ id: 'a1' }]);
     expect(payload.recent_incidents).toEqual([{ id: 'r1' }]);
     expect(payload.encryption).toEqual({ db_tls: true });
+  });
+
+  it('uses redirect: error and sanitizes invalid upstream status values before writing KV', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-23T12:00:00Z'));
+
+    const kv = makeMemoryKv();
+    const env = makeEnv(kv);
+    const seenInits: Array<RequestInit | undefined> = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        seenInits.push(init);
+        if (url === env.API_STATUS_URL) {
+          return new Response(
+            JSON.stringify({
+              status: 'bogus_status',
+              components: [{ id: 'api', status: 'invalid', latency_ms: 5 }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response('ok', { status: 200 });
+      }),
+    );
+
+    await worker.scheduled({}, env);
+
+    expect(seenInits.every((i) => i?.redirect === 'error')).toBe(true);
+    const res = await worker.fetch(new Request('https://status.myntos.no/status.json'), env);
+    const payload = (await res.json()) as {
+      status: string;
+      components: Array<{ id: string; status: string }>;
+    };
+    expect(payload.status).toBe('degraded');
+    expect(payload.components[0]).toMatchObject({ id: 'api', status: 'degraded' });
+  });
+
+  it('rejects non-HTTPS or credential-bearing probe URLs without fetching', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const base = makeEnv();
+    for (const overrides of [
+      { API_STATUS_URL: 'http://api.myntos.no/api/v1/status' },
+      { API_STATUS_URL: 'https://user:pass@api.myntos.no/api/v1/status' },
+      { WEB_URL: 'http://myntos.no/' },
+    ]) {
+      await expect(worker.scheduled({}, { ...base, ...overrides })).rejects.toThrow(
+        /must use https/,
+      );
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('caps oversized API status payloads as degraded without buffering unbounded memory', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-23T12:00:00Z'));
+
+    const kv = makeMemoryKv();
+    const env = makeEnv(kv);
+    const hugeChunk = new Uint8Array(600 * 1024);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === env.API_STATUS_URL) {
+          return new Response(hugeChunk, { status: 200 });
+        }
+        return new Response('ok', { status: 200 });
+      }),
+    );
+
+    await worker.scheduled({}, env);
+
+    const res = await worker.fetch(new Request('https://status.myntos.no/status.json'), env);
+    const payload = (await res.json()) as {
+      status: string;
+      components: Array<{ id: string; status: string }>;
+    };
+    expect(payload.status).toBe('degraded');
+    expect(payload.components[0]).toMatchObject({ id: 'api', status: 'degraded' });
   });
 });

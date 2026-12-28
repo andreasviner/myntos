@@ -13,6 +13,7 @@ import {
   buildPayrollPayoutPlan,
   formatAccountNumber,
   formatPeriodLabel,
+  formatPeriodLabelEn,
   openPayrollPayoutCount,
   payrollRunStatusMeta,
 } from '../lonn';
@@ -223,7 +224,7 @@ export function createRunsController(ctx: LonnPageContext): RunsController {
                   ctx.runsStatus,
                   t(
                     `Utkastet for ${formatPeriodLabel(run.year, run.month)} er slettet.`,
-                    `Draft for ${formatPeriodLabel(run.year, run.month)} deleted.`,
+                    `Draft for ${formatPeriodLabelEn(run.year, run.month)} deleted.`,
                   ),
                   'ok',
                 );

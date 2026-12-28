@@ -10,7 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ORE, ZERO, quantize_money
-from myntos.domain.likviditet.service.balances import _live_psd2_context, _opening_cash_accounts
+from myntos.domain.likviditet.service.balances import (
+    _direct_bank_accounts,
+    _live_psd2_context,
+    _live_totals,
+    _opening_cash_accounts,
+)
 from myntos.domain.likviditet.service.invoicing import (
     _customer_invoice_events,
     _recurring_invoice_events,
@@ -60,19 +65,24 @@ async def build_cash_forecast(
 
     gl_opening_balance, cash_accounts = await _opening_cash_accounts(db, company, as_of)
     if include_psd2:
-        (
-            live_bank_accounts,
-            live_booked_total,
-            live_available_total,
-            pending_psd2_count,
-            pending_psd2_total,
-        ) = await _live_psd2_context(db, company)
+        live_bank_accounts, pending_psd2_count, pending_psd2_total = await _live_psd2_context(
+            db, company
+        )
     else:
         live_bank_accounts = ()
-        live_booked_total = None
-        live_available_total = None
         pending_psd2_count = 0
         pending_psd2_total = ZERO
+    live_bank_accounts += await _direct_bank_accounts(
+        db,
+        company,
+        already_counted={
+            account.bank_account_id
+            for account in live_bank_accounts
+            if account.bank_account_id is not None
+            and (account.booked_balance is not None or account.available_balance is not None)
+        },
+    )
+    live_booked_total, live_available_total = _live_totals(live_bank_accounts)
     gl_vs_live_bank_diff = (
         (live_booked_total - gl_opening_balance).quantize(ORE)
         if live_booked_total is not None
@@ -82,7 +92,7 @@ async def build_cash_forecast(
     opening_balance_source: Literal["gl", "live_bank"] = "gl"
     opening_balance = gl_opening_balance
     missing_live_balance_warning = False
-    if use_live_bank_balance and include_psd2:
+    if use_live_bank_balance:
         live_start = live_available_total if live_available_total is not None else live_booked_total
         if live_start is not None:
             opening_balance = live_start

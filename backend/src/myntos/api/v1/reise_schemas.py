@@ -167,7 +167,7 @@ class CreateClaimRequest(BaseModel):
     return_at: datetime | None = None
     destination: str | None = Field(default=None, max_length=service.MAX_DESTINATION)
     rate_scheme: RateScheme = RateScheme.SKATTEETATEN_TREKKFRI
-    items: list[ClaimItemRequest] = Field(min_length=1)
+    items: list[ClaimItemRequest] = Field(min_length=1, max_length=500)
 
 
 class UpdateClaimRequest(BaseModel):
@@ -179,7 +179,7 @@ class UpdateClaimRequest(BaseModel):
     return_at: datetime | None = None
     destination: str | None = Field(default=None, max_length=service.MAX_DESTINATION)
     rate_scheme: RateScheme | None = None
-    items: list[ClaimItemRequest] | None = None
+    items: list[ClaimItemRequest] | None = Field(default=None, max_length=500)
 
 
 class BookClaimRequest(BaseModel):

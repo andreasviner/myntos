@@ -9,6 +9,7 @@
  * The server remains the authoritative source of truth on save and booking.
  */
 
+import { formatOreNumber } from './amount';
 import { isEnglish, t } from './i18n';
 import type {
   TravelClaim,
@@ -215,11 +216,7 @@ export function decimalToOre(value: string): number {
 
 /** Format integer øre back to a canonical 2-decimal string ("1234.50"). */
 export function oreToDecimal(ore: number): string {
-  const negative = ore < 0;
-  const abs = Math.abs(Math.round(ore));
-  const whole = Math.floor(abs / 100);
-  const cents = abs % 100;
-  return `${negative ? '-' : ''}${whole}.${String(cents).padStart(2, '0')}`;
+  return formatOreNumber(ore);
 }
 
 /** Round half-up for positive integer division (numerator / denominator). */

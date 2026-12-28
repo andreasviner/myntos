@@ -10,7 +10,6 @@ import {
   appPathLabel,
   appliesToLabel,
   fallbackRouteHelp,
-  formatArticleSummary,
   mergeDrawerHelpArticles,
   normalizeNorwegianSearch,
   normalizeRoutePath,
@@ -171,15 +170,22 @@ describe('parseHelpFrontmatter and safeMarkdownHref', () => {
     expect(parsed.body).toContain('# Issue an invoice');
   });
 
-  it('normalises myntos.no links to site-relative and rejects javascript: URLs', () => {
+  it('normalises myntos.no links to site-relative and rejects unsafe or obfuscated URLs', () => {
     expect(safeMarkdownHref('https://myntos.no/llms/help/vat/send-the-vat-return.md')).toBe(
       '/llms/help/vat/send-the-vat-return.md',
     );
     expect(safeMarkdownHref('/faktura/')).toBe('/faktura/');
-    expect(safeMarkdownHref('https://skatteetaten.no')).toBe('https://skatteetaten.no');
+    expect(safeMarkdownHref('https://skatteetaten.no')).toBe('https://skatteetaten.no/');
     expect(safeMarkdownHref('javascript:alert(1)')).toBeNull();
     expect(safeMarkdownHref('//evil.example/x')).toBeNull();
     expect(safeMarkdownHref('/\\evil.example/x')).toBeNull();
+    expect(safeMarkdownHref('/foo\\bar')).toBeNull();
+    expect(safeMarkdownHref('/.//evil.example/x')).toBeNull();
+    expect(safeMarkdownHref('/a/..//evil.example/x')).toBeNull();
+    expect(safeMarkdownHref('/%2f/evil.example/x')).toBeNull();
+    expect(safeMarkdownHref('/%5cevil.example/x')).toBeNull();
+    expect(safeMarkdownHref('https://myntos.no//evil.example/x')).toBeNull();
+    expect(safeMarkdownHref('https:evil.example')).toBeNull();
     expect(safeMarkdownHref('data:text/html,<script>1</script>')).toBeNull();
     expect(safeMarkdownHref('blob:https://myntos.no/123')).toBeNull();
     expect(safeMarkdownHref('https://user:pass@skatteetaten.no/')).toBeNull();
@@ -213,21 +219,6 @@ describe('shouldHandleHelpShortcut and UI labels', () => {
     expect(appliesToLabel('AS')).toBe('Gjelder AS');
     expect(appliesToLabel('ENK')).toBe('Gjelder ENK');
     expect(appPathLabel('/kontantstrom/')).toBe('Før under Bokfør');
-  });
-
-  it('strips AI routing prompts and trims long help-article summaries cleanly', () => {
-    const raw =
-      'How a person confirms the e-mail address on their Myntos account. Use when someone asks about confirmation links.';
-    expect(formatArticleSummary(raw)).toBe(
-      'How a person confirms the e-mail address on their Myntos account.',
-    );
-
-    const longText =
-      'Where a person finds the Myntos pages that are not in the top menu: the VAT return, deadlines, SAF-T, bank reconciliation, accounts for every year, opening balance and year-end. Use when someone asks where MVA is.';
-    const formatted = formatArticleSummary(longText, 90);
-    expect(formatted.length).toBeLessThanOrEqual(92);
-    expect(formatted.endsWith('…')).toBe(true);
-    expect(formatted).not.toContain('Use when');
   });
 
   it('merges curated Norwegian route articles ahead of embedded page articles without duplicates', () => {

@@ -83,14 +83,21 @@ _PLUGIN_ERROR_CODES: frozenset[str] = frozenset(
     {
         "analysis_report_not_found",
         "analysis_run_not_found",
+        "bank_figures_closed",
         "chart_request",
         "chat_action_already_executed",
+        "document_reading_not_found",
+        "duplicate_topic",
         "invalid_analysis_period",
+        "invalid_search",
+        "invalid_topic",
         "ki_chat_document_not_found",
         "ki_chat_thread_not_found",
         "ki_invoice_not_found",
         "ki_model_unavailable",
+        "ki_plan_required",
         "ki_turned_off",
+        "topic_not_found",
         "unknown_dataset",
     }
 )
@@ -225,6 +232,8 @@ _PLUGIN_NOT_FOR_AGENTS: dict[str, str] = {
     "GET /api/v1/drift/ki-sporsmal": _OPERATOR,
     "PUT /api/v1/drift/ki-sporsmal/{number}/status": _OPERATOR,
     "POST /api/v1/drift/ki-sporsmal/klassifiser": _OPERATOR,
+    "GET /api/v1/drift/ki-kjoringer": _OPERATOR,
+    "GET /api/v1/drift/ki-kjoringer/{number}": _OPERATOR,
 }
 
 # Routes documented in public docs/agents/skills/ (published to myntos.no/llms/)
@@ -232,6 +241,16 @@ _PLUGIN_NOT_FOR_AGENTS: dict[str, str] = {
 _PLUGIN_SKILL_ROUTES: frozenset[str] = frozenset(
     {
         "GET /api/v1/companies/{company_id}/analyse",
+        "GET /api/v1/companies/{company_id}/analyse/sok",
+        "GET /api/v1/companies/{company_id}/analyse/valg",
+        "GET /api/v1/companies/{company_id}/analyse/temaer",
+        "POST /api/v1/companies/{company_id}/analyse/temaer",
+        "PATCH /api/v1/companies/{company_id}/analyse/temaer/{tema_id}",
+        "DELETE /api/v1/companies/{company_id}/analyse/temaer/{tema_id}",
+        "GET /api/v1/companies/{company_id}/analyse/verdt-en-titt",
+        "GET /api/v1/companies/{company_id}/analyse/dokumenter/{dokument_id}",
+        "POST /api/v1/companies/{company_id}/analyse/dokumenter/{dokument_id}/bekreft",
+        "POST /api/v1/companies/{company_id}/analyse/lesing",
         "GET /api/v1/companies/{company_id}/analyse/datasett",
         "GET /api/v1/companies/{company_id}/analyse/datasett/{navn}",
         "GET /api/v1/companies/{company_id}/analyse/kjoringer/{run_id}",
@@ -290,6 +309,12 @@ _NAV_SYKMELDING_PDF = (
     "Returns NAV's official sykmelding PDF containing unmasked employee fødselsnummer (fnr) "
     "and sensitive sick-leave details; restricted to human users with ledger:write and never "
     "open to agent keys (docs/gdpr.md)."
+)
+_EXPORT_ARCHIVES = (
+    "Downloads the complete company ZIP archive containing archived statutory filing XMLs "
+    "(which may carry unmasked fødselsnummer), Mottatt emails, and bank statements without "
+    "passing per-source approval gates; human-only in the browser (docs/gdpr.md, rule 5). "
+    "Agents use GET .../saft/fil or GET .../eksport/excel instead."
 )
 _CALENDAR_FEED_TOKEN = (
     "Creates, revokes or serves a secret unauthenticated iCal subscription URL; "
@@ -361,9 +386,14 @@ _COMMERCE_CONNECTOR_WEBHOOK = (
 # Every route is here or declares a key scope (myntos.api.deps.KEY_READ and its
 # siblings): see test_every_route_has_decided_about_keys.
 _NOT_FOR_AGENTS: dict[str, str] = {
+    "GET /api/v1/companies/{company_id}/eksport/komplett": _EXPORT_ARCHIVES,
+    "GET /api/v1/companies/{company_id}/eksport/dump": _EXPORT_ARCHIVES,
     "PUT /api/v1/companies/{company_id}/autopost/innstillinger": _AUTOPOST_SWITCH,
     "PUT /api/v1/companies/{company_id}/sikkerhet/2fa-policy": _SECURITY_POLICY,
     "POST /api/v1/companies/{company_id}/betalinger/remittering/{batch_id}/godkjenn": (
+        _PAYMENT_APPROVAL
+    ),
+    "POST /api/v1/companies/{company_id}/betalinger/remittering/{batch_id}/eksporter-pain001": (
         _PAYMENT_APPROVAL
     ),
     "POST /api/v1/companies/{company_id}/betalinger/bankkobling/onboarding": _OPEN_BANKING_HUMAN,
@@ -453,7 +483,11 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "PUT /api/v1/account/notifications/devices": _ACCOUNT,
     "DELETE /api/v1/account/notifications/devices/{installation_id}": _ACCOUNT,
     "POST /api/v1/account/notifications/test": _ACCOUNT,
+    "GET /api/v1/account/notifications/deadline-email/unsubscribe": _ACCOUNT,
+    "POST /api/v1/account/notifications/deadline-email/unsubscribe": _ACCOUNT,
     "PUT /api/v1/account/email": _ACCOUNT,
+    "PUT /api/v1/account/profile": _ACCOUNT,
+    "POST /api/v1/account/email-change/request": _ACCOUNT,
     "GET /api/v1/account/erasure": _ACCOUNT,
     "POST /api/v1/account/erasure": _ACCOUNT,
     "GET /api/v1/account/identities": _ACCOUNT,
@@ -476,6 +510,7 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "POST /api/v1/auth/email/release": _SIGN_IN,
     "POST /api/v1/auth/email/verification": _SIGN_IN,
     "POST /api/v1/auth/email/verify": _SIGN_IN,
+    "POST /api/v1/auth/email-change/confirm": _SIGN_IN,
     "POST /api/v1/auth/invitations/accept": _SIGN_IN,
     "POST /api/v1/auth/invitations/lookup": _SIGN_IN,
     "POST /api/v1/auth/login": _SIGN_IN,
@@ -497,6 +532,9 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "GET /api/v1/companies/logos": _ONE_COMPANY,
     "POST /api/v1/companies": _ONE_COMPANY,
     "GET /api/v1/klienter": _ONE_COMPANY,
+    "GET /api/v1/klienter/api-nokler": _ACCESS,
+    "POST /api/v1/klienter/api-nokler/opprett": _ACCESS,
+    "POST /api/v1/klienter/api-nokler/stopp": _ACCESS,
     "GET /api/v1/organizations": _ONE_COMPANY,
     "POST /api/v1/organizations": _ONE_COMPANY,
     "GET /api/v1/organizations/{organization_id}": _ONE_COMPANY,

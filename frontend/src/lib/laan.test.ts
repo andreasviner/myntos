@@ -7,7 +7,6 @@ import {
   canBookInstalment,
   canBookInterest,
   canDeleteDividend,
-  canDeleteLoan,
   canEditLoan,
   canEditLoanAccount,
   canEditLoanPrincipal,
@@ -175,12 +174,6 @@ describe('laan and utbytte helpers', () => {
       reversal_voucher_no: '2026-0002',
     };
 
-    expect(canDeleteLoan({ events: [], drawdown_transaction_id: null })).toBe(true);
-    expect(canDeleteLoan({ events: [], drawdown_transaction_id: 9 })).toBe(false);
-    expect(canDeleteLoan({ events: [activeLoanEvent], drawdown_transaction_id: null })).toBe(false);
-    expect(canDeleteLoan({ events: [reversedLoanEvent], drawdown_transaction_id: null })).toBe(
-      true,
-    );
     expect(activeLoanEvents({ events: [activeLoanEvent, reversedLoanEvent] })).toEqual([
       activeLoanEvent,
     ]);

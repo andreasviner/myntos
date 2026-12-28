@@ -44,6 +44,7 @@ from myntos.api.deps import (
     key_post,
 )
 from myntos.api.files import file_response
+from myntos.core.error_messages_en import localize_text
 from myntos.domain.avstemming import export as avstemming_export
 from myntos.domain.avstemming import service as avstemming_service
 from myntos.domain.avstemming import skatt_booking
@@ -235,13 +236,18 @@ def _resolve_year(aar: int | None, dato: date | None) -> int:
     return statutory.today_in_norway().year
 
 
+def _localized(code: str, text: str) -> str:
+    """The tax check's sentences in the reader's language. The other checks have no English yet."""
+    return localize_text(text) if code == "skatt" else text
+
+
 def _report_response(report: ReconciliationReport) -> ReconciliationReportResponse:
     krav = report.tax_details.skatteetaten
     skatteetaten_resp = (
         SkatteetatenSummaryResponse(
             tilgjengelig=krav.tilgjengelig,
             status=krav.status,
-            status_melding=krav.status_melding,
+            status_melding=localize_text(krav.status_melding) if krav.status_melding else None,
             sum_utestaaende=krav.sum_utestaaende,
             sum_forfalt=krav.sum_forfalt,
             sum_tilgode=krav.sum_tilgode,
@@ -271,14 +277,14 @@ def _report_response(report: ReconciliationReport) -> ReconciliationReportRespon
                 gl_balance=item.gl_balance,
                 reference_balance=item.reference_balance,
                 difference=item.difference,
-                summary=item.summary,
+                summary=_localized(item.code, item.summary),
                 drilldown_href=item.drilldown_href,
                 drilldown_label=item.drilldown_label,
                 metrics=[
                     DetailMetricResponse(label=m.label, value=m.value, amount=m.amount)
                     for m in item.metrics
                 ],
-                issues=list(item.issues),
+                issues=[_localized(item.code, issue) for issue in item.issues],
             )
             for item in report.checks
         ],

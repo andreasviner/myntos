@@ -1,17 +1,18 @@
 import type { ChatActionProposal, ChatActionType } from '../api_autopost';
 import { reportClientError } from '../clienterrors';
 import { t } from '../i18n';
-import { activeCompanyId } from '../tenant';
 import {
   API_BASE_URL,
   ApiError,
+  assertActiveCompany,
   assertCompanyScope,
   companyInPath,
+  fetchCompanyBlob,
   json,
   messageFrom,
+  PDF_FILE_TYPES,
   request,
   withLanguageInit,
-  WrongCompanyError,
 } from './core';
 import type { KiChatAttachmentInput, KiChatAttachmentSummary, KiLevel, KiStatusEvent } from './ki';
 
@@ -120,6 +121,7 @@ export interface KiChatInitialTurn {
 export interface CreateKiChatThreadOptions {
   title?: string;
   initial_turn?: KiChatInitialTurn;
+  initial_turns?: KiChatInitialTurn[];
 }
 
 export const listKiChatThreads = (companyId: number): Promise<KiChatThreadSummary[]> =>
@@ -159,34 +161,21 @@ export const kiChatDocumentPdfUrl = (
  * company, and returns `null` unless the response is genuinely `application/pdf`
  * so an object URL can never frame HTML on the page's origin.
  */
-export const fetchKiChatDocumentPdf = async (
+export const fetchKiChatDocumentPdf = (
   companyId: number,
   threadId: number,
   documentId: number,
   signal?: AbortSignal,
-): Promise<Blob | null> => {
-  const path = `/api/v1/companies/${companyId}/ki/samtaler/${threadId}/dokumenter/${documentId}/pdf`;
-  const active = activeCompanyId();
-  if (active !== null && companyId !== active) {
-    throw new WrongCompanyError(
-      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-      active,
-      companyId,
-    );
-  }
-  try {
-    const response = await fetch(`${API_BASE_URL}${path}`, {
-      credentials: 'include',
-      signal,
-    });
-    const type = response.headers.get('Content-Type') ?? '';
-    if (!response.ok || !type.startsWith('application/pdf')) return null;
-    return await response.blob();
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    return null;
-  }
-};
+): Promise<Blob | null> =>
+  fetchCompanyBlob(
+    companyId,
+    `/api/v1/companies/${companyId}/ki/samtaler/${threadId}/dokumenter/${documentId}/pdf`,
+    {
+      allowedTypes: PDF_FILE_TYPES,
+      init: { signal },
+      rethrowAbort: true,
+    },
+  );
 
 /**
  * Send a chat question and stream the assistant's reply over Server-Sent Events.
@@ -202,16 +191,7 @@ export const streamKiChatMessage = async (
 ): Promise<KiChatTurn> => {
   const path = `/api/v1/companies/${companyId}/ki/samtaler/${threadId}/meldinger/strom`;
   const scope = companyInPath(path);
-  const active = activeCompanyId();
-  if (scope !== null && active !== null && scope !== active) {
-    const err = new WrongCompanyError(
-      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-      active,
-      scope,
-    );
-    reportClientError('wrong_company', err);
-    throw err;
-  }
+  if (scope !== null) assertActiveCompany(scope);
 
   const payload: Record<string, unknown> = { content, level };
   if (handlers.currentPage !== undefined && handlers.currentPage.trim() !== '') {
@@ -438,15 +418,42 @@ export interface AnalysisKeyFigures extends AnalysisTotals {
   forrige: AnalysisTotals | null;
 }
 
-/** A KI reading going on now, started by this request or an earlier one (WP5b). */
-export interface AnalysisReading {
-  id: number;
-  status: 'queued' | 'running';
-  /** «Venter på tur» or «Leser bilagene», in bokmål; null before the first step. */
+/** How far a run has come, every part of it seen together. The words are the server's, in the language asked in. */
+export interface AnalysisProgress {
+  /** 0 to 99, with a decimal. It never goes back. */
+  prosent: number;
+  /** What it does right now: «Vurderer funn 13 av 48: Bank og kontanter». */
+  na: string;
+  /** What the run does, in order. One part is `na`, the ones before it `ferdig`. */
+  deler: Array<{ navn: string; status: 'ferdig' | 'na' | 'venter' }>;
+  /** About how long is left, or null while nobody can tell. */
+  igjen_sekunder: number | null;
+  /** Null while it works. `foran` is how many jobs are ahead in line, when that is known. */
+  venter: { grunn: 'tur' | 'i_bruk'; sekunder: number; foran: number | null } | null;
+}
+
+/** How far a piece of KI's background work has come, the same for every kind of it. */
+export interface AnalysisRunProgress {
+  /** Null when the run is over. */
+  framdrift?: AnalysisProgress | null;
+  /** What it is doing, in the language asked in; null before the first step. */
   step: string | null;
-  /** Vouchers read so far, of `total`. */
+  /** Read so far, of `total`. What is counted is `teller`. */
   done: number;
   total: number;
+  /** What `done` and `total` count, or null in a step that counts nothing. */
+  teller: 'bilag' | 'dokument' | null;
+  /**
+   * Why nothing happens just now: `tur` when others on Lite are ahead,
+   * `i_bruk` while somebody is using Lite this minute. Else null.
+   */
+  venter: 'tur' | 'i_bruk' | null;
+}
+
+/** A KI reading going on now, started by this request or an earlier one (WP5b). */
+export interface AnalysisReading extends AnalysisRunProgress {
+  id: number;
+  status: 'queued' | 'running';
 }
 
 /**
@@ -498,7 +505,14 @@ export interface AnalysisQuery {
   /** Both or neither; without them the backend reads this year so far, in Norway. */
   fra?: string;
   til?: string;
+  /** Cover all booked history up to today when explicit dates are omitted. */
+  all_tid?: boolean;
   sammenlign: boolean;
+}
+
+export interface AnalysisDatasetQuery extends AnalysisQuery {
+  visning?: ChartView;
+  topp?: number;
 }
 
 /** Income, costs and result before tax for a period, with sentences and four charts. */
@@ -506,17 +520,36 @@ export const getAnalysis = (companyId: number, query: AnalysisQuery): Promise<An
   const params = new URLSearchParams({ sammenlign: String(query.sammenlign) });
   if (query.fra !== undefined) params.set('fra', query.fra);
   if (query.til !== undefined) params.set('til', query.til);
+  if (query.all_tid === true && query.fra === undefined && query.til === undefined) {
+    params.set('all_tid', 'true');
+  }
   return request<AnalysisFigures>(`/api/v1/companies/${companyId}/analyse?${params.toString()}`);
 };
 
+/** One named Analyse dataset drawn as a live chart for the chosen period. */
+export const getAnalysisDatasetChart = (
+  companyId: number,
+  name: string,
+  query: AnalysisDatasetQuery,
+): Promise<Chart> => {
+  const params = new URLSearchParams({ sammenlign: String(query.sammenlign) });
+  if (query.fra !== undefined) params.set('fra', query.fra);
+  if (query.til !== undefined) params.set('til', query.til);
+  if (query.all_tid === true && query.fra === undefined && query.til === undefined) {
+    params.set('all_tid', 'true');
+  }
+  if (query.visning !== undefined) params.set('visning', query.visning);
+  if (query.topp !== undefined) params.set('topp', String(query.topp));
+  return request<Chart>(
+    `/api/v1/companies/${companyId}/analyse/datasett/${encodeURIComponent(name)}?${params.toString()}`,
+  );
+};
+
 /** One piece of KI's background work for a company, as `GET …/analyse/kjoringer/{id}` answers it. */
-export interface AnalysisRun {
+export interface AnalysisRun extends AnalysisRunProgress {
   id: number;
-  type: 'merking' | 'dyp' | 'revisor' | 'rydding';
+  type: 'merking' | 'dyp' | 'revisor' | 'rydding' | 'lesing';
   status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
-  step: string | null;
-  done: number;
-  total: number;
   /** The level asked for: always `free` for the reading «Analyse» starts. */
   niva: string;
   periode: AnalysisPeriod | null;
@@ -534,7 +567,7 @@ export interface AnalysisRun {
 export const getAnalysisRun = (companyId: number, runId: number): Promise<AnalysisRun> =>
   request<AnalysisRun>(`/api/v1/companies/${companyId}/analyse/kjoringer/${runId}`);
 
-// --- Analyse: «Dyp KI-analyse» and «KI-revisor» runs and reports (WP6/WP7) ----------
+// --- Analyse: «Dyp analyse» and «KI-revisor» runs and reports (WP6/WP7) ----------
 
 export interface AnalysisStale {
   nye_bilag: number;
@@ -576,9 +609,33 @@ export interface RevisorFinding {
   forklaring: string;
   hva_gjore: string;
   bilag: string[];
+  /** The audit area it belongs under; missing on reports from before the areas. */
+  omrade?: string | null;
   avvist: boolean;
   avvist_merknad: string | null;
   avvist_tidspunkt: string | null;
+}
+
+/** One area a KI-revisor review went through, whether or not it found anything. */
+export interface RevisorArea {
+  kode: string;
+  navn: string;
+  /** `ikke_mulig`: could not be checked. `ikke_aktuelt`: the company has nothing of the kind, such as pay or stock. */
+  status: 'i_orden' | 'funn' | 'ikke_mulig' | 'ikke_aktuelt';
+  kontroller: number;
+  funn: number;
+  /** Always there for an area that was not checked or does not apply. Some checks may lack data where others ran. */
+  merknad: string | null;
+  /** The page that helps, as a path. */
+  lenke?: string | null;
+  /** What the books were held up against, with its date. */
+  grunnlag?: string | null;
+}
+
+/** Something KI-revisor cannot do, with the page in Myntos that helps when there is one. */
+export interface RevisorTask {
+  tekst: string;
+  lenke?: string | null;
 }
 
 export interface DismissedFinding {
@@ -600,12 +657,17 @@ export interface AnalysisReport extends AnalysisReportSummary {
   funn?: RevisorFinding[];
   /** Previously dismissed findings excluded from this `revisor` run. */
   avviste_funn?: DismissedFinding[];
+  /** What a `revisor` report went through; missing on older reports. */
+  omrader?: RevisorArea[] | null;
+  /** What a person or a real auditor has to do. */
+  ma_gjores_av_mennesker?: Array<string | RevisorTask> | null;
 }
 
 export interface StartAnalysisRequest {
   type: 'dyp' | 'revisor' | 'rydding';
   fra?: string;
   til?: string;
+  all_tid?: boolean;
   niva?: KiLevel;
 }
 
@@ -616,7 +678,7 @@ export interface StartAnalysisResult {
   rapport: AnalysisReport | null;
 }
 
-/** Start a deep KI analysis or KI-revisor run, or return a cached report with 0 tokens. */
+/** Start a deep analysis or KI-revisor run, or return a cached report with 0 tokens. */
 export const startAnalysis = (
   companyId: number,
   body: StartAnalysisRequest,
@@ -691,6 +753,7 @@ export interface DeletedKiData {
   finding_dismissals: number;
   reports: number;
   voucher_analyses: number;
+  documents: number;
   tags: number;
   runs: number;
   total: number;

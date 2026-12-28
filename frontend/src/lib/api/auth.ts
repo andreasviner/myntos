@@ -57,6 +57,8 @@ export interface TotpChallenge {
   totp_required: true;
   challenge_token: string;
   expires_at: string;
+  /** ``'email'`` for default emailed 6-digit login code; ``'totp'`` for authenticator app. */
+  method?: 'totp' | 'email';
 }
 
 export type LoginResult = Session | TotpChallenge;

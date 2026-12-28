@@ -8,6 +8,8 @@
  * active employments in one month.
  */
 
+import { formatOreBigInt } from './amount';
+
 export interface ProrationEmploymentLike {
   id?: number;
   start_date: string;
@@ -47,11 +49,7 @@ function parseOre(raw: string): bigint {
 }
 
 function formatOre(ore: bigint): string {
-  const sign = ore < 0n ? '-' : '';
-  const abs = ore < 0n ? -ore : ore;
-  const whole = abs / 100n;
-  const cents = String(abs % 100n).padStart(2, '0');
-  return `${sign}${whole}.${cents}`;
+  return formatOreBigInt(ore);
 }
 
 /** Exact half-away-from-zero division `(num / den)` for non-negative BigInts. */

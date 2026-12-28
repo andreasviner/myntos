@@ -181,18 +181,28 @@ All paths are on `https://api.myntos.no`.
    - `GET /api/v1/companies/{company_id}/faktura/nummerserie` reads the
      company's numbering format (`"year_sequence"` resetting each calendar year
      with leading year, the default for new companies; or `"sequential"` for
-     continuous numbers), digit width (`sequence_digits`, `year_digits` 2–6,
-     `sequential_digits` 1–6 where 1 means no leading zeros), `year_separator`
-     (`"-"` for `2026-0001` or `""` for `20260001`), next preview, and § 5-1-3
-     minimum allowed sequence number for each format.
+     continuous numbers), optional custom alphanumeric `prefix` (e.g. `""`,
+     `"INV-"`, `"FAK-"`, `"A-"`), `can_change_prefix` (`true` only before the
+     company has issued its first invoice or credit note under
+     bokføringsforskriften § 5-1-3), digit width (`sequence_digits`,
+     `year_digits` 2–6, `sequential_digits` 1–6 where 1 means no leading
+     zeros), `year_separator` (`"-"` for `2026-0001` or `""` for `20260001`),
+     next document-number and numeric KID preview, and § 5-1-3 minimum allowed
+     sequence number for each format.
    - `PUT /api/v1/companies/{company_id}/faktura/nummerserie` switches format,
-     customises digit width (`sequence_digits`) and separator (`year_separator`),
-     and/or advances `next_number` forward (optional `number_format`,
-     `next_number`, `sequence_digits`, `year_separator`, and `year` for
-     `year_sequence`). Needs `post`; may answer 202 `approval_pending`
-     (myntos-godkjenning). Enforces § 5-1-3: already issued documents never
-     change, and counters can never move backwards or collide with an issued
-     number.
+     optionally sets `prefix` (trimmed and uppercased; `""` for no prefix, or
+     1–8 uppercase ASCII letters/digits starting with a letter and optionally
+     ending with `"-"`, producing e.g. `INV-2026-0001` or `FAK-1001`; `"TEST-"`
+     is reserved for practice test companies), customises digit width
+     (`sequence_digits`) and separator (`year_separator`), and/or advances
+     `next_number` forward (optional `number_format`, `prefix`, `next_number`,
+     `sequence_digits`, `year_separator`, and `year` for `year_sequence`).
+     Needs `post`; may answer 202 `approval_pending` (myntos-godkjenning).
+     Enforces § 5-1-3: already issued documents never change, `prefix` locks
+     permanently once the first invoice or credit note is issued (changing it
+     later returns `409 number_series_conflict`), counters can never move
+     backwards or collide with an issued number, and KID always remains
+     strictly numeric (letters/hyphens in `prefix` never enter the KID).
 
 5. **Optional: let Myntos fill it in.** You can write the draft yourself from
    what the person said. If they paste the customer's e-mail with the invoice
@@ -387,6 +397,12 @@ All paths are on `https://api.myntos.no`.
      the invoice. Short notes appear on page 1; longer notes automatically flow
      onto dedicated continuation pages (page 2+) while keeping totals and
      payment details on page 1.
+   - `internal_note` («Internt notat»): optional internal note (up to 2 000
+     characters) stored only for your company's own analysis and review, never
+     printed on the customer's PDF or EHF.
+   - `booking_context`: optional structured internal provenance (human note,
+     user prompt, prior AI notes, clarification choices, and manual overrides)
+     for downstream analysis and review.
 
    The lines («Linjer»), `lines`, a list of (or pick items from the company's
    product register, [myntos-produkter](https://myntos.no/llms/skills/myntos-produkter.md)):
@@ -552,9 +568,12 @@ All paths are on `https://api.myntos.no`.
 
     Say «sendt, venter på kvittering» for `pending`, not «levert».
     `GET /api/v1/companies/{company_id}/faktura/{document_id}/forsendelse`
-    asks again while it is `pending` (skipping uncertain sends so their warning
-    is never overwritten) and answers the same fields, with `status_checked_at`
-    saying when the access point last answered. A `failed` send may be sent
+    reads the stored transmission status from the database (`read` scope, zero
+    external calls). To poll the access point live while it is `pending`
+    (skipping uncertain sends so their warning is never overwritten), call
+    `POST /api/v1/companies/{company_id}/faktura/{document_id}/forsendelse/oppdater`
+    (needs `write` scope; answers the same fields, with `status_checked_at`
+    saying when the access point last answered). A `failed` send may be sent
     again with the same `POST`; a `pending` or `delivered` one is refused,
     because an invoice that arrives twice can be paid twice.
 
@@ -609,7 +628,15 @@ this delivery's.
 
 **Download.** `GET /api/v1/companies/{company_id}/faktura/{document_id}/pdf`
 answers `application/pdf`, named `faktura-12.pdf` (`faktura-utkast.pdf` for a
-draft). `GET /api/v1/companies/{company_id}/faktura/{document_id}/ehf`
+draft). To download one combined PDF with all visual extra attachments
+(`application/pdf` pages appended, JPEG/PNG/WebP images fitted to A4 pages;
+non-visual CSV/XLSX/ODS or unreadable files gracefully skipped without failing),
+call `GET /api/v1/companies/{company_id}/faktura/{document_id}/pdf-med-vedlegg`
+(needs `read`, optional `?inline=1`). Built strictly on demand in memory (the
+immutable invoice PDF archived in the bilag archive at issue, bokføringsloven
+§ 13, is never altered) and returns `X-Merged-Attachments-Count` and
+`X-Skipped-Attachments-Count` headers (works for both drafts and issued
+documents). `GET /api/v1/companies/{company_id}/faktura/{document_id}/ehf`
 answers the EHF XML exactly as it was frozen at issue; a draft has none (404
 `ehf_not_available`).
 
@@ -952,8 +979,8 @@ with recomputed `payment_state`, `outstanding`, `overdue`, and `payments`:
 | 422 `invalid_language` | Language is not `"nb"` or `"en"` | Use `"nb"` or `"en"` |
 | 404 `logo_not_found` | Company has no logo uploaded | Upload one with `PUT .../faktura/logo` |
 | 422 `invalid_logo` | Unsupported image format, invalid bytes or file larger than 2 MB | Provide a valid PNG, JPEG or WebP under 2 MB |
-| 409 `number_series_conflict` | Requested `next_number` is lower than the current counter or collides with an already-issued document in that format/year (§ 5-1-3) | Read `GET .../faktura/nummerserie` and use a `next_number` at or above the mode's minimum (or choose another format) |
-| 422 `invalid_number_series` | `next_number`, `sequence_digits`, `year_separator`, or `year` out of bounds, or `year`/`year_separator` supplied with `"sequential"` format | Fix the bounds (`sequence_digits` 2–6 for `year_sequence`, 1–6 for `sequential`; `year_separator` `"-"` or `""`) or omit `year`/`year_separator` for `"sequential"` |
+| 409 `number_series_conflict` | Requested `prefix` change after issuing the first document, `next_number` lower than the current counter, or collision with an already-issued document in that format/year (§ 5-1-3) | Read `GET .../faktura/nummerserie`: keep `prefix` unchanged if `can_change_prefix` is `false`, and use a `next_number` at or above the mode's minimum |
+| 422 `invalid_number_series` | Invalid `prefix` syntax (must be 1–8 uppercase ASCII letters/digits starting with a letter and optional trailing `-`; `TEST-` is reserved), `next_number`, `sequence_digits`, `year_separator`, or `year` out of bounds, or `year`/`year_separator` supplied with `"sequential"` format | Fix `prefix` or bounds (`sequence_digits` 2–6 for `year_sequence`, 1–6 for `sequential`; `year_separator` `"-"` or `""`) or omit `year`/`year_separator` for `"sequential"` |
 | 404 `recurring_invoice_not_found` | Not one of this company's recurring templates | List templates and use the right `id` |
 | 422 `invalid_recurring_invoice` | Invalid interval, end date before next issue date, missing lines, or non-customer party | Read `detail`, fix the template and retry |
 | 422 `invalid_recurring_setup` | Recurring invoice prerequisites (bank account, reply-to email, and setup confirmation) are not completed yet | Check `GET …/faste-fakturaer/oppsett`, ask the user for reply-to email, default delivery channel, and optional blind copy, then complete setup with `PUT …/faste-fakturaer/oppsett` before retrying (if bank account is missing, ask the user to add it under `/organisasjon/#selskap`) |

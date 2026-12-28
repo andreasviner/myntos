@@ -34,7 +34,7 @@ from myntos.api.deps import (
     OutgoingMail,
 )
 from myntos.api.v1.companies import CompanyResponse, _company_response_with_counts
-from myntos.auth import agent_keys, rate_limit
+from myntos.auth import agent_keys, idempotency, rate_limit
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.mail import Mail, Mailer
@@ -240,7 +240,7 @@ async def _parse_revoke_request(request: Request) -> RevokeRequest:
     else:
         try:
             parsed_json = await request.json()
-        except (ValueError, UnicodeDecodeError) as exc:
+        except (ValueError, UnicodeDecodeError, RecursionError) as exc:
             raise RequestValidationError(
                 [{"loc": ("body",), "msg": "invalid JSON body", "type": "json_invalid"}]
             ) from exc
@@ -370,7 +370,7 @@ async def who_am_i(caller: CurrentCaller, db: DbSession) -> AgentSelfResponse:
     return AgentSelfResponse(
         key_id=key.id,
         name=key.name,
-        key_kind="integration" if key.is_integration else "agent",
+        key_kind="agent",
         scopes=sorted(scope.value for scope in key.scope_set),
         approval_scopes=sorted(scope.value for scope in key.approval_scope_set),
         psd2_read_allowed=bool(key.psd2_read_allowed),
@@ -456,18 +456,26 @@ def _key_response(key: AgentKey, *, user_id: int) -> AgentKeyResponse:
 
 @router.get("/companies/{company_id}/agent-keys")
 async def list_agent_keys(
-    context: CurrentCompany, user: CurrentUser, db: DbSession
+    request: Request, context: CurrentCompany, user: CurrentUser, db: DbSession
 ) -> list[AgentKeyResponse]:
     """The keys made for these books, newest first, stopped and expired ones included.
 
     Everybody sees their own. Somebody with ``member:manage`` sees everyone's,
     because a key is access to the books and deciding who has access is
     theirs; it is also how an owner finds the key a colleague who left forgot
-    to stop.
+    to stop. Separated portal origins (``ansatt``/``timelister``) may only list
+    own ``EMPLOYEE`` keys.
     """
     if not has_permission(context.membership.role, Permission.LEDGER_READ):
         require_permission(context.membership.role, Permission.AGENT_KEY_CREATE)
-    everyone = has_permission(context.membership.role, Permission.MEMBER_MANAGE)
+    if is_portal_origin(request) and context.membership.role is not OrganizationRole.EMPLOYEE:
+        raise PermissionDeniedError(
+            "agentnøkler for roller med regnskapstilgang må administreres under "
+            "Innstillinger og Tilgang i Myntos, ikke fra ansatt- eller timelisteportalen."
+        )
+    everyone = not is_portal_origin(request) and has_permission(
+        context.membership.role, Permission.MEMBER_MANAGE
+    )
     keys = await agent_keys.list_keys(
         db, company_id=context.company.id, user_id=None if everyone else user.id
     )
@@ -478,10 +486,10 @@ class CreateAgentKeyRequest(BaseModel):
     # What the person calls it: the agent, the machine, the purpose.
     name: str = Field(min_length=1, max_length=64)
     # "read" is always included. "write" and "post" need ledger:write.
-    scopes: list[str] = Field(default_factory=lambda: ["read"])
+    scopes: list[str] = Field(default_factory=lambda: ["read"], max_length=16)
     # What the key may only ask to do: "write", "post" or both, never one it
     # already holds in ``scopes``, and never "post" further than "write".
-    approval_scopes: list[str] = Field(default_factory=list)
+    approval_scopes: list[str] = Field(default_factory=list, max_length=16)
 
     @field_validator("name")
     @classmethod
@@ -573,18 +581,25 @@ async def create_agent_key(
     "/companies/{company_id}/agent-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT
 )
 async def stop_agent_key(
-    key_id: int, context: CurrentCompany, user: CurrentUser, db: DbSession
+    key_id: int, request: Request, context: CurrentCompany, user: CurrentUser, db: DbSession
 ) -> None:
     """Stop a key at once. Its tokens stop working on their next request.
 
     Your own, always. Anybody's, with ``member:manage``. Somebody else's key,
     without it, is a 404, the same as a key that does not exist, because you
-    cannot see it in the list either.
+    cannot see it in the list either. Separated portal origins
+    (``ansatt``/``timelister``) may only stop own ``EMPLOYEE`` keys.
     """
+    if is_portal_origin(request) and context.membership.role is not OrganizationRole.EMPLOYEE:
+        raise PermissionDeniedError(
+            "agentnøkler for roller med regnskapstilgang må administreres under "
+            "Innstillinger og Tilgang i Myntos, ikke fra ansatt- eller timelisteportalen."
+        )
     key = await agent_keys.get_key(db, company_id=context.company.id, key_id=key_id)
-    if key.user_id != user.id and not has_permission(
+    can_manage_others = not is_portal_origin(request) and has_permission(
         context.membership.role, Permission.MEMBER_MANAGE
-    ):
+    )
+    if key.user_id != user.id and not can_manage_others:
         raise AgentKeyNotFoundError("fant ingen slik nøkkel")
     agent_keys.stop_key(key, AgentKeyStop.PERSON)
     await db.commit()
@@ -636,6 +651,8 @@ async def set_agent_key_psd2_access(
                 "nøkkelen er stoppet eller utløpt, så direkte banktilgang kan ikke slås på"
             )
     key.psd2_read_allowed = payload.allowed
+    if not payload.allowed:
+        await idempotency.purge_for_key(db, key_id=key.id)
     await db.flush()
     return _key_response(key, user_id=user.id)
 
@@ -690,6 +707,8 @@ async def set_agent_key_mottak_mail_access(
                 "nøkkelen er stoppet eller utløpt, så direkte e-postlesing kan ikke slås på"
             )
     key.mottak_mail_read_allowed = payload.allowed
+    if not payload.allowed:
+        await idempotency.purge_for_key(db, key_id=key.id)
     await db.flush()
     return _key_response(key, user_id=user.id)
 

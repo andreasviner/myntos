@@ -50,9 +50,12 @@ What you must get right:
   only to whoever asked for them, and never paste their contents into the
   conversation.
 
-All five calls only read. They need `read` and no approval, and any role,
-«Leser» included: the person most likely to need these files is an auditor or
-owner with read access.
+All four key-accessible calls only read (`read` scope, no approval, any role
+including «Leser»): the person most likely to need SAF-T checks, annual SAF-T
+XML, or the § 7-5 letter is an auditor or owner with read access. Full company
+ZIP exports (`.../saft/eksport/komplett` and `.../saft/eksport/dump`) are
+human-only (`403 not_for_agent_keys`) because they bundle every receipt,
+statement, and personal document across all years.
 
 ## When the person says
 
@@ -103,41 +106,17 @@ one financial year.
      ledger and the balances, not the PDFs of the receipts and invoices
      (bilag), which are kept in Myntos.
 
-### Portable regnskapsdump (non-SAF-T ZIP with PDFs, images, and JSON)
+### Full archive ZIP exports (human-only in the browser)
 
-- `GET /api/v1/companies/{company_id}/eksport/dump`: returns `application/zip`
-  named `myntos-dump-<orgnr>-<yyyymmdd>.zip` (or
-  `myntos-dump-<orgnr>-<year>-<yyyymmdd>.zip` when optional query parameter
-  `aar` is given). Does not depend on SAF-T validation or 2025+ version rules.
-  Needs only `read`. Contains:
-  - `manifest.json` (`format: "regnskap-dump"`, `format_version: "1.0"`,
-    `source_program: "myntos"`, `includes_saft: false`, SHA-256 file inventory)
-  - `README.txt` (bokmål summary of the dump)
-  - `data/*.json` (company metadata, chart of accounts, dimensions, parties,
-    products, vouchers with exact decimal lines/VAT/attachments, invoices,
-    supplier invoices, fixed assets, bank accounts/rules/statements, incoming
-    documents, payroll with masked FNR only (never plaintext or ciphertext FNR),
-    and statutory filings)
-  - `bilag/`, `fakturaer/`, `bank/`, `mottatt/`, `lonn/`, `innleveringer/`,
-    `importerte-dokumenter/`, `selskap/` (actual PDFs, images, XMLs, and logo)
-  - `rapporter/` (UTF-8-BOM `;`-delimited Norwegian CSV reports: kontoplan,
-    kunder, leverandører, produkter, fakturaer, leverandørfakturaer, plus
-    per-year saldobalanse, bilagsjournal, and hovedbok)
-
-### Complete export (all SAF-T years + all bilag and documents in one ZIP)
-
-- `GET /api/v1/companies/{company_id}/eksport/komplett`: returns
-  `application/zip` named `myntos-eksport-<orgnr>-<yyyymmdd>.zip`. Save the
-  bytes unchanged and hand the ZIP to the person. Contains:
-  - `README.txt` (bokmål manifest with company info, folder counts, and SHA-256
-    checksums for every file)
-  - `regnskap_<year>.xlsx` (a single-workbook Excel `.xlsx` per financial year
-    with sheets `Oversikt`, `Saldobalanse`, `Resultatregnskap`, `Balanse`,
-    `Hovedbok`, `Kunder`, and `Leverandoerer`)
-  - `saft/` (SAF-T Financial XML per year with posted entries, including
-    `MasterFiles/Owners` populated from the company's aksjeeierbok with
-    corporate orgnr only and zero personal fødselsnummer, or a `.txt` note
-    explaining blocking errors / pre-2025 years instead of failing the export)
+Full company ZIP exports, including both the **complete repatriation ZIP** (all SAF-T
+years, Excel workbooks, bilag, invoices, bank statements, Mottatt emails, and
+archived statutory filings) and the **portable regnskap-dump ZIP** (lossless
+JSON, CSVs, PDFs, and images without SAF-T requirements), are **human-only in
+the browser** (under Eksport in Myntos) because they bundle archived statutory
+filings, received emails, and bank data across the whole company. Never try to
+download them with an API key (the server answers 403 `not_for_agent_keys`);
+instead, tell the person to download the ZIP directly in Myntos, or use the
+SAF-T XML (`/saft/fil`) or Excel workbook (`/eksport/excel`) routes below.
 
 ### Single-workbook Excel export (.xlsx)
 
@@ -148,15 +127,6 @@ one financial year.
   `Oversikt`, `Saldobalanse`, `Resultatregnskap`, `Balanse`, `Hovedbok`,
   `Kunder`, and `Leverandoerer`. Formula-like cell strings are neutralized
   automatically. Needs only `read`.
-  - `bilag/` (archived voucher attachments named with voucher number and id,
-    plus `begrunnelser.txt` for manual voucher explanations)
-  - `fakturaer/` (rendered PDF and frozen EHF XML for every issued invoice and
-    credit note)
-  - `bank/` (archived camt.053 bank statement files)
-  - `innleveringer/` (archived MVA, skattemelding, RF-1086, and årsregnskap XMLs
-    and receipts)
-  - `importerte-dokumenter/` (documents kept from a previous program's export)
-  - `mottatt/` (received incoming EHF XMLs and e-mailed bilag attachments)
 
 ### Bokføringsforskriften § 7-5 EEA storage notification letter
 
@@ -185,7 +155,7 @@ an older format, and no company kept books in Myntos then.
 
 | Code | Severity | Means | Do |
 | --- | --- | --- | --- |
-| `ugyldig_orgnr` | feil | The books belong to a private individual (`orgnr: null`) or do not have a valid 9-digit orgnr; SAF-T Financial XML requires a 9-digit `RegistrationNumber` | Point the person to the Excel workbook (`/eksport/excel`), portable `regnskap-dump` ZIP (`/eksport/dump`), or complete export ZIP (`/eksport/komplett`) instead |
+| `ugyldig_orgnr` | feil | The books belong to a private individual (`orgnr: null`) or do not have a valid 9-digit orgnr; SAF-T Financial XML requires a 9-digit `RegistrationNumber` | Point the person to the Excel workbook (`/eksport/excel`) or tell them to download the portable `regnskap-dump` ZIP or complete export ZIP from Myntos in the browser instead |
 | `gruppering_mangler` | feil | An account has no reporting code (post i næringsspesifikasjonen) for the year | Choose one in the kontoplan ([myntos-kontoplan](https://myntos.no/llms/skills/myntos-kontoplan.md)) |
 | `ukjent_gruppering` | feil | An account's code is not in Skatteetaten's list for the year | Choose a valid one in the kontoplan. A closed year's codes are locked; it must be reopened first |
 | `bilag_i_ubalanse`, `hovedbok_i_ubalanse` | feil | A voucher, or the year, does not balance | Should not happen; tell the person to contact Myntos with the voucher number |
@@ -217,9 +187,13 @@ person. Read only what the task needs from the file.
 
 ## What you cannot do here
 
-Upload the SAF-T file to Altinn or send the § 7-5 letter to Skatteetaten. No
-key sends anything on its own to a public authority; the person does it
-themselves. Point them at
+- **Download full company ZIP exports** (`.../saft/eksport/komplett` and
+  `.../saft/eksport/dump`). Both return `403 not_for_agent_keys` because they
+  export every receipt, bank statement, and personal record across all years;
+  the person downloads them directly on «SAF-T og eksport» (`/saft/`).
+- **Upload the SAF-T file to Altinn or send the § 7-5 letter to Skatteetaten.**
+  No key sends anything on its own to a public authority; the person does it
+  themselves. Point them at
 [Send SAF-T to Skatteetaten](https://myntos.no/llms/help/saf-t/send-saf-t-to-skatteetaten.md),
 [Download a complete export (ZIP)](https://myntos.no/llms/help/saf-t/download-complete-export.md),
 or

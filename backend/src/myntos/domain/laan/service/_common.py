@@ -273,18 +273,7 @@ class DividendView:
 # --- Internal helpers ------------------------------------------------------------
 
 
-def _check_money(value: Decimal, *, label: str, allow_zero: bool = False) -> Decimal:
-    if not isinstance(value, Decimal) or not value.is_finite():
-        raise InvalidLoanDataError(f"{label} må være et gyldig desimaltall")
-    exp = value.as_tuple().exponent
-    if not isinstance(exp, int) or exp < -2:
-        raise InvalidLoanDataError(f"{label} kan ikke ha mer enn to desimaler (øre)")
-    if allow_zero:
-        if value < ZERO:
-            raise InvalidLoanDataError(f"{label} kan ikke være negativt")
-    elif value <= ZERO:
-        raise InvalidLoanDataError(f"{label} må være større enn null")
-    return value.quantize(ORE)
+_check_money = schedule_engine._check_money
 
 
 def _check_explanation(explanation: str) -> str:
@@ -316,15 +305,7 @@ async def _laan_journal(db: AsyncSession, company: Company) -> Journal:
     return journal
 
 
-async def _ensure_known_active_account(
-    db: AsyncSession, *, company: Company, number: str
-) -> Account:
-    account = await kontoplan.ensure_seeded_account(db, company=company, number=number)
-    if not account.is_active:
-        raise InactiveAccountError(
-            f"konto {number} er deaktivert. Aktiver den i kontoplanen før du bokfører"
-        )
-    return account
+_ensure_known_active_account = kontoplan.ensure_known_active_account
 
 
 async def _validate_liability_account(

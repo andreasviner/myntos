@@ -151,6 +151,7 @@ class SumUpAdapter(BaseConnectorAdapter):
                 help_en="Leave empty to use the primary merchant profile on the API key.",
             ),
         ),
+        settles_per_day=True,
     )
 
     def oauth_configured(self, settings: Settings) -> bool:

@@ -321,11 +321,6 @@ export function calculatePersonalSalaryTax(
   return roundKr(alminneligSkatt + trygdeavgift + trinnskatt);
 }
 
-/** Approximate 2026 Norwegian personal tax on gross employment income. */
-export function calculatePersonalSalaryTax2026(grossSalary: number): number {
-  return calculatePersonalSalaryTax(grossSalary, 2026);
-}
-
 export interface SalaryVsDividendInput {
   /** Company pre-tax profit available for owner payout (before salary/AGA or corporate tax). */
   companyBudget: number;
@@ -506,11 +501,6 @@ export function calculateEnkTax(
   }
 
   return roundKr(alminneligSkatt + trygdeavgift + trinnskatt);
-}
-
-/** Approximate 2026 Norwegian personal tax on ENK business profit (10.8% trygdeavgift). */
-export function calculateEnkTax2026(annualProfit: number): number {
-  return calculateEnkTax(annualProfit, 2026);
 }
 
 export interface EnkVsAsInput {

@@ -116,13 +116,6 @@ BENEFIT_RATES_BY_YEAR: dict[int, BenefitRateTable] = {
 FIRST_CONFIRMED_BENEFIT_YEAR = min(BENEFIT_RATES_BY_YEAR)
 LATEST_CONFIRMED_BENEFIT_YEAR = max(BENEFIT_RATES_BY_YEAR)
 
-# Statutory EKOM cap (2025-2027: 4 392 kr / year = 366,00 kr / month).
-EKOM_ANNUAL_CAP = BENEFIT_RATES_2027.ekom_annual_cap
-EKOM_MONTHLY_CAP = BENEFIT_RATES_2027.ekom_monthly_cap
-
-# Statutory firmabil list-price brackets (innslagspunkt) for 2025-2026.
-FIRMABIL_BRACKET_2025 = Decimal("362300.00")
-FIRMABIL_BRACKET_2026 = Decimal("370300.00")
 FIRMABIL_RATE_LOW = Decimal("0.30")
 FIRMABIL_RATE_HIGH = Decimal("0.20")
 FIRMABIL_OLDER_CAR_FACTOR = Decimal("0.75")

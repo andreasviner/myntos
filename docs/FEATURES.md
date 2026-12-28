@@ -111,7 +111,7 @@ Inside a tier, items are ordered by how many customers they touch.
   Skatteetaten Frister API & `.ics` feed (`/frister/`), and Altinn Dialogporten
   + Skatteetaten Krav og betalinger (`/meldinger/`).
 - **Analyse, KI, Help & API:** `/analyse/` with charts, background KI
-  categorisation, «Dyp KI-analyse» and «KI-revisor» anomaly review; `/ki/`
+  categorisation, «Dyp analyse» and «KI-revisor» anomaly review; `/ki/`
   multi-thread chat with inline charts; P&L, balance sheet, liquidity, scenario
   and dimension budgets (`/budsjett/`); multi-month cash flow forecast
   (`/likviditet/`); Kontohjelp, Regnskapsordbok & `? Hjelp` contextual drawer

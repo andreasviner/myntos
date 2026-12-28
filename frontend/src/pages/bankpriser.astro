@@ -56,8 +56,8 @@ const schema = [
 ---
 
 <BaseLayout
-  title="Pris på bedriftskonto: bankpriser, integrasjon og KID/OCR | Myntos"
-  description="Sammenlign pris på bedriftskonto, nettbank for bedrift, regnskapsintegrasjon, KID/OCR-avtale og skjulte gebyrer i norske banker. Alle tall har kilde og dato."
+  title="Billigste bedriftskonto (2027): bankpriser og KID/OCR | Myntos"
+  description={`Sammenlign pris på bedriftskonto, regnskapsintegrasjon (${stats.apiMin}–${stats.apiMax} kr/mnd) og KID/OCR i ${stats.totalCount} banker (2027). Kilde og dato på hver rad.`}
   width="wide"
   schema={schema}
   dateModified={SJEKKET}

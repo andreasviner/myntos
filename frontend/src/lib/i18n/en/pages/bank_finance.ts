@@ -7,6 +7,7 @@
  */
 
 import type { PatternRule, TranslationBundle } from '../../types';
+import { translateScaPrefix } from '../helpers';
 
 const NB_MONTH_LOWER_TO_EN: Record<string, string> = {
   januar: 'January',
@@ -114,21 +115,6 @@ const RULE_DIR_EN: Record<string, string> = {
   'Ut fra konto': 'Out of account',
   'Inn og ut': 'In and out',
 };
-
-function translateScaPrefix(prefix: string): string {
-  switch (prefix.trim()) {
-    case 'Banksamtykke opprettet.':
-      return 'Bank consent created.';
-    case 'QR-kode oppdatert.':
-      return 'QR code updated.';
-    case 'Godkjenning startet.':
-      return 'Approval started.';
-    case 'Banken krever BankID for å bekrefte kanselleringen.':
-      return 'The bank requires BankID to confirm the cancellation.';
-    default:
-      return prefix;
-  }
-}
 
 const EXACT: Record<string, string> = {
   // --- Context-specific overrides for bank & finance pages ---
@@ -404,7 +390,6 @@ const EXACT: Record<string, string> = {
     'Include withholding tax to Skatteetaten (7694.05.24802)',
   'Manuell betaling (skatt, MVA eller annet)': 'Manual payment (tax, VAT, or other)',
   'Annen betaling': 'Other payment',
-  'Mottakers navn': 'Recipient name',
   'F.eks. Skatteetaten': 'E.g. Skatteetaten',
   'Kontonummer eller IBAN': 'Account number or IBAN',
   'Kontonummer eller IBAN (valgfritt)': 'Account number or IBAN (optional)',
@@ -424,7 +409,6 @@ const EXACT: Record<string, string> = {
     'The BIC/SWIFT code must be 8 or 11 characters (e.g. COBADEFFXXX).',
   'Beløp (kr)': 'Amount (NOK)',
   'Brukes i stedet for melding': 'Used instead of payment message',
-  'Melding (hvis uten KID)': 'Message (if without KID)',
   'F.eks. MVA 1. termin': 'E.g. VAT period 1',
   'Legg til manuell linje': 'Add manual line',
   'Krev to-personers godkjenning (anbefalt: en annen bruker må godkjenne før eksport)':
@@ -471,7 +455,6 @@ const EXACT: Record<string, string> = {
   'Alle registrerte kontoer': 'All registered accounts',
   Gyldighetstid: 'Validity period',
   '180 dager (anbefalt PSD2 RTS)': '180 days (recommended PSD2 RTS)',
-  '90 dager': '90 days',
   'Start bankkobling': 'Start bank connection',
   'Registrerte samtykker': 'Registered consents',
   'Ingen aktive bankkoblinger ennå. I mellomtiden kan du importere':
@@ -480,7 +463,6 @@ const EXACT: Record<string, string> = {
   'og OCR/camt.054-filer manuelt.': 'and OCR/camt.054 files manually.',
 
   // --- /betalinger/ (dynamic script UI, badges & validation strings) ---
-  Mottaker: 'Recipient',
   'KID / Melding': 'KID / Message',
   Betaler: 'Payer',
   'Matchet faktura': 'Matched invoice',
@@ -530,14 +512,12 @@ const EXACT: Record<string, string> = {
   'Eksportert (pain.001)': 'Exported (pain.001)',
   'Sendt til bank': 'Sent to bank',
   'Delvis betalt': 'Partially paid',
-  'Avvist av bank': 'Rejected by bank',
   Akseptert: 'Accepted',
   Avvist: 'Rejected',
   'Treff på faktura': 'Invoice match',
   Overbetaling: 'Overpayment',
   'Allerede betalt': 'Already paid',
   'Ukjent KID': 'Unknown KID',
-  'Utgående / retur': 'Outgoing / return',
   Avvik: 'Variance',
   'Mangler kontoutskrift': 'Missing statement',
   'Venter på BankID': 'Awaiting BankID',
@@ -548,7 +528,6 @@ const EXACT: Record<string, string> = {
   'Skatt og MVA': 'Tax & VAT',
   'Blandet bunt': 'Mixed batch',
   'Forskuddstrekk (Skatteetaten)': 'Withholding tax (Skatteetaten)',
-  'Manuell betaling': 'Manual payment',
   'Du har bare lesetilgang i dette selskapet.': 'You only have read-only access in this company.',
   'To-personers godkjenning krever at en annen kollega godkjenner bunten.':
     'Two-person approval requires another colleague to approve the batch.',
@@ -570,7 +549,6 @@ const EXACT: Record<string, string> = {
   'Bedriftsverifisering (onboarding)': 'Company verification (onboarding)',
   'Før første bankkobling må selskapet godkjennes hos ZTL Payment med BankID (KYC/AML). Signatarer kan også gjenoppta uferdig verifisering herfra.':
     'Before your first bank connection, the company must be verified with ZTL Payment using BankID (KYC/AML). Signers can also resume unfinished verification here.',
-  'Oppdater status': 'Refresh status',
   'Start bedriftsverifisering': 'Start company verification',
   'Gjenoppta verifisering': 'Resume verification',
   'Aktiver utenlandsbetalinger (FX)': 'Enable international payments (FX)',
@@ -600,12 +578,10 @@ const EXACT: Record<string, string> = {
   'Fra betalingsbunt': 'From payment batch',
   'Betal fra tilkoblet konto': 'Pay from connected account',
   'Legg i betalingskurv': 'Add to payment basket',
-  'Opprett betaling i banken': 'Create payment in bank',
   'Opprett utenlandsbetaling': 'Create international payment',
   'Opprett lønnsutbetaling': 'Create payroll payment',
   'Send bunt til banken': 'Send batch to bank',
   'Godkjenn valgte med BankID': 'Approve selected with BankID',
-  'Godkjenn med BankID': 'Approve with BankID',
   '2. godkjenning (BankID)': '2nd approval (BankID)',
   'Hent ny kurs': 'Refresh FX quote',
   'Kanseller betaling': 'Cancel payment',
@@ -622,11 +598,9 @@ const EXACT: Record<string, string> = {
   'Planlagt i bank': 'Scheduled in bank',
   'Under behandling i bank': 'Processing in bank',
   'Under behandling': 'Processing',
-  'Krever handling': 'Action required',
   'Feilet ved opprettelse': 'Failed on creation',
   Utført: 'Completed',
   Kansellert: 'Cancelled',
-  Feilet: 'Failed',
   Innenlandsbetaling: 'Domestic payment',
   Innlandsbetaling: 'Domestic payment',
   'Utland / valuta': 'International / FX',
@@ -676,7 +650,6 @@ const EXACT: Record<string, string> = {
   'Send godkjent bunt': 'Send approved batch',
   'F.eks. Leverandør AS': 'E.g. Supplier Ltd',
   'Kontonummer (11 sifre eller IBAN)': 'Account number (11 digits or IBAN)',
-  'Faktura 1042': 'Invoice 1042',
   'Legg til i kurv': 'Add to basket',
   'Opprett betaling i bank': 'Create payment in bank',
   'Internasjonal betalingstjeneste er stengt fredag kl. 23:00 til mandag kl. 08:00. SPOT-betalinger etter fredag kl. 16:00 utføres mandag. Ved valutaveksling inngås bindende valutakursavtale med tidsbegrenset kurs og kanselleringsgebyr ved avbrudd.':
@@ -710,7 +683,6 @@ const EXACT: Record<string, string> = {
   'Jeg bekrefter at jeg inngår en bindende valutakursavtale og er kjent med at kansellering kan medføre kanselleringsgebyr.':
     'I confirm that I am entering a binding FX rate agreement and understand that cancellation may incur a cancellation fee.',
   'Godkjenn valgte i bank (BankID)': 'Approve selected in bank (BankID)',
-  Avansert: 'Advanced',
   'Hvis selskapet ikke lenger skal bruke automatisk bankkobling (PSD2), kan du avslutte ZTL-abonnementet her for å stoppe løpende kostnader og tilbakekalle lokale banksamtykker.':
     'If the company will no longer use automatic bank connection (PSD2), you can cancel the ZTL subscription here to stop ongoing charges and revoke local bank consents.',
   'Avslutt ZTL-abonnement': 'Cancel ZTL subscription',
@@ -728,7 +700,6 @@ const EXACT: Record<string, string> = {
   'Automatisk synkronisering er satt på pause.': 'Automatic syncing is paused.',
   'Fikk ikke oppdatert innstillingen for automatisk synkronisering.':
     'Could not update the automatic syncing setting.',
-  'Synkroniser alle kontoer': 'Sync all accounts',
   'Synkroniserer alle …': 'Syncing all …',
   'Ingen aktive tilkoblede bankkontoer var klare for synkronisering.':
     'No active connected bank accounts were ready to sync.',
@@ -924,15 +895,12 @@ const EXACT: Record<string, string> = {
   'Vis transaksjoner': 'View transactions',
   'Kunne ikke oppdatere kortet.': 'Could not update the card.',
   'Kunne ikke slette kortet.': 'Could not delete the card.',
-  Kontorrekvisita: 'Office supplies',
   'Datakostnad og programvare': 'IT & software expenses',
   'Telefon og internett': 'Phone & internet',
   'Drivstoff og bilkostnad': 'Fuel & vehicle expenses',
-  Reisekostnad: 'Travel expenses',
   'Reklame og markedsføring': 'Advertising & marketing',
   'Annen driftskostnad': 'Other operating expenses',
   'Kvittering er mottatt og kontrollert': 'Receipt received and verified',
-  'Bekreft bokføring': 'Confirm posting',
   'Kunne ikke bokføre korttransaksjonen.': 'Could not post the card transaction.',
   'Kostnads-/eiendelskonto': 'Expense / asset account',
   Bokføringsdato: 'Posting date',
@@ -1173,7 +1141,6 @@ const EXACT: Record<string, string> = {
   'Kunne ikke bokføre terminbetalingen.': 'Could not post the instalment payment.',
   Hendelse: 'Event',
   'Forklar kort hvorfor bilaget må reverseres': 'Briefly explain why the voucher must be reversed',
-  'Reverserer …': 'Reversing …',
   'Vedtatt utbytte': 'Resolved dividend',
   Utbetalt: 'Paid out',
   'Gjenstående ubetalt': 'Remaining unpaid',
@@ -1215,12 +1182,12 @@ const EXACT: Record<string, string> = {
   'Delvis utbetalt': 'Partially paid out',
 
   // --- /likviditet/ (static markup & attributes) ---
-  'Sanntidssaldo i banken (PSD2)': 'Real-time bank balance (PSD2)',
+  'Saldo fra banken': 'Balance from the bank',
   'Bokført i banken': 'Booked in bank',
   'Disponibelt i banken': 'Available in bank',
   'Avvik mot hovedbok': 'Difference vs general ledger',
   'Ventende PSD2-betalinger': 'Pending PSD2 payments',
-  'Start fra sanntidssaldo i banken (PSD2)': 'Start from real-time bank balance (PSD2)',
+  'Start fra saldoen i banken': 'Start from the bank balance',
   'Kontroller i bankavstemming →': 'Review in bank reconciliation →',
   'Se forventet banksaldo fremover beregnet direkte fra bokført saldo, åpne fakturaer, mva og lønnsforpliktelser.':
     'View your projected bank balance calculated directly from posted balances, open invoices, VAT, and payroll obligations.',
@@ -1244,9 +1211,6 @@ const EXACT: Record<string, string> = {
     'Overdue items precede today and are excluded from the opening balance and timeline above so the forecast does not assume automatic payment today. Follow them up directly at the source.',
   'Forventede bevegelser': 'Expected cash movements',
   'Filtrer kategori': 'Filter category',
-  Kundefordring: 'Accounts receivable',
-  Leverandørgjeld: 'Accounts payable',
-  'Fast faktura': 'Recurring invoice',
   'Ingen forventede inn- eller utbetalinger i denne perioden. Prognosen oppdateres automatisk når du utsteder fakturaer, registrerer leverandørfakturaer, legger inn faste fakturaer, bokfører mva eller registrerer ansatte under Lønn.':
     'No expected inflows or outflows in this period. The forecast updates automatically when you issue invoices, record supplier invoices, set up recurring invoices, post VAT, or register employees under Payroll.',
   'Forventet saldo': 'Projected balance',
@@ -1604,8 +1568,6 @@ const EXACT: Record<string, string> = {
 
   // --- Dynamic UI strings across bank, payments, corporate cards & cash flow ---
   'Avstemt mot bilag': 'Reconciled against voucher',
-  'Inn og ut': 'In and out',
-  'BankID QR-kode for godkjenning': 'BankID QR code for approval',
   'Banksamtykke opprettet.': 'Bank consent created.',
   'Godkjenning startet.': 'Approval started.',
   'QR-kode oppdatert.': 'QR code updated.',
@@ -1647,8 +1609,6 @@ const EXACT: Record<string, string> = {
   'Banken krever BankID for å bekrefte kanselleringen.':
     'The bank requires BankID to confirm the cancellation.',
   'Fikk ikke kansellert betalingen.': 'Could not cancel the payment.',
-  'BankID-steget ble avbrutt eller avvist. Eventuelle ugodkjente betalinger eller påbegynte steg ligger fortsatt klare her i Myntos.':
-    'The BankID step was cancelled or declined. Any unapproved payments or started steps remain ready here in Myntos.',
   'Tilbake fra banken – status er oppdatert fra ZTL.':
     'Back from the bank – status has been updated from ZTL.',
   'Delvis signert: venter på BankID-signering fra en 2. godkjenner (to-personers kontroll).':
@@ -1701,7 +1661,6 @@ const EXACT: Record<string, string> = {
   'eks. mva per gjennomført betaling': 'excl. VAT per completed payment',
   'Innenlands lønn': 'Domestic payroll',
   'eks. mva per lønnstransaksjon': 'excl. VAT per salary transaction',
-  Utenlandsbetaling: 'International payment',
   'per gjennomført betaling': 'per completed payment',
   'Påløpt ufakturert: 0,00 kr av 100,00 kr (eks. mva)':
     'Accrued unbilled: NOK 0.00 of NOK 100.00 (excl. VAT)',
@@ -1720,7 +1679,6 @@ const EXACT: Record<string, string> = {
   'Siste registrerte transaksjonsgebyrer': 'Recent recorded transaction fees',
   'Godta gebyravtalen i «Priser og gebyravtale for bankbetalinger» over før du sender utgående betalinger via PSD2.':
     'Accept the fee agreement under "Pricing and fee agreement for bank payments" above before sending outgoing PSD2 payments.',
-  'Gå til gebyravtale': 'Go to fee agreement',
   'Klar for neste månedlige faktura': 'Ready for next monthly invoice',
   'Aktiver et betalt abonnement under Planer før du kan godta gebyravtalen for PSD2-betalinger.':
     'Activate a paid subscription under Plans before accepting the PSD2 payment fee agreement.',
@@ -1769,7 +1727,6 @@ const EXACT: Record<string, string> = {
   'Nær dokumentdatoen': 'Near the document date',
   'Mottatt rett ved bankdatoen': 'Received close to the bank date',
   'Mottatt i nærheten av bankdatoen': 'Received near the bank date',
-  'Forhåndsvisning av bilag': 'Document preview',
   'Henter dokument …': 'Loading document …',
   'Last ned fil': 'Download file',
   'Nettleseren støtter ikke innebygd PDF-visning. Bruk «Last ned fil» under for å åpne dokumentet.':
@@ -1794,6 +1751,48 @@ const EXACT: Record<string, string> = {
   'Ingen nettbutikk, betalingsformidler eller kassasystem er koblet til ennå. Koble til Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp eller egen webhook gratis (0 kr) under Tilkoblinger.':
     'No webshop, payment provider, or POS system is connected yet. Connect Shopify, WooCommerce, Stripe, Vipps MobilePay, Klarna, Zettle, SumUp, or a custom webhook for free (NOK 0) under Connections.',
   'Ingen oppgjør passer valgt filter.': 'No settlements match the selected filter.',
+
+  // --- /bank/ PDF statement import (GAP-P1) ---
+  'Avstem bankbevegelser mot bilag og fakturaer, eller importer kontoutskrift (camt.053, CSV eller PDF).':
+    'Reconcile bank transactions against vouchers and invoices, or import a bank statement (camt.053, CSV, or PDF).',
+  'Last opp camt.053, CSV eller PDF fra nettbanken':
+    'Upload camt.053, CSV, or PDF from online banking',
+  'Fil fra nettbanken (camt.053, CSV eller PDF)':
+    'File from online banking (camt.053, CSV, or PDF)',
+  'Velg camt.053-, CSV- eller PDF-fil fra nettbanken, eller dra den hit':
+    'Choose a camt.053, CSV, or PDF file from online banking, or drag it here',
+  'ISO 20022 XML (.xml), CSV (.csv) eller PDF (.pdf) · Klikk for å velge fil':
+    'ISO 20022 XML (.xml), CSV (.csv), or PDF (.pdf) · Click to choose a file',
+  'Last opp PDF-kontoutskrift': 'Upload PDF bank statement',
+  'Støtter digitale kontoutskrifter i PDF-format fra norske banker. Forhåndsvis og kontroller linjene før du importerer.':
+    'Supports digital PDF bank statements from Norwegian banks. Preview and verify the lines before importing.',
+  'Velg PDF-fil': 'Choose PDF file',
+  'Ingen PDF-fil valgt': 'No PDF file selected',
+  'Forhåndsvis PDF': 'Preview PDF',
+  Lesemetode: 'Extraction method',
+  'KI-assistert tolkning:': 'AI-assisted extraction:',
+  'PDF-oppsettet kunne ikke leses helt ut deterministisk uten avvik. Kontroller datoer, fortegn og beløp i tabellen under før du importerer.':
+    'The PDF layout could not be read deterministically without discrepancies. Check dates, signs, and amounts in the table below before importing.',
+  'før du importerer PDF-filen.': 'before importing the PDF file.',
+  'Ta med': 'Include',
+  'Importer fra PDF': 'Import from PDF',
+
+  // --- /verdipapirer/ brokerage CSV import (GAP-P11) ---
+  'Importer CSV fra megler': 'Import CSV from broker',
+  'Last opp handelshistorikk (CSV eller TSV) fra Nordnet eller annen aksjemegler. Kjøp, salg og utbytte forhåndsvises først med duplikatsjekk og kildeskattkobling før noe bokføres i':
+    'Upload trade history (CSV or TSV) from Nordnet or another broker. Buys, sells, and dividends are previewed with duplicate detection and withholding-tax pairing before anything is posted to',
+  'Velg CSV-fil': 'Choose CSV file',
+  'Ingen fil valgt': 'No file selected',
+  'Forhåndsvis CSV': 'Preview CSV',
+  'Forhåndsvisning av megler-CSV': 'Broker CSV preview',
+  'Nye verdipapirer som ikke er registrert ennå': 'New securities not yet registered',
+  'Opprett manglende verdipapirer automatisk ved import (kontroller fritaksmetoden og kontokode over)':
+    'Automatically create missing securities on import (check exemption method and account code above)',
+  'Megler- eller bankkonto': 'Brokerage or bank account',
+  'Kostprismetode ved salg': 'Cost basis method for sales',
+  Verdipapir: 'Security',
+  'Kurtasje / kildeskatt': 'Commission / withholding tax',
+  'Importer valgte transaksjoner': 'Import selected transactions',
 };
 
 const PATTERNS: readonly PatternRule[] = [
@@ -2318,8 +2317,8 @@ const PATTERNS: readonly PatternRule[] = [
     replace: (_m, n) => `${n} connected bank ${n === '1' ? 'account' : 'accounts'}`,
   },
   {
-    pattern: /^Sanntidssaldo i banken \(PSD2\) · Hovedbok: (.+)$/,
-    replace: 'Real-time bank balance (PSD2) · General ledger: $1',
+    pattern: /^Saldo fra banken · Hovedbok: (.+)$/,
+    replace: 'Balance from the bank · General ledger: $1',
   },
 
   // --- /budsjett/ dynamic patterns ---

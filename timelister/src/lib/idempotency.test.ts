@@ -91,4 +91,21 @@ describe('timelister Idempotency-Key handling', () => {
     expect(keys[2]).toBeTruthy();
     expect(keys[2]).not.toBe(keys[0]);
   });
+
+  it('skips Idempotency-Key on account erasure and email-change endpoints', async () => {
+    const keys: Array<string | null> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        keys.push(readHeader(init, IDEMPOTENCY_HEADER));
+        return new Response(null, { status: 204 });
+      }),
+    );
+
+    await json('/api/v1/account/erasure', 'POST', { password: 'pw' });
+    await json('/api/v1/account/email-change/request', 'POST', { new_email: 'ny@example.no' });
+    await json('/api/v1/companies/5/godkjenninger/7/godkjenn', 'POST', {});
+
+    expect(keys).toEqual([null, null, null]);
+  });
 });

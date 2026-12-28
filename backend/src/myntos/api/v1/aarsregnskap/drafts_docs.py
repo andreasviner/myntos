@@ -9,6 +9,7 @@ from fastapi import APIRouter, File, Form, Query, Response, UploadFile
 from myntos.aarsregnskap import pdf as aarsregnskap_pdf
 from myntos.aarsregnskap import prior_import, xmlwriter
 from myntos.aarsregnskap import service as aarsregnskap_service
+from myntos.aarsregnskap.errors import InvalidAarsregnskapDataError
 from myntos.api.deps import (
     KEY_READ,
     CurrentCompany,
@@ -16,7 +17,7 @@ from myntos.api.deps import (
     DbSession,
     key_write,
 )
-from myntos.api.files import file_response
+from myntos.api.files import file_response, read_upload_capped
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.test_company import require_non_test_company
@@ -186,9 +187,20 @@ async def import_aarsregnskap_prior_files(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     year = aar if aar is not None else _default_year()
+    if len(files) > prior_import._MAX_UPLOAD_FILES:
+        raise InvalidAarsregnskapDataError(
+            f"du kan laste opp høyst {prior_import._MAX_UPLOAD_FILES} filer om gangen"
+        )
     uploads: list[tuple[str, bytes]] = []
+    total_bytes = 0
     for upload in files:
-        data = await upload.read()
+        remaining = prior_import._MAX_UNPACKED_BYTES - total_bytes
+        if remaining <= 0:
+            raise InvalidAarsregnskapDataError(
+                "opplastede filer overstiger maksgrensen på 25 MB samlet"
+            )
+        data = await read_upload_capped(upload, max_bytes=remaining)
+        total_bytes += len(data)
         uploads.append((upload.filename or "fil", data))
 
     current_computed = await aarsregnskap_service.build_computed(

@@ -4,7 +4,7 @@
 
 import type { OpenBankingStatusResponse, Psd2FeeStatus } from '../api_bank_payments';
 import { consentStatusBadge } from '../bank_payments';
-import { el, show } from '../dom';
+import { el, maybe, show } from '../dom';
 import { kontonummer } from '../format';
 import { t } from '../i18n';
 import { safeExternalHttpsUrl } from '../links';
@@ -284,46 +284,52 @@ export function renderAll(
   }
 
   // Inline consent form visibility (only when paid, manager, and opened).
-  const consentForm = el<HTMLFormElement>('#bank-consent-form');
+  const consentForm = maybe<HTMLFormElement>('#bank-tilgang-form');
   if (!planAllowed || !may || !aisReady) {
     ctx.state.consentFormOpen = false;
   }
-  show(consentForm, ctx.state.consentFormOpen && planAllowed && may && aisReady);
+  if (consentForm !== null) {
+    show(consentForm, ctx.state.consentFormOpen && planAllowed && may && aisReady);
+  }
   const canOpenConsent = planAllowed && may && aisReady;
-  show(el<HTMLButtonElement>('#bank-open-consent-btn'), canOpenConsent);
-  show(el<HTMLElement>('#bank-consents-actions'), canOpenConsent);
+  const openBtn = maybe<HTMLButtonElement>('#bank-open-tilgang-btn');
+  if (openBtn !== null) show(openBtn, canOpenConsent);
+  const actionsEl = maybe<HTMLElement>('#bank-tilganger-actions');
+  if (actionsEl !== null) show(actionsEl, canOpenConsent);
 
   if (hasExpiring) {
-    setSummaryPill('bank-consents-summary-pill', 'Utløper snart', 'warn');
+    setSummaryPill('bank-tilganger-summary-pill', 'Utløper snart', 'warn');
   } else if (activeConsents.length > 0) {
     setSummaryPill(
-      'bank-consents-summary-pill',
+      'bank-tilganger-summary-pill',
       activeConsents.length === 1 ? '1 aktivt' : `${activeConsents.length} aktive`,
       'ok',
     );
   } else if (pendingConsents.length > 0) {
-    setSummaryPill('bank-consents-summary-pill', 'Venter på BankID', 'warn');
+    setSummaryPill('bank-tilganger-summary-pill', 'Venter på BankID', 'warn');
   } else {
-    setSummaryPill('bank-consents-summary-pill', 'Ingen aktive', 'neutral');
+    setSummaryPill('bank-tilganger-summary-pill', 'Ingen aktive', 'neutral');
   }
 
   if (company !== null) {
-    const acctSelect = el<HTMLSelectElement>('#bank-consent-account');
-    acctSelect.replaceChildren();
-    const allOpt = document.createElement('option');
-    allOpt.value = '';
-    allOpt.textContent = 'Alle registrerte kontoer';
-    acctSelect.append(allOpt);
-    for (const acct of company.bank_accounts) {
-      const opt = document.createElement('option');
-      opt.value = String(acct.id);
-      opt.textContent = `${kontonummer(acct.account)}${acct.label ? ` · ${acct.label}` : ''}`;
-      acctSelect.append(opt);
+    const acctSelect = maybe<HTMLSelectElement>('#bank-tilgang-account');
+    if (acctSelect !== null) {
+      acctSelect.replaceChildren();
+      const allOpt = document.createElement('option');
+      allOpt.value = '';
+      allOpt.textContent = 'Alle registrerte kontoer';
+      acctSelect.append(allOpt);
+      for (const acct of company.bank_accounts) {
+        const opt = document.createElement('option');
+        opt.value = String(acct.id);
+        opt.textContent = `${kontonummer(acct.account)}${acct.label ? ` · ${acct.label}` : ''}`;
+        acctSelect.append(opt);
+      }
     }
     if (planAllowed && ctx.state.loadedBanks.length === 0) {
       void loadBanksForConsent(
         ctx,
-        (el<HTMLSelectElement>('#bank-consent-country').value as 'NO' | 'SE' | 'DK') || 'NO',
+        (maybe<HTMLSelectElement>('#bank-tilgang-country')?.value as 'NO' | 'SE' | 'DK') || 'NO',
       );
     }
     if (ctx.state.companyTypeCheckedForId !== company.id) {
@@ -333,10 +339,12 @@ export function renderAll(
   }
 
   // Consents list (ZTL-only, never printing "ZTL:").
-  const consentsList = el<HTMLElement>('#bank-consents-list');
-  consentsList.replaceChildren();
-  show(el<HTMLElement>('#bank-consents-empty'), data.consents.length === 0);
-  for (const c of data.consents) {
+  const consentsList = maybe<HTMLElement>('#bank-tilganger-list');
+  const consentsEmpty = maybe<HTMLElement>('#bank-tilganger-empty');
+  if (consentsEmpty !== null) show(consentsEmpty, data.consents.length === 0);
+  if (consentsList !== null) {
+    consentsList.replaceChildren();
+    for (const c of data.consents) {
     const item = document.createElement('article');
     item.className = 'org-bank-item';
     const head = document.createElement('div');
@@ -392,14 +400,15 @@ export function renderAll(
     const actions = document.createElement('div');
     actions.className = 'org-bank-item-actions';
     if (c.provider === 'ztl' && c.external_consent_id) {
-      if (planAllowed) {
+      if (planAllowed && may) {
         const refreshBtn = document.createElement('button');
         refreshBtn.type = 'button';
         refreshBtn.className = 'btn btn-ghost btn-small';
         refreshBtn.textContent = 'Oppdater status';
         refreshBtn.addEventListener('click', () => void handleRefreshConsent(ctx, c.id, refreshBtn));
         actions.append(refreshBtn);
-
+      }
+      if (planAllowed) {
         const safeConsentUrl = safeExternalHttpsUrl(c.consent_url);
         if (safeConsentUrl !== null && c.effective_status === 'venter') {
           const contLink = document.createElement('a');
@@ -422,6 +431,7 @@ export function renderAll(
     }
     if (actions.childElementCount > 0) item.append(actions);
     consentsList.append(item);
+    }
   }
 
   renderOnboardingDetails(

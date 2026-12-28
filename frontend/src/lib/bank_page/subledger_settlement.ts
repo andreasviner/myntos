@@ -161,27 +161,6 @@ export function describeSubledgerImpact(
   };
 }
 
-/** Confirmation prompt if the user submits a 1500/2400 settlement without picking a party while open balances exist. */
-export function missingSubledgerPartyConfirmMessage(partyType: 'kunde' | 'leverandor'): string {
-  return partyType === 'kunde'
-    ? t(
-        'Du har ikke valgt kunde. Uten kunde vil ikke innbetalingen nulles mot kundens saldo i kundereskontroen (konto 1500).\n\nVil du føre bilaget uten kunde likevel?',
-        'You have not selected a customer. Without a customer, this payment will not clear the customer balance in the customer subledger (account 1500).\n\nPost the voucher without a customer anyway?',
-      )
-    : t(
-        'Du har ikke valgt leverandør. Uten leverandør vil ikke betalingen nulles mot leverandørens saldo i leverandørreskontroen (konto 2400).\n\nVil du føre bilaget uten leverandør likevel?',
-        'You have not selected a supplier. Without a supplier, this payment will not clear the supplier balance in the supplier subledger (account 2400).\n\nPost the voucher without a supplier anyway?',
-      );
-}
-
-/** Whether `openBalances` has at least one party with a positive open balance. */
-export function hasPositiveOpenBalance(openBalances: ReadonlyMap<number, string>): boolean {
-  for (const raw of openBalances.values()) {
-    if ((toOre(raw) ?? 0) > 0) return true;
-  }
-  return false;
-}
-
 /**
  * Fill a bank-line category `<select>` with primary categories first and
  * reversals grouped in an `<optgroup>`, matching `/kontantstrom/`.

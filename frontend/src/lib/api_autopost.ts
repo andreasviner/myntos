@@ -232,6 +232,21 @@ export type ChatActionType =
   | 'forhandsfyll_fast_faktura'
   | 'api_utfor';
 
+export interface AttachableChatFile {
+  attachment_id: string;
+  filename: string;
+  content_type: string;
+  byte_size: number;
+}
+
+export interface ArchivedChatAttachmentSummary {
+  id: number;
+  filename: string;
+  content_type: string;
+  byte_size: number;
+  sha256: string;
+}
+
 export interface ChatActionProposal {
   action_id: number | null;
   action_type: ChatActionType;
@@ -241,6 +256,7 @@ export interface ChatActionProposal {
   preview_total: string | null;
   warnings: string[];
   payload: Record<string, unknown>;
+  attachable_files?: AttachableChatFile[];
   executed: boolean;
   result_kind: string | null;
   result_id: number | null;
@@ -258,6 +274,8 @@ export interface ExecuteChatActionPayload {
   payload?: Record<string, unknown> | null;
   buyer_suggestion_choice?: 'accept' | 'dismiss' | null;
   clarification_answers?: Record<string, string> | null;
+  attach_chat_files?: boolean;
+  attachment_ids?: string[] | null;
 }
 
 export interface ExecuteChatActionResponse {
@@ -270,6 +288,8 @@ export interface ExecuteChatActionResponse {
   result_label: string;
   result_url: string;
   summary: string;
+  attached_documents?: ArchivedChatAttachmentSummary[];
+  attachment_warnings?: string[];
 }
 
 export const executeKiChatAction = (

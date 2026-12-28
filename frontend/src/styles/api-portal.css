@@ -85,6 +85,9 @@
 }
 
 .api-page .jump-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.35rem;
   padding: 0.34rem 0.74rem;
   border-radius: var(--radius-small);
   font-size: 0.87rem;
@@ -202,6 +205,9 @@
 }
 
 .api-page .tab-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.45rem;
   padding: 0.4rem 0.85rem;
   border-radius: var(--radius-small);
   border: 1px solid var(--border);
@@ -213,9 +219,9 @@
 }
 
 .api-page .tab-btn[aria-selected='true'] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--accent-fill-fg);
 }
 
 .api-page .code-head {
@@ -351,9 +357,9 @@
 }
 
 .api-page .pill-btn.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--accent-fill-fg);
 }
 
 .api-page .exp-count {

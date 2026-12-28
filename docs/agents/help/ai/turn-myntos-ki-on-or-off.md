@@ -34,8 +34,11 @@ pages: /organisasjon/
 - Photos cannot be read at all, but are still stored in the bilag archive as
   before.
 - «KI-nivå» and «Legg ved bilde» disappear from the KI boxes.
-- Myntos stops reading vouchers for «Analyse», any running analysis stops,
-  «Dyp KI-analyse» cannot be started, and previously stored tags are not used.
+- Myntos stops reading vouchers and documents for «Analyse», and any running
+  analysis stops. «Dyp analyse» and «KI-revisor» cannot be started, and what
+  KI has read before is not used. The search, the figures and the fixed checks
+  under «Verdt en titt» still work. Nothing stored is deleted
+  ([Delete stored KI analysis data](https://myntos.no/llms/help/analysis/delete-ki-analysis-data.md)).
 - A running KI subscription does not renew after its current period while KI is
   switched off, and a new plan cannot be activated while KI is off
   ([Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)).

@@ -185,7 +185,7 @@ def test_settling_a_debt_is_neither_income_nor_cost() -> None:
     """
     for code in ("mva_oppgjor", "mva_tilgode", "forskuddstrekk", "avdrag_lan", "laneopptak"):
         entry = get_type(code)
-        assert not entry.is_income_statement, code
+        assert entry.account_number.startswith(("1", "2")), code
         assert ACCOUNTS_BY_NUMBER[entry.account_number].account_type.value == "gjeld", code
         # None of them is a transaction with a VAT treatment: the tax on the
         # underlying trade was settled when the trade was booked.
@@ -200,7 +200,7 @@ def test_subledger_settlement_categories_stay_on_1500_and_2400_without_vat() -> 
     assert rec.direction is CashFlowDirection.INN
     assert rec.account_number == "1500"
     assert rec.default_tax_code == NO_VAT_CODE
-    assert not rec.is_income_statement
+    assert rec.account_number.startswith(("1", "2"))
     assert is_subledger_settlement(rec)
     assert "kundefordring_oppgjor" in NO_DOCUMENT_ALLOWED_TYPES
     assert "kreditnota_kundefordring_oppgjor" not in CASH_FLOW_TYPES
@@ -208,7 +208,7 @@ def test_subledger_settlement_categories_stay_on_1500_and_2400_without_vat() -> 
     assert pay.direction is CashFlowDirection.UT
     assert pay.account_number == "2400"
     assert pay.default_tax_code == NO_VAT_CODE
-    assert not pay.is_income_statement
+    assert pay.account_number.startswith(("1", "2"))
     assert is_subledger_settlement(pay)
     assert "leverandorgjeld_oppgjor" in NO_DOCUMENT_ALLOWED_TYPES
     assert "refusjon_leverandorgjeld_oppgjor" not in CASH_FLOW_TYPES
@@ -247,7 +247,7 @@ def test_selling_a_driftsmiddel_leaves_the_balance_sheet_rather_than_earning() -
     entry = get_type("salg_driftsmiddel")
 
     assert entry.account_number == "1250"
-    assert not entry.is_income_statement
+    assert entry.account_number.startswith(("1", "2"))
     assert entry.default_tax_code == "3"
     assert entry.books_as is CashFlowDirection.INN
 
@@ -263,7 +263,7 @@ def test_a_refund_of_a_driftsmiddel_goes_back_to_the_balance_sheet() -> None:
 
     assert refund.account_number == "1250"
     assert ACCOUNTS_BY_NUMBER["1250"].account_type.value == "eiendel"
-    assert not refund.is_income_statement
+    assert refund.account_number.startswith(("1", "2"))
 
 
 def test_every_type_carries_a_note() -> None:
@@ -274,9 +274,9 @@ def test_every_type_carries_a_note() -> None:
 
 def test_owner_movements_stay_out_of_the_income_statement() -> None:
     """A withdrawal is not a cost and a deposit is not income."""
-    assert not get_type("privatuttak").is_income_statement
-    assert not get_type("egenkapitalinnskudd").is_income_statement
-    assert get_type("varekjop").is_income_statement
+    assert get_type("privatuttak").account_number.startswith(("1", "2"))
+    assert get_type("egenkapitalinnskudd").account_number.startswith(("1", "2"))
+    assert not get_type("varekjop").account_number.startswith(("1", "2"))
 
 
 def test_unknown_type_is_rejected() -> None:

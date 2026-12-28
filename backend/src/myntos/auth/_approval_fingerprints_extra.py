@@ -43,6 +43,7 @@ from myntos.domain.hr.models import HrContract
 from myntos.domain.konsern.models import CompanyGroup
 from myntos.domain.lager.models import PurchaseOrder, PurchaseOrderLine
 from myntos.domain.ledger.models import Company, CompanyBankAccount
+from myntos.domain.leverandor import credit_note_offset as leverandor_credit_note_offset
 from myntos.domain.leverandor import prepayments as leverandor_prepayments
 from myntos.domain.lonn import service as lonn_service
 from myntos.domain.lonn.models import (
@@ -296,6 +297,9 @@ async def _snap_customs_declaration(
         "mva_code": row.mva_code,
         "vat_amount_nok": _str(row.vat_amount_nok),
         "freight_duty_nok": _str(row.freight_duty_nok),
+        "import_charges_nok": _str(row.import_charges_nok),
+        "vat_basis_nok": _str(row.vat_basis_nok),
+        "vat_basis_given": row.vat_basis_given,
         "status": row.status,
         "transaction_pk": row.transaction_pk,
     }
@@ -464,8 +468,22 @@ async def _snap_supplier_prepayment(
 
 
 async def _snap_prepayment_application(
-    db: AsyncSession, company: Company, _path: str, pk: int
+    db: AsyncSession, company: Company, path: str, pk: int
 ) -> dict[str, Any]:
+    if "/leverandorfakturaer/avregninger/" in path:
+        cn_app = await leverandor_credit_note_offset.get_application_row(
+            db, company=company, application_id=pk
+        )
+        return {
+            "kind": "credit_note_offset_application",
+            "id": cn_app.id,
+            "credit_note_id": cn_app.credit_note_id,
+            "supplier_invoice_id": cn_app.supplier_invoice_id,
+            "applied_amount": _str(cn_app.applied_amount),
+            "applied_date": _str(cn_app.applied_date),
+            "voucher_id": cn_app.voucher_id,
+            "reversed_by_voucher_id": cn_app.reversed_by_voucher_id,
+        }
     row = await leverandor_prepayments.get_application_row(db, company=company, application_id=pk)
     return {
         "kind": "prepayment_application",

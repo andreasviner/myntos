@@ -190,7 +190,12 @@ from myntos.domain.ledger.errors import (
 )
 from myntos.domain.ledger.posting import TaxRateNotFoundError
 from myntos.domain.leverandor.errors import (
+    CreditNoteHasOffsetApplicationsError,
+    CreditNoteOffsetAlreadyReversedError,
+    CreditNoteOffsetExceedsRemainingError,
+    CreditNoteOffsetSupplierMismatchError,
     DuplicateSupplierInvoiceError,
+    InvalidCreditNoteOffsetError,
     InvalidSupplierInvoiceError,
     InvalidSupplierPrepaymentError,
     NotASupplierError,
@@ -199,6 +204,7 @@ from myntos.domain.leverandor.errors import (
     PrepaymentExceedsRemainingError,
     PrepaymentHasApplicationsError,
     PrepaymentSupplierMismatchError,
+    SupplierCreditNoteApplicationNotFoundError,
     SupplierInvoiceAlreadyReversedError,
     SupplierInvoiceHasPaymentsError,
     SupplierInvoiceNotFoundError,
@@ -224,6 +230,7 @@ from myntos.domain.periodisering.errors import (
 from myntos.domain.produkter.errors import (
     DuplicateProductError,
     InvalidProductError,
+    ProductHasStockMovementsError,
     ProductNotFoundError,
 )
 from myntos.domain.reise.errors import (
@@ -452,6 +459,7 @@ ACCOUNTING_STATUS_BY_ERROR: dict[type[Exception], int] = {
     # --- Produktregister ---
     ProductNotFoundError: status.HTTP_404_NOT_FOUND,
     DuplicateProductError: status.HTTP_409_CONFLICT,
+    ProductHasStockMovementsError: status.HTTP_409_CONFLICT,
     InvalidProductError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # --- Tilbud og ordrebekreftelse ---
     QuoteNotFoundError: status.HTTP_404_NOT_FOUND,
@@ -476,6 +484,12 @@ ACCOUNTING_STATUS_BY_ERROR: dict[type[Exception], int] = {
     PrepaymentAlreadyReversedError: status.HTTP_409_CONFLICT,
     PrepaymentHasApplicationsError: status.HTTP_409_CONFLICT,
     PrepaymentApplicationAlreadyReversedError: status.HTTP_409_CONFLICT,
+    SupplierCreditNoteApplicationNotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidCreditNoteOffsetError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    CreditNoteOffsetSupplierMismatchError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    CreditNoteOffsetExceedsRemainingError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    CreditNoteOffsetAlreadyReversedError: status.HTTP_409_CONFLICT,
+    CreditNoteHasOffsetApplicationsError: status.HTTP_409_CONFLICT,
     # --- Attestering (innkjøps- og utgiftsgodkjenning) ---
     ApprovalRuleNotFoundError: status.HTTP_404_NOT_FOUND,
     ApprovalRequestNotFoundError: status.HTTP_404_NOT_FOUND,

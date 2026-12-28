@@ -463,7 +463,10 @@ async def list_autopost_rules(
     "/companies/{company_id}/autopost/regler",
     status_code=status.HTTP_201_CREATED,
     summary="Opprett leverandør- eller linjeregel for automatisk bokføring",
-    openapi_extra=key_write("opprette en leverandørregel for automatisk bokføring"),
+    openapi_extra=key_write(
+        "opprette en leverandørregel for automatisk bokføring",
+        always_approve=True,
+    ),
 )
 async def create_autopost_rule(
     payload: CreateSupplierCodingRuleRequest,
@@ -499,7 +502,10 @@ async def create_autopost_rule(
 @router.patch(
     "/companies/{company_id}/autopost/regler/{rule_id}",
     summary="Oppdater en leverandørregel for automatisk bokføring",
-    openapi_extra=key_write("oppdatere en leverandørregel for automatisk bokføring"),
+    openapi_extra=key_write(
+        "oppdatere en leverandørregel for automatisk bokføring",
+        always_approve=True,
+    ),
 )
 async def update_autopost_rule(
     rule_id: int,
@@ -540,7 +546,10 @@ async def update_autopost_rule(
     "/companies/{company_id}/autopost/regler/{rule_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Slett en leverandørregel for automatisk bokføring",
-    openapi_extra=key_write("slette en leverandørregel for automatisk bokføring"),
+    openapi_extra=key_write(
+        "slette en leverandørregel for automatisk bokføring",
+        always_approve=True,
+    ),
 )
 async def delete_autopost_rule(
     rule_id: int,

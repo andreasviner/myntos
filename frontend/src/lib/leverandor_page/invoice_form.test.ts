@@ -98,4 +98,61 @@ describe('SupplierInvoiceSubmitter (no duplicate invoice on refused attachment)'
     expect(submitter.pending).toBeNull();
     expect(createInvoice).toHaveBeenCalledTimes(1);
   });
+
+  it('asks for duplicate confirmation and retries with allow_duplicate=true when confirmed', async () => {
+    const createInvoice = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          'leverandørfaktura LF-2026-10 fra Kontor AS er allerede registrert.',
+          'duplicate_supplier_invoice',
+        ),
+      )
+      .mockResolvedValueOnce(CREATED_INVOICE);
+    const attachDocument = vi.fn().mockResolvedValueOnce({ id: 701 });
+    const confirmDuplicate = vi.fn(async () => true);
+
+    const submitter = new SupplierInvoiceSubmitter({
+      createInvoice,
+      attachDocument,
+      confirmDuplicate,
+    });
+    const pdf = new File(['%PDF-1.7'], 'faktura.pdf', { type: 'application/pdf' });
+
+    const result = await submitter.submit(12, SAMPLE_PAYLOAD, [pdf]);
+    expect(result.status).toBe('completed');
+    expect(result.created?.id).toBe(88);
+    expect(confirmDuplicate).toHaveBeenCalledTimes(1);
+    expect(createInvoice).toHaveBeenCalledTimes(2);
+    expect(createInvoice).toHaveBeenNthCalledWith(1, 12, SAMPLE_PAYLOAD);
+    expect(createInvoice).toHaveBeenNthCalledWith(2, 12, {
+      ...SAMPLE_PAYLOAD,
+      allow_duplicate: true,
+    });
+    expect(attachDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns cancelled without retrying when duplicate confirmation is declined', async () => {
+    const createInvoice = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiError(409, 'Allerede registrert.', 'duplicate_supplier_invoice'),
+      );
+    const attachDocument = vi.fn();
+    const confirmDuplicate = vi.fn(async () => false);
+
+    const submitter = new SupplierInvoiceSubmitter({
+      createInvoice,
+      attachDocument,
+      confirmDuplicate,
+    });
+
+    const result = await submitter.submit(12, SAMPLE_PAYLOAD, []);
+    expect(result.status).toBe('cancelled');
+    expect(result.created).toBeNull();
+    expect(submitter.pending).toBeNull();
+    expect(createInvoice).toHaveBeenCalledTimes(1);
+    expect(attachDocument).not.toHaveBeenCalled();
+  });
 });

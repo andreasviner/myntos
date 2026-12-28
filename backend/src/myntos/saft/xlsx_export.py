@@ -21,7 +21,6 @@ Sheets (in order):
 from __future__ import annotations
 
 import io
-import re
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import defaultdict
@@ -33,6 +32,7 @@ from myntos.core.clock import OSLO as _OSLO
 from myntos.core.clock import as_utc
 from myntos.core.clock import zip_datetime as _zip_datetime
 from myntos.core.formatting import filename_orgnr
+from myntos.core.xml_safe import strip_illegal_xml_chars
 from myntos.saft.export import ZERO, AuditFile, PartyKind
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -59,8 +59,6 @@ _REL_OFFICE_DOC = (
 _REL_WORKSHEET = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
 _REL_STYLES = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"
 
-# XML 1.0 disallows ASCII control characters other than TAB, LF, CR.
-_ILLEGAL_XML_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 # Style indices matching _styles_xml().
@@ -79,17 +77,17 @@ class _Cell:
 
 
 def sanitize_cell_text(value: str) -> str:
-    """Strip illegal XML 1.0 control chars and neutralize spreadsheet formula triggers."""
-    cleaned = _ILLEGAL_XML_CHARS.sub("", value)
+    """Strip illegal XML 1.0 chars (including surrogates/nonchars) and formula triggers."""
+    cleaned = strip_illegal_xml_chars(value)
     if not cleaned:
         return ""
-    stripped = cleaned.lstrip(" ")
+    stripped = cleaned.lstrip()
     if cleaned.startswith(_FORMULA_PREFIXES) or stripped.startswith(_FORMULA_PREFIXES):
         return f"'{cleaned}"
     return cleaned
 
 
-def _col_letters(index: int) -> str:
+def col_letters(index: int) -> str:
     """1-based column index to Excel column letters (1 -> 'A', 27 -> 'AA')."""
     chars: list[str] = []
     n = index
@@ -97,6 +95,9 @@ def _col_letters(index: int) -> str:
         n, rem = divmod(n - 1, 26)
         chars.append(chr(ord("A") + rem))
     return "".join(reversed(chars))
+
+
+_col_letters = col_letters
 
 
 def _format_decimal(value: Decimal) -> str:

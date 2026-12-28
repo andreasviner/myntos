@@ -13,7 +13,12 @@ from typing import BinaryIO, NoReturn
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
-from myntos.core.xml_safe import DeclarationRefusedError, make_safe_parser
+from myntos.core.xml_safe import (
+    DEFAULT_MAX_XML_DEPTH,
+    DeclarationRefusedError,
+    XmlDepthExceededError,
+    make_safe_parser,
+)
 from myntos.core.xml_safe import local_name as _local
 from myntos.saft.errors import InvalidSaftFileError
 from myntos.saft.reader.archives import _xml_stream
@@ -83,6 +88,7 @@ class _Reader:
         self.root: ET.Element | None = None
         self.in_entries = False
         self.voucher: ET.TreeBuilder | None = None
+        self.head_depth = 0
         self.depth = 0
         self.voucher_elements = 0
         self.voucher_text_chars = 0
@@ -127,8 +133,10 @@ class _Reader:
                         + ", som er flere enn Myntos henter på en gang. Ta ut SAF-T-filen for en "
                         "kortere periode"
                     )
-            self.voucher.start(tag, attributes)
             self.depth += 1
+            if self.depth > DEFAULT_MAX_XML_DEPTH:
+                raise XmlDepthExceededError(f"XML nesting depth exceeds {DEFAULT_MAX_XML_DEPTH}")
+            self.voucher.start(tag, attributes)
         elif self.in_entries:
             if name == "Transaction":
                 self.voucher = ET.TreeBuilder()
@@ -153,6 +161,9 @@ class _Reader:
                 raise _HeadReadError
             self.in_entries = True
         else:
+            self.head_depth += 1
+            if self.head_depth > DEFAULT_MAX_XML_DEPTH:
+                raise XmlDepthExceededError(f"XML nesting depth exceeds {DEFAULT_MAX_XML_DEPTH}")
             element = self.head.start(tag, attributes)
             if self.root is None:
                 self.root = element
@@ -182,6 +193,7 @@ class _Reader:
                     self.totals[name] = captured
                 self._capture = None
         else:
+            self.head_depth -= 1
             self.head.end(tag)
 
     def data(self, text: str) -> None:
@@ -245,6 +257,10 @@ def _parse(stream: Readable, reader: _Reader) -> ET.Element:
                 break
     except _HeadReadError:
         pass
+    except XmlDepthExceededError as error:
+        raise InvalidSaftFileError(
+            "XML-strukturen i filen er for dypt nøstet og kan ikke leses av sikkerhetshensyn"
+        ) from error
     except DeclarationRefusedError as error:
         raise InvalidSaftFileError(
             "filen inneholder en DTD-deklarasjon. Det gjør aldri en SAF-T-fil, så den blir "

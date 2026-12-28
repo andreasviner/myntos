@@ -394,10 +394,12 @@ def test_complete_export_and_section_7_5_work_for_viewer_and_agent_key(
     company = create_company(client, org_id, orgnr="910000012", name="Revisor Klient AS")
     company_id = int(company["id"])
 
-    # Agent key with read scope only.
+    # Agent keys are refused on full company ZIP export (contains archived
+    # statutory filings, Mottatt emails, and bank data), while § 7-5 stays KEY_READ.
     headers = agent_header(client, company_id, scopes=("read",))
     zip_resp = client.get(f"/api/v1/companies/{company_id}/eksport/komplett", headers=headers)
-    assert zip_resp.status_code == 200, zip_resp.text
+    assert zip_resp.status_code == 403, zip_resp.text
+    assert zip_resp.json()["code"] == "not_for_agent_keys"
     letter_resp = client.get(
         f"/api/v1/companies/{company_id}/eksport/paragraf-7-5?format=txt", headers=headers
     )

@@ -40,10 +40,10 @@ export const selskapsformer: SelskapsformSide[] = [
   {
     slug: 'as',
     kortNavn: 'Aksjeselskap (AS)',
-    tittel: 'Gratis regnskapsprogram for aksjeselskap (AS)',
+    tittel: 'Regnskapsprogram og årsoppgjør for AS (0 kr)',
     beskrivelse:
-      'Gratis regnskaps- og årsoppgjørsprogram for norske AS: bokføring, EHF, lønn, a-melding, mva, skattemelding, RF-1086 og årsregnskap (RR-0002) til 0 kr.',
-    overskrift: 'Gratis regnskapsprogram for aksjeselskap (AS)',
+      'Regnskaps- og årsoppgjørsprogram for norske aksjeselskap (AS) til 0 kr: bokføring, EHF, lønn, a-melding, mva, skattemelding, RF-1086 og årsregnskap (RR-0002).',
+    overskrift: 'Regnskapsprogram og årsoppgjør for aksjeselskap (AS)',
     ingress:
       'Et lite aksjeselskap har mange lovpålagte innleveringer i løpet av året, og hos tradisjonelle leverandører koster abonnement, lønn og årsoppgjørsprogram raskt 4 000 til 6 000 kr i året. I Myntos er hele årshjulet for AS inkludert til 0 kr for alltid.',
     kortTekst:
@@ -112,10 +112,10 @@ export const selskapsformer: SelskapsformSide[] = [
   {
     slug: 'enk',
     kortNavn: 'Enkeltpersonforetak (ENK)',
-    tittel: 'Gratis regnskapsprogram for ENK (enkeltmannsforetak)',
+    tittel: 'Regnskapsprogram for ENK og enkeltmannsforetak (0 kr)',
     beskrivelse:
-      'Gratis regnskapsprogram for enkeltpersonforetak (ENK / enkeltmannsforetak): bilag, EHF-faktura, kjørebok, kontoplan, mva og skattemelding til 0 kr.',
-    overskrift: 'Gratis regnskapsprogram for enkeltpersonforetak (ENK)',
+      'Komplett regnskapsprogram for enkeltpersonforetak (ENK og enkeltmannsforetak) til 0 kr: bilag, EHF-faktura, kjørebok, kontoplan, mva og skattemelding.',
+    overskrift: 'Regnskapsprogram for enkeltpersonforetak (ENK)',
     ingress:
       'Driver du enkeltpersonforetak (ofte kalt enkeltmannsforetak eller ENK) ved siden av jobb eller på heltid, slipper du både manuelle Excel-ark og dyre årsabonnementer. Myntos gir deg komplett regnskap, faktura med EHF, mva-melding og skattemelding med næringsspesifikasjon for ENK til 0 kr for alltid.',
     kortTekst:
@@ -183,12 +183,12 @@ export const selskapsformer: SelskapsformSide[] = [
   {
     slug: 'holding',
     kortNavn: 'Holdingselskap',
-    tittel: 'Gratis regnskapsprogram for holdingselskap',
+    tittel: 'Regnskapsprogram for holding- og investeringsselskap (0 kr)',
     beskrivelse:
-      'Gratis regnskapsprogram for holdingselskap i Norge: aksjer under fritaksmetoden, utbytte, RF-1086, skattemelding og årsregnskap (RR-0002) til 0 kr.',
-    overskrift: 'Gratis regnskapsprogram for holdingselskap',
+      'Regnskapsprogram for holdingselskap og investeringsselskap (0 kr): aksjer, fritaksmetoden, utbytte, RF-1086, skattemelding og årsregnskap (RR-0002).',
+    overskrift: 'Regnskapsprogram for holding- og investeringsselskap',
     ingress:
-      'Et holdingselskap har ofte bare en håndfull bilag i året (aksjekjøp, utbytte, bankgebyr og årsoppgjør), men krever like fullt RF-1086, skattemelding og årsregnskap hvert år. I Myntos fører du hele holdingselskapet og leverer alle lovpålagte oppgaver til 0 kr.',
+      'Et holding- eller investeringsselskap har ofte bare en håndfull bilag i året (aksjekjøp, utbytte, bankgebyr og årsoppgjør), men krever like fullt RF-1086, skattemelding og årsregnskap hvert år. I Myntos fører du hele selskapet og leverer alle lovpålagte oppgaver til 0 kr.',
     kortTekst:
       'Perfekt for holdingselskaper med få bilag: verdipapirer under fritaksmetoden, utbytte, RF-1086, skattemelding og RR-0002 til 0 kr.',
     maskot: 'bank',
@@ -241,10 +241,10 @@ export const selskapsformer: SelskapsformSide[] = [
   {
     slug: 'forening',
     kortNavn: 'Forening og lag',
-    tittel: 'Gratis regnskapsprogram for forening og lag',
+    tittel: 'Regnskapsprogram for forening og idrettslag (0 kr)',
     beskrivelse:
-      'Gratis regnskapsprogram for lag og foreninger i Norge: medlemsregister, samlefakturering av kontingent, gaveinnberetning, momskompensasjon og årsregnskap til 0 kr.',
-    overskrift: 'Gratis regnskapsprogram for forening og lag',
+      'Regnskapsprogram for lag, idrettslag og foreninger (0 kr): medlemsregister, samlefakturering av kontingent, gaveinnberetning, momskompensasjon og årsregnskap.',
+    overskrift: 'Regnskapsprogram for forening og idrettslag',
     ingress:
       'Frivillige lag, idrettslag, velforeninger og organisasjoner bør bruke medlemskontingenten på aktivitet, ikke dyre programvarelisenser. Myntos gir hele foreningen regnskap, medlemsregister, kontingentfakturering, gaveinnberetning og beregning av momskompensasjon til 0 kr for alltid.',
     kortTekst:
@@ -304,10 +304,10 @@ export const selskapsformer: SelskapsformSide[] = [
   {
     slug: 'landbruk',
     kortNavn: 'Landbruk og gårdsbruk',
-    tittel: 'Gratis regnskapsprogram for landbruk og gårdsbruk',
+    tittel: 'Regnskapsprogram for landbruk og gårdsbruk (0 kr)',
     beskrivelse:
-      'Gratis regnskapsprogram for bønder og gårdsbruk i Norge: NIBIO-kontoer, 25 % landbruks-mva på melk og slakt, årlig mva-melding, buskap og SAF-T til 0 kr.',
-    overskrift: 'Gratis regnskapsprogram for landbruk og gårdsbruk',
+      'Regnskapsprogram for bønder og gårdsbruk (0 kr): NIBIO-kontoer, 25 % landbruks-mva på melk og slakt, årlig mva-melding, buskap og SAF-T.',
+    overskrift: 'Regnskapsprogram for landbruk og gårdsbruk',
     ingress:
       'Tradisjonelle landbruksprogrammer koster ofte mange tusen kroner i året, og vanlige systemer blander lett mva-satser på meieri- og slakteavregninger. Myntos har et valgfritt landbrukstillegg med NIBIO-kontoer, riktige 25 %-satser og årlig primærnærings-mva til 0 kr.',
     kortTekst:

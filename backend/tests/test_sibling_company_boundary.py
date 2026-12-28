@@ -62,6 +62,18 @@ from tests._sibling_boundary_koblinger_helpers import (
 from tests._sibling_boundary_koblinger_helpers import (
     a_commerce_event as _a_commerce_event,
 )
+from tests._sibling_boundary_leverandor_helpers import (
+    a_credit_note_application as _a_credit_note_application,
+)
+from tests._sibling_boundary_leverandor_helpers import (
+    a_prepayment_application as _a_prepayment_application,
+)
+from tests._sibling_boundary_leverandor_helpers import (
+    a_supplier_credit_note as _a_supplier_credit_note,
+)
+from tests._sibling_boundary_leverandor_helpers import (
+    a_supplier_invoice as _a_supplier_invoice,
+)
 from tests._sibling_boundary_mva_helpers import (
     a_code6_reclassification as _a_code6_reclassification,
 )
@@ -127,12 +139,10 @@ from tests.conftest import (
     insert_skattemelding_validation_job,
     insert_system_user,
     insert_webhook_delivery,
-    is_mottak_mail,
-    is_psd2,
-    is_send,
     open_test_client,
     register,
     schema_template_db,
+    waits_for_approval,
     write,
 )
 
@@ -1150,41 +1160,6 @@ def _an_aarsregnskap_filing(client: TestClient, company_id: int) -> tuple[int, C
     return filing_id, readable
 
 
-def _a_supplier_invoice(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
-    """An unpaid supplier invoice belonging to the sibling company."""
-    supplier = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{company_id}/parties",
-        json={"party_type": "leverandor", "name": "Hemmelig Leverandør AS"},
-    )
-    assert supplier.status_code == 201, supplier.text
-    party_id = int(supplier.json()["id"])
-
-    created = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{company_id}/leverandorfakturaer",
-        json={
-            "party_id": party_id,
-            "invoice_number": f"LEV-{company_id}-1",
-            "invoice_date": f"{THIS_YEAR}-03-10",
-            "due_date": f"{THIS_YEAR}-03-24",
-            "lines": [{"type_code": "varekjop", "gross_amount": "1250.00"}],
-        },
-    )
-    assert created.status_code == 201, created.text
-    supplier_invoice_id = int(created.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(
-            f"/api/v1/companies/{company_id}/leverandorfakturaer/{supplier_invoice_id}"
-        )
-        assert owner.status_code == 200, owner.text
-
-    return supplier_invoice_id, readable
-
-
 def _an_accrual_schedule(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """An accrual schedule (periodiseringsplan) belonging to the sibling company."""
     created = write(
@@ -1791,72 +1766,6 @@ def _a_supplier_prepayment(client: TestClient, company_id: int) -> tuple[int, Ca
         assert any(item["id"] == prepayment_id for item in owner.json()["items"])
 
     return prepayment_id, readable
-
-
-def _a_prepayment_application(
-    client: TestClient, company_id: int
-) -> tuple[int, Callable[[], None]]:
-    """A prepayment application against a supplier invoice belonging to the sibling company."""
-    supplier = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{company_id}/parties",
-        json={"party_type": "leverandor", "name": "Hemmelig Avregningsleverandør AS"},
-    )
-    assert supplier.status_code == 201, supplier.text
-    party_id = int(supplier.json()["id"])
-
-    prep = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{company_id}/leverandorfaktura/forskudd",
-        json={
-            "party_id": party_id,
-            "payment_date": f"{THIS_YEAR}-03-05",
-            "amount": "5000.00",
-            "prepayment_account_code": "1480",
-        },
-    )
-    assert prep.status_code == 201, prep.text
-    prepayment_id = int(prep.json()["id"])
-
-    inv = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{company_id}/leverandorfakturaer",
-        json={
-            "party_id": party_id,
-            "invoice_number": f"FORSK-{company_id}-{uuid.uuid4().hex[:6]}",
-            "invoice_date": f"{THIS_YEAR}-03-10",
-            "due_date": f"{THIS_YEAR}-03-24",
-            "lines": [{"type_code": "varekjop", "gross_amount": "2500.00"}],
-        },
-    )
-    assert inv.status_code == 201, inv.text
-    invoice_id = int(inv.json()["id"])
-
-    applied = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{company_id}/leverandorfaktura/forskudd/{prepayment_id}/avregn",
-        json={
-            "supplier_invoice_id": invoice_id,
-            "amount": "1500.00",
-            "applied_date": f"{THIS_YEAR}-03-12",
-        },
-    )
-    assert applied.status_code == 201, applied.text
-    application_id = int(applied.json()["applications"][0]["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/leverandorfaktura/forskudd")
-        assert owner.status_code == 200, owner.text
-        app_ids = {
-            app["id"] for item in owner.json()["items"] for app in item.get("applications", [])
-        }
-        assert application_id in app_ids
-
-    return application_id, readable
 
 
 def _a_nav_refund(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
@@ -3245,8 +3154,9 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "aksjonaer_filing_id": _an_aksjonaer_filing,
     # Årsregnskap (RR-0002) filings belonging to the other client.
     "aarsregnskap_filing_id": _an_aarsregnskap_filing,
-    # An unpaid supplier invoice (leverandørfaktura) belonging to the other client.
+    # An unpaid supplier invoice or credit note belonging to the other client.
     "supplier_invoice_id": _a_supplier_invoice,
+    "credit_note_id": _a_supplier_credit_note,
     # An accrual schedule (periodiseringsplan) belonging to the other client.
     "schedule_id": _an_accrual_schedule,
     # An archived payment reminder / inkassovarsel PDF belonging to the other client.
@@ -3382,6 +3292,7 @@ FACTORIES_BY_SECTION: dict[
     ("/verdipapirer/hendelser/", "event_id"): _a_security_event,
     ("/verdipapirer/overforinger/", "voucher_id"): _a_verdipapir_transfer,
     ("/koblinger/hendelser/", "event_id"): _a_commerce_event,
+    ("/leverandorfakturaer/avregninger/", "application_id"): _a_credit_note_application,
 }
 
 
@@ -3550,7 +3461,7 @@ def test_no_route_reaches_a_sibling_companys_records_with_a_key(
 
     response = write(client, method, url, headers=_sibling_env.header, **REQUESTS[(method, path)])
 
-    if is_send(method, path) or is_psd2(method, path) or is_mottak_mail(method, path):
+    if waits_for_approval(method, path):
         assert response.status_code == 202, response.text
         approval_id = response.json()["approval_id"]
 
@@ -3559,11 +3470,12 @@ def test_no_route_reaches_a_sibling_companys_records_with_a_key(
             return True
 
         monkeypatch.setattr(approvals_api, "has_usable_login", logged_in)
+        held = client.get(f"/api/v1/companies/{mine['id']}/godkjenninger/{approval_id}").json()
         ran = write(
             client,
             "POST",
             f"/api/v1/companies/{mine['id']}/godkjenninger/{approval_id}/godkjenn",
-            json={"files": []},
+            json={"files": [f["id"] for f in held.get("files", [])]},
         )
         assert ran.status_code == 200, ran.text
         assert (ran.json()["status"], ran.json()["result_status"]) == ("failed", 404), ran.text

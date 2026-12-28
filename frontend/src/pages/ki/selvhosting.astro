@@ -164,7 +164,7 @@ const schema = [
           </tr>
           <tr>
             <td><strong>Smart</strong></td>
-            <td>Vanskelige bilag, «Dyp KI-analyse», «KI-revisor»</td>
+            <td>Vanskelige bilag, «Dyp analyse», «KI-revisor»</td>
             <td>Qwen 3 32B (tenkende), DeepSeek-R1 Distill 32B, GPT-OSS</td>
             <td>24–48+ GB VRAM (eller leid EU-GPU)</td>
           </tr>
@@ -518,9 +518,9 @@ const schema = [
   }
 
   .tab-btn[aria-selected='true'] {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--accent-fg);
+    border-color: var(--accent-fill);
+    background: var(--accent-fill);
+    color: var(--accent-fill-fg);
   }
 
   .panel-intro {
@@ -575,7 +575,7 @@ const schema = [
 
   @media (max-width: 54rem) {
     .loynd-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

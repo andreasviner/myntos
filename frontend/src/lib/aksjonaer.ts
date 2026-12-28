@@ -43,16 +43,6 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
   tilbakebetaling_kapital: 'Tilbakebetaling av innbetalt kapital (Post 22)',
 };
 
-const KIND_LABELS: Record<'person' | 'selskap' | 'utenlandsk', string> = {
-  person: 'Person',
-  selskap: 'Selskap',
-  utenlandsk: 'Utenlandsk',
-};
-
-export function shareholderKindLabel(kind: 'person' | 'selskap' | 'utenlandsk'): string {
-  return KIND_LABELS[kind] ?? kind;
-}
-
 export function eventTypeLabel(eventType: string): string {
   return EVENT_TYPE_LABELS[eventType] ?? eventType;
 }

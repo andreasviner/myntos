@@ -27,8 +27,11 @@ const FORBIDDEN_PREFIXES = [
   '/api/v1/account/devices',
   '/api/v1/account/notifications',
   '/api/v1/account/passkeys',
+  '/api/v1/account/email-change',
+  '/api/v1/account/erasure',
   '/api/v1/account/switch-to-email',
   '/api/v1/account/password',
+  '/api/v1/klienter/api-nokler/',
   '/api/v1/drift/',
   '/api/v1/klientfeil',
   '/api/v1/webhooks/',
@@ -47,9 +50,17 @@ const FORBIDDEN_SUFFIXES = [
   '/invitations',
   '/send-again',
   '/ki/backend',
+  '/sletting',
+  '/bankkobling/onboarding',
+  '/bankkobling/samtykke',
+  '/bankkobling/betalinger/godkjenn',
 ] as const;
 
-const FORBIDDEN_SEGMENTS = ['/koblinger/oauth/'] as const;
+const FORBIDDEN_SEGMENTS = [
+  '/koblinger/oauth/',
+  '/bankkobling/onboarding/',
+  '/godkjenninger/',
+] as const;
 
 interface PendingEntry {
   key: string;
@@ -77,7 +88,7 @@ const ACTION_SUFFIXES = new Set([
   'stopp',
 ]);
 
-export function isActionPath(path: string): boolean {
+function isActionPath(path: string): boolean {
   const pathname = (path.split('?', 1)[0] ?? '').replace(/\/+$/, '');
   const parts = pathname.split('/');
   const last = parts[parts.length - 1]?.toLowerCase() ?? '';
@@ -88,7 +99,7 @@ function shouldInvalidateResource(method: string, path: string): boolean {
   return method === 'DELETE' || method === 'PATCH' || method === 'PUT' || isActionPath(path);
 }
 
-export function resourceKeyForPath(path: string): string {
+function resourceKeyForPath(path: string): string {
   const pathname = (path.split('?', 1)[0] ?? '').replace(/\/+$/, '');
   const parts = pathname.split('/');
   const last = parts[parts.length - 1]?.toLowerCase() ?? '';
@@ -98,7 +109,7 @@ export function resourceKeyForPath(path: string): string {
   return pathname;
 }
 
-export function invalidateIdempotencyForResource(path: string, keepFingerprint?: string): void {
+function invalidateIdempotencyForResource(path: string, keepFingerprint?: string): void {
   const target = resourceKeyForPath(path);
   for (const [fp, entry] of pendingKeys) {
     if (fp !== keepFingerprint && entry.resourceKey === target) {
@@ -107,7 +118,7 @@ export function invalidateIdempotencyForResource(path: string, keepFingerprint?:
   }
 }
 
-export function isIdempotencyForbiddenPath(path: string): boolean {
+function isIdempotencyForbiddenPath(path: string): boolean {
   const pathname = path.split('?', 1)[0]?.replace(/\/+$/, '') ?? '';
   return (
     FORBIDDEN_PREFIXES.some((prefix) => pathname.startsWith(prefix)) ||

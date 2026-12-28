@@ -1,7 +1,6 @@
-import { activeCompanyId } from '../tenant';
 import type { InvoiceSuggestion } from './bilag_ai';
 import type { CompositeEntry } from './cashflow';
-import { API_BASE_URL, json, request, VIEWABLE_FILE_TYPES, WrongCompanyError } from './core';
+import { API_BASE_URL, fetchCompanyBlob, json, request, VIEWABLE_FILE_TYPES } from './core';
 import type { KiLevel } from './ki';
 
 export * from './leverandor';
@@ -183,6 +182,7 @@ export interface BookIncomingEhfPayload {
   supplier_bank_account?: string | null;
   exchange_rate?: string | null;
   exchange_rate_date?: string | null;
+  allow_duplicate?: boolean;
 }
 
 export interface IncomingListOptions<S extends string> {
@@ -225,29 +225,15 @@ export const incomingEhfXmlUrl = (companyId: number, incomingId: number): string
 export const incomingEhfPdfUrl = (companyId: number, incomingId: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/peppol/innkommende/${incomingId}/pdf`;
 
-export const fetchIncomingEhfPdfBlob = async (
+export const fetchIncomingEhfPdfBlob = (
   companyId: number,
   incomingId: number,
-): Promise<Blob | null> => {
-  const path = `/api/v1/companies/${companyId}/peppol/innkommende/${incomingId}/pdf`;
-  const active = activeCompanyId();
-  if (active !== null && companyId !== active) {
-    throw new WrongCompanyError(
-      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-      active,
-      companyId,
-    );
-  }
-  try {
-    const response = await fetch(`${API_BASE_URL}${path}`, { credentials: 'include' });
-    if (!response.ok) return null;
-    const type = (response.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
-    const shown = VIEWABLE_FILE_TYPES.has(type) ? type : 'application/pdf';
-    return new Blob([await response.blob()], { type: shown });
-  } catch {
-    return null;
-  }
-};
+): Promise<Blob | null> =>
+  fetchCompanyBlob(
+    companyId,
+    `/api/v1/companies/${companyId}/peppol/innkommende/${incomingId}/pdf`,
+    { allowedTypes: VIEWABLE_FILE_TYPES },
+  );
 
 export const incomingEhfAttachmentUrl = (
   companyId: number,
@@ -408,6 +394,7 @@ export interface BookIncomingMailPayload {
   payment_reference?: string | null;
   supplier_bank_account?: string | null;
   is_credit_note?: boolean;
+  allow_duplicate?: boolean;
 }
 
 export interface IncomingCounts {
@@ -494,29 +481,14 @@ export const incomingMailFileUrl = (companyId: number, mailId: number): string =
 export const incomingMailEmlUrl = (companyId: number, mailId: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/mottak/epost/${mailId}/eml`;
 
-export const fetchIncomingMailBlob = async (
+export const fetchIncomingMailBlob = (
   companyId: number,
   mailId: number,
-): Promise<Blob | null> => {
-  const path = `/api/v1/companies/${companyId}/mottak/epost/${mailId}/fil`;
-  const active = activeCompanyId();
-  if (active !== null && companyId !== active) {
-    throw new WrongCompanyError(
-      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-      active,
-      companyId,
-    );
-  }
-  try {
-    const response = await fetch(`${API_BASE_URL}${path}`, { credentials: 'include' });
-    if (!response.ok) return null;
-    const type = (response.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
-    const shown = VIEWABLE_FILE_TYPES.has(type) ? type : 'application/octet-stream';
-    return new Blob([await response.blob()], { type: shown });
-  } catch {
-    return null;
-  }
-};
+): Promise<Blob | null> =>
+  fetchCompanyBlob(companyId, `/api/v1/companies/${companyId}/mottak/epost/${mailId}/fil`, {
+    allowedTypes: VIEWABLE_FILE_TYPES,
+    fallbackType: 'application/octet-stream',
+  });
 
 export interface AttachInboxDocumentsResponse {
   voucher_id: number;

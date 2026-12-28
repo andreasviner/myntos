@@ -243,9 +243,9 @@ const schema = [
   /* Det øverste nivået er rødt, som på valget under Innstillinger: det er det
      eneste som ikke er anonymisert (docs/data-sharing.md). */
   .niva[data-fare] {
-    border-color: var(--danger-line);
-    border-left: 4px solid var(--danger);
+    border-color: var(--danger);
     background: var(--danger-bg);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 24%, transparent), var(--shadow);
   }
 
   .niva[data-fare] .niva-cols {

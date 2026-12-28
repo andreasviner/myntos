@@ -288,7 +288,7 @@ class CreateShareholderBody(BaseModel):
     email: str | None = Field(default=None, max_length=150)
     is_own_shares: bool = False
     # Map of share_class_id (as integer) -> opening share count.
-    opening_holdings: dict[int, int] | None = None
+    opening_holdings: dict[int, int] | None = Field(default=None, max_length=100)
 
 
 class UpdateShareholderBody(BaseModel):
@@ -303,7 +303,7 @@ class UpdateShareholderBody(BaseModel):
     country_code: str | None = Field(default=None, min_length=2, max_length=2)
     email: str | None = Field(default=None, max_length=150)
     is_own_shares: bool | None = None
-    opening_holdings: dict[int, int] | None = None
+    opening_holdings: dict[int, int] | None = Field(default=None, max_length=100)
 
 
 class CreateEventLineBody(BaseModel):
@@ -330,8 +330,8 @@ class CreateShareEventBody(BaseModel):
     total_amount: Decimal | None = None
     premium_amount: Decimal | None = None
     amount_per_share: Decimal | None = None
-    details: dict[str, Any] | None = None
-    lines: list[CreateEventLineBody] = Field(default_factory=list)
+    details: dict[str, Any] | None = Field(default=None, max_length=50)
+    lines: list[CreateEventLineBody] = Field(default_factory=list, max_length=1000)
 
 
 class PrefillBody(BaseModel):

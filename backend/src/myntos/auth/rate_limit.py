@@ -114,6 +114,7 @@ class SlidingWindowLimiter:
 
 _LOGIN_FAILED_WINDOW_SECONDS = 15 * _MINUTE_SECONDS
 _LOGIN_TOTAL_WINDOW_SECONDS = 5 * _MINUTE_SECONDS
+_EMAIL_OTP_WINDOW_SECONDS = 15 * _MINUTE_SECONDS
 _LOGIN_FAILED_MAX_PER_IP = 20
 _LOGIN_TOTAL_MAX_PER_IP = 40
 
@@ -125,6 +126,7 @@ _REGISTER_IP_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
 _PASSWORD_RESET_IP_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
 _LOGIN_FAILED_IP_LIMITER = SlidingWindowLimiter(window_seconds=_LOGIN_FAILED_WINDOW_SECONDS)
 _LOGIN_TOTAL_IP_LIMITER = SlidingWindowLimiter(window_seconds=_LOGIN_TOTAL_WINDOW_SECONDS)
+_EMAIL_OTP_USER_LIMITER = SlidingWindowLimiter(window_seconds=_EMAIL_OTP_WINDOW_SECONDS)
 _OAUTH_DCR_IP_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
 _TOKEN_ENDPOINT_IP_LIMITER = SlidingWindowLimiter(window_seconds=_MINUTE_SECONDS)
 _INVITATION_USER_LIMITER = SlidingWindowLimiter(window_seconds=_HOUR_SECONDS)
@@ -148,6 +150,7 @@ def reset_auth_rate_limits() -> None:
     _PASSWORD_RESET_IP_LIMITER.reset()
     _LOGIN_FAILED_IP_LIMITER.reset()
     _LOGIN_TOTAL_IP_LIMITER.reset()
+    _EMAIL_OTP_USER_LIMITER.reset()
     _OAUTH_DCR_IP_LIMITER.reset()
     _TOKEN_ENDPOINT_IP_LIMITER.reset()
     _INVITATION_USER_LIMITER.reset()
@@ -241,6 +244,16 @@ def check_login_rate_limit(request: Request) -> None:
 def record_failed_login_attempt(request: Request) -> None:
     """Record a failed login or 2FA challenge attempt against the caller's IP."""
     _LOGIN_FAILED_IP_LIMITER.record(rate_limit_ip(request))
+
+
+def check_email_otp_rate_limit(user_id: int) -> None:
+    """Cap emailed 2FA login codes per account to prevent inbox flooding."""
+    limit = get_settings().email_otp_max_per_user_per_15m
+    allowed, _retry = _EMAIL_OTP_USER_LIMITER.allow(f"u:{user_id}", limit=limit)
+    if not allowed:
+        raise AuthRateLimitedError(
+            "du har bedt om for mange engangskoder på e-post. Vent litt og prøv igjen."
+        )
 
 
 def check_document_email_rate_limit(*, user_id: int, company_id: int) -> None:

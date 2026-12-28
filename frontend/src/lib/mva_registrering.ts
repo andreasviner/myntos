@@ -24,6 +24,7 @@ import { el, setStatus, show } from './dom';
 import { companyOrgnrLabel, isoDate, kroner } from './format';
 import { t } from './i18n';
 import { safeExternalHttpsUrl } from './links';
+import { createMvaRegDiagController } from './mva_registrering_diag';
 import { createRetroController } from './mva_registrering_retro';
 import { canInCompany, loadSession, redirectToLogin, setActiveCompany } from './session';
 
@@ -55,6 +56,15 @@ export function mountMvaRegistreringPage(): void {
     () => company,
     async () => {
       await refresh();
+    },
+  );
+  const diag = createMvaRegDiagController(
+    () => company,
+    (updated) => {
+      if (company === null) return;
+      overview = updated;
+      renderProgress(company, updated);
+      renderActivation(company, updated);
     },
   );
 
@@ -168,6 +178,7 @@ export function mountMvaRegistreringPage(): void {
       ? t('Vis mål på oversikten', 'Show goal on overview')
       : t('Skjul mål', 'Hide goal');
 
+    diag.render(active, data);
     renderChecklist(data);
   }
 
@@ -699,6 +710,7 @@ export function mountMvaRegistreringPage(): void {
       });
   });
 
+  diag.wire();
   retro.wire();
 
   void loadSession().then(async (session) => {

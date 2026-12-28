@@ -66,11 +66,23 @@ const IGNORED_URL_SCHEMES = [
   'safari-extension:',
   'safari-web-extension:',
   'webkit-masked-url:',
+  'user-script:',
+  'webkit-script:',
+  'capacitor:',
+  'ionic:',
+  'resource:',
+  'jar:',
+  'webpack:',
+  'webpack-internal:',
   'about:',
   'blob:',
   'data:',
   'eval',
 ];
+
+const SYNTHETIC_SCRIPT_URL_RE = /^(?:<anonymous>|vm\d+|eval(?:\s+code)?)$/i;
+const SYNTHETIC_STACK_LINE_RE =
+  /(?:^|\s|\(|@)(?:user-script:|webkit-script:|<anonymous>:\d|vm\d+:\d|eval code\b)/i;
 
 const IGNORED_MESSAGE_SUBSTRINGS = [
   'resizeobserver loop',
@@ -154,7 +166,7 @@ export function sanitizePagePath(raw: string | undefined): string {
     .replace(UUID_SEGMENT_RE, '/{id}')
     .replace(NUMERIC_SEGMENT_RE, '/{id}')
     .replace(LONG_TOKEN_SEGMENT_RE, '/{id}');
-  if (!cleaned || cleaned.includes('..') || cleaned.includes('@')) return '/';
+  if (!cleaned || cleaned.includes('..') || cleaned.includes('@') || /%40/i.test(cleaned)) return '/';
   return cleaned.slice(0, 200);
 }
 
@@ -188,7 +200,7 @@ function normalizeScriptFile(rawUrl: string, origin: string, page: string): stri
     }
   }
 
-  if (path.includes('..') || path.includes('@')) return null;
+  if (path.includes('..') || path.includes('@') || /%40/i.test(path)) return null;
   if (
     path.startsWith('/_astro/') ||
     path.startsWith('frontend/') ||
@@ -203,7 +215,10 @@ function normalizeScriptFile(rawUrl: string, origin: string, page: string): stri
 
 function sanitizeFunctionName(raw: string | undefined): string {
   if (!raw) return '<anonymous>';
-  const cleaned = raw.trim().replace(/^async\s+/, '');
+  const cleaned = raw
+    .trim()
+    .replace(/^(?:async|new)\s+/, '')
+    .replace(/\s+\[as\s+[^\]]+\]$/, '');
   if (!cleaned || cleaned.includes('@') || !FUNC_RE.test(cleaned)) return '<anonymous>';
   return cleaned;
 }
@@ -213,7 +228,7 @@ function parseRawStackLine(line: string): {
   urlPart: string;
   lineNo: number;
 } | null {
-  const v8Named = /^at\s+([^\s(]+)\s+\((.+):(\d+):(\d+)\)$/.exec(line);
+  const v8Named = /^at\s+(.+?)\s+\((.+):(\d+):(\d+)\)$/.exec(line);
   if (v8Named !== null) {
     return {
       fnName: v8Named[1],
@@ -244,6 +259,7 @@ function isForeignScriptUrl(rawUrl: string, origin: string): boolean {
   if (!trimmed) return false;
   const lower = trimmed.toLowerCase();
   if (IGNORED_URL_SCHEMES.some((scheme) => lower.startsWith(scheme))) return true;
+  if (SYNTHETIC_SCRIPT_URL_RE.test(trimmed)) return true;
   if (origin && (lower.startsWith('http://') || lower.startsWith('https://'))) {
     try {
       return new URL(trimmed).origin !== origin;
@@ -264,7 +280,10 @@ function hasForeignStackOrigin(stack: string | undefined, origin: string): boole
       return true;
     }
     const lower = line.toLowerCase();
-    if (IGNORED_URL_SCHEMES.some((scheme) => scheme !== 'eval' && lower.includes(scheme))) {
+    if (
+      IGNORED_URL_SCHEMES.some((scheme) => scheme !== 'eval' && lower.includes(scheme)) ||
+      SYNTHETIC_STACK_LINE_RE.test(line)
+    ) {
       return true;
     }
   }
@@ -441,6 +460,7 @@ export function reportClientError(
     const payload = buildPayload(kind, error, opts);
     if (kind === 'unhandled_error' || kind === 'unhandled_rejection') {
       if (payload.frames.length === 0) {
+        if (kind === 'unhandled_error') return;
         if (!(error instanceof Error)) return;
         if (hasForeignStackOrigin(extractErrorStack(error), origin)) return;
       }

@@ -18,7 +18,6 @@ Locks in fixes across:
 from __future__ import annotations
 
 import io
-import logging
 import zipfile
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -33,7 +32,10 @@ from fastapi.testclient import TestClient
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.domain.bank import pain001
-from myntos.domain.bank.errors import OpenBankingRemoteError
+from myntos.domain.bank.errors import (
+    InvalidOpenBankingRequestError,
+    OpenBankingNotConfiguredError,
+)
 from myntos.domain.bank.payment_models import (
     PaymentBatchKind,
     PaymentBatchStatus,
@@ -199,7 +201,13 @@ def test_key_read_cannot_export_unexported_pain001_batch(client: TestClient) -> 
         f"/api/v1/companies/{cid}/betalinger/remittering/{batch_id}/pain001.xml",
         headers=ro_headers,
     )
-    assert dl.status_code == 403, dl.text
+    assert dl.status_code == 409, dl.text
+    assert dl.json()["code"] == "payment_batch_state"
+    post_dl = anon.post(
+        f"/api/v1/companies/{cid}/betalinger/remittering/{batch_id}/eksporter-pain001",
+        headers=ro_headers,
+    )
+    assert post_dl.status_code == 403, post_dl.text
 
 
 # --- Batch B: Financial Domains & Accounting Correctness --------------------------------
@@ -395,101 +403,48 @@ def test_ubl_reader_extreme_exponent_and_base64_size_cap(
     ).encode("utf-8")
     parsed = ubl_reader.parse_ehf(invoice_xml)
     assert parsed.has_embedded_pdf is False
-    assert ubl_reader.extract_embedded_pdf(invoice_xml.decode("utf-8")) is None
+    assert ubl_reader.extract_visual_invoice_pdf(invoice_xml.decode("utf-8")) is None
+    assert ubl_reader.extract_embedded_attachments(invoice_xml.decode("utf-8")) == ()
 
 
 @pytest.mark.asyncio
-async def test_open_banking_berlin_group_and_zero_pii_error_logging(
+async def test_open_banking_ztl_legacy_v1_http_retired(
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     provider = open_banking.get_provider("ztl")
-    monkeypatch.setenv("ZTL_CLIENT_ID", "cid-test")
-    monkeypatch.setenv("ZTL_CLIENT_SECRET", "csec-test")
 
-    # 1. Non-HTTPS consentUrl is refused.
-    def bad_consent_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={"consentId": "c-1", "consentUrl": "javascript:alert(1)"},
-            request=request,
-        )
-
-    monkeypatch.setattr(
-        provider,
-        "_client",
-        lambda: httpx.AsyncClient(
-            base_url="https://api.ztl.test",
-            transport=httpx.MockTransport(bad_consent_handler),
-        ),
-    )
-    with pytest.raises(OpenBankingRemoteError):
+    # 1. Unconfigured ZTL refuses with OpenBankingNotConfiguredError.
+    for var in ("ZTL_CLIENT_ID", "ZTL_CLIENT_SECRET", "ZTL_TEST_CLIENT_ID", "ZTL_TEST_SECRET"):
+        monkeypatch.delenv(var, raising=False)
+    with pytest.raises(OpenBankingNotConfiguredError):
         await provider.initiate_consent(
             company_orgnr="910000004",
             redirect_uri="https://myntos.no/bank/",
         )
-
-    # 2. Berlin Group nested transactions.booked parses cleanly.
-    def booked_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "transactions": {
-                    "booked": [
-                        {
-                            "bookingDate": "2026-05-10",
-                            "amount": "1250.50",
-                            "currency": "NOK",
-                            "counterpartyName": "Kunde AS",
-                        }
-                    ]
-                }
-            },
-            request=request,
-        )
-
-    monkeypatch.setattr(
-        provider,
-        "_client",
-        lambda: httpx.AsyncClient(
-            base_url="https://api.ztl.test",
-            transport=httpx.MockTransport(booked_handler),
-        ),
-    )
-    txs = await provider.fetch_transactions(
-        external_consent_id="consent-secret-999",
-        account_number="15062033158",
-        from_date=date(2026, 5, 1),
-        to_date=date(2026, 5, 31),
-    )
-    assert len(txs) == 1
-    assert txs[0].amount == Decimal("1250.50")
-
-    # 3. HTTP error logs ZERO account number or consentId PII.
-    def error_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(502, text="bad gateway", request=request)
-
-    monkeypatch.setattr(
-        provider,
-        "_client",
-        lambda: httpx.AsyncClient(
-            base_url="https://api.ztl.test",
-            transport=httpx.MockTransport(error_handler),
-        ),
-    )
-    with (
-        caplog.at_level(logging.ERROR, logger="myntos.integrations.open_banking"),
-        pytest.raises(OpenBankingRemoteError),
-    ):
+    with pytest.raises(OpenBankingNotConfiguredError):
         await provider.fetch_transactions(
             external_consent_id="consent-secret-999",
             account_number="15062033158",
             from_date=date(2026, 5, 1),
             to_date=date(2026, 5, 31),
         )
-    combined = "\n".join(r.getMessage() + str(r.exc_info or "") for r in caplog.records)
-    assert "consent-secret-999" not in combined
-    assert "15062033158" not in combined
+
+    # 2. Configured ZTL refuses direct legacy /v1/consents calls cleanly without leaking secrets.
+    monkeypatch.setenv("ZTL_CLIENT_ID", "cid-test")
+    monkeypatch.setenv("ZTL_CLIENT_SECRET", "csec-test")
+    assert not hasattr(provider, "_client")
+    with pytest.raises(InvalidOpenBankingRequestError):
+        await provider.initiate_consent(
+            company_orgnr="910000004",
+            redirect_uri="https://myntos.no/bank/",
+        )
+    with pytest.raises(InvalidOpenBankingRequestError):
+        await provider.fetch_transactions(
+            external_consent_id="consent-secret-999",
+            account_number="15062033158",
+            from_date=date(2026, 5, 1),
+            to_date=date(2026, 5, 31),
+        )
 
 
 @pytest.mark.asyncio

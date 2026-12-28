@@ -109,7 +109,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 <script>
   import { api, type Company } from '../lib/api';
   import { refreshAfterWrite } from '../lib/async_guards';
-  import { CLAIM_STATUS_LABELS, escapeHtml, fmtNok, isoDate } from '../lib/format';
+  import { CLAIM_STATUS_LABELS, fmtNok, isoDate } from '../lib/format';
   import { t } from '../lib/i18n';
   import { parsePositiveAmount, parsePositiveKm } from '../lib/number_parse';
   import { isKiAvailable, requirePortalContext } from '../lib/session';
@@ -162,82 +162,138 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     const list = await api.listClaims(cid);
     const body = $('claims-body');
     if (list.length === 0) {
-      body.innerHTML = '<tr><td colspan="6" class="muted">Du har ikke sendt inn noen utlegg eller reiseregninger ennå.</td></tr>';
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 6;
+      td.className = 'muted';
+      td.textContent = t(
+        'Du har ikke sendt inn noen utlegg eller reiseregninger ennå.',
+        'You have not submitted any expenses or travel claims yet.',
+      );
+      tr.appendChild(td);
+      body.replaceChildren(tr);
       return;
     }
-    body.innerHTML = list
-      .map(
-        (c) => `
-        <tr>
-          <td class="num">#${c.claim_number}</td>
-          <td><strong>${escapeHtml(c.title)}</strong><div class="muted-sm">${c.items.length} linje(r)${c.attachments.length ? ` · ${c.attachments.length} vedlegg` : ''}</div></td>
-          <td>${escapeHtml(c.claim_type === 'reiseregning' ? 'Reiseregning' : 'Utlegg')}</td>
-          <td class="num"><strong>${fmtNok(c.total_amount)}</strong></td>
-          <td><span class="badge ${badgeClassForClaimStatus(c.status)}">${escapeHtml(Object.hasOwn(CLAIM_STATUS_LABELS, c.status) ? CLAIM_STATUS_LABELS[c.status] : c.status)}</span></td>
-          <td class="actions-col">
-            <div class="row-actions">
-              ${c.can_delete ? `<button class="btn btn-ghost btn-sm" type="button" data-del="${c.id}">Slett utkast</button>` : ''}
-              ${c.can_attach_receipt ? `<label class="btn btn-ghost btn-sm file-trigger"><span>Legg ved kvittering</span><input class="visually-hidden" type="file" data-attach="${c.id}" accept="image/*,.pdf" /></label>` : ''}
-            </div>
-          </td>
-        </tr>`,
-      )
-      .join('');
+    body.replaceChildren(
+      ...list.map((c) => {
+        const tr = document.createElement('tr');
 
-    body.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((btn) => {
-      btn.onclick = async () => {
-        if (btn.dataset.armed !== 'true') {
-          btn.dataset.armed = 'true';
-          btn.className = 'btn btn-danger btn-sm';
-          btn.textContent = t('Bekreft sletting', 'Confirm delete');
-          window.setTimeout(() => {
-            if (btn.isConnected && btn.dataset.armed === 'true') {
+        const tdNum = document.createElement('td');
+        tdNum.className = 'num';
+        tdNum.textContent = `#${c.claim_number}`;
+
+        const tdTitle = document.createElement('td');
+        const titleStrong = document.createElement('strong');
+        titleStrong.setAttribute('data-no-translate', '');
+        titleStrong.textContent = c.title;
+        const metaDiv = document.createElement('div');
+        metaDiv.className = 'muted-sm';
+        metaDiv.textContent = c.attachments.length
+          ? t(
+              `${c.items.length} linje(r) · ${c.attachments.length} vedlegg`,
+              `${c.items.length} item(s) · ${c.attachments.length} attachment(s)`,
+            )
+          : t(`${c.items.length} linje(r)`, `${c.items.length} item(s)`);
+        tdTitle.append(titleStrong, metaDiv);
+
+        const tdType = document.createElement('td');
+        tdType.textContent =
+          c.claim_type === 'reiseregning'
+            ? t('Reiseregning', 'Travel claim')
+            : t('Utlegg', 'Expense');
+
+        const tdTotal = document.createElement('td');
+        tdTotal.className = 'num';
+        const totalStrong = document.createElement('strong');
+        totalStrong.textContent = fmtNok(c.total_amount);
+        tdTotal.appendChild(totalStrong);
+
+        const tdStatus = document.createElement('td');
+        const badge = document.createElement('span');
+        const badgeCls = badgeClassForClaimStatus(c.status);
+        badge.className = badgeCls ? `badge ${badgeCls}` : 'badge';
+        badge.textContent = Object.hasOwn(CLAIM_STATUS_LABELS, c.status) ? CLAIM_STATUS_LABELS[c.status] : c.status;
+        tdStatus.appendChild(badge);
+
+        const tdAct = document.createElement('td');
+        tdAct.className = 'actions-col';
+        const rowActions = document.createElement('div');
+        rowActions.className = 'row-actions';
+
+        if (c.can_delete) {
+          const btn = document.createElement('button');
+          btn.className = 'btn btn-ghost btn-sm';
+          btn.type = 'button';
+          btn.textContent = t('Slett utkast', 'Delete draft');
+          btn.onclick = async () => {
+            if (btn.dataset.armed !== 'true') {
+              btn.dataset.armed = 'true';
+              btn.className = 'btn btn-danger btn-sm';
+              btn.textContent = t('Bekreft sletting', 'Confirm delete');
+              window.setTimeout(() => {
+                if (btn.isConnected && btn.dataset.armed === 'true') {
+                  delete btn.dataset.armed;
+                  btn.className = 'btn btn-ghost btn-sm';
+                  btn.textContent = t('Slett utkast', 'Delete draft');
+                }
+              }, 5000);
+              return;
+            }
+            btn.disabled = true;
+            btn.textContent = t('Sletter …', 'Deleting …');
+            try {
+              await api.deleteClaim(cid, c.id);
+            } catch (err) {
+              showBanner(err instanceof Error ? err.message : t('Kunne ikke slette.', 'Could not delete.'), 'err');
+              btn.disabled = false;
               delete btn.dataset.armed;
               btn.className = 'btn btn-ghost btn-sm';
               btn.textContent = t('Slett utkast', 'Delete draft');
+              return;
             }
-          }, 5000);
-          return;
+            const delOk = t('Utkastet ble slettet.', 'The draft was deleted.');
+            showBanner(delOk);
+            await refreshAfterWrite(refreshClaims, showBanner, delOk);
+          };
+          rowActions.appendChild(btn);
         }
-        btn.disabled = true;
-        btn.textContent = t('Sletter …', 'Deleting …');
-        try {
-          await api.deleteClaim(cid, Number(btn.dataset.del));
-        } catch (err) {
-          showBanner(err instanceof Error ? err.message : t('Kunne ikke slette.', 'Could not delete.'), 'err');
-          btn.disabled = false;
-          delete btn.dataset.armed;
-          btn.className = 'btn btn-ghost btn-sm';
-          btn.textContent = t('Slett utkast', 'Delete draft');
-          return;
+
+        if (c.can_attach_receipt) {
+          const label = document.createElement('label');
+          label.className = 'btn btn-ghost btn-sm file-trigger';
+          const span = document.createElement('span');
+          span.textContent = t('Legg ved kvittering', 'Attach receipt');
+          const inp = document.createElement('input');
+          inp.className = 'visually-hidden';
+          inp.type = 'file';
+          inp.accept = 'image/*,.pdf';
+          inp.onchange = async () => {
+            const file = inp.files?.[0];
+            if (!file) return;
+            const prev = span.textContent ?? '';
+            span.textContent = t('Laster opp …', 'Uploading …');
+            inp.disabled = true;
+            try {
+              await api.attachReceipt(cid, c.id, file);
+            } catch (err) {
+              showBanner(err instanceof Error ? err.message : t('Kunne ikke laste opp vedlegg.', 'Could not upload attachment.'), 'err');
+              inp.disabled = false;
+              span.textContent = prev;
+              return;
+            }
+            const attOk = t('Kvittering vedlagt!', 'Receipt attached!');
+            showBanner(attOk);
+            await refreshAfterWrite(refreshClaims, showBanner, attOk);
+          };
+          label.append(span, inp);
+          rowActions.appendChild(label);
         }
-        const delOk = t('Utkastet ble slettet.', 'The draft was deleted.');
-        showBanner(delOk);
-        await refreshAfterWrite(refreshClaims, showBanner, delOk);
-      };
-    });
-    body.querySelectorAll<HTMLInputElement>('[data-attach]').forEach((inp) => {
-      inp.onchange = async () => {
-        const file = inp.files?.[0];
-        if (!file) return;
-        const label = inp.closest('label');
-        const span = label?.querySelector('span');
-        const prev = span?.textContent ?? '';
-        if (span) span.textContent = t('Laster opp …', 'Uploading …');
-        inp.disabled = true;
-        try {
-          await api.attachReceipt(cid, Number(inp.dataset.attach), file);
-        } catch (err) {
-          showBanner(err instanceof Error ? err.message : t('Kunne ikke laste opp vedlegg.', 'Could not upload attachment.'), 'err');
-          inp.disabled = false;
-          if (span) span.textContent = prev;
-          return;
-        }
-        const attOk = t('Kvittering vedlagt!', 'Receipt attached!');
-        showBanner(attOk);
-        await refreshAfterWrite(refreshClaims, showBanner, attOk);
-      };
-    });
+
+        tdAct.appendChild(rowActions);
+        tr.append(tdNum, tdTitle, tdType, tdTotal, tdStatus, tdAct);
+        return tr;
+      }),
+    );
   }
 
   async function init() {
@@ -398,10 +454,6 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     align-items: center;
     gap: 0.6rem;
   }
-  .file-trigger {
-    position: relative;
-    cursor: pointer;
-  }
   .ocr-pending {
     display: inline-flex;
     flex-wrap: wrap;
@@ -423,8 +475,18 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   }
   .claim-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 0.85rem;
+  }
+  @media (max-width: 56rem) {
+    .claim-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 34rem) {
+    .claim-grid {
+      grid-template-columns: 1fr;
+    }
   }
   #claims-body :global(.row-actions) {
     display: inline-flex;

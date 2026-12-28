@@ -18,7 +18,6 @@ file has none, and the import then proposes Myntos's own default by number.
 from __future__ import annotations
 
 from myntos.saft.reader.archives import (
-    _saft,
     _xml_stream,
     document_element,
     nested_saft_members,
@@ -84,7 +83,6 @@ __all__ = [
     "SourceTax",
     "SourceTransaction",
     "ZipMemberTooLargeError",
-    "_saft",
     "_xml_stream",
     "document_element",
     "nested_saft_members",

@@ -612,8 +612,10 @@ def test_outbound_webhooks_dispatched_on_sync_payment_and_consent_expiry(
     # Poll refresh when status is unchanged -> no webhook emitted.
     captured.clear()
     fake_ztl.payment_statuses[ext_pid]["status"] = "InProgress"
-    poll_same = client.get(
-        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{instruction_id}?oppdater=true",
+    poll_same = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{instruction_id}/oppdater",
         headers={"User-Agent": BROWSER_UA},
     )
     assert poll_same.status_code == 200
@@ -621,8 +623,10 @@ def test_outbound_webhooks_dispatched_on_sync_payment_and_consent_expiry(
 
     # Poll refresh when bank advances status to Completed -> bank.betaling_oppdatert emitted!
     fake_ztl.payment_statuses[ext_pid]["status"] = "Completed"
-    poll_done = client.get(
-        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{instruction_id}?oppdater=true",
+    poll_done = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{instruction_id}/oppdater",
         headers={"User-Agent": BROWSER_UA},
     )
     assert poll_done.status_code == 200

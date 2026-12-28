@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -294,7 +294,7 @@ class MassInvoiceRequest(BaseModel):
     exchange_rate: Decimal | None = None
     exchange_rate_date: date | None = None
     buyer_is_business: bool | None = None
-    customer_buyer_is_business: dict[int, bool] | None = None
+    customer_buyer_is_business: dict[int, bool] | None = Field(default=None, max_length=500)
     lines: list[MassInvoiceLinePayload] = Field(min_length=1, max_length=100)
 
 
@@ -370,8 +370,10 @@ class AutoPurringPreviewResponse(BaseModel):
 
 
 class RunAutoPurringRequest(BaseModel):
-    document_ids: list[int] | None = None
-    recipient_emails: dict[int, str] | None = None
+    document_ids: list[int] | None = Field(default=None, max_length=500)
+    recipient_emails: dict[int, Annotated[str, Field(max_length=320)]] | None = Field(
+        default=None, max_length=500
+    )
     send_emails: bool = False
 
 
@@ -400,7 +402,7 @@ class RunAutoPurringResponse(BaseModel):
 
 
 class InkassoExportRequest(BaseModel):
-    document_ids: list[int] | None = None
+    document_ids: list[int] | None = Field(default=None, max_length=500)
 
 
 class InkassoReminderHistoryResponse(BaseModel):

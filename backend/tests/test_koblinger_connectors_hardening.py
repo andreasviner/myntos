@@ -25,9 +25,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from starlette.requests import Request
 
-from myntos.api.v1.koblinger.oauth import _verify_shopify_callback_hmac
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.config import Settings
 from myntos.domain.koblinger import sync as koblinger_sync
@@ -114,9 +112,7 @@ def _make_company(
 # --- 1. Non-ASCII signature headers return False / 401 instead of 500 TypeError ---
 
 
-def test_non_ascii_hmac_signatures_fail_closed_without_type_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_non_ascii_hmac_signatures_fail_closed_without_type_error() -> None:
     body = b'{"id": 1}'
     secret = "test-webhook-secret-01"
     non_ascii_sig = "æøå-ugyldig-signatur-💥"
@@ -170,17 +166,11 @@ def test_non_ascii_hmac_signatures_fail_closed_without_type_error(
         shopify_client_id="sh-client-01",
         shopify_client_secret=SecretStr("sh-secret-01"),
     )
-    monkeypatch.setattr("myntos.api.v1.koblinger.oauth.get_settings", lambda: settings)
-    scope = {
-        "type": "http",
-        "method": "GET",
-        "path": "/api/v1/koblinger/oauth/callback",
-        "query_string": b"shop=demo.myshopify.com&code=abc&state=xyz&hmac=%C3%A6%C3%B8%C3%A5",
-        "headers": [],
-    }
-    req = Request(scope)
+    query = [("shop", "demo.myshopify.com"), ("code", "abc"), ("state", "xyz"), ("hmac", "æøå")]
     with pytest.raises(ConnectorAuthError):
-        _verify_shopify_callback_hmac(req, expected_shop="demo.myshopify.com")
+        shopify.verify_oauth_callback(
+            settings=settings, query=query, config={"shop_domain": "demo.myshopify.com"}
+        )
 
 
 def test_webhook_endpoint_returns_401_on_non_ascii_signature_header(client: TestClient) -> None:

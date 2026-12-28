@@ -139,84 +139,49 @@ describe('CodeQL SAST guardrails for markdown rendering and chat input isolation
     expect(collectCallNames(appendInline!)).toContain('safeInternalMarkdownHref');
   });
 
-  it('keeps user prompt text completely isolated from renderMarkdown in ki_chat_page.ts', () => {
-    const sf = parseTsFile('ki_chat_page.ts');
+  it('keeps user prompt text completely isolated from renderMarkdown in the shared conversation', () => {
+    const userMessage = parseTsFile('chat_user_message.ts');
+    const userMessageText = userMessage.getText(userMessage);
+    expect(userMessageText).not.toContain('renderMarkdown');
+    expect(userMessageText).not.toContain('kichat');
+    expect(userMessageText).toContain('.textContent =');
 
-    const userElFn = findFunctionDeclaration(sf, 'createUserMessageElement');
-    expect(userElFn).toBeDefined();
-    expect(collectCallNames(userElFn!)).not.toContain('renderMarkdown');
-    expect(userElFn!.getText(sf)).toContain('.textContent =');
+    // `ask` receives DOM text from the box and draws it with `createUserMessage`,
+    // which only hands it on to the `textContent` builder above.
+    const conversation = parseTsFile('ki_conversation/conversation.ts');
+    expect(conversation.getText(conversation)).not.toContain('renderMarkdown');
+    const userFn = findFunctionDeclaration(conversation, 'createUserMessage');
+    expect(userFn).toBeDefined();
+    expect(collectCallNames(userFn!)).toEqual(['createUserChatMessageElement']);
+    const mount = findFunctionDeclaration(conversation, 'mountConversation');
+    const ask = findFunctionDeclaration(conversation, 'ask');
+    expect(mount).toBeDefined();
+    expect(ask).toBeDefined();
+    expect(collectCallNames(ask!)).toContain('createUserMessage');
 
-    const dispatchFn = findFunctionDeclaration(sf, 'createMessageElement');
-    expect(dispatchFn).toBeDefined();
-    expect(collectCallNames(dispatchFn!)).not.toContain('renderMarkdown');
-    expect(collectCallNames(dispatchFn!)).toContain('createUserMessageElement');
-
-    // sendQuestion receives DOM text from chatInput.value and must construct the
-    // optimistic user message with createUserMessageElement, never createMessageElement.
-    const sendQuestion = findFunctionDeclaration(sf, 'sendQuestion');
-    expect(sendQuestion).toBeDefined();
-    const userMessageCalls: string[] = [];
-    const inspect = (node: ts.Node): void => {
-      if (
-        ts.isCallExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        node.expression.text === 'createMessageElement' &&
-        node.arguments.length > 0 &&
-        ts.isObjectLiteralExpression(node.arguments[0]!)
-      ) {
-        const argText = node.arguments[0]!.getText(sf);
-        if (argText.includes("'user'") || argText.includes('"user"')) {
-          userMessageCalls.push(argText);
-        }
-      }
-      ts.forEachChild(node, inspect);
-    };
-    inspect(sendQuestion!);
-    expect(userMessageCalls).toEqual([]);
-    expect(collectCallNames(sendQuestion!)).toContain('createUserMessageElement');
+    // The assistant's builder is never given a message a person wrote.
+    const saved = findFunctionDeclaration(conversation, 'show');
+    expect(saved!.getText(conversation)).toContain("message.role === 'user'");
+    const assistant = findFunctionDeclaration(
+      parseTsFile('ki_conversation/message.ts'),
+      'createAssistantMessage',
+    );
+    expect(assistant).toBeDefined();
+    expect(collectCallNames(assistant!)).toContain('renderMarkdown');
   });
 
-  it('keeps user prompt text isolated from renderMarkdown in helpdrawer.ts and kontohjelp.astro', () => {
-    const userMsgSf = parseTsFile('chat_user_message.ts');
-    const userMsgText = userMsgSf.getText(userMsgSf);
-    expect(userMsgText).not.toContain('renderMarkdown');
-    expect(userMsgText).not.toContain('kichat');
-    expect(userMsgText).toContain('.textContent =');
-
-    const helpDrawerSf = parseTsFile('helpdrawer.ts');
-    const askQuestion = findFunctionDeclaration(helpDrawerSf, 'askQuestion');
-    expect(askQuestion).toBeDefined();
-    expect(collectCallNames(askQuestion!)).toContain('createUserChatMessageElement');
-    expect(collectCallNames(askQuestion!)).not.toContain('createChatMessageEl');
-    const drawerAssistantFn = findFunctionDeclaration(helpDrawerSf, 'createAssistantChatMessageEl');
-    expect(drawerAssistantFn).toBeDefined();
-    expect(drawerAssistantFn!.getText(helpDrawerSf)).not.toContain("msg.role === 'user'");
-
-    const kontohjelpRaw = readFileSync(resolve(LIB_DIR, '../pages/kontohjelp.astro'), 'utf8');
-    // Use plain string indexing instead of a `<script>...</script>` regex so CodeQL's
-    // `js/bad-tag-filter` query never flags this test file.
-    const openTag = '<script>';
-    const closeTag = '</script>';
-    const scriptStart = kontohjelpRaw.indexOf(openTag);
-    expect(scriptStart).toBeGreaterThanOrEqual(0);
-    const scriptEnd = kontohjelpRaw.indexOf(closeTag, scriptStart + openTag.length);
-    expect(scriptEnd).toBeGreaterThan(scriptStart);
-    const kontohjelpScript = kontohjelpRaw.slice(scriptStart + openTag.length, scriptEnd);
-    const kontohjelpSf = ts.createSourceFile(
-      'kontohjelp.astro.ts',
-      kontohjelpScript,
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.TS,
-    );
-    const askKi = findFunctionDeclaration(kontohjelpSf, 'askKi');
-    expect(askKi).toBeDefined();
-    expect(collectCallNames(askKi!)).toContain('createUserChatMessageElement');
-    expect(collectCallNames(askKi!)).not.toContain('createAmaMessageEl');
-    const amaAssistantFn = findFunctionDeclaration(kontohjelpSf, 'createAssistantAmaMessageEl');
-    expect(amaAssistantFn).toBeDefined();
-    expect(amaAssistantFn!.getText(kontohjelpSf)).not.toContain("msg.role === 'user'");
+  it('has every KI conversation go through the shared module, and none render messages itself', () => {
+    for (const path of [
+      'ki_chat_page.ts',
+      'helpdrawer.ts',
+      'analyse_page/talk.ts',
+      '../pages/kontohjelp.astro',
+    ]) {
+      const source = readFileSync(resolve(LIB_DIR, path), 'utf8');
+      expect(source, path).toContain('mountConversation(');
+      expect(source, path).not.toContain('streamKiChatMessage');
+      expect(source, path).not.toMatch(/\brenderMarkdown\b/);
+    }
   });
 
   it('blocks XSS, protocol-relative, external, and obfuscated URLs across renderMarkdown', () => {
@@ -359,6 +324,112 @@ describe('CodeQL SAST guardrails for markdown rendering and chat input isolation
           ts.forEachChild(node, visit);
         };
         visit(sf);
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it('forbids raw HTML/script execution sinks across all runtime frontend/src TS and Astro scripts', () => {
+    const forbiddenProps = new Set([
+      'innerHTML',
+      'outerHTML',
+      'insertAdjacentHTML',
+      'dangerouslySetInnerHTML',
+    ]);
+    const forbiddenCalls = new Set(['eval', 'write', 'writeln']);
+
+    const walkRuntimeFiles = (dir: string): string[] => {
+      const results: string[] = [];
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.astro') {
+          continue;
+        }
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          results.push(...walkRuntimeFiles(full));
+        } else if (
+          entry.isFile() &&
+          (/\.(?:[cm]?ts|[cm]?js)$/.test(entry.name) || entry.name.endsWith('.astro')) &&
+          !entry.name.endsWith('.test.ts') &&
+          !entry.name.endsWith('.d.ts')
+        ) {
+          results.push(full);
+        }
+      }
+      return results;
+    };
+
+    const frontendSrc = resolve(LIB_DIR, '..');
+    const candidatePattern =
+      /\b(?:innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|eval|Function|write|writeln)\b|\\u/;
+    const violations: string[] = [];
+    const scanCode = (rel: string, code: string): void => {
+      if (!candidatePattern.test(code)) return;
+      const sf = ts.createSourceFile(rel, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+      const visit = (node: ts.Node): void => {
+        if (ts.isPropertyAccessExpression(node) && forbiddenProps.has(node.name.text)) {
+          const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+          violations.push(`${rel}:${line + 1}: forbidden property .${node.name.text}`);
+        }
+        if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Function') {
+          const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+          violations.push(`${rel}:${line + 1}: forbidden new Function()`);
+        }
+        if (ts.isCallExpression(node)) {
+          if (ts.isIdentifier(node.expression) && node.expression.text === 'eval') {
+            const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+            violations.push(`${rel}:${line + 1}: forbidden eval()`);
+          }
+          if (
+            ts.isPropertyAccessExpression(node.expression) &&
+            node.expression.expression.getText(sf) === 'document' &&
+            forbiddenCalls.has(node.expression.name.text)
+          ) {
+            const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+            violations.push(`${rel}:${line + 1}: forbidden document.${node.expression.name.text}()`);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    };
+
+    const extractAstroScripts = (raw: string): string[] => {
+      const blocks: string[] = [];
+      const lower = raw.toLowerCase();
+      let cursor = 0;
+      while (cursor < lower.length) {
+        const open = lower.indexOf('<script', cursor);
+        if (open === -1) break;
+        const afterName = lower[open + 7];
+        if (afterName !== '>' && afterName !== ' ' && afterName !== '\t' && afterName !== '\n' && afterName !== '\r') {
+          cursor = open + 7;
+          continue;
+        }
+        const tagEnd = lower.indexOf('>', open + 7);
+        if (tagEnd === -1) break;
+        const close = lower.indexOf('</script', tagEnd + 1);
+        if (close === -1) break;
+        const openTag = lower.slice(open, tagEnd + 1);
+        const isJsonScript =
+          openTag.includes('application/ld+json') || openTag.includes('application/json');
+        if (!isJsonScript) {
+          blocks.push(raw.slice(tagEnd + 1, close));
+        }
+        cursor = close + 8;
+      }
+      return blocks;
+    };
+
+    for (const filePath of walkRuntimeFiles(frontendSrc)) {
+      const raw = readFileSync(filePath, 'utf8');
+      const rel = relative(REPO_ROOT, filePath);
+      if (filePath.endsWith('.astro')) {
+        extractAstroScripts(raw).forEach((code, i) => {
+          scanCode(`${rel}#script${i + 1}`, code);
+        });
+      } else {
+        scanCode(rel, raw);
       }
     }
     expect(violations).toEqual([]);

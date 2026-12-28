@@ -1,4 +1,6 @@
 ---
+import '../styles/klienter.css';
+import KlienterApiKeysSection from '../components/KlienterApiKeysSection.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
@@ -10,8 +12,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   Siden viser bare selskaper der den innloggede brukeren har en aktiv tilgang i
   Myntos, og lar brukeren bytte aktivt selskap med ett klikk til oversikten,
   fristene eller mottatte bilag. Nederst kan regnskapsfører eller revisor hente
-  klienter delegert i Altinn 3 (klientdelegering) og opprette manglende selskaper
-  i Myntos uten å skrive organisasjonsnummeret for hånd.
+  klienter delegert i Altinn 3 (klientdelegering) og, sammenfoldet som standard
+  for brukere med flere selskaper, administrere selskapsbundne API-nøkler samlet.
 */}
 <BaseLayout
   title="Klientoversikt | Myntos"
@@ -189,355 +191,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <p>Altinn returnerte ingen delegerte klientorganisasjoner for innloggingen din.</p>
         </div>
       </section>
+
+      {/* 5. Sammenfoldet som standard: samlet API-nøkkeloversikt for regnskapskontorer */}
+      <KlienterApiKeysSection />
     </div>
   </div>
 </BaseLayout>
 
-{/* `is:global` avgrenset under `.klienter`, fordi tabellradene bygges med
-    `document.createElement` og ikke får Astros scoped-attributt. */}
-<style is:global>
-  .klienter,
-  #klienter-visning {
-    display: grid;
-    gap: 1.25rem;
-  }
-  #klienter-visning > .card {
-    margin-top: 0;
-  }
-
-  .klienter-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 1rem;
-  }
-  .klienter-head h1 {
-    margin: 0.25rem 0 0.45rem;
-    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
-  }
-  .klienter-ingress {
-    margin: 0;
-    color: var(--muted);
-    max-width: 44rem;
-  }
-  .klienter-head-handlinger {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-
-  /* --- Oppsummeringsfliser ------------------------------------------------ */
-
-  .klienter-fliser {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-    gap: 0.85rem;
-  }
-  .klienter-fliser > .klienter-flis {
-    display: grid;
-    gap: 0.25rem;
-    padding: 1rem 1.1rem;
-    margin-top: 0;
-  }
-  .klienter-flis-etikett {
-    margin: 0;
-    font-size: 0.82rem;
-    color: var(--muted);
-  }
-  .klienter-flis-tall {
-    margin: 0;
-    font-size: 1.75rem;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    color: var(--fg-strong);
-    line-height: 1.15;
-  }
-  .klienter-flis[data-tone='fare'] {
-    border-color: var(--danger-line);
-    background: var(--danger-bg);
-  }
-  .klienter-flis[data-tone='fare'] .klienter-flis-tall {
-    color: var(--danger);
-  }
-  .klienter-flis[data-tone='varsel'] {
-    border-color: color-mix(in srgb, var(--gold) 35%, var(--border));
-    background: var(--gold-soft);
-  }
-  .klienter-flis[data-tone='varsel'] .klienter-flis-tall {
-    color: var(--gold);
-  }
-
-  /* --- Søk, filterpiller og sortering ------------------------------------- */
-
-  .klienter-verktoy {
-    display: grid;
-    gap: 0.85rem;
-  }
-  .klienter-verktoy-rad {
-    display: grid;
-    grid-template-columns: minmax(14rem, 1fr) minmax(12rem, 16rem);
-    gap: 0.85rem;
-    align-items: end;
-  }
-  .klienter-verktoy-rad .field {
-    margin-bottom: 0;
-  }
-  @media (max-width: 640px) {
-    .klienter-verktoy-rad {
-      grid-template-columns: 1fr;
-    }
-  }
-  .klienter-filtre {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-  }
-  .klienter-pille {
-    appearance: none;
-    border: 1px solid var(--border-strong);
-    background: var(--surface);
-    color: var(--fg);
-    border-radius: 999px;
-    padding: 0.35rem 0.8rem;
-    font: inherit;
-    font-size: 0.86rem;
-    font-weight: 550;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      border-color 120ms ease,
-      color 120ms ease;
-  }
-  .klienter-pille:hover {
-    border-color: var(--accent);
-    background: var(--surface-2);
-  }
-  .klienter-pille[aria-pressed='true'] {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-fg);
-  }
-
-  /* --- Klienttabellen ----------------------------------------------------- */
-
-  .klienter-tabell-kort {
-    display: grid;
-    gap: 0.85rem;
-  }
-  .klienter-tabell-topp {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.5rem;
-  }
-  .klienter-tabell-topp h2,
-  .klienter-altinn h2 {
-    margin: 0;
-    font-size: 1.1rem;
-  }
-  .klienter-antall {
-    margin: 0;
-    font-size: 0.85rem;
-    color: var(--muted);
-  }
-  .klienter-tabell td,
-  .klienter-altinn-tabell td {
-    vertical-align: top;
-  }
-
-  .klient-identitet {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.65rem;
-  }
-  .klient-identitet-tekst {
-    min-width: 0;
-  }
-  .klient-avatar {
-    flex: none;
-    width: 2.1rem;
-    height: 2.1rem;
-    margin-top: 0.1rem;
-    border-radius: 7px;
-    overflow: hidden;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.74rem;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    user-select: none;
-  }
-  .klient-avatar.has-logo {
-    background: #ffffff;
-    border: 1px solid var(--border);
-    padding: 2px;
-  }
-  .klient-avatar.has-logo img {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    display: block;
-  }
-  .klient-avatar.is-initials {
-    background: var(--accent-soft);
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
-  }
-  .klient-navn {
-    font-weight: 650;
-    color: var(--fg-strong);
-    display: block;
-  }
-  .klient-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem 0.5rem;
-    margin-top: 0.2rem;
-    font-size: 0.82rem;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-  }
-  .klient-psd2 {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.3rem 0.45rem;
-    margin-top: 0.3rem;
-    font-size: 0.8rem;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-  }
-  .klient-merke {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.1rem 0.48rem;
-    border-radius: 999px;
-    font-size: 0.74rem;
-    font-weight: 600;
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--muted);
-    white-space: nowrap;
-  }
-  .klient-merke[data-tone='ok'] {
-    background: var(--accent-soft);
-    border-color: var(--accent-line);
-    color: var(--accent);
-  }
-  .klient-merke[data-tone='varsel'] {
-    background: var(--gold-soft);
-    border-color: color-mix(in srgb, var(--gold) 35%, var(--border));
-    color: var(--gold);
-  }
-  .klient-merke[data-tone='fare'] {
-    background: var(--danger-bg);
-    border-color: var(--danger-line);
-    color: var(--danger);
-  }
-  .klient-merke[data-tone='revisor'] {
-    background: var(--surface-3);
-    border-color: var(--border-strong);
-    color: var(--fg-strong);
-  }
-  .klient-merke[data-tone='sandkasse'] {
-    background: var(--surface-2);
-    border-color: var(--border-strong);
-    border-style: dashed;
-    color: var(--fg);
-  }
-
-  .klient-frist-tittel {
-    display: block;
-    font-weight: 550;
-    color: var(--fg-strong);
-  }
-  .klient-frist-dato {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem;
-    margin-top: 0.15rem;
-    font-size: 0.82rem;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-  }
-  .klient-under {
-    display: block;
-    margin-top: 0.15rem;
-    font-size: 0.82rem;
-    color: var(--muted);
-  }
-  .klient-tall {
-    font-variant-numeric: tabular-nums;
-    font-weight: 600;
-    color: var(--fg-strong);
-  }
-  .klient-handlinger {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.3rem;
-  }
-  .klient-snarveier {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.25rem;
-    font-size: 0.82rem;
-    white-space: nowrap;
-  }
-  .klient-snarveier .btn-link {
-    font-size: 0.82rem;
-    font-weight: 550;
-    text-decoration: none;
-  }
-  .klient-snarveier .btn-link:hover,
-  .klient-snarveier .btn-link:focus-visible {
-    text-decoration: underline;
-  }
-  .klient-sep {
-    color: var(--faint);
-    user-select: none;
-  }
-
-  /* --- Altinn-klienter ---------------------------------------------------- */
-
-  .klienter-altinn {
-    display: grid;
-    gap: 0.9rem;
-  }
-  .klienter-altinn-topp {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 0.85rem;
-  }
-  .klienter-altinn-topp .card-hint {
-    margin: 0.3rem 0 0;
-    max-width: 44rem;
-  }
-  .klienter-altinn-knapper {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    align-items: center;
-  }
-</style>
-
 <script>
-  import { reportUnexpectedError } from '../lib/clienterrors';
   import {
     ApiError,
     getClientOverview,
-    getGovernmentLoginStatus,
-    governmentLoginStartUrl,
-    listAltinnClients,
-    type AltinnDelegatedClient,
     type ClientOverviewRow,
     type Company,
   } from '../lib/api';
@@ -550,20 +214,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, orgnummer } from '../lib/format';
   import {
-    clientPsd2Badges,
     filterClients,
-    formatDelegatedAccess,
     formatOpenItems,
     formatPeriodLock,
-    newCompanyUrlFor,
     roleLabel,
     sortClients,
     summarizeClients,
     type ClientFilter,
     type ClientSort,
   } from '../lib/klienter';
-  import { callbackErrorMessage } from '../lib/providers';
-  import { loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
+  import { initAltinnClientsSection } from '../lib/klienter_altinn_ui';
+  import { lagBankRad, lagMerke } from '../lib/klienter_merker';
+  import { initClientApiKeysSection } from '../lib/klienter_nokler_ui';
+  import { isSandboxOrgnr, loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
 
   const sideStatus = el<HTMLParagraphElement>('#side-status');
   const laster = el<HTMLDivElement>('#laster');
@@ -578,15 +241,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const antallTekst = el<HTMLParagraphElement>('#klient-antall');
   const tomTekst = el<HTMLDivElement>('#klient-tom');
   const ingenBoks = el<HTMLDivElement>('#klient-ingen');
-
-  const altinnLogin = el<HTMLAnchorElement>('#altinn-login');
-  const altinnRelogin = el<HTMLAnchorElement>('#altinn-relogin');
-  const altinnHent = el<HTMLButtonElement>('#altinn-hent');
-  const altinnStatus = el<HTMLParagraphElement>('#altinn-status');
-  const altinnIkkeKonfigurert = el<HTMLParagraphElement>('#altinn-ikke-konfigurert');
-  const altinnTabellWrap = el<HTMLDivElement>('#altinn-tabell-wrap');
-  const altinnRader = el<HTMLTableSectionElement>('#altinn-rader');
-  const altinnTom = el<HTMLDivElement>('#altinn-tom');
 
   let allClients: ClientOverviewRow[] = [];
   let companiesById = new Map<number, Company>();
@@ -615,21 +269,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     window.location.href = path;
   }
 
-  function lagMerke(
-    text: string,
-    tone?: 'ok' | 'varsel' | 'fare' | 'revisor' | 'sandkasse',
-  ): HTMLSpanElement {
-    const span = document.createElement('span');
-    span.className = 'klient-merke';
-    if (tone !== undefined) span.dataset.tone = tone;
-    span.textContent = text;
-    return span;
-  }
-
-  function isSandboxOrgnr(orgnr: string | null): boolean {
-    if (orgnr === null) return false;
-    return /^999\d{6}$/.test(orgnr.replace(/\s+/g, ''));
-  }
+  const altinnUi = initAltinnClientsSection({
+    openClient: apneKlient,
+    canCreateCompanies: () => canCreateCompanies,
+  });
+  const apiKeysUi = initClientApiKeysSection({ openClient: apneKlient });
 
   function tegnOppsummering(rows: ClientOverviewRow[]): void {
     const summary = summarizeClients(rows);
@@ -681,7 +325,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     for (const row of filtered) {
       const tr = document.createElement('tr');
 
-      // 1. Selskap + eventuell firmalogo + orgnr + statusmerker
       const tdSelskap = document.createElement('td');
       const navn = document.createElement('span');
       navn.className = 'klient-navn';
@@ -707,26 +350,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (row.system_user_approved) {
         meta.append(lagMerke('Systembruker klar', 'ok'));
       }
-      const psd2Badges = clientPsd2Badges(row);
-      const psd2SyncedAt = row.psd2_last_synced_at ?? null;
-      const hasPsd2 = psd2Badges.length > 0 || psd2SyncedAt !== null;
-      let psd2Rad: HTMLDivElement | null = null;
-      if (hasPsd2) {
-        psd2Rad = document.createElement('div');
-        psd2Rad.className = 'klient-psd2';
-        for (const badge of psd2Badges) {
-          const elMerke = lagMerke(badge.label, badge.tone);
-          if (badge.tone === 'varsel' && row.psd2_consent_status === 'utlop_snart' && row.psd2_consent_expires_at) {
-            elMerke.title = `Utløper ${isoDate(row.psd2_consent_expires_at)}`;
-          }
-          psd2Rad.append(elMerke);
-        }
-        if (psd2SyncedAt !== null) {
-          const synkTekst = document.createElement('span');
-          synkTekst.textContent = `Sist synket ${isoDate(psd2SyncedAt)}`;
-          psd2Rad.append(synkTekst);
-        }
-      }
+      const bankRad = lagBankRad(row);
       if (showAvatars) {
         const wrap = document.createElement('div');
         wrap.className = 'klient-identitet';
@@ -746,23 +370,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         });
         const tekst = document.createElement('div');
         tekst.className = 'klient-identitet-tekst';
-        if (psd2Rad !== null) tekst.append(navn, meta, psd2Rad);
+        if (bankRad !== null) tekst.append(navn, meta, bankRad);
         else tekst.append(navn, meta);
         wrap.append(avatar, tekst);
         tdSelskap.append(wrap);
-      } else if (psd2Rad !== null) {
-        tdSelskap.append(navn, meta, psd2Rad);
+      } else if (bankRad !== null) {
+        tdSelskap.append(navn, meta, bankRad);
       } else {
         tdSelskap.append(navn, meta);
       }
 
-      // 2. Rolle
       const tdRolle = document.createElement('td');
       tdRolle.append(
         lagMerke(roleLabel(row.role), row.role === 'revisor' ? 'revisor' : undefined),
       );
 
-      // 3. Neste frist
       const tdFrist = document.createElement('td');
       if (row.next_deadline === null) {
         const ingen = document.createElement('span');
@@ -789,7 +411,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         tdFrist.append(tittel, datoRad);
       }
 
-      // 4. Ubokførte mottatte bilag
       const tdMottatt = document.createElement('td');
       if (row.unbooked_incoming_count > 0) {
         tdMottatt.append(lagMerke(`${row.unbooked_incoming_count} ubokførte`, 'varsel'));
@@ -800,7 +421,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         tdMottatt.append(nullTekst);
       }
 
-      // 5. Åpne poster (kundefordringer og leverandørfakturaer)
       const tdPoster = document.createElement('td');
       const posterTekst = document.createElement('span');
       posterTekst.className =
@@ -810,7 +430,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       posterTekst.textContent = formatOpenItems(row);
       tdPoster.append(posterTekst);
 
-      // 6. Siste bilag og periodelås
       const tdAktivitet = document.createElement('td');
       const siste = document.createElement('span');
       siste.className = 'klient-tall';
@@ -821,7 +440,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       laas.textContent = `Lås: ${formatPeriodLock(row.locked_through)}`;
       tdAktivitet.append(siste, laas);
 
-      // 7. Handlinger (kompakt: primær Åpne-knapp + hurtiglenker på én linje)
       const tdHandling = document.createElement('td');
       const knapper = document.createElement('div');
       knapper.className = 'klient-handlinger';
@@ -872,145 +490,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  // --- Altinn-klienter (klientdelegering) -----------------------------------------
-
-  function tegnAltinnKlienter(clients: AltinnDelegatedClient[]): void {
-    altinnRader.replaceChildren();
-    if (clients.length === 0) {
-      show(altinnTabellWrap, false);
-      show(altinnTom, true);
-      return;
-    }
-
-    show(altinnTom, false);
-    show(altinnTabellWrap, true);
-
-    for (const client of clients) {
-      const tr = document.createElement('tr');
-
-      const tdKlient = document.createElement('td');
-      const navn = document.createElement('span');
-      navn.className = 'klient-navn';
-      navn.textContent = client.name;
-      const meta = document.createElement('div');
-      meta.className = 'klient-meta';
-      const bits = [orgnummer(client.orgnr), client.unit_type].filter(
-        (v): v is string => typeof v === 'string' && v !== '',
-      );
-      meta.textContent = bits.join(' · ');
-      tdKlient.append(navn, meta);
-      if (client.provider_name !== null) {
-        const tilbyder = document.createElement('span');
-        tilbyder.className = 'klient-under';
-        tilbyder.textContent = `Via ${client.provider_name}`;
-        tdKlient.append(tilbyder);
-      }
-
-      const tdTilgang = document.createElement('td');
-      const tilgangTekst = formatDelegatedAccess(client);
-      const tilgangSpan = document.createElement('span');
-      tilgangSpan.className = 'klient-under';
-      tilgangSpan.textContent = tilgangTekst !== '' ? tilgangTekst : 'Delegert klient';
-      tdTilgang.append(tilgangSpan);
-
-      const tdStatus = document.createElement('td');
-      tdStatus.append(
-        client.already_in_myntos
-          ? lagMerke('Allerede i Myntos', 'ok')
-          : lagMerke('Ikke i Myntos ennå'),
-      );
-
-      const tdHandling = document.createElement('td');
-      if (client.already_in_myntos && client.company_id !== null) {
-        const targetId = client.company_id;
-        const apne = document.createElement('button');
-        apne.type = 'button';
-        apne.className = 'btn btn-ghost btn-small';
-        apne.textContent = 'Åpne';
-        apne.addEventListener('click', () => {
-          void apneKlient(targetId, '/');
-        });
-        tdHandling.append(apne);
-      } else if (canCreateCompanies) {
-        const opprett = document.createElement('a');
-        opprett.className = 'btn btn-primary btn-small';
-        opprett.href = newCompanyUrlFor(client.orgnr, client.name);
-        opprett.textContent = 'Opprett i Myntos';
-        tdHandling.append(opprett);
-      } else {
-        const info = document.createElement('span');
-        info.className = 'klient-under';
-        info.textContent = 'Be eier sette opp selskapet';
-        tdHandling.append(info);
-      }
-
-      tr.append(tdKlient, tdTilgang, tdStatus, tdHandling);
-      altinnRader.append(tr);
-    }
-  }
-
-  async function hentAltinnKlienter(): Promise<void> {
-    altinnHent.disabled = true;
-    setStatus(altinnStatus, 'Henter delegerte klienter fra Altinn …', 'ok');
-    show(altinnTom, false);
-    try {
-      const clients = await listAltinnClients();
-      setStatus(altinnStatus, '');
-      tegnAltinnKlienter(clients);
-    } catch (error: unknown) {
-      show(altinnTabellWrap, false);
-      if (error instanceof ApiError) {
-        if (error.status === 409) {
-          setStatus(
-            altinnStatus,
-            'ID-porten-innloggingen er utløpt eller mangler. Logg inn med ID-porten for å hente klienter.',
-          );
-          show(altinnLogin, true);
-          show(altinnHent, false);
-          show(altinnRelogin, false);
-        } else if (error.code === 'client_delegations_scope_missing') {
-          setStatus(altinnStatus, error.message);
-          show(altinnRelogin, true);
-        } else {
-          setStatus(altinnStatus, error.message);
-        }
-      } else {
-        setStatus(altinnStatus, 'Klarte ikke å hente klienter fra Altinn akkurat nå.');
-      }
-    } finally {
-      altinnHent.disabled = false;
-    }
-  }
-
-  async function settOppAltinnKort(autoFetch: boolean): Promise<void> {
-    const startUrl = governmentLoginStartUrl('/klienter/?altinn=1', 'klienter');
-    altinnLogin.href = startUrl;
-    altinnRelogin.href = startUrl;
-
-    try {
-      const status = await getGovernmentLoginStatus('klienter');
-      if (!status.available) {
-        show(altinnIkkeKonfigurert, true);
-        return;
-      }
-      if (!status.logged_in) {
-        show(altinnLogin, true);
-        return;
-      }
-      show(altinnHent, true);
-      show(altinnRelogin, true);
-      if (autoFetch) {
-        await hentAltinnKlienter();
-      }
-    } catch (error) {
-      // Stille ved forbigående feil på statussjekken; brukeren kan fortsatt laste på nytt.
-      reportUnexpectedError(error);
-      show(altinnLogin, true);
-    }
-  }
-
-  // --- Hendelser ------------------------------------------------------------------
-
   sokInput.addEventListener('input', () => tegnTabell());
   sortSelect.addEventListener('change', () => {
     activeSort = sortSelect.value as ClientSort;
@@ -1027,21 +506,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     });
   }
 
-  altinnHent.addEventListener('click', () => {
-    void hentAltinnKlienter();
-  });
-
-  // --- Oppstart -------------------------------------------------------------------
-
-  function lesUrlParametre(): { autoFetchAltinn: boolean } {
+  function lesUrlParametre(): { autoFetchAltinn: boolean; openApiKeys: boolean } {
     const params = new URLSearchParams(window.location.search);
     const errorKey = params.get('error');
     const autoFetchAltinn = params.get('altinn') === '1';
+    const openApiKeys = window.location.hash === '#api-nokler';
     if (errorKey !== null) {
-      setStatus(
-        altinnStatus,
-        callbackErrorMessage(errorKey) ?? 'Innloggingen med ID-porten feilet. Prøv igjen.',
-      );
+      altinnUi.showCallbackError(errorKey);
     }
     if (errorKey !== null || autoFetchAltinn) {
       const url = new URL(window.location.href);
@@ -1049,10 +520,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       url.searchParams.delete('altinn');
       window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
     }
-    return { autoFetchAltinn };
+    return { autoFetchAltinn, openApiKeys };
   }
 
-  const { autoFetchAltinn } = lesUrlParametre();
+  const { autoFetchAltinn, openApiKeys } = lesUrlParametre();
 
   void loadSession().then(async (session) => {
     if (session === null) {
@@ -1070,6 +541,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       companiesById = new Map(companies.map((c) => [c.id, c]));
       tegnOppsummering(allClients);
       tegnTabell();
+      apiKeysUi.revealIfEligible(allClients.length, openApiKeys);
       laster.hidden = true;
       show(visning, true);
       void ensureCompanyLogos(
@@ -1096,7 +568,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           }
         }
       });
-      void settOppAltinnKort(autoFetchAltinn);
+      void altinnUi.setup(autoFetchAltinn);
     } catch (error: unknown) {
       laster.hidden = true;
       setStatus(

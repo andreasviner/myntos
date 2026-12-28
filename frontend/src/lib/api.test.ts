@@ -509,31 +509,34 @@ describe('JSON request headers on Peppol and Mottatt mutations', () => {
     expect(JSON.parse(String(init2.body))).toEqual({ type_code: 'datakostnad' });
   });
 
-  it('sends Content-Type: application/json for routeKiIntent', async () => {
-    // Calling request() with body: JSON.stringify(...) without Content-Type makes
-    // fetch send text/plain, which FastAPI rejects with 422 model_attributes_type
-    // ("Input should be a valid dictionary or object to extract fields from").
-    const { api, fetchMock } = await load(storedCompany(12), {
-      kind: 'ki_chat',
-      href: '/ki/',
-      label: 'KI-chat',
-      summary: 'Åpner KI-chat',
-      ki_used: true,
-      prompt: 'hva er det dyreste jeg har kjøpt?',
-      tilbud: null,
-      kontantstrom: null,
-      manuelt_bilag: null,
-    });
+  it('enforces company wall, Accept-Language, and strict MIME allowlist on fetchIncomingEhfPdfBlob', async () => {
+    const { api, fetchMock } = await load(storedCompany(12));
 
-    await api.routeKiIntent(12, 'hva er det dyreste jeg har kjøpt?', 'thinking');
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url.endsWith('/api/v1/companies/12/ki/ruter')).toBe(true);
-    expect(init.method).toBe('POST');
-    expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/json');
-    expect(JSON.parse(String(init.body))).toEqual({
-      text: 'hva er det dyreste jeg har kjøpt?',
-      level: 'thinking',
-    });
+    await expect(api.fetchIncomingEhfPdfBlob(99, 7)).rejects.toBeInstanceOf(
+      api.WrongCompanyError,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValueOnce(
+      new Response('<html>not a pdf</html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    );
+    await expect(api.fetchIncomingEhfPdfBlob(12, 7)).resolves.toBeNull();
+    const [, init1] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(new Headers(init1.headers).get('Accept-Language')).toBe('nb');
+
+    fetchMock.mockResolvedValueOnce(
+      new Response('%PDF-1.7', {
+        status: 200,
+        headers: { 'Content-Type': 'application/pdf' },
+      }),
+    );
+    const pdfBlob = await api.fetchIncomingEhfPdfBlob(12, 7);
+    expect(pdfBlob).not.toBeNull();
+    expect(pdfBlob?.type).toBe('application/pdf');
+    expect(await pdfBlob?.text()).toBe('%PDF-1.7');
   });
 
   it('never sends body: JSON.stringify(...) in api*.ts without Content-Type: application/json', () => {

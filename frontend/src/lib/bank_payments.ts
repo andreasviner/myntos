@@ -8,7 +8,6 @@
 
 import type {
   BalanceCheckStatus,
-  BankConsent,
   ConnectedBankAccount,
   OcrItemMatchStatus,
   OpenBankingOverviewResponse,
@@ -20,8 +19,8 @@ import type {
   SyncAccountTransactionsResponse,
   SyncAllAccountsResponse,
 } from './api_bank_payments';
+import { formatOreBigInt, parseOreBigInt } from './amount';
 import { t } from './i18n';
-import { parseNorwegianAmount } from './number_parse';
 
 export type BadgeTone = 'ok' | 'warn' | 'error' | 'neutral';
 
@@ -126,28 +125,9 @@ export function ocrFormatLabel(format: 'nets_ocr' | 'camt054'): string {
 export function sumDecimalStrings(values: readonly string[]): string {
   let totalOre = 0n;
   for (const raw of values) {
-    totalOre += parseOre(raw);
+    totalOre += parseOreBigInt(raw);
   }
-  return formatOre(totalOre);
-}
-
-function parseOre(raw: string): bigint {
-  const parsed = parseNorwegianAmount(raw, { decimals: 2, emptyAsZero: false });
-  if (parsed === null) return 0n;
-  const negative = parsed.startsWith('-');
-  const unsigned = negative ? parsed.slice(1) : parsed;
-  const [wholePart, fracPart = ''] = unsigned.split('.');
-  const cents = fracPart.padEnd(2, '0').slice(0, 2);
-  const ore = BigInt(wholePart || '0') * 100n + BigInt(cents);
-  return negative ? -ore : ore;
-}
-
-function formatOre(ore: bigint): string {
-  const negative = ore < 0n;
-  const abs = negative ? -ore : ore;
-  const whole = abs / 100n;
-  const cents = (abs % 100n).toString().padStart(2, '0');
-  return `${negative ? '-' : ''}${whole.toString()}.${cents}`;
+  return formatOreBigInt(totalOre);
 }
 
 /** Supported ISO 4217 currencies for ISO 20022 pain.001 outgoing payments. */
@@ -279,10 +259,6 @@ export function canExportPain001(batch: Pick<PaymentBatch, 'status'>): boolean {
 
 export function canUploadPain002(batch: Pick<PaymentBatch, 'status'>): boolean {
   return batch.status !== 'utkast';
-}
-
-export function countRenewableConsents(consents: readonly BankConsent[]): number {
-  return consents.filter((c) => c.needs_renewal_reminder).length;
 }
 
 // --- ZTL V2 PSD2 presentation & FX timer helpers --------------------------------

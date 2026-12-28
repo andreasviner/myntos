@@ -725,7 +725,12 @@ def parse_a07_detailed_json(
     )
 
 
-def _xml_element_to_data(element: ET.Element) -> Any:
+_MAX_XML_DEPTH = 64
+
+
+def _xml_element_to_data(element: ET.Element, *, _depth: int = 0) -> Any:
+    if _depth > _MAX_XML_DEPTH:
+        raise SkatteetatenAmeldingError("XML-strukturen i A07-filen er for dypt nøstet.")
     children = list(element)
     if not children:
         return (element.text or "").strip()
@@ -733,7 +738,7 @@ def _xml_element_to_data(element: ET.Element) -> Any:
     result: dict[str, Any] = {}
     for child in children:
         tag = local_name(child.tag)
-        value = _xml_element_to_data(child)
+        value = _xml_element_to_data(child, _depth=_depth + 1)
         if tag in _XML_LIST_TAGS:
             existing = result.get(tag)
             if isinstance(existing, list):
@@ -794,7 +799,7 @@ def parse_a07_file(raw_bytes: bytes, *, reference: str | None = None) -> A07Deta
         try:
             text = trimmed.decode("utf-8")
             body: Any = json.loads(text, parse_float=Decimal)
-        except (UnicodeDecodeError, ValueError) as err:
+        except (UnicodeDecodeError, ValueError, RecursionError) as err:
             raise SkatteetatenAmeldingError("Ugyldig JSON-format i A07-filen.") from err
         if not isinstance(body, dict):
             raise SkatteetatenAmeldingError("A07 JSON-filen må inneholde et JSON-objekt.")

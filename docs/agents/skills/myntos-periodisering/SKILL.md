@@ -10,7 +10,7 @@ Spreads a **prepaid cost** (`forskuddsbetalt_kostnad`) or **deferred revenue** (
 Two rules of Norwegian accounting carry the weight here:
 
 - **VAT stays on the original voucher.** Under merverdiavgiftsloven, input and output VAT are reported in full in the MVA term of the original purchase or sales voucher. Always pass the **net amount excluding VAT** as a decimal string (`"12000.00"`), never a gross amount and never a float. Accrual vouchers carry no VAT code.
-- **Posted vouchers are permanent.** Stopping a schedule early (`avbryt`) cancels only future unposted installments; already-posted vouchers remain in the books. Undoing posted vouchers (`reverser`) posts linked mirror reversals in the original vouchers' periods and requires a written reason (bokføringsforskriften § 5-12).
+- **Posted vouchers are permanent.** Stopping a schedule early (`avbryt`) cancels remaining unposted installments and posts an immutable `restoppgjør` clearing voucher in `PERIOD` to settle any remaining deferred balance off `1700`/`2970`; already-posted vouchers remain in the books. Undoing posted vouchers (`reverser`) posts linked mirror reversals in the original vouchers' periods and requires a written reason (bokføringsforskriften § 5-12).
 
 ## When the person says
 
@@ -27,8 +27,7 @@ You have an access token and the `company_id` ([myntos-connect](https://myntos.n
 
 - Reading schedules needs `read`.
 - Previewing (`forhandsvis`) is `KEY_PREVIEW` (`write` scope, runs immediately without approval because it stores nothing).
-- Cancelling remaining unposted installments (`avbryt`) needs `write`.
-- Creating a schedule (`POST .../periodisering`), posting due installments (`bokfor`) and reversing posted vouchers (`reverser`) post immutable ledger entries and need `post`.
+- Creating a schedule (`POST .../periodisering`), posting due installments (`bokfor`), cancelling remaining installments with a `restoppgjør` clearing voucher (`avbryt`), and reversing posted vouchers (`reverser`) post immutable ledger entries and need `post`.
 - Every write may answer **202** `approval_pending` when the person approves that scope one by one ([myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)). Send a one-sentence `Myntos-Note` header on every write.
 
 ## Steps
@@ -80,7 +79,7 @@ Show which installments will be posted and confirm with the person first. Needs 
 
 `POST /api/v1/companies/{company_id}/periodisering/{schedule_id}/avbryt`
 
-Body: `{"reason": "Oppsagt avtale fra mars."}` (optional). Marks every remaining `planlagt` installment as `avbrutt`. Already-posted vouchers stay untouched. Needs `write` scope; may answer 202 `approval_pending`.
+Body: `{"reason": "Oppsagt avtale fra mars."}` (optional). Marks every remaining `planlagt` installment as `avbrutt` and posts an immutable clearing voucher (`restoppgjør` in `PERIOD`) to settle any remaining deferred balance off `1700`/`2970` back to the result account. Already-posted vouchers stay untouched. Needs `post` scope; may answer 202 `approval_pending`.
 
 ### 6. Reverse posted accrual vouchers
 

@@ -1,6 +1,6 @@
 ---
 title: Enter an opening balance
-description: How a person types in the company's opening balance (inngående balanse) line by line on the Inngående balanse page in Myntos, checks it and posts it. Use when someone asks how to enter the balances they brought from another accounting program or accountant, such as the bank balance, receivables, debts and equity at the start of the year.
+description: How a person types in the company's opening balance (inngående balanse) line by line on the Inngående balanse page in Myntos, or prefills it from a prior-year saldobalanse/årsregnskap PDF («Forhåndsvis fra PDF»), checks it and posts it. Use when someone asks how to enter the balances they brought from another accounting program or accountant (including DNB Regnskap or SpareBank 1 Regnskap), such as the bank balance, receivables, debts and equity at the start of the year.
 pages: /inngaende-balanse/
 skill: myntos-inngaende-balanse
 ---
@@ -14,9 +14,13 @@ edited or deleted**, because a posted voucher is permanent under Norwegian
 bookkeeping law; a mistake is fixed by correcting it, which reverses the old
 one and posts a new one. If the old program can export its SAF-T file,
 [importing that](https://myntos.no/llms/help/opening-balance-and-year-end/import-a-saf-t-file.md)
-is easiest, and a
+is easiest, a
 [saldobalanse file](https://myntos.no/llms/help/opening-balance-and-year-end/import-a-saldobalanse.md)
-is easier than typing.
+is easier than typing, and you can also prefill directly from a digital
+prior-year saldobalanse or årsregnskap PDF using **«Forhåndsvis fra PDF»** on
+`/inngaende-balanse/`. If you are moving from DNB Regnskap or SpareBank 1
+Regnskap (Unimicro), see
+[Move from DNB Regnskap or SpareBank 1 Regnskap (Unimicro) to Myntos](https://myntos.no/llms/help/getting-started/move-from-dnb-and-sparebank1.md).
 
 ## They might ask
 
@@ -24,6 +28,7 @@ is easier than typing.
 - «Hvordan fører jeg startverdier / startbalanse for en forening med brukskonto og sparekonto?»
 - «Hvor legger jeg inn saldoen på bankkontoen fra i fjor?»
 - «Hvordan registrerer jeg aksjekapitalen og egenkapitalen ved oppstart i Myntos?»
+- «Kan jeg laste opp saldobalansen eller årsregnskapet som PDF på Inngående balanse?»
 - "How do I enter opening balances in Myntos?"
 
 ## Before they start
@@ -43,7 +48,11 @@ is easier than typing.
 1. Open «Oversikt» in the top menu (`https://myntos.no/`) and, in the note
    under «Største poster i år», click «Inngående balanse»
    (`https://myntos.no/inngaende-balanse/`).
-2. In the card «Saldoer per 1. januar …», fill in one row per account:
+2. In the card «Saldoer per 1. januar …», either upload a digital prior-year
+   saldobalanse or årsregnskap PDF via **«Forhåndsvis fra PDF»** (Myntos
+   extracts balance-sheet accounts `1000`–`2999`, skips and flags any
+   income-statement accounts `3000`–`8999`, and prefills the rows for your
+   review without saving anything yet), or fill in one row per account by hand:
    - «Konto»: the four-digit account number, such as `1920`.
    - «Tekst»: optional, for example «Bankinnskudd».
    - «Kunde/leverandør»: leave at «Ingen» unless they are splitting customers
@@ -104,6 +113,7 @@ is easier than typing.
 ## Related
 
 - [Import a saldobalanse](https://myntos.no/llms/help/opening-balance-and-year-end/import-a-saldobalanse.md)
+- [Move from DNB Regnskap or SpareBank 1 Regnskap (Unimicro) to Myntos](https://myntos.no/llms/help/getting-started/move-from-dnb-and-sparebank1.md)
 - [Correct an opening balance](https://myntos.no/llms/help/opening-balance-and-year-end/correct-an-opening-balance.md)
 - [Decide whether you need an opening balance](https://myntos.no/llms/help/opening-balance-and-year-end/decide-whether-you-need-an-opening-balance.md)
 - An agent with a key can do this through the API:

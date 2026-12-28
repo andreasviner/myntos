@@ -6,7 +6,7 @@
 import { json, request } from './core';
 import type { BookedOppgjorVoucher, OppgjorVoucherLine } from './oppgjor';
 
-export type ConnectorCategory = 'nettbutikk' | 'betaling' | 'kassasystem' | 'webhook';
+export type ConnectorCategory = 'nettbutikk' | 'betaling' | 'kassasystem' | 'webhook' | 'bank';
 export type ConnectorAuthMode = 'api_key' | 'oauth2' | 'webhook';
 export type ConnectorEventKind = 'settlement' | 'daily_sales';
 
@@ -130,6 +130,9 @@ export interface SyncConnectionResponse {
   duplicate_count: number;
   auto_booked_count: number;
   needs_review_count: number;
+  statement_ids?: number[];
+  skipped_unbooked_count?: number;
+  warnings?: string[];
 }
 
 export interface CommerceEventSummary {

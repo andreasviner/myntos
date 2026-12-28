@@ -1,6 +1,6 @@
 ---
 title: Ask Myntos KI anything about your books
-description: How a person opens KI in the top menu («Jeg har lest hele regnskapet ditt. Spør meg om hva som helst.»), asks questions about income, costs, unpaid invoices, vouchers and deadlines, switches between saved conversations, picks a KI level («Lite», «Medium» or «Smart»), and deletes old chats. Use when someone asks how to chat with their books or use KI chat in Myntos.
+description: How a person opens KI in the top menu («Jeg har lest hele regnskapet ditt. Spør meg om hva som helst.»), asks questions about income, costs, unpaid invoices, vouchers and deadlines, switches between saved conversations, picks a KI level («Lite», «Medium», «Smart» or «Ultra»), and deletes old chats. Use when someone asks how to chat with their books or use KI chat in Myntos.
 pages: /ki/
 skill: myntos-ki
 ---
@@ -25,6 +25,7 @@ directly inside the chat window or downloaded via «Last ned PDF».
 - «Kan KI-chatten lese e-postfakturaer og kvitteringer i Innboks og Søppelpost?»
 - «Kan KI-chatten lage grafer og diagrammer av regnskapet mitt?»
 - «Kan KI-chatten lage og forhåndsvise en PDF jeg kan laste ned?»
+- «Kan KI-chatten finne ut hvor mye vi har kjøpt av noe?»
 - «Hvor er KI-chat i Myntos?»
 - «Lagres samtalene mine i KI-chat?»
 - «Hvilke data sendes når jeg spør KI-en?»
@@ -82,10 +83,21 @@ directly inside the chat window or downloaded via «Last ned PDF».
   a sent confirmation once confirmed). Other actions (quotes, vouchers,
   reversals, or date edits) show an interactive approval card and only execute
   after you click **Godkjenn og utfør** (or the matching confirm button).
+- **«How much» questions** («Hvor mye papir kjøpte vi fra Staples i fjor?»)
+  are answered with the same exact search as «Analyse». Myntos finds the lines
+  and adds them up, and the KI passes the answer on. It says what may be
+  missing, for example vouchers that are not read yet, and gives a link that
+  opens the same answer on «Analyse» with every line
+  ([See income and costs, and ask what you spent](https://myntos.no/llms/help/analysis/see-income-and-costs.md)).
+- Receipts and invoices on vouchers that KI has read before are not read
+  again. The chat uses the text and item lines that are stored, also what a
+  person has corrected.
 - Charts shown in KI chat use the same deterministic dataset backend and «Vis
   tallene» data table as «Analyse» (`https://myntos.no/analyse/`): the AI only
   chooses which dataset, view and period to show, while Myntos computes every
   figure straight from the ledger.
+- The chat has no live figures from Skatteetaten, such as the tax account or
+  claims. Those are on Myntos's own pages for tax and deadlines.
 - Generated PDFs in KI chat support both inline preview («Forhåndsvis i
   chatten», where the browser supports inline PDF viewing) and direct download
   («Last ned PDF» and «Åpne i ny fane»). Official statutory reports
@@ -106,8 +118,9 @@ directly inside the chat window or downloaded via «Last ned PDF».
   in the EU with ephemeral RAM-only caching and no disk retention for «Ultra»
   on KI Pro/Ekspert), with zero model training, unless an owner/admin
   explicitly configures a custom AI backend under `/utvikler/`. When you ask
-  about a specific voucher attachment or Innboks receipt, Myntos reads PDF text
-  locally and processes any images exclusively on Løynd's servers in Norway.
+  about a voucher attachment KI has not read yet, or an Innboks receipt, Myntos
+  reads PDF text locally and processes any images exclusively on Løynd's
+  servers in Norway.
 
 - **Connect your own AI assistant:** The bottom-left sidebar also includes
   **Inviter en KI** (`https://myntos.no/organisasjon/?focus=ki-invite#tilgang`),

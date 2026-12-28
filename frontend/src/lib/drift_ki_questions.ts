@@ -6,24 +6,7 @@ import type {
   KiQuestionTriageStatus,
   OperatorKiQuestionsView,
 } from './api';
-
-function formatCountLocal(value: number): string {
-  return value.toLocaleString('nb-NO');
-}
-
-function breakdownLocal(
-  counts: Record<string, number>,
-  order: readonly string[],
-  labels: Record<string, string>,
-): string {
-  const keys = [...order, ...Object.keys(counts).filter((k) => !order.includes(k)).sort()];
-  const parts: string[] = [];
-  for (const key of keys) {
-    const count = counts[key] ?? 0;
-    if (count > 0) parts.push(`${formatCountLocal(count)} ${labels[key] ?? key}`);
-  }
-  return parts.length > 0 ? parts.join(' · ') : 'Ingen';
-}
+import { formatCount, formatCountBreakdown } from './drift_facts';
 
 export const KI_SURFACE_LABELS: Readonly<Record<KiQuestionSurface, string>> = {
   frontpage: 'Forside',
@@ -33,6 +16,7 @@ export const KI_SURFACE_LABELS: Readonly<Record<KiQuestionSurface, string>> = {
   ansatt: 'Ansatt',
   faktura: 'Faktura',
   bilag: 'Bilag',
+  analyse: 'Analyse',
 };
 
 export const KI_OUTCOME_LABELS: Readonly<Record<string, string>> = {
@@ -51,6 +35,9 @@ export const KI_OUTCOME_LABELS: Readonly<Record<string, string>> = {
   lines: 'Fakturalinjer',
   forklaring: 'Bilagsforklaring',
   followup: 'Oppfølging',
+  nothing_found: 'Ingen treff',
+  not_understood: 'Ikke forstått',
+  refused: 'Avvist',
   error: 'Feil',
 };
 
@@ -62,6 +49,7 @@ const KI_SURFACE_ORDER: readonly KiQuestionSurface[] = [
   'bilag',
   'timelister',
   'ansatt',
+  'analyse',
 ];
 
 export function kiSurfaceLabel(surface: string): string {
@@ -148,19 +136,19 @@ export function kiPaginationSummary(
   if (totalMatching <= 0 || shownCount <= 0) return 'Ingen treff';
   const start = offset + 1;
   const end = Math.min(offset + shownCount, totalMatching);
-  return `Viser ${formatCountLocal(start)}–${formatCountLocal(end)} av ${formatCountLocal(totalMatching)}`;
+  return `Viser ${formatCount(start)}–${formatCount(end)} av ${formatCount(totalMatching)}`;
 }
 
 export function kiQuestionsSummary(
   view: Pick<OperatorKiQuestionsView, 'total_7d' | 'total_30d' | 'by_surface' | 'by_client'>,
 ): string {
   const parts = [
-    `${formatCountLocal(view.total_7d)} siste 7 dager`,
-    `${formatCountLocal(view.total_30d)} siste 30 dager`,
+    `${formatCount(view.total_7d)} siste 7 dager`,
+    `${formatCount(view.total_30d)} siste 30 dager`,
   ];
   const appCount = view.by_client?.app ?? 0;
-  if (appCount > 0) parts.push(`${formatCountLocal(appCount)} fra mobilapp`);
-  const bySurface = breakdownLocal(view.by_surface, KI_SURFACE_ORDER, KI_SURFACE_LABELS);
+  if (appCount > 0) parts.push(`${formatCount(appCount)} fra mobilapp`);
+  const bySurface = formatCountBreakdown(view.by_surface, KI_SURFACE_ORDER, KI_SURFACE_LABELS);
   if (bySurface !== 'Ingen') parts.push(bySurface);
   return parts.join(' · ');
 }

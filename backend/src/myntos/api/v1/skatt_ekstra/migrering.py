@@ -15,7 +15,7 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
-from myntos.api.files import file_response
+from myntos.api.files import file_response, read_upload_capped
 from myntos.api.v1.skatt_ekstra.schemas import (
     BilagZipImportResponse,
     BilagZipItemResponse,
@@ -32,6 +32,7 @@ from myntos.core.clock import oslo_today as _today
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.models import PartyType
 from myntos.domain.skatt_ekstra import migrering, regneark_import
+from myntos.domain.skatt_ekstra.errors import InvalidMigrationDataError
 
 router = APIRouter(tags=["utvidet"])
 
@@ -84,7 +85,9 @@ async def import_products_csv(
     Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    raw = await file.read()
+    raw = await read_upload_capped(file, max_bytes=regneark_import.MAX_SPREADSHEET_BYTES)
+    if len(raw) > regneark_import.MAX_SPREADSHEET_BYTES:
+        raise InvalidMigrationDataError("Filen er for stor (maks 5 MB)")
     result = await migrering.import_products_csv(
         db, company=context.company, raw_bytes=raw, dry_run=dry_run
     )
@@ -115,7 +118,9 @@ async def import_parties_csv(
     Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    raw = await file.read()
+    raw = await read_upload_capped(file, max_bytes=regneark_import.MAX_SPREADSHEET_BYTES)
+    if len(raw) > regneark_import.MAX_SPREADSHEET_BYTES:
+        raise InvalidMigrationDataError("Filen er for stor (maks 5 MB)")
     result = await migrering.import_parties_csv(
         db,
         company=context.company,
@@ -190,7 +195,9 @@ async def import_bilag_zip(
     limit breaches. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    raw = await file.read()
+    raw = await read_upload_capped(file, max_bytes=migrering.MAX_ZIP_TOTAL_BYTES)
+    if len(raw) > migrering.MAX_ZIP_TOTAL_BYTES:
+        raise InvalidMigrationDataError("ZIP-filen er for stor (maks 100 MB)")
     export_name = (file.filename or "bilag-eksport.zip").strip() or "bilag-eksport.zip"
     result = await migrering.import_bilag_zip(
         db,

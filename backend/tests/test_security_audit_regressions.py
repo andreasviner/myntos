@@ -259,7 +259,7 @@ def test_oauth_authorize_info_and_redirect_uri_and_idempotency_hardening(
         "/api/v1/companies/1/invitations/5/send-again",
         "/api/v1/companies/1/ki/backend",
     ):
-        assert idempotency._is_forbidden_path(forbidden_path) is True
+        assert idempotency.is_forbidden_path(forbidden_path) is True
 
 
 def test_unverified_password_reset_reclaim_purges_passkeys_and_totp(client: TestClient) -> None:

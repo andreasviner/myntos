@@ -101,7 +101,7 @@ class FeriepengerAdjustmentPreviewRequest(BaseModel):
     year: int | _BOUNDED_INPUT_STR
     entry_date: date | _BOUNDED_INPUT_STR | None = None
     target_rate: Decimal | _BOUNDED_INPUT_STR | None = None
-    employee_ids: list[int] | None = None
+    employee_ids: list[int] | None = Field(default=None, max_length=500)
 
 
 class FeriepengerAdjustmentPostRequest(FeriepengerAdjustmentPreviewRequest):

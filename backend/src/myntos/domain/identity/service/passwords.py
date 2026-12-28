@@ -19,16 +19,17 @@ from myntos.domain.identity.errors import (
     BankidAccountError,
     EmailAlreadyRegisteredError,
     InvalidCredentialsError,
-    InvalidFullNameError,
     NoPasswordSetError,
     ReauthenticationFailedError,
     ReauthenticationRequiredError,
 )
 from myntos.domain.identity.models import (
     BiometricLoginChallenge,
+    EmailTokenPurpose,
     Organization,
     TotpLoginChallenge,
     User,
+    UserEmailToken,
     UserSession,
     UserTotp,
 )
@@ -37,6 +38,7 @@ from myntos.domain.identity.service.common import (
     get_user_by_email,
     is_bankid_account,
     validate_email_address,
+    validate_full_name,
 )
 from myntos.domain.identity.service.organizations import (
     create_organization,
@@ -145,9 +147,7 @@ async def register_with_password(
     preferred_language: str = "nb",
 ) -> tuple[User, Organization]:
     """Create an account, its first organization, and the owner membership."""
-    clean_name = full_name.strip()
-    if not clean_name:
-        raise InvalidFullNameError("skriv inn navnet ditt")
+    clean_name = validate_full_name(full_name)
     normalised = validate_email_address(email)
     # Hash before the existence check so a weak password is rejected on its own
     # terms rather than reported as a duplicate address.
@@ -180,7 +180,9 @@ async def register_with_password(
     return user, organization
 
 
-async def authenticate_with_password(db: AsyncSession, *, email: str, password: str) -> User:
+async def authenticate_with_password(
+    db: AsyncSession, *, email: str, password: str, expect_email_otp: bool = False
+) -> User:
     """Verify an email/password pair and return the user.
 
     Raises :class:`InvalidCredentialsError` for an unknown address, a wrong
@@ -225,10 +227,10 @@ async def authenticate_with_password(db: AsyncSession, *, email: str, password: 
     if user.password_hash is not None and needs_rehash(user.password_hash):
         user.password_hash = await hashed(password)
 
-    # When confirmed TOTP is active, step 1 alone does not complete sign-in:
-    # keep failed_login_attempts and last_login_at until step 2 passes so
-    # repeated password logins with a stolen password cannot reset the lockout
-    # counter between TOTP guessing challenges.
+    # When confirmed TOTP or default email-OTP 2FA is active, step 1 alone does
+    # not complete sign-in: keep failed_login_attempts and last_login_at until
+    # step 2 passes so repeated password logins with a stolen password cannot
+    # reset the lockout counter between 2FA code guesses.
     totp_active = (
         await db.scalar(
             select(UserTotp.id).where(
@@ -237,7 +239,12 @@ async def authenticate_with_password(db: AsyncSession, *, email: str, password: 
         )
         is not None
     )
-    if not totp_active:
+    email_otp_active = (
+        expect_email_otp
+        and user.email_verified
+        and not user.email.lower().endswith("@released.invalid")
+    )
+    if not totp_active and not email_otp_active:
         user.failed_login_attempts = 0
         user.locked_until = None
         user.last_login_at = now
@@ -280,3 +287,15 @@ async def change_password(db: AsyncSession, user: User, *, current: str, new: st
     )
     await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user.id))
     await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user.id))
+    # Cancel any pending email-change links: our own security alert tells a
+    # user who did not request an email change to change their password, so a
+    # password change must immediately kill any attacker-initiated change link.
+    await db.execute(
+        update(UserEmailToken)
+        .where(
+            UserEmailToken.user_id == user.id,
+            UserEmailToken.purpose == EmailTokenPurpose.CHANGE_EMAIL,
+            UserEmailToken.consumed_at.is_(None),
+        )
+        .values(consumed_at=utc_now(), new_email=None)
+    )

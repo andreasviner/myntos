@@ -139,7 +139,11 @@ async def process_ztl_webhook_event(
     elif event_type.startswith("PAYMENT_STATUS") and resource_id and new_status:
         instr = await db.scalar(
             select(BankPaymentInstruction)
-            .where(BankPaymentInstruction.external_payment_id == resource_id)
+            .join(Company, Company.id == BankPaymentInstruction.company_id)
+            .where(
+                BankPaymentInstruction.external_payment_id == resource_id,
+                Company.closed_at.is_(None),
+            )
             .order_by(BankPaymentInstruction.id.desc())
             .limit(1)
         )
@@ -183,32 +187,34 @@ async def process_ztl_webhook_event(
     elif event_type.startswith("PAYROLL_STATUS") and resource_id and new_status:
         instr = await db.scalar(
             select(BankPaymentInstruction)
+            .join(Company, Company.id == BankPaymentInstruction.company_id)
             .where(
                 BankPaymentInstruction.external_payment_id == resource_id,
                 BankPaymentInstruction.kind == BankPaymentKind.PAYROLL.value,
+                Company.closed_at.is_(None),
             )
             .order_by(BankPaymentInstruction.id.desc())
             .limit(1)
         )
-        if instr is not None:
+        if instr is not None and instr.status not in FINAL_PAYMENT_STATUSES:
             previous_status = instr.status
             e2e = str(data.get("endToEndId") or "").strip()
             txs = [dict(e) for e in (instr.payroll_transactions_json or [])]
             matched = False
             for entry in txs:
                 if e2e and str(entry.get("endToEndId")) == e2e:
+                    matched = True
+                    if str(entry.get("status") or "") in FINAL_PAYMENT_STATUSES:
+                        break
                     prev_ts = ztl._parse_datetime(entry.get("timestamp"))
-                    if (
-                        occurred_at is None
-                        or prev_ts is None
-                        or as_utc(occurred_at) >= as_utc(prev_ts)
+                    if prev_ts is None or (
+                        occurred_at is not None and as_utc(occurred_at) >= as_utc(prev_ts)
                     ):
                         entry["status"] = new_status[:32]
                         entry["timestamp"] = (occurred_at or utc_now()).isoformat()
                         updated = True
-                    matched = True
                     break
-            if not matched and e2e:
+            if not matched and not txs and e2e:
                 txs.append(
                     {
                         "endToEndId": e2e,

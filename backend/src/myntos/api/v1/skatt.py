@@ -47,17 +47,15 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 from typing import Any, cast
-from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import CursorResult, select, update
 
 from myntos.api.deps import CurrentUser, DbSession, OptionalUser, bind_flow, started_here
+from myntos.api.deps_cookies import clear_flow
 from myntos.api.v1.skatt_helpers import (
-    _MOBILE_LAUNCH_LIFETIME,
     _MOBILE_LAUNCHED,
-    _MOBILE_PENDING,
     DEFAULT_RETURN_PATH,
     _active_attempt,
     _active_attempts,
@@ -65,24 +63,18 @@ from myntos.api.v1.skatt_helpers import (
     _configured_scope_set,
     _failed,
     _frontend_url,
-    _mobile_failed,
-    _open_mobile_launch,
     _pick_attempt,
-    _pkce_challenge,
-    _public_api_base,
     _reportable,
     _safe_redirect_path,
-    _seal_mobile_launch,
     _unavailable,
     mask_pid,
     open_attempt_pid,
 )
+from myntos.api.v1.skatt_mobile import router as _mobile_router
 from myntos.api.v1.skatt_schemas import (
     AuthorizedPartyResponse,
     DelegatedClientResponse,
     GovernmentLoginStatus,
-    MobileIdPortenStartRequest,
-    MobileIdPortenStartResponse,
 )
 from myntos.auth.idporten.client import (
     IDPORTEN_PURPOSES,
@@ -131,11 +123,15 @@ __all__ = [
     "DEFAULT_RETURN_PATH",
     "authorized_parties_for",
     "delegated_clients_for",
+    "get_client",
     "government_login_for",
     "has_usable_login",
+    "is_configured",
     "mask_pid",
     "open_attempt_pid",
     "router",
+    "utc_now",
+    "vault_is_configured",
 ]
 
 router = APIRouter(prefix="/skatt", tags=["skatt"])
@@ -503,154 +499,7 @@ async def idporten_start(
     return response
 
 
-@router.post("/idporten/mobile/start")
-async def idporten_mobile_start(
-    request: Request,
-    response: Response,
-    user: CurrentUser,
-    db: DbSession,
-    body: MobileIdPortenStartRequest | None = None,
-) -> MobileIdPortenStartResponse:
-    """Start a mobile ID-porten flow for Bearer-authenticated native app clients.
-
-    Returns a single-use, 2-minute encrypted ``launch_url`` that the mobile app
-    opens inside ``ASWebAuthenticationSession`` / Chrome Custom Tabs. Opening
-    ``launch_url`` binds the browser-side flow cookie to ``attempt.state`` and
-    redirects to ID-porten; the existing ``/idporten/callback`` then stores the
-    government token on ``user.id`` and redirects back to ``<scheme>://idporten/callback``.
-
-    Optional JSON body ``{"purpose": ...}`` narrows the requested scopes to that
-    purpose; omitting the body preserves full configured scopes for existing
-    mobile binaries. Closed to agent keys (403 ``not_for_agent_keys``). Returns
-    503 when ID-porten, the token vault, or the requested purpose's scopes are
-    unconfigured.
-    """
-    if not is_configured() or not vault_is_configured():
-        raise _unavailable()
-
-    purpose = body.purpose if body is not None else None
-    try:
-        scope_str = resolve_scope_for_purpose(purpose)
-    except IdPortenScopeNotConfiguredError as err:
-        logger.warning("Mobile ID-porten start refused for purpose=%s: %s", purpose, err)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="innlogging med ID-porten er ikke satt opp for dette formålet",
-        ) from None
-
-    from myntos.core.i18n import pick_language
-
-    pkce = new_pkce_pair()
-    now = utc_now()
-    attempt = GovernmentLoginAttempt(
-        user_id=user.id,
-        state=generate_token(),
-        nonce=generate_token(),
-        code_verifier=pkce.verifier,
-        redirect_to=_MOBILE_PENDING,
-        requested_scope=scope_str,
-        created_at=now,
-        expires_at=now + ATTEMPT_LIFETIME,
-    )
-    db.add(attempt)
-    await db.commit()
-
-    ui_locales = pick_language(user_language=user.preferred_language)
-    ticket = _seal_mobile_launch(attempt.state, user.id, ui_locales)
-    base = _public_api_base(request)
-    response.headers["Cache-Control"] = "private, no-store"
-    return MobileIdPortenStartResponse(
-        launch_url=f"{base}/api/v1/skatt/idporten/mobile/launch?t={quote(ticket, safe='')}",
-        callback_url=core_brand.mobile_idporten_callback_uri(),
-        expires_at=(now + _MOBILE_LAUNCH_LIFETIME).isoformat(),
-    )
-
-
-@router.get("/idporten/mobile/launch")
-async def idporten_mobile_launch(
-    db: DbSession,
-    t: str | None = None,
-) -> RedirectResponse:
-    """Consume a one-time mobile launch ticket, bind the flow cookie, and redirect to ID-porten.
-
-    A browser auth sheet is looking at this URL, so missing, short, overlong, or
-    tampered tickets redirect back to the mobile callback with an error marker
-    instead of triggering FastAPI's 422 ``RequestValidationError`` (which renders
-    raw JSON in the auth sheet and logs an ERROR to ``/drift/``).
-    """
-    if not is_configured() or not vault_is_configured():
-        return _mobile_failed("innlogging_ikke_mulig")
-
-    if not t or not (16 <= len(t) <= 2048):
-        return _mobile_failed("innlogging_utlopt")
-
-    opened = _open_mobile_launch(t)
-    if opened is None:
-        return _mobile_failed("innlogging_utlopt")
-    state, user_id, ui_locales = opened
-
-    now = utc_now()
-    claimed = await db.execute(
-        update(GovernmentLoginAttempt)
-        .where(
-            GovernmentLoginAttempt.state == state,
-            GovernmentLoginAttempt.user_id == user_id,
-            GovernmentLoginAttempt.redirect_to == _MOBILE_PENDING,
-            GovernmentLoginAttempt.consumed_at.is_(None),
-            GovernmentLoginAttempt.expires_at > now,
-        )
-        .values(redirect_to=_MOBILE_LAUNCHED)
-        .execution_options(synchronize_session=False)
-    )
-    if (cast(CursorResult[Any], claimed).rowcount or 0) != 1:
-        return _mobile_failed("innlogging_utlopt")
-
-    attempt = await db.scalar(
-        select(GovernmentLoginAttempt).where(GovernmentLoginAttempt.state == state)
-    )
-    if attempt is None:
-        return _mobile_failed("innlogging_utlopt")
-    await db.commit()
-    challenge = _pkce_challenge(attempt.code_verifier)
-    client = get_client()
-    try:
-        if attempt.requested_scope:
-            if ui_locales != "nb":
-                url = await client.authorization_url(
-                    state=attempt.state,
-                    nonce=attempt.nonce,
-                    code_challenge=challenge,
-                    ui_locales=ui_locales,
-                    scope=attempt.requested_scope,
-                )
-            else:
-                url = await client.authorization_url(
-                    state=attempt.state,
-                    nonce=attempt.nonce,
-                    code_challenge=challenge,
-                    scope=attempt.requested_scope,
-                )
-        elif ui_locales != "nb":
-            url = await client.authorization_url(
-                state=attempt.state,
-                nonce=attempt.nonce,
-                code_challenge=challenge,
-                ui_locales=ui_locales,
-            )
-        else:
-            url = await client.authorization_url(
-                state=attempt.state,
-                nonce=attempt.nonce,
-                code_challenge=challenge,
-            )
-    except IdPortenError:
-        logger.exception("ID-porten mobile launch failed to build authorization URL")
-        return _mobile_failed("innlogging_ikke_mulig")
-
-    redirect = RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
-    redirect.headers["Cache-Control"] = "private, no-store"
-    bind_flow(redirect, attempt.state, ATTEMPT_LIFETIME)
-    return redirect
+router.include_router(_mobile_router)
 
 
 @router.get("/idporten/callback")
@@ -685,6 +534,12 @@ async def idporten_callback(
             select(GovernmentLoginAttempt).where(GovernmentLoginAttempt.state == state)
         )
     came_from = attempt.redirect_to if attempt is not None else None
+    has_flow_cookie = state is not None and started_here(request, state)
+
+    def _finish(resp: RedirectResponse) -> RedirectResponse:
+        if state is not None and has_flow_cookie:
+            clear_flow(resp, state)
+        return resp
 
     if error is not None:
         safe_error = "".join(ch for ch in error[:64] if ch.isalnum() or ch in ("_", "-", "."))
@@ -731,13 +586,13 @@ async def idporten_callback(
                 safe_error,
                 safe_desc,
             )
-            return _failed("innlogging_avbrutt", redirect_to=came_from)
+            return _finish(_failed("innlogging_avbrutt", redirect_to=came_from))
         logger.error(
             "ID-porten refused the authorization request: error=%s description=%s",
             safe_error or "<invalid>",
             safe_desc,
         )
-        return _failed("innlogging_ikke_mulig", redirect_to=came_from)
+        return _finish(_failed("innlogging_ikke_mulig", redirect_to=came_from))
 
     if code is None or state is None:
         logger.warning(
@@ -780,7 +635,7 @@ async def idporten_callback(
         return _failed("innlogging_annen_nettleser", redirect_to=attempt.redirect_to)
     if not is_mobile and (signed_in is None or signed_in.id != attempt.user_id):
         logger.warning("ID-porten login finished in a browser not signed in as its starter")
-        return _failed("innlogging_annen_konto", redirect_to=attempt.redirect_to)
+        return _finish(_failed("innlogging_annen_konto", redirect_to=attempt.redirect_to))
 
     try:
         login = await get_client().exchange_code(
@@ -791,7 +646,7 @@ async def idporten_callback(
         # usually about the client assertion (a wrong kid, an unregistered key)
         # and is the only place that says so.
         logger.error("ID-porten refused the code exchange: %s", failure, exc_info=failure)
-        return _failed("innlogging_feilet", redirect_to=attempt.redirect_to)
+        return _finish(_failed("innlogging_feilet", redirect_to=attempt.redirect_to))
 
     # The assurance level actually reached, not the one requested. Skatteetaten
     # requires high for a submission, and a token that did not reach it must not
@@ -804,14 +659,14 @@ async def idporten_callback(
             login.acr,
             required,
         )
-        return _failed("for_lav_sikkerhet", redirect_to=attempt.redirect_to)
+        return _finish(_failed("for_lav_sikkerhet", redirect_to=attempt.redirect_to))
 
     try:
         attempt.sealed_token = seal(login.access_token)
         attempt.sealed_pid = seal(login.pid) if login.pid else None
     except IdPortenError as failure:
         logger.error("ID-porten vault failed to seal token: %s", failure, exc_info=failure)
-        return _failed("innlogging_feilet", redirect_to=attempt.redirect_to)
+        return _finish(_failed("innlogging_feilet", redirect_to=attempt.redirect_to))
     attempt.token_expires_at = login.expires_at
     attempt.pid = None
     attempt.acr = login.acr
@@ -833,12 +688,16 @@ async def idporten_callback(
     await db.commit()
 
     if is_mobile:
-        return RedirectResponse(
-            f"{core_brand.mobile_idporten_callback_uri()}?status=ok",
-            status_code=status.HTTP_303_SEE_OTHER,
+        return _finish(
+            RedirectResponse(
+                f"{core_brand.mobile_idporten_callback_uri()}?status=ok",
+                status_code=status.HTTP_303_SEE_OTHER,
+            )
         )
 
-    return RedirectResponse(
-        _frontend_url(attempt.redirect_to or DEFAULT_RETURN_PATH),
-        status_code=status.HTTP_303_SEE_OTHER,
+    return _finish(
+        RedirectResponse(
+            _frontend_url(attempt.redirect_to or DEFAULT_RETURN_PATH),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
     )

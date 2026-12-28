@@ -36,9 +36,6 @@ from myntos.core.config import Settings, get_settings
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.fravaer import service as fravaer_service
 from myntos.domain.fravaer._nav_inntektsmelding import (
-    _effective_naturalytelser as _effective_naturalytelser,
-)
-from myntos.domain.fravaer._nav_inntektsmelding import (
     create_draft_from_forespoersel as create_draft_from_forespoersel,
 )
 from myntos.domain.fravaer._nav_inntektsmelding import (
@@ -104,7 +101,6 @@ __all__ = [
     "NavForespoerselSyncResult",
     "NavLpsStatusView",
     "NavSykmeldingSyncResult",
-    "_effective_naturalytelser",
     "_employee_hmac_map",
     "_map_nav_status_to_draft_status",
     "_match_fnr_safely",

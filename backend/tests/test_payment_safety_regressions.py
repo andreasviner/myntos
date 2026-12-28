@@ -227,7 +227,11 @@ def test_cross_channel_pain001_and_psd2_blocking_and_confirm_channel_switch(
         ).status_code
         == 200
     )
-    exp_a = client.get(f"/api/v1/companies/{cid}/betalinger/remittering/{batch_a_id}/pain001.xml")
+    exp_a = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/remittering/{batch_a_id}/eksporter-pain001",
+    )
     assert exp_a.status_code == 200, exp_a.text
 
     # Re-downloading the same pain.001 file for audit still works without channel switch.
@@ -316,11 +320,11 @@ def test_cross_channel_pain001_and_psd2_blocking_and_confirm_channel_switch(
     assert xml_blocked.json()["code"] == "payment_batch_state"
     assert "confirm_channel_switch" in xml_blocked.json()["detail"]
 
-    # An agent key cannot pass confirm_channel_switch=true (403 not_for_agent_keys).
+    # An agent key cannot call human-only POST eksporter-pain001 (403 not_for_agent_keys).
     key_hdr = agent_header(client, cid, scopes=("read", "write"))
     anon = TestClient(client.app, base_url=str(client.base_url))
-    key_switch = anon.get(
-        f"/api/v1/companies/{cid}/betalinger/remittering/{batch_b_id}/pain001.xml"
+    key_switch = anon.post(
+        f"/api/v1/companies/{cid}/betalinger/remittering/{batch_b_id}/eksporter-pain001"
         "?confirm_channel_switch=true",
         headers=key_hdr,
     )
@@ -328,9 +332,11 @@ def test_cross_channel_pain001_and_psd2_blocking_and_confirm_channel_switch(
     assert key_switch.json()["code"] == "not_for_agent_keys"
 
     # Human with explicit confirm_channel_switch=true can export pain.001 and audit is recorded.
-    xml_confirmed = client.get(
-        f"/api/v1/companies/{cid}/betalinger/remittering/{batch_b_id}/pain001.xml"
-        "?confirm_channel_switch=true"
+    xml_confirmed = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/remittering/{batch_b_id}/eksporter-pain001"
+        "?confirm_channel_switch=true",
     )
     assert xml_confirmed.status_code == 200, xml_confirmed.text
     assert b"CstmrCdtTrfInitn" in xml_confirmed.content
@@ -494,8 +500,10 @@ def test_duplicate_supplier_invoice_and_payroll_blocked_across_open_batches_and_
         == 200
     )
     assert (
-        client.get(
-            f"/api/v1/companies/{cid}/betalinger/remittering/{pr_bid}/pain001.xml"
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/betalinger/remittering/{pr_bid}/eksporter-pain001",
         ).status_code
         == 200
     )
@@ -827,8 +835,10 @@ def test_partly_failed_salary_payout_retries_only_failed_recipients(
     pr1_txs[1]["payrollStatus"] = "Rejected"
     pr1_txs[1]["payrollStatusReason"] = "InvalidAccount"
 
-    polled = client.get(
-        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{pr1['id']}?oppdater=true",
+    polled = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{pr1['id']}/oppdater",
         headers=hdr,
     )
     assert polled.status_code == 200

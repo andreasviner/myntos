@@ -1,0 +1,293 @@
+---
+import Loader from './Loader.astro';
+import { DEFAULT_MODE, MODES, RIGHTS } from '../lib/agentkeys';
+
+/**
+ * Sammenfoldet seksjon for API-nøkler på tvers av klienter på `/klienter/`.
+ *
+ * Skjult for brukere med færre enn to selskaper (med mindre siden åpnes direkte
+ * med `#api-nokler`) og alltid sammenfoldet ved vanlig sidelast, slik at vanlige
+ * brukere og regnskapsførere som ikke bruker API-et slipper teknisk støy.
+ *
+ * Hver nøkkel forblir strengt bundet til ett selskap (docs/agents-and-api.md
+ * regel 3 og 9). Oversikten lastes først når brukeren utvider seksjonen.
+ */
+---
+
+<section
+  class="card klienter-nokler"
+  id="api-nokler"
+  aria-labelledby="klient-nokler-tittel"
+  hidden
+>
+  <div class="klienter-nokler-topp">
+    <div>
+      <h2 id="klient-nokler-tittel">API-nøkler på tvers av klienter</h2>
+      <p class="card-hint">
+        For regnskapskontorer og utviklere: se OAuth- og API-nøkler samlet, eller opprett og stopp
+        selskapsbundne nøkler for flere klienter samtidig. Hver nøkkel gjelder fortsatt bare ett
+        selskap av sikkerhetshensyn.
+      </p>
+    </div>
+    <div class="klienter-nokler-knapper">
+      <button
+        type="button"
+        class="btn btn-ghost btn-small"
+        id="kn-utvid"
+        aria-expanded="false"
+        aria-controls="kn-innhold"
+      >
+        Administrer API-nøkler
+      </button>
+      <button type="button" class="btn btn-ghost btn-small" id="kn-oppdater" hidden>
+        Oppdater
+      </button>
+      <button type="button" class="btn btn-ghost btn-small" id="kn-skjul" hidden>Skjul</button>
+    </div>
+  </div>
+
+  <div class="klienter-nokler-innhold" id="kn-innhold" hidden>
+    <div class="klienter-nokler-orientering">
+      <p>
+        Bygger du en egen app med innlogging? Bruk helst
+        <a href="/utvikler/#oauth-klienter">OAuth 2.1</a> (en klient, en token-tabell per
+        <code>company_id</code>). Her ser du både OAuth-nøkler og manuelle nøkler samlet, og kan
+        opprette engangsnøkler for skript og integrasjoner i ett steg.
+        <a href="/api/">Se API-dokumentasjonen</a>.
+      </p>
+      <p class="klienter-nokler-oppsummering" id="kn-oppsummering"></p>
+    </div>
+
+    <p class="status" id="kn-status" role="status" hidden></p>
+    <p class="note" id="kn-bankid-melding" hidden>
+      Kontoen din logger inn med BankID og kan ikke opprette nye API-nøkler ennå. Du kan fortsatt
+      se oversikten over selskaper og eventuelle nøkler her.
+    </p>
+
+    <div class="loading-box" id="kn-laster" hidden>
+      <Loader variant="inline" size={28} shadow={false} label="Henter API-nøkler …" />
+    </div>
+
+    <div id="kn-arbeidsflate" hidden>
+      <div class="klienter-nokler-verktoy">
+        <label class="field klienter-nokler-sok">
+          <span>Søk etter selskap, org.nr. eller nøkkelnavn</span>
+          <input
+            type="search"
+            id="kn-sok"
+            placeholder="Søk på selskap, org.nr. eller nøkkel …"
+            autocomplete="off"
+          />
+        </label>
+        <div class="klienter-nokler-handlingrad">
+          <button type="button" class="btn btn-primary btn-small" id="kn-opprett-knapp" disabled>
+            Opprett nøkler for valgte
+          </button>
+        </div>
+      </div>
+
+      <div class="klienter-filtre" role="group" aria-label="Filter for API-nøkler">
+        <button type="button" class="klienter-pille" data-kn-filter="alle" aria-pressed="true">
+          Alle
+        </button>
+        <button type="button" class="klienter-pille" data-kn-filter="aktive" aria-pressed="false">
+          Aktive nøkler
+        </button>
+        <button type="button" class="klienter-pille" data-kn-filter="utloper" aria-pressed="false">
+          Utløper snart
+        </button>
+        <button type="button" class="klienter-pille" data-kn-filter="av" aria-pressed="false">
+          Nøkler av
+        </button>
+      </div>
+
+      <div class="klienter-nokler-samlet-stopp" id="kn-samlet-stopp" hidden>
+        <span class="klienter-nokler-samlet-stopp-etikett">Stopp samlet etter navn:</span>
+        <div class="klienter-nokler-handlingrad" id="kn-samlet-stopp-knapper"></div>
+      </div>
+
+      <div class="klienter-nokler-bekreft-bar" id="kn-bekreft-stopp" hidden>
+        <p id="kn-bekreft-stopp-tekst"></p>
+        <div class="klienter-nokler-handlingrad">
+          <button type="button" class="btn btn-danger btn-small" id="kn-bekreft-stopp-ja">
+            Bekreft stopp
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" id="kn-bekreft-stopp-nei">
+            Avbryt
+          </button>
+        </div>
+      </div>
+
+      <div class="table-scroll" id="kn-tabell-wrap" hidden>
+        <table class="data klienter-nokler-tabell">
+          <thead>
+            <tr>
+              <th class="klient-nokler-valg">
+                <input
+                  type="checkbox"
+                  id="kn-velg-alle"
+                  aria-label="Velg alle synlige valgbare selskaper"
+                />
+              </th>
+              <th>Selskap og API-tilgang</th>
+              <th>Nøkler</th>
+              <th>Godkjenning</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="kn-rader"></tbody>
+        </table>
+      </div>
+
+      <p class="card-hint" id="kn-tom" hidden>Ingen selskaper matcher filteret.</p>
+    </div>
+  </div>
+</section>
+
+<dialog
+  class="klient-nokler-dialog"
+  id="klient-nokler-dialog"
+  aria-labelledby="kn-dialog-tittel"
+>
+  <div class="klient-nokler-dialog-head">
+    <h3 id="kn-dialog-tittel">Opprett API-nøkler for valgte klienter</h3>
+    <button
+      type="button"
+      class="klient-nokler-dialog-lukk"
+      id="kn-dialog-lukk"
+      aria-label="Lukk"
+    >
+      ×
+    </button>
+  </div>
+
+  <p class="status" id="kn-dialog-status" role="status" hidden></p>
+
+  <form id="kn-skjema" class="klient-nokler-dialog-skjema" novalidate>
+    <div class="klient-nokler-valgte-boks">
+      <p><strong id="kn-valgte-antall"></strong></p>
+      <p class="card-hint" id="kn-valgte-navn"></p>
+    </div>
+
+    <div class="klient-nokler-samtykke" id="kn-tilgang-vilkaar" hidden>
+      <p>
+        <strong id="kn-tilgang-vilkaar-tittel"></strong>
+      </p>
+      <ul>
+        <li>
+          Hver nøkkel gjelder bare sitt ene selskap, og kan lese regnskapet og utføre det du velger
+          under, med din tilgang i selskapet.
+        </li>
+        <li>
+          Hvis nøkkelen brukes av en ekstern KI-modell (som ChatGPT eller Claude), bestemmer
+          modellen selv hvor data sendes. Valget og personvernansvaret ligger hos selskapet.
+        </li>
+        <li>
+          Alt som sendes ut av Myntos (som mva-melding og skattemelding) venter alltid på
+          godkjenning, og ingen nøkkel kan flytte penger, endre kontonummer eller styre tilgang.
+        </li>
+      </ul>
+      <label class="klient-nokler-check">
+        <input type="checkbox" id="kn-tilgang-bekreft" />
+        <span>Jeg har lest dette og vil slå på API-nøkler for de valgte selskapene.</span>
+      </label>
+    </div>
+
+    <label class="field">
+      <span>Navn på nøklene</span>
+      <input
+        type="text"
+        id="kn-navn"
+        name="name"
+        maxlength="64"
+        autocomplete="off"
+        placeholder="F.eks. Byrå-API eller Regnskapskontor-synk"
+      />
+      <span class="field-hint">
+        Samme navn brukes på hver selskapsbundne nøkkel slik at du lett kjenner den igjen og kan
+        stoppe den samlet senere. Navnet vises ved bilag nøkkelen fører.
+      </span>
+    </label>
+
+    <fieldset class="klient-nokler-rettigheter">
+      <legend>Hva skal nøklene få gjøre?</legend>
+      <div class="klient-nokler-rett">
+        <div>
+          <strong>Lese</strong>
+          <span class="field-hint">
+            Ser regnskapet og antall i Innboks. PSD2-bankdetaljer og e-postinnhold i Innboks krever
+            egen godkjenning per selskap.
+          </span>
+        </div>
+        <span class="klient-nokler-fast">Alltid</span>
+      </div>
+      {
+        RIGHTS.map((right) => (
+          <div class="klient-nokler-rett">
+            <div>
+              <strong>{right.label}</strong>
+              <span class="field-hint">{right.hint}</span>
+            </div>
+            <div class="klient-nokler-valg-radio" role="radiogroup" aria-label={right.label}>
+              {MODES.map((mode) => (
+                <label>
+                  <input
+                    type="radio"
+                    name={`kn-${right.scope}`}
+                    value={mode.value}
+                    checked={mode.value === DEFAULT_MODE}
+                  />
+                  <span>{mode.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        ))
+      }
+      <div class="klient-nokler-rett">
+        <div>
+          <strong>Sende til Skatteetaten</strong>
+          <span class="field-hint">
+            Venter alltid på din godkjenning med ID-porten i det enkelte selskapet.
+          </span>
+        </div>
+        <span class="klient-nokler-fast">Aldri selv</span>
+      </div>
+    </fieldset>
+
+    <p class="klient-nokler-advarsel" id="kn-scope-advarsel" hidden></p>
+
+    <div class="klient-nokler-dialog-handlinger">
+      <button type="submit" class="btn btn-primary" id="kn-send">Opprett nøkler</button>
+      <button type="button" class="btn btn-ghost" data-kn-lukk>Avbryt</button>
+    </div>
+  </form>
+
+  <div id="kn-resultat" class="klient-nokler-dialog-resultat" hidden>
+    <p class="card-hint">
+      <strong>Nøklene vises bare denne ene gangen.</strong> Hver nøkkel er låst til sitt selskap,
+      virker en gang og må byttes inn mot tilgangs- og fornyelsestoken innen 24 timer. Slett
+      eventuelle nedlastede JSON-filer etter at nøklene er byttet inn.
+    </p>
+
+    <div class="klient-nokler-dialog-handlinger">
+      <button type="button" class="btn btn-primary btn-small" id="kn-kopier-json">
+        Kopier JSON
+      </button>
+      <button type="button" class="btn btn-soft btn-small" id="kn-last-ned-json">
+        Last ned JSON
+      </button>
+    </div>
+
+    <ul class="klient-nokler-utstedt-liste" id="kn-utstedt-liste"></ul>
+
+    <details class="klient-nokler-eksempel">
+      <summary>Slik bytter du inn hver tilkoblingsnøkkel i skriptet ditt</summary>
+      <pre id="kn-eksempel-kode"></pre>
+    </details>
+
+    <div class="klient-nokler-dialog-handlinger">
+      <button type="button" class="btn btn-primary" data-kn-lukk>Ferdig</button>
+    </div>
+  </div>
+</dialog>

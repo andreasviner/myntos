@@ -21,15 +21,13 @@ atomically.
 
 from __future__ import annotations
 
+from myntos.domain.lager.service.counts import StockCountRecord, list_counts
 from myntos.domain.lager.service.movements import list_movements, record_movement, transfer_stock
 from myntos.domain.lager.service.pdfs import (
-    _format_address,
     build_pick_list_pdf,
     build_purchase_order_pdf,
 )
 from myntos.domain.lager.service.purchase_orders import (
-    _build_po_lines,
-    _next_po_number,
     create_purchase_order,
     get_purchase_order,
     list_purchase_orders,
@@ -68,7 +66,6 @@ from myntos.domain.lager.service.types import (
     _UnsetType,
 )
 from myntos.domain.lager.service.valuation import (
-    compute_stock_valuation,
     get_stock_overview,
     valuation_from_movements,
 )
@@ -101,6 +98,7 @@ __all__ = [
     "UNSET",
     "GoodsReceiptLineInput",
     "PurchaseOrderLineInput",
+    "StockCountRecord",
     "StockLevelRow",
     "StockOverview",
     "StocktakeItemInput",
@@ -109,26 +107,23 @@ __all__ = [
     "StocktakeReversalResult",
     "ValuationResult",
     "_UnsetType",
-    "_build_po_lines",
     "_check_money",
     "_check_qty",
     "_clean_text",
     "_ensure_inventory_account",
     "_ensure_lager_journal",
-    "_format_address",
     "_get_po_loaded",
     "_get_product",
     "_get_supplier",
     "_get_warehouse",
-    "_next_po_number",
     "build_pick_list_pdf",
     "build_purchase_order_pdf",
-    "compute_stock_valuation",
     "create_purchase_order",
     "create_warehouse",
     "delete_warehouse",
     "get_purchase_order",
     "get_stock_overview",
+    "list_counts",
     "list_item_settings",
     "list_movements",
     "list_purchase_orders",

@@ -68,12 +68,12 @@ const schema = [
 ---
 
 <BaseLayout
-  title="About Myntos: free Norwegian bookkeeping software"
-  description="Free Norwegian accounting software (0 NOK forever): receipts, EHF invoices, webshop/POS connectors, payroll, VAT, AS/ENK tax returns, RF-1086 and SAF-T."
+  title="About Myntos: free accounting & bookkeeping in Norway"
+  description="Free accounting and bookkeeping software in Norway (0 NOK forever): receipts, Peppol EHF invoices, payroll, VAT, AS/ENK tax returns, RF-1086 and SAF-T."
   width="wide"
   lang="en"
   schema={schema}
-  dateModified="2026-12-18"
+  dateModified="2026-12-26"
 >
   <div class="about-prose" data-no-translate>
     <header class="page-banner about-hero">
@@ -204,11 +204,32 @@ const schema = [
     </div>
 
     <p class="card-hint back-link">
-      <a class="btn btn-primary btn-small" href="/?forside=1&lang=en">Open Myntos in English →</a>
-      <a href="/?forside=1&lang=nb" lang="nb">Til den norske forsiden</a>
+      <a class="btn btn-primary btn-small" href="/" data-open-home-lang="en">
+        Open Myntos in English →
+      </a>
+      <a href="/" lang="nb" data-open-home-lang="nb">Til den norske forsiden</a>
     </p>
   </div>
 </BaseLayout>
+
+<script>
+  // Persist the chosen language in localStorage and keep clean canonical `/`
+  // links in static HTML so crawlers never discover `/?forside=1&lang=en`.
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('[data-open-home-lang]')) {
+    link.addEventListener('click', (event) => {
+      const targetLang = link.dataset.openHomeLang;
+      if (targetLang !== 'en' && targetLang !== 'nb') return;
+      event.preventDefault();
+      try {
+        window.localStorage.setItem('myntos.lang', targetLang);
+      } catch {
+        // Ignore restricted storage; fall back to normal navigation.
+      }
+      const signedIn = document.documentElement.dataset.auth === 'inn';
+      window.location.assign(signedIn ? '/?forside=1' : '/');
+    });
+  }
+</script>
 
 <style>
   .about-hero {

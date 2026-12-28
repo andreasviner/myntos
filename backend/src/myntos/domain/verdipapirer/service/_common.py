@@ -443,15 +443,7 @@ async def _verd_journal(db: AsyncSession, company: Company) -> Journal:
     return journal
 
 
-async def _ensure_known_active_account(
-    db: AsyncSession, *, company: Company, number: str
-) -> Account:
-    account = await kontoplan.ensure_seeded_account(db, company=company, number=number)
-    if not account.is_active:
-        raise InactiveAccountError(
-            f"konto {number} er deaktivert. Aktiver den i kontoplanen før du bokfører"
-        )
-    return account
+_ensure_known_active_account = kontoplan.ensure_known_active_account
 
 
 async def _resolve_payment_account(

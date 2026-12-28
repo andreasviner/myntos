@@ -12,6 +12,7 @@ import {
   mod11CheckDigit,
   ocrBankFormSpec,
   ocrBankGuide,
+  stripAlphanumericPrefix,
 } from './kid';
 
 describe('kid preview and OCR helpers', () => {
@@ -84,6 +85,43 @@ describe('kid preview and OCR helpers', () => {
     });
     expect(aarYearly).toHaveLength(10);
     expect(aarYearly.startsWith('202600042')).toBe(true);
+
+    // Custom alphanumeric prefixes (including prefixes containing digits like B2B-) are stripped
+    // before building numeric KIDs, matching backend `kid._strip_alphanumeric_prefix`.
+    expect(stripAlphanumericPrefix('INV-2026-0001')).toBe('2026-0001');
+    expect(stripAlphanumericPrefix('B2B-1001')).toBe('1001');
+    expect(stripAlphanumericPrefix('TEST-A2-2026-0005')).toBe('2026-0005');
+    expect(
+      buildKidPreview('B2B-1001', {
+        issueDate: '2026-11-30',
+        format: 'dato_faktura',
+        length: null,
+        modulus: 'mod10',
+      }),
+    ).toBe(
+      buildKidPreview('1001', {
+        issueDate: '2026-11-30',
+        format: 'dato_faktura',
+        length: null,
+        modulus: 'mod10',
+      }),
+    );
+    expect(
+      buildKidPreview('INV-2026-0042', {
+        issueDate: '2026-11-25',
+        format: 'aar_faktura',
+        length: 10,
+        modulus: 'mod10',
+      }),
+    ).toBe(aarYearly);
+    expect(
+      buildKidPreview('INV2026-0042', {
+        issueDate: '2026-11-25',
+        format: 'aar_faktura',
+        length: 10,
+        modulus: 'mod10',
+      }),
+    ).toBe(aarYearly);
 
     const aarVar = buildKidPreview('42', {
       issueDate: '2026-11-25',
@@ -285,5 +323,105 @@ describe('kid preview and OCR helpers', () => {
 
     // Empty input resets cleanly.
     expect(analyzeExistingKids('   ').status).toBe('empty');
+  });
+
+  it('preserves years in non-hyphen prefixes, honors explicit prefix, and avoids aar_faktura unseparated collisions', () => {
+    // Non-greedy stripping keeps the 4-digit year before `-seq` so yearly invoices never collide.
+    expect(stripAlphanumericPrefix('INV2026-0001')).toBe('2026-0001');
+    expect(stripAlphanumericPrefix('INV2027-0001')).toBe('2027-0001');
+    expect(stripAlphanumericPrefix('B2B2026-0042')).toBe('2026-0042');
+    expect(
+      buildKidPreview('INV2026-0001', { format: 'faktura', length: null, modulus: 'mod10' }),
+    ).not.toBe(
+      buildKidPreview('INV2027-0001', { format: 'faktura', length: null, modulus: 'mod10' }),
+    );
+    expect(
+      buildKidPreview('INV2026-0001', { format: 'faktura', length: 10, modulus: 'mod10' }),
+    ).not.toBe(
+      buildKidPreview('INV2027-0001', { format: 'faktura', length: 10, modulus: 'mod10' }),
+    );
+
+    // Explicit company prefix ending in a digit strips cleanly without leaking digits.
+    expect(stripAlphanumericPrefix('B2B10001', 'B2B1')).toBe('0001');
+    expect(stripAlphanumericPrefix('TEST-B2B10001', 'B2B1')).toBe('0001');
+    expect(
+      buildKidPreview('B2B10001', {
+        issueDate: '2026-11-25',
+        format: 'dato_faktura',
+        length: null,
+        modulus: 'mod10',
+        prefix: 'B2B1',
+      }),
+    ).toBe(
+      buildKidPreview('1', {
+        issueDate: '2026-11-25',
+        format: 'dato_faktura',
+        length: null,
+        modulus: 'mod10',
+      }),
+    );
+
+    // Unseparated year_separator="" numbers (`20260001`, `F20260001`) strip the leading year
+    // under `aar_faktura` instead of duplicating `2026` or colliding with `202660001`.
+    const aarFixed1 = buildKidPreview('2026-0001', {
+      issueDate: '2026-11-25',
+      format: 'aar_faktura',
+      length: 10,
+      modulus: 'mod10',
+    });
+    expect(
+      buildKidPreview('20260001', {
+        issueDate: '2026-11-25',
+        format: 'aar_faktura',
+        length: 10,
+        modulus: 'mod10',
+      }),
+    ).toBe(aarFixed1);
+    expect(
+      buildKidPreview('F20260001', {
+        issueDate: '2026-11-25',
+        format: 'aar_faktura',
+        length: 10,
+        modulus: 'mod10',
+      }),
+    ).toBe(aarFixed1);
+    expect(
+      buildKidPreview('20260001', {
+        issueDate: '2026-11-25',
+        format: 'aar_faktura',
+        length: 10,
+        modulus: 'mod10',
+      }),
+    ).not.toBe(
+      buildKidPreview('202660001', {
+        issueDate: '2026-11-25',
+        format: 'aar_faktura',
+        length: 10,
+        modulus: 'mod10',
+      }),
+    );
+
+    const aarVar1 = buildKidPreview('1', {
+      issueDate: '2026-11-25',
+      format: 'aar_faktura',
+      length: null,
+      modulus: 'mod10',
+    });
+    expect(
+      buildKidPreview('20260001', {
+        issueDate: '2026-11-25',
+        format: 'aar_faktura',
+        length: null,
+        modulus: 'mod10',
+      }),
+    ).toBe(aarVar1);
+    expect(
+      buildKidPreview('F20260001', {
+        issueDate: '2026-11-25',
+        format: 'aar_faktura',
+        length: null,
+        modulus: 'mod10',
+      }),
+    ).toBe(aarVar1);
   });
 });

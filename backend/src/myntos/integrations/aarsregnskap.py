@@ -32,7 +32,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from myntos.core.urls import safe_https_url
-from myntos.integrations.altinn.attachments import AARSREGNSKAP_ATTACHMENT_RULES
 from myntos.integrations.altinn.instances import (
     AltinnInstanceError,
     AppInstanceClient,
@@ -52,7 +51,6 @@ DATA_TYPE_SIGNATURE = "signature"
 # Process actions declared in brg/aarsregnskap-vanlig-202406 BPMN process.
 ACTION_CONFIRM = "confirm"
 ACTION_SIGN = "sign"
-ACTION_REJECT = "reject"
 
 # Altinn 3 validation severity 1 = Error (blocks process transition).
 SEVERITY_ERROR = 1
@@ -88,19 +86,6 @@ class AarsregnskapClientError(Exception):
         self.validation_issues = validation_issues or []
         self.status_code = status_code
         self.uncertain = uncertain
-
-
-@dataclass(frozen=True)
-class PreparedInstance:
-    """Result of instantiating, filling, validating, and optionally locking RR-0002."""
-
-    ref: InstanceRef
-    hovedskjema_data_id: str
-    underskjema_data_id: str
-    portal_url: str
-    current_task: str | None
-    locked: bool
-    validation_issues: list[dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -153,117 +138,6 @@ class AarsregnskapClient:
     def app_url(self) -> str:
         return self._app_url
 
-    async def prepare_and_lock(
-        self,
-        *,
-        organisation_number: str,
-        hovedskjema_xml: str,
-        underskjema_xml: str,
-        token: str,
-        attachments: list[tuple[str, bytes, str]] | None = None,
-        lock: bool = True,
-    ) -> PreparedInstance:
-        """Create instance, fill XMLs, upload attachments, validate, and optionally lock."""
-        ref: InstanceRef | None = None
-        hoved_id: str | None = None
-        under_id: str | None = None
-        url: str | None = None
-        issues: list[dict[str, Any]] = []
-        try:
-            instance = await self._apps.create_instance(
-                token=token,
-                organisation_number=organisation_number,
-            )
-            ref = instance.ref
-            url = portal_url_for(self._app_url, ref)
-
-            hoved_el = instance.element_of_type(DATA_TYPE_HOVEDSKJEMA)
-            under_el = instance.element_of_type(DATA_TYPE_UNDERSKJEMA)
-
-            hoved_bytes = hovedskjema_xml.encode("utf-8")
-            under_bytes = underskjema_xml.encode("utf-8")
-
-            if hoved_el is not None:
-                hoved_id = hoved_el.id
-                await self._apps.replace_data(
-                    ref,
-                    token=token,
-                    element_id=hoved_id,
-                    content=hoved_bytes,
-                    content_type=XML_CONTENT_TYPE,
-                    filename="hovedskjema.xml",
-                )
-            else:
-                uploaded_hoved = await self._apps.upload_data(
-                    ref,
-                    token=token,
-                    data_type=DATA_TYPE_HOVEDSKJEMA,
-                    content=hoved_bytes,
-                    content_type=XML_CONTENT_TYPE,
-                    filename="hovedskjema.xml",
-                )
-                hoved_id = uploaded_hoved.id
-
-            if under_el is not None:
-                under_id = under_el.id
-                await self._apps.replace_data(
-                    ref,
-                    token=token,
-                    element_id=under_id,
-                    content=under_bytes,
-                    content_type=XML_CONTENT_TYPE,
-                    filename="selskapsregnskap.xml",
-                )
-            else:
-                uploaded_under = await self._apps.upload_data(
-                    ref,
-                    token=token,
-                    data_type=DATA_TYPE_UNDERSKJEMA,
-                    content=under_bytes,
-                    content_type=XML_CONTENT_TYPE,
-                    filename="selskapsregnskap.xml",
-                )
-                under_id = uploaded_under.id
-
-            if attachments:
-                await self._apps.upload_attachments(
-                    ref,
-                    token=token,
-                    data_type=DATA_TYPE_VEDLEGG,
-                    files=attachments,
-                    rules=AARSREGNSKAP_ATTACHMENT_RULES,
-                    deduplicate=True,
-                )
-
-            issues = await self._apps.validate_instance(ref, token=token)
-            current_task = instance.current_task
-            locked = False
-            if lock and not has_blocking_validation_errors(issues):
-                advanced = await self._apps.process_next(ref, token=token, action=ACTION_CONFIRM)
-                current_task = advanced.current_task
-                locked = True
-
-            return PreparedInstance(
-                ref=ref,
-                hovedskjema_data_id=hoved_id,
-                underskjema_data_id=under_id,
-                portal_url=url,
-                current_task=current_task,
-                locked=locked,
-                validation_issues=issues,
-            )
-        except AltinnInstanceError as err:
-            raise AarsregnskapClientError(
-                str(err),
-                instance_id=ref.path if ref is not None else None,
-                hovedskjema_data_id=hoved_id,
-                underskjema_data_id=under_id,
-                portal_url=url,
-                validation_issues=issues,
-                status_code=err.status_code,
-                uncertain=err.uncertain,
-            ) from err
-
     async def sign_and_submit(
         self,
         ref: InstanceRef,
@@ -313,17 +187,6 @@ class AarsregnskapClient:
             process_ended=process_ended,
             artifacts=artifacts,
         )
-
-    async def unlock(self, ref: InstanceRef, *, token: str) -> Instance:
-        """Move a locked instance from ``Signering`` back to ``Utfylling``."""
-        try:
-            return await self._apps.process_next(ref, token=token, action=ACTION_REJECT)
-        except AltinnInstanceError as err:
-            raise AarsregnskapClientError(
-                str(err),
-                instance_id=ref.path,
-                portal_url=portal_url_for(self._app_url, ref),
-            ) from err
 
     async def fetch_status(self, ref: InstanceRef, *, token: str) -> InstanceStatusResult:
         """Read current instance status and download receipt artifacts if ended."""

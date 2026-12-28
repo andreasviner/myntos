@@ -1,11 +1,14 @@
 ---
 name: myntos-koblinger
-description: Inspect third-party webshop, payment-provider, and POS connectors (Stripe, Shopify, WooCommerce, Vipps MobilePay, Klarna, Zettle, SumUp, and signed webhooks), trigger a live sync, preview balanced multi-VAT vouchers with VAT override options, and book or ignore synced settlements and daily sales in Myntos. Use when the person wants to see connected webshops or POS systems, pull new payouts or daily sales, review why an event needs attention, or book synced settlements into the ledger.
+description: Inspect third-party webshop, payment-provider, POS, and bank connectors (Stripe, Shopify, WooCommerce, Vipps MobilePay, Klarna, Zettle, SumUp, signed webhooks, and Folio API v2 bank sync), trigger a live sync, preview balanced multi-VAT vouchers with VAT override options, and book or ignore synced settlements and daily sales in Myntos. Use when the person wants to see connected webshops, POS systems, or Folio bank sync, pull new payouts, daily sales, or Folio bank transactions, review why an event needs attention, or book synced settlements into the ledger.
 ---
 
-# Koblinger: webshop, payment, and POS connectors
+# Koblinger: webshop, payment, POS, and bank connectors
 
-Myntos translates data from third-party webshops, payment gateways, and POS systems (**Stripe**, **Shopify**, **WooCommerce**, **Vipps MobilePay**, **Klarna**, **Zettle (PayPal)**, **SumUp**, and custom systems via signed JSON webhook) through one canonical commerce model into balanced immutable double-entry vouchers in journal `BILAG`.
+Myntos connects third-party webshops, payment gateways, POS systems, and bank APIs at **0 kr** under `/organisasjon/#tilkoblinger`:
+
+- **Commerce, payment, and POS connectors** (**Stripe**, **Shopify**, **WooCommerce**, **Vipps MobilePay**, **Klarna**, **Zettle (PayPal)**, **SumUp**, and custom systems via signed JSON webhook): translated through one canonical commerce model into staged `CommerceEvent` items under `/oppgjor/?fane=synkronisert`, then booked as balanced immutable double-entry vouchers in journal `BILAG`.
+- **Bank connectors (`category: "bank"`):** sync booked bank transactions, KID references, and balances **directly into Bankavstemming (`/bank/`)** as `BankStatement` / `BankStatementLine` rows (deduplicated with CSV, `camt.053`, PDF, and PSD2), **not** as `CommerceEvent` rows in `/oppgjor/`. 0 kr, no PSD2 agreement required. The catalogue lists the banks; every bank works the same way. The first is **Folio** (`slug: "folio"`, API key from `https://app.folio.no/til/api-tilgang`, `camt_version: "folio-v2"`).
 
 Two rules carry the weight here:
 
@@ -15,8 +18,8 @@ Two rules carry the weight here:
 
 ## When the person says
 
-- «hvilke nettbutikker eller kassasystemer er koblet til Myntos?»
-- «synkroniser Stripe / Shopify / WooCommerce / Vipps / Klarna / Zettle / SumUp nå»
+- «hvilke nettbutikker, kassasystemer eller bankkoblinger (Folio) er koblet til Myntos?»
+- «synkroniser Stripe / Shopify / WooCommerce / Vipps / Klarna / Zettle / SumUp / Folio nå»
 - «hvilke synkroniserte oppgjør venter på bokføring?»
 - «forhåndsvis og bokfør det siste Shopify-oppgjøret»
 - «hvorfor stoppet dette oppgjøret til gjennomsyn?»
@@ -28,8 +31,10 @@ Two rules carry the weight here:
 You have an access token and the `company_id` ([myntos-connect](https://myntos.no/llms/skills/myntos-connect.md)). Never repeat a key back to the person.
 
 - Listing the catalog, active connections, and staged events needs `read` scope (`ledger:read`).
-- Previewing a staged event needs `read` scope (`ledger:read`) and writes nothing to the database.
-- Triggering a sync (`synkroniser`), ignoring (`ignorer`), or restoring (`gjenopprett`) needs `write` scope (`ledger:write`).
+- Previewing a staged event (`POST .../hendelser/{event_id}/forhandsvis`) uses
+  `KEY_PREVIEW` (`write` scope, `ledger:read`, runs immediately without
+  approval because it writes nothing to the database).
+- Triggering a commerce/POS sync (`synkroniser`), ignoring (`ignorer`), or restoring (`gjenopprett`) needs `write` scope (`ledger:write`). Syncing a bank connector (`category: "bank"`) archives statements directly into Bankavstemming and requires `post` scope (`403 missing_scope` without `post`).
 - Booking one event (`bokfor`) or all ready events (`bokfor-alle`) posts immutable vouchers into `BILAG` and needs `post` scope (`ledger:write`).
 - Every write or post call may answer **202** `approval_pending` when the person approves requests on «Godkjenning» ([myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)). Send a one-sentence `Myntos-Note` header on every write or post call.
 - All monetary amounts are **decimal strings** (`"1250.00"`), never floats.
@@ -45,7 +50,10 @@ You have an access token and the `company_id` ([myntos-connect](https://myntos.n
 
 `POST /api/v1/companies/{company_id}/koblinger/{connection_id}/synkroniser`
 
-Optional JSON body: `{"since": "2026-06-01", "until": "2026-06-15"}` (ISO dates). Fetches new settlements or daily sales from the external API, deduplicates by `external_event_id`, stages new events, and auto-posts clean unambiguous events only if the owner enabled `auto_post` on that connection. Needs `write` scope; may answer 202 `approval_pending`.
+Optional JSON body: `{"since": "2026-06-01", "until": "2026-06-15"}` (ISO dates). Needs `write` scope for commerce/POS connectors or `post` scope for bank connectors (`category: "bank"`); may answer 202 `approval_pending`.
+
+- For **commerce, payment, and POS connectors** (`nettbutikk`, `betaling`, `kassasystem`): fetches new settlements or daily sales from the external API, deduplicates by `external_event_id`, stages new `CommerceEvent` rows under `/oppgjor/?fane=synkronisert` (`fetched_count`, `created_count`, `duplicate_count`, `auto_booked_count`, `needs_review_count`), and auto-posts clean unambiguous events only if the owner enabled `auto_post` on that connection.
+- For **bank connectors (`category: "bank"`)**: pulls booked bank transactions and balances directly into `/bank/` (`BankStatement` / `BankStatementLine`, `camt_version` is the slug and API version, for example `"folio-v2"`) rather than staging `CommerceEvent` rows, returning `statement_ids`, `skipped_unbooked_count` (pending/reserved movements omitted until booked by the bank), and `warnings` alongside `fetched_count`, `created_count`, and `duplicate_count`. Continue reconciling synced lines with [myntos-bank](https://myntos.no/llms/skills/myntos-bank.md).
 
 ### 3. List and inspect staged events
 
@@ -104,4 +112,4 @@ Returns `can_book`, `blocking_reasons`, `warnings`, `will_create_accounts`, `sal
 
 ## What you cannot do here
 
-Creating, editing, pausing, testing, rotating webhook secrets for, starting OAuth for, or deleting third-party connections handles external credentials and automatic posting permissions, so it is closed to all AI keys (rule 5). Tell the person: «Tilkoblinger, nøkler og automatisk bokføring må du sette opp selv under Innstillinger for selskapet → Tilkoblinger → Nettbutikk, betaling og kassasystem.» Link the help guide: [Connect a webshop, payment provider, or POS system](https://myntos.no/llms/help/company-and-access/connect-webshop-or-pos.md).
+Creating, editing, pausing, testing, rotating webhook secrets for, starting OAuth for, or deleting third-party connections handles external credentials and automatic posting permissions, so it is closed to all AI keys (rule 5). Tell the person: «Tilkoblinger, nøkler og automatisk bokføring må du sette opp selv under Innstillinger for selskapet → Tilkoblinger (`/organisasjon/#tilkoblinger`; bruk filteret «Bank» for Folio API-nøkkel fra https://app.folio.no/til/api-tilgang).» Link the help guide: [Connect a webshop, payment provider, POS system, or bank](https://myntos.no/llms/help/company-and-access/connect-webshop-or-pos.md).

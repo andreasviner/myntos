@@ -45,7 +45,7 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'Strict-Transport-Security': 'max-age=31536000',
   'X-Frame-Options': 'SAMEORIGIN',
   'Content-Security-Policy':
-    "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; upgrade-insecure-requests",
+    "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; connect-src 'self' https://api.myntos.no https://challenges.cloudflare.com https://status-api.myntos.no; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; worker-src 'none'; upgrade-insecure-requests",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
@@ -55,10 +55,57 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
 
 export const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 export const NO_STORE_CACHE_CONTROL = 'no-store';
+export const QUERY_VARIANT_ROBOTS_TAG = 'noindex, follow';
+
+/**
+ * Query parameters that alter client-side rendering mode (`?forside=1`,
+ * `?lang=en`, `?app=1`) without forming a distinct canonical URL.
+ *
+ * When a search crawler fetches a URL carrying one of these parameters (for
+ * example `/?forside=1&lang=en`), client-side language translation can cause
+ * Google to ignore `<link rel="canonical" href="https://myntos.no/">` and index
+ * the parameterized URL separately. Emitting `X-Robots-Tag: noindex, follow` on
+ * HTML responses for these view variants keeps only clean canonical URLs in the
+ * index while preserving link equity.
+ */
+const NON_CANONICAL_VIEW_PARAMS: ReadonlySet<string> = new Set(['forside', 'lang', 'app']);
 
 /** True when the pathname targets a content-hashed build artifact under `/_astro/`. */
 export function isHashedAssetPath(pathname: string): boolean {
   return pathname.startsWith('/_astro/');
+}
+
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+
+/**
+ * True when a 3xx `Location` header stays strictly on the same origin and
+ * cannot act as a protocol-relative (`//evil.example`) or backslash open
+ * redirect (for example from Cloudflare Static Assets' trailing-slash handler
+ * on double-slash paths like `GET //evil.example`).
+ */
+export function isSafeSameOriginRedirectLocation(location: string, requestUrl: string): boolean {
+  const trimmed = location.trim();
+  if (!trimmed || CONTROL_CHARS_RE.test(trimmed) || trimmed.includes('\\')) return false;
+  if (trimmed.startsWith('//') || /^\/(?:%2f|%5c)/i.test(trimmed)) return false;
+  try {
+    const req = new URL(requestUrl);
+    const resolved = new URL(trimmed, req.origin);
+    if (resolved.origin !== req.origin) return false;
+    if (resolved.pathname.startsWith('//') || resolved.pathname.includes('\\')) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** True when the URL carries a client-side view/language toggle query parameter. */
+export function hasNonCanonicalViewQuery(searchParams: URLSearchParams): boolean {
+  for (const key of searchParams.keys()) {
+    if (NON_CANONICAL_VIEW_PARAMS.has(key.toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function applySecurityHeaders(
@@ -67,10 +114,11 @@ function applySecurityHeaders(
     status: number;
     isHtml: boolean;
     isHashedAsset: boolean;
+    isNonCanonicalView?: boolean;
   },
 ): void {
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
-    if (!headers.has(name)) headers.set(name, value);
+    headers.set(name, value);
   }
   if (opts.status >= 400) {
     // Error responses must never be cached by browsers or shared proxies,
@@ -84,8 +132,13 @@ function applySecurityHeaders(
     headers.set('Cache-Control', IMMUTABLE_CACHE_CONTROL);
     return;
   }
-  if (opts.isHtml && !headers.has('Cache-Control')) {
-    headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
+  if (opts.isHtml) {
+    if (!headers.has('Cache-Control')) {
+      headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
+    }
+    if (opts.isNonCanonicalView) {
+      headers.set('X-Robots-Tag', QUERY_VARIANT_ROBOTS_TAG);
+    }
   }
 }
 
@@ -140,11 +193,16 @@ export async function handleRequest(request: Request, env: WorkerEnv): Promise<R
     return plainErrorResponse(method, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
   }
 
-  let pathname = '/';
+  let parsed: URL;
   try {
-    pathname = new URL(request.url).pathname;
+    parsed = new URL(request.url);
   } catch {
-    pathname = '/';
+    return plainErrorResponse(method, 400, 'Bad Request');
+  }
+  const pathname = parsed.pathname;
+  const isNonCanonicalView = hasNonCanonicalViewQuery(parsed.searchParams);
+  if (pathname.startsWith('//') || pathname.includes('\\') || CONTROL_CHARS_RE.test(pathname)) {
+    return plainErrorResponse(method, 404, 'Not Found');
   }
   const hashedAsset = isHashedAssetPath(pathname);
   const assetResponse = await env.ASSETS.fetch(request);
@@ -157,13 +215,23 @@ export async function handleRequest(request: Request, env: WorkerEnv): Promise<R
     return serveNotFoundPage(request, env);
   }
 
+  if (assetResponse.status >= 300 && assetResponse.status < 400) {
+    const location = assetResponse.headers.get('location');
+    if (location !== null && !isSafeSameOriginRedirectLocation(location, request.url)) {
+      void assetResponse.body?.cancel();
+      return plainErrorResponse(method, 404, 'Not Found');
+    }
+  }
+
   const out = new Response(method === 'HEAD' ? null : assetResponse.body, assetResponse);
   const contentType = out.headers.get('content-type') ?? '';
   const isHtml = contentType.toLowerCase().includes('text/html');
   applySecurityHeaders(out.headers, {
     status: out.status,
     isHtml,
-    isHashedAsset: out.status < 400 && hashedAsset,
+    isHashedAsset:
+      ((out.status >= 200 && out.status < 300) || out.status === 304) && hashedAsset && !isHtml,
+    isNonCanonicalView,
   });
   return out;
 }

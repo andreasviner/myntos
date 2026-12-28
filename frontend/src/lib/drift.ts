@@ -14,8 +14,6 @@ import type {
   OperatorCompanyStats,
   OperatorEhfStats,
   OperatorInvoiceStats,
-  OperatorKiAnalysisStats,
-  OperatorKiAnalysisWindowStats,
   OperatorLoginMethodCount,
   OperatorLoginMethodStats,
   OperatorOpenBankingStats,
@@ -26,6 +24,7 @@ import type {
   ServerErrorStatus,
 } from './api';
 import { dateLong } from './charts';
+import { formatCount, type ActivityFact } from './drift_facts';
 import type { FeedbackKind, FeedbackStatus } from './feedback';
 
 export const OPERATOR_KEY_PREFIX = 'myntos_op_';
@@ -332,9 +331,7 @@ export function journalCommand(entry: Pick<ServerErrorEntry, 'last_seen_at'>): s
 
 // --- Deployment statistics ----------------------------------------------------------
 
-export function formatCount(value: number): string {
-  return value.toLocaleString('nb-NO');
-}
+export { formatCount, type ActivityFact };
 
 export function sharePercent(part: number, total: number): number {
   if (total <= 0 || part <= 0) return 0;
@@ -470,11 +467,6 @@ export function loginMethodsMultiNote(
   return `${noun(stats.multi_method, 'bruker', 'brukere')} har flere innloggingsmetoder og telles under hver metode.`;
 }
 
-export interface ActivityFact {
-  label: string;
-  value: string;
-}
-
 export function activityRows(stats: OperatorActivityStats): ActivityFact[] {
   return [
     { label: 'Førte bilag', value: formatCount(stats.vouchers) },
@@ -522,88 +514,17 @@ export function openBankingRows(stats: OperatorOpenBankingStats): ActivityFact[]
 
 // --- KI analysis deployment metrics (WP8) -------------------------------------------
 
-export const KI_KIND_LABELS: Record<string, string> = {
-  merking: 'Merking',
-  dyp: 'Dyp',
-  revisor: 'KI-revisor',
-  rydding: 'Rydding',
-};
-
-export const KI_STATUS_LABELS: Record<string, string> = {
-  done: 'ferdig',
-  failed: 'feilet',
-  cancelled: 'avbrutt',
-  running: 'kjører',
-  queued: 'i kø',
-};
-
-export const KI_ERROR_CODE_LABELS: Record<string, string> = {
-  ki_turned_off: 'ki_turned_off',
-  ki_unavailable: 'ki_unavailable',
-  internal_error: 'internal_error',
-};
-
-export interface KiWindowRow {
-  period: string;
-  total: string;
-  kinds: string;
-  statuses: string;
-}
-
-function breakdown(counts: Record<string, number>, order: readonly string[], labels: Record<string, string>): string {
-  const keys = [...order, ...Object.keys(counts).filter((k) => !order.includes(k)).sort()];
-  const parts: string[] = [];
-  for (const key of keys) {
-    const count = counts[key] ?? 0;
-    if (count > 0) parts.push(`${formatCount(count)} ${labels[key] ?? key}`);
-  }
-  return parts.length > 0 ? parts.join(' · ') : 'Ingen';
-}
-
-export function kiWindowKinds(window: OperatorKiAnalysisWindowStats): string {
-  return breakdown(window.by_kind, ['merking', 'dyp', 'revisor', 'rydding'], KI_KIND_LABELS);
-}
-
-export function kiWindowStatuses(window: OperatorKiAnalysisWindowStats): string {
-  return breakdown(window.by_status, ['done', 'running', 'queued', 'failed', 'cancelled'], KI_STATUS_LABELS);
-}
-
-export function kiWindowRows(stats: OperatorKiAnalysisStats): KiWindowRow[] {
-  const entries: readonly [string, OperatorKiAnalysisWindowStats][] = [
-    ['Siste 24 timer', stats.last_24h],
-    ['Siste 7 dager', stats.last_7d],
-    ['Siste 30 dager', stats.last_30d],
-  ];
-  return entries.map(([period, win]) => ({
-    period,
-    total: formatCount(win.total),
-    kinds: kiWindowKinds(win),
-    statuses: kiWindowStatuses(win),
-  }));
-}
-
-export function kiFailuresSummary(failures: Record<string, number>): string {
-  const entries = Object.entries(failures)
-    .filter(([, count]) => count > 0)
-    .sort(([a], [b]) => a.localeCompare(b));
-  if (entries.length === 0) return 'Ingen feil';
-  return entries
-    .map(([code, count]) => `${KI_ERROR_CODE_LABELS[code] ?? code}: ${formatCount(count)}`)
-    .join(' · ');
-}
-
-export function kiAnalysisRows(stats: OperatorKiAnalysisStats): ActivityFact[] {
-  return [
-    { label: 'Tokens rapportert (totalt)', value: formatCount(stats.tokens_total) },
-    { label: 'Tokens belastet KI-plan', value: formatCount(stats.tokens_charged) },
-    {
-      label: 'Lagrede rapporter',
-      value: `${formatCount(stats.dyp_reports)} dyp · ${formatCount(stats.revisor_reports)} KI-revisor`,
-    },
-    { label: 'Utelatte avsnitt i dype rapporter', value: formatCount(stats.dropped_paragraphs) },
-    { label: 'Feil etter feilkode', value: kiFailuresSummary(stats.failures_by_code) },
-  ];
-}
+export {
+  KI_KIND_LABELS,
+  KI_STATUS_LABELS,
+  KI_ERROR_CODE_LABELS,
+  type KiWindowRow,
+  kiWindowKinds,
+  kiWindowStatuses,
+  kiWindowRows,
+  kiFailuresSummary,
+  kiAnalysisRows,
+} from './drift_ki_analysis';
 
 // --- Anonymous AI question log (/drift/) --------------------------------------------
 

@@ -1,4 +1,5 @@
 ---
+import DeadlineEmailCard from '../components/DeadlineEmailCard.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
@@ -131,6 +132,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         Bare eier eller administrator kan aktivere, rotere eller deaktivere kalenderlenken.
       </p>
     </div>
+
+    <DeadlineEmailCard compact />
 
     <p class="meta-note" id="register-note" hidden></p>
     <p class="meta-note" id="ske-setup-hint" hidden>
@@ -330,6 +333,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Frister,
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { mountDeadlineEmailPrefs } from '../lib/deadline_email_prefs';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { companyOrgnrLabel, isoDate } from '../lib/format';
   import { distance, placeFor, shiftText, sourceLabel, statusText, toneOf } from '../lib/frister';
@@ -350,6 +354,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const calendarRotateBtn = el<HTMLButtonElement>('#calendar-rotate-btn');
   const calendarRevokeBtn = el<HTMLButtonElement>('#calendar-revoke-btn');
   const calendarCopyBtn = el<HTMLButtonElement>('#calendar-copy-btn');
+  const deadlineEmailPrefs = mountDeadlineEmailPrefs();
 
   let activeCompany: Company | null = null;
 
@@ -409,7 +414,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function render(found: Frister): void {
     const showSource =
-      found.skatteetaten_systembruker_klar || found.skatteetaten_status === 'hentet';
+      found.skatteetaten_systembruker_klar ||
+      found.skatteetaten_status === 'hentet' ||
+      found.skatteetaten_status === 'delvis_hentet';
     kildeColHead.hidden = !showSource;
     show(skeFristerBtn, found.skatteetaten_systembruker_klar);
     show(el('#ske-setup-hint'), !found.skatteetaten_systembruker_klar);
@@ -624,6 +631,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ]);
       render(found);
       renderCalendarStatus(feed);
+      void deadlineEmailPrefs.refresh();
       show(el('#content'), true);
     } catch (error: unknown) {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet fristene.');

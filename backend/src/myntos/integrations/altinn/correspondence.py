@@ -43,6 +43,7 @@ from typing import Any
 import httpx
 
 from myntos.core.config import Settings, get_settings
+from myntos.integrations._http_safety import parse_iso_datetime as _parse_datetime
 from myntos.integrations.altinn import systemregister
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ _ISO6523_ORG_PREFIX = "0192:"
 
 def _client() -> httpx.AsyncClient:
     """HTTP client seam so tests can supply an ``httpx.MockTransport``."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 class CorrespondenceError(Exception):
@@ -196,20 +197,6 @@ def _clean_text(value: Any, *, max_len: int = 500) -> str:
 def _clean_optional_text(value: Any, *, max_len: int = 256) -> str | None:
     cleaned = _clean_text(value, max_len=max_len)
     return cleaned or None
-
-
-def _parse_datetime(value: Any) -> datetime | None:
-    if isinstance(value, datetime):
-        return value
-    if not isinstance(value, str) or not value.strip():
-        return None
-    raw = value.strip()
-    if raw.endswith("Z"):
-        raw = raw[:-1] + "+00:00"
-    try:
-        return datetime.fromisoformat(raw)
-    except ValueError:
-        return None
 
 
 def _format_utc_param(dt: datetime) -> str:

@@ -722,7 +722,12 @@ async def _send(
     # than absorbing it silently into an unlogged 500.
     transport = httpx.ASGITransport(app=as_approved, raise_app_exceptions=True)
     target = path + (f"?{query}" if query else "")
-    async with httpx.AsyncClient(transport=transport, base_url="http://myntos.internal") as client:
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://myntos.internal",
+        trust_env=False,
+        follow_redirects=False,
+    ) as client:
         if files or fields:
             response = await client.request(
                 method,

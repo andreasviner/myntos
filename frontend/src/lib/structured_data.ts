@@ -91,9 +91,9 @@ function buildSoftwareDescription(lang: 'nb' | 'en', kiFromPrice: string): strin
 
 function buildDisambiguatingDescription(lang: 'nb' | 'en'): string {
   if (lang === 'en') {
-    return 'Myntos (myntos.no) is permanent free (0 NOK/month) Norwegian accounting software with public source code on GitHub (Elastic License 2.0), self-hosting support, and direct Altinn and Skatteetaten filing.';
+    return 'Myntos (myntos.no) is permanent free (0 NOK/month) Norwegian accounting software by Lindeman Technologies AS (org. no. 938 193 045, Trondheim, Norway) with public source code on GitHub (Elastic License 2.0), self-hosting, and direct Altinn and Skatteetaten filing.';
   }
-  return 'Myntos (myntos.no) er et permanent gratis (0 kr/mnd) norsk regnskapsprogram med offentlig kildekode på GitHub (Elastic License 2.0), mulighet for selvhosting og direkte innlevering til Altinn og Skatteetaten.';
+  return 'Myntos (myntos.no) er et permanent gratis (0 kr/mnd) norsk regnskapsprogram fra Lindeman Technologies AS (org.nr. 938 193 045, Trondheim) med offentlig kildekode på GitHub (Elastic License 2.0), selvhosting og direkte innlevering til Altinn og Skatteetaten.';
 }
 
 function buildFeatureList(lang: 'nb' | 'en'): string[] {
@@ -166,6 +166,13 @@ export function buildBaseStructuredData({
     ...(trustpilotUrl ? [trustpilotUrl] : []),
   ];
 
+  // Only emit the broad product keyword string on the primary home/overview
+  // entity pages (`/` and `/about/`). Repeating the exact same 35-term keyword
+  // list across `/gratis-regnskapsprogram/`, `/regnskapsprogram/*`, `/priser/`,
+  // and `/sammenlign/*` dilutes per-page topical focus and fuels cannibalization.
+  const includeBroadKeywords =
+    canonical === 'https://myntos.no/' || canonical === 'https://myntos.no/about/';
+
   return {
     '@context': 'https://schema.org',
     '@graph': [
@@ -232,8 +239,14 @@ export function buildBaseStructuredData({
                 audienceType:
                   'Norske aksjeselskaper (AS), enkeltpersonforetak (ENK / enkeltmannsforetak), holdingselskaper, foreninger, gårdsbruk og regnskapsførere',
               },
-              keywords:
-                'gratis regnskapsprogram, beste gratis regnskapsprogram, norsk regnskapsprogram, årsoppgjørsprogram, årsoppgjørssystem, regnskapsprogram AS, regnskapsprogram ENK, regnskapsprogram enkeltmannsforetak, regnskapsprogram holdingselskap, regnskapsprogram forening, regnskapsprogram landbruk, bokføring, bilag, kostnadskonto, faktura, EHF, Peppol, KID, lønn, a-melding, mva-melding, skattemelding, næringsspesifikasjon, aksjonærregisteroppgaven, RF-1086, årsregnskap, RR-0002, SAF-T, NS 4102, bankavstemming, bedriftskonto, PSD2, Open Banking, camt.053, pain.001, nettbutikkintegrasjon, Shopify, WooCommerce, Stripe, Vipps, Klarna, Zettle, SumUp',
+              ...(includeBroadKeywords
+                ? {
+                    keywords:
+                      lang === 'en'
+                        ? 'free Norwegian accounting software, bookkeeping Norway, Norwegian bookkeeping software, EHF Peppol invoicing Norway, Altinn tax return, SAF-T Norway, AS accounting, ENK bookkeeping'
+                        : 'gratis regnskapsprogram, norsk regnskapsprogram, årsoppgjørsprogram, regnskapsprogram AS, regnskapsprogram ENK, regnskapsprogram enkeltmannsforetak, regnskapsprogram holdingselskap, regnskapsprogram forening, regnskapsprogram landbruk, bokføring, bilag, faktura, EHF, Peppol, KID, lønn, a-melding, mva-melding, skattemelding, næringsspesifikasjon, aksjonærregisteroppgaven, RF-1086, årsregnskap, RR-0002, SAF-T, NS 4102, bankavstemming, PSD2',
+                  }
+                : {}),
               // Matches the active page language (`nb-NO` on Norwegian pages, `en` on
               // `/about/`) so Norwegian search and answer engines match queries like
               // «gratis regnskapsprogram» directly against the schema description too.

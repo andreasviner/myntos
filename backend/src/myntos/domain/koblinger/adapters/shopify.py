@@ -15,10 +15,14 @@ Two sync granularities:
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import hmac
+import re
+from collections.abc import Sequence
 from datetime import date, timedelta
 from decimal import InvalidOperation
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 import httpx
 
@@ -41,11 +45,11 @@ from myntos.domain.koblinger.adapters.base import (
     FieldOption,
     fetch_bounded_bytes,
     fetch_bounded_response,
-    normalize_shopify_domain,
     oslo_date_range_to_utc,
     parse_decimal_json,
     require_non_empty,
     to_oslo_date,
+    validate_external_https_url,
     verify_hmac_sha256_base64,
 )
 from myntos.domain.koblinger.canonical import (
@@ -71,6 +75,28 @@ _SHOPIFY_PAGE_LIMIT = 250
 _SHOPIFY_MAX_PAGES = 40
 _SHOPIFY_LATE_PAYMENT_LOOKBACK_DAYS = 30
 _SHOPIFY_MAX_BACKFILL_DAYS = 14
+_SHOPIFY_SUBDOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def normalize_shopify_domain(raw: str) -> str:
+    """Normalize and strictly validate a Shopify ``*.myshopify.com`` shop domain."""
+    cleaned = raw.strip().lower()
+    if "://" in cleaned:
+        parsed = urlparse(cleaned)
+        cleaned = (parsed.hostname or "").lower()
+    cleaned = cleaned.split("/", 1)[0].strip()
+    if cleaned and "." not in cleaned:
+        cleaned = f"{cleaned}.myshopify.com"
+    if not cleaned.endswith(".myshopify.com") or len(cleaned) <= len(".myshopify.com"):
+        raise InvalidConnectorConfigError(
+            "Shopify-domenet må være på formen «din-butikk.myshopify.com»"
+        )
+    sub = cleaned[: -len(".myshopify.com")]
+    if not _SHOPIFY_SUBDOMAIN_RE.match(sub):
+        raise InvalidConnectorConfigError("ugyldig Shopify-butikknavn")
+    # Pass through SSRF validator as full HTTPS URL for defense in depth.
+    validate_external_https_url(f"https://{cleaned}", label="Shopify-domene")
+    return cleaned
 
 
 class ShopifyAdapter(BaseConnectorAdapter):
@@ -156,7 +182,12 @@ class ShopifyAdapter(BaseConnectorAdapter):
                 ),
             ),
         ),
+        day_event_prefix="shopify_day_",
+        order_event_prefix="shopify_order_",
     )
+
+    def produces_daily_aggregates(self, config: dict[str, Any]) -> bool:
+        return config.get("sync_mode") != "payouts"
 
     def oauth_configured(self, settings: Settings) -> bool:
         return bool(
@@ -661,6 +692,36 @@ class ShopifyAdapter(BaseConnectorAdapter):
             }
         )
         return f"https://{domain}/admin/oauth/authorize?{params}"
+
+    def verify_oauth_callback(
+        self,
+        *,
+        settings: Settings,
+        query: Sequence[tuple[str, str]],
+        config: dict[str, Any],
+    ) -> None:
+        """Verify Shopify's mandatory callback ``shop`` and ``hmac`` parameters (fail-closed)."""
+        secret = settings.shopify_client_secret.get_secret_value().strip()
+        if not secret:
+            raise ConnectorAuthError("Shopify OAuth-hemmelighet er ikke konfigurert")
+        params = dict(query)
+        shop_param = params.get("shop", "").strip()
+        if not shop_param:
+            raise ConnectorAuthError("Shopify callback mangler shop-parameter")
+        expected_shop = normalize_shopify_domain(str(config.get("shop_domain") or ""))
+        if normalize_shopify_domain(shop_param) != expected_shop:
+            raise ConnectorAuthError("Shopify callback shop-domene samsvarer ikke")
+        provided_hmac = params.get("hmac", "").strip().lower()
+        if not provided_hmac:
+            raise ConnectorAuthError("Shopify callback mangler HMAC-signatur")
+        message = urlencode(sorted((k, v) for k, v in query if k not in {"hmac", "signature"}))
+        expected = (
+            hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256)
+            .hexdigest()
+            .encode("ascii")
+        )
+        if not hmac.compare_digest(expected, provided_hmac.encode("utf-8")):
+            raise ConnectorAuthError("ugyldig Shopify OAuth HMAC-signatur")
 
     async def exchange_oauth_code(
         self,

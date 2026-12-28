@@ -146,7 +146,10 @@ async def _link(
     user_id: int | None,
 ) -> BankStatementLine:
     owner = await db.scalar(
-        select(BankStatementLine.id).where(BankStatementLine.transaction_pk == voucher.id)
+        select(BankStatementLine.id).where(
+            BankStatementLine.company_id == line.company_id,
+            BankStatementLine.transaction_pk == voucher.id,
+        )
     )
     if owner is not None and owner != line.id:
         raise VoucherAlreadyMatchedError(
@@ -154,7 +157,8 @@ async def _link(
         )
     multi_owner = await db.scalar(
         select(BankLineVoucherMatch.bank_line_id).where(
-            BankLineVoucherMatch.transaction_pk == voucher.id
+            BankLineVoucherMatch.company_id == line.company_id,
+            BankLineVoucherMatch.transaction_pk == voucher.id,
         )
     )
     if multi_owner is not None:
@@ -163,7 +167,8 @@ async def _link(
         )
     split_owner = await db.scalar(
         select(BankVoucherSplitLine.bank_line_id).where(
-            BankVoucherSplitLine.transaction_pk == voucher.id
+            BankVoucherSplitLine.company_id == line.company_id,
+            BankVoucherSplitLine.transaction_pk == voucher.id,
         )
     )
     if split_owner is not None:
@@ -171,7 +176,10 @@ async def _link(
             f"bilag {voucher.transaction_id} er allerede avstemt mot flere banklinjer"
         )
     transfer_owner = await db.scalar(
-        select(BankLineTransferPair.id).where(BankLineTransferPair.transaction_pk == voucher.id)
+        select(BankLineTransferPair.id).where(
+            BankLineTransferPair.company_id == line.company_id,
+            BankLineTransferPair.transaction_pk == voucher.id,
+        )
     )
     if transfer_owner is not None:
         raise VoucherAlreadyMatchedError(
@@ -209,6 +217,12 @@ async def confirm_match(
     line = await get_line(db, company=company, line_pk=line_pk, for_update=True)
     if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
+    await _assert_line_period_open(
+        db,
+        company=company,
+        on=line.booking_date,
+        action="banklinjen kan avstemmes",
+    )
     voucher = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
     await _assert_explains(db, line, voucher)
     linked = await _link(db, line, voucher, kind=MATCH_CONFIRMED, user_id=user_id)
@@ -412,28 +426,32 @@ async def match_multiple_vouchers(
     already_single = set(
         await db.scalars(
             select(BankStatementLine.transaction_pk).where(
-                BankStatementLine.transaction_pk.in_(unique_pks)
+                BankStatementLine.company_id == company.id,
+                BankStatementLine.transaction_pk.in_(unique_pks),
             )
         )
     )
     already_multi = set(
         await db.scalars(
             select(BankLineVoucherMatch.transaction_pk).where(
-                BankLineVoucherMatch.transaction_pk.in_(unique_pks)
+                BankLineVoucherMatch.company_id == company.id,
+                BankLineVoucherMatch.transaction_pk.in_(unique_pks),
             )
         )
     )
     already_split = set(
         await db.scalars(
             select(BankVoucherSplitLine.transaction_pk).where(
-                BankVoucherSplitLine.transaction_pk.in_(unique_pks)
+                BankVoucherSplitLine.company_id == company.id,
+                BankVoucherSplitLine.transaction_pk.in_(unique_pks),
             )
         )
     )
     already_transfer = set(
         await db.scalars(
             select(BankLineTransferPair.transaction_pk).where(
-                BankLineTransferPair.transaction_pk.in_(unique_pks)
+                BankLineTransferPair.company_id == company.id,
+                BankLineTransferPair.transaction_pk.in_(unique_pks),
             )
         )
     )

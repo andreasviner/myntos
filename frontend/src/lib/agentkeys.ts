@@ -153,7 +153,7 @@ const STOPPED_BECAUSE: Record<string, string> = {
 };
 
 /** What the list says about a key's state, in a few words. */
-export function stateLabel(key: AgentKey): string {
+export function stateLabel(key: Pick<AgentKey, 'state' | 'revoked_reason'>): string {
   switch (key.state) {
     case 'waiting':
       return 'Venter på agenten';
@@ -167,7 +167,7 @@ export function stateLabel(key: AgentKey): string {
 }
 
 /** Whether a key is still something a person might want to stop. */
-export function isLive(key: AgentKey): boolean {
+export function isLive(key: Pick<AgentKey, 'state'>): boolean {
   return key.state === 'waiting' || key.state === 'active';
 }
 

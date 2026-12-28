@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -339,15 +339,23 @@ class InitiatePsd2SupplierInvoicesRequest(BaseModel):
     """Initiate live PSD2 payment(s) for one or more open supplier invoices."""
 
     supplier_invoice_ids: list[int] = Field(min_length=1, max_length=500)
-    amounts: dict[int, Decimal] = Field(default_factory=dict)
-    creditor_accounts: dict[int, str] = Field(default_factory=dict)
-    creditor_bics: dict[int, str] = Field(default_factory=dict)
-    creditor_countries: dict[int, str] = Field(default_factory=dict)
+    amounts: dict[int, Decimal] = Field(default_factory=dict, max_length=500)
+    creditor_accounts: dict[int, Annotated[str, Field(max_length=34)]] = Field(
+        default_factory=dict, max_length=500
+    )
+    creditor_bics: dict[int, Annotated[str, Field(max_length=16)]] = Field(
+        default_factory=dict, max_length=500
+    )
+    creditor_countries: dict[int, Annotated[str, Field(max_length=8)]] = Field(
+        default_factory=dict, max_length=500
+    )
     # Optional per-invoice plain payment message overrides (supplier_invoice_id -> message).
     # Supplying a message (or listing an invoice id in ``use_message_instead_of_kid``)
     # sends an unstructured payment message instead of OCR/KID when a recipient account
     # does not hold an active Nets OCR agreement.
-    messages: dict[int, str] = Field(default_factory=dict)
+    messages: dict[int, Annotated[str, Field(max_length=255)]] = Field(
+        default_factory=dict, max_length=500
+    )
     use_message_instead_of_kid: list[int] = Field(default_factory=list, max_length=500)
     due_date: date | None = None
     connected_account_id: int | None = Field(default=None, ge=1)

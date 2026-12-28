@@ -16,7 +16,7 @@ from myntos.api.files import file_response
 from myntos.core.clock import oslo_today
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import kontoplan, report_csv
-from myntos.domain.ledger.errors import InvalidAccountNumberError
+from myntos.domain.ledger.errors import InvalidAccountNumberError, InvalidGroupingError
 from myntos.domain.ledger.models import AccountType
 from myntos.saft import codes
 
@@ -96,8 +96,18 @@ class DefaultGroupingResponse(BaseModel):
     grouping_code: str
 
 
-async def _response(db: DbSession, context: CurrentCompany, year: int) -> KontoplanResponse:
+async def _response(
+    db: DbSession,
+    context: CurrentCompany,
+    year: int,
+    *,
+    active_only: bool = False,
+    klasse: int | None = None,
+    sok: str | None = None,
+) -> KontoplanResponse:
     views = await kontoplan.list_accounts(db, company=context.company, year=year)
+    if active_only or klasse is not None or (sok is not None and sok.strip()):
+        views = _filter_account_views(views, active_only=active_only, klasse=klasse, sok=sok)
     closed = await kontoplan.is_closed(db, company=context.company, year=year)
     return KontoplanResponse(
         year=year,
@@ -209,22 +219,14 @@ async def get_kontoplan(
     display_year = await kontoplan.resolve_display_year(
         db, company=context.company, requested_year=aar
     )
-    response = await _response(db, context, display_year)
-    accounts = response.accounts
-    if active_only:
-        accounts = [acc for acc in accounts if acc.is_active]
-    if klasse is not None:
-        prefix = str(klasse)
-        accounts = [acc for acc in accounts if acc.number.startswith(prefix)]
-    if sok is not None and sok.strip():
-        needle = sok.strip().lower()
-        accounts = [
-            acc
-            for acc in accounts
-            if needle in acc.number.lower() or needle in acc.description.lower()
-        ]
-    response.accounts = accounts
-    return response
+    return await _response(
+        db,
+        context,
+        display_year,
+        active_only=active_only,
+        klasse=klasse,
+        sok=sok,
+    )
 
 
 @router.get("/companies/{company_id}/kontoplan/csv", openapi_extra=KEY_READ)
@@ -351,6 +353,10 @@ async def create_account(
     contain. Undoable while nothing is posted to it: delete it again.
     """
     require_permission(context.membership.role, Permission.LEDGER_CHART)
+    if (payload.grouping_category is None) != (payload.grouping_code is None):
+        raise InvalidGroupingError(
+            "oppgi både grupperingskategori og grupperingskode, eller utelat begge"
+        )
     grouping = None
     if payload.grouping_category is not None and payload.grouping_code is not None:
         grouping = (payload.grouping_category, payload.grouping_code)

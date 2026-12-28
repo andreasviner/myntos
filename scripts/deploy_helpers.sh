@@ -6,10 +6,11 @@
 die()  { echo "error: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 run()  { if [ "${DRY_RUN:-0}" = 1 ]; then echo "   would run: $*"; else "$@"; fi; }
+sq()   { printf '%q' "$1"; }
 
 remote_exec() {
   if [ "${IS_REMOTE:-1}" = 1 ]; then
-    ssh "$DEPLOY_HOST" 'bash -se' <<< "$1"
+    ssh -- "$DEPLOY_HOST" 'bash -se' <<< "$1"
   else
     bash -se <<< "$1"
   fi
@@ -55,12 +56,12 @@ check_git_cleanliness() {
   if [ "$dirty_count" -gt 0 ]; then
     if [ "$dry_run" = 1 ]; then
       echo "   WARNING: $label working tree has $dirty_count uncommitted file(s); live deploy refuses dirty trees unless --allow-dirty is passed."
-      git -C "$dir" status --short | head -n 10 | sed 's/^/     /'
+      git -C "$dir" status --short | sed -n '1,10s/^/     /p'
     elif [ "$allow_dirty" = 1 ]; then
       echo "   WARNING: deploying dirty $label working tree ($dirty_count uncommitted file(s)) due to --allow-dirty."
     else
       echo "Uncommitted files in $label ($dirty_count):" >&2
-      git -C "$dir" status --short | head -n 15 | sed 's/^/  /' >&2
+      git -C "$dir" status --short | sed -n '1,15s/^/  /p' >&2
       die "Refusing to deploy dirty $label working tree ($dirty_count uncommitted file(s)). Commit/stash changes or pass --allow-dirty."
     fi
   fi
@@ -168,23 +169,24 @@ check_remote_migration_immutability() {
     return 0
   fi
 
-  local py_bin has_remote tmp_dir rc
+  local py_bin has_remote rc q_remote_versions
   py_bin="$(local_python)"
-  has_remote="$(ssh "$DEPLOY_HOST" "if [ -d '$remote_versions' ]; then echo yes; else echo no; fi")"
+  q_remote_versions="$(sq "$remote_versions")"
+  has_remote="$(ssh -- "$DEPLOY_HOST" "if [ -d $q_remote_versions ]; then echo yes; else echo no; fi")"
   if [ "$has_remote" != "yes" ]; then
     echo "   (no existing remote $label migrations dir; skipping immutability check)"
     return 0
   fi
 
-  tmp_dir="$(mktemp -d)"
   rc=0
-  ssh "$DEPLOY_HOST" "tar -C '$remote_versions' --exclude='__pycache__' --exclude='*.pyc' -cf - ." \
-    | tar -C "$tmp_dir" -xf - || rc=$?
-  if [ "$rc" = 0 ]; then
+  (
+    tmp_dir="$(mktemp -d)"
+    trap 'rm -rf "$tmp_dir"' EXIT
+    ssh -- "$DEPLOY_HOST" "tar -C $q_remote_versions --exclude='__pycache__' --exclude='*.pyc' -cf - ." \
+      | tar -C "$tmp_dir" -xf -
     "$py_bin" -m myntos.db.verify_schema --fingerprint-migrations "$tmp_dir" \
-      | "$py_bin" -m myntos.db.verify_schema --check-immutable - "$local_versions" || rc=$?
-  fi
-  rm -rf "$tmp_dir"
+      | "$py_bin" -m myntos.db.verify_schema --check-immutable - "$local_versions"
+  ) || rc=$?
   if [ "$rc" != 0 ]; then
     die "Aborted before sync: deployed $label migration(s) changed locally (pass --allow-migration-edit only for an intentional override)."
   fi
@@ -215,17 +217,24 @@ snapshot_remote_release() {
   local script
   script=$(cat <<EOF
 set -euo pipefail
-mkdir -p "$backup_dir"
-marker_healthy="$remote_myntos/.release-healthy"
-marker_wip="$remote_myntos/.deploy-in-progress"
-meta_file="$backup_dir/prev-release.meta"
+r_base=$(sq "$remote_base")
+r_myntos=$(sq "$remote_myntos")
+r_ki=$(sq "$remote_ki")
+r_has_ki=$(sq "$has_ki")
+r_backup=$(sq "$backup_dir")
+r_api=$(sq "$local_api")
+r_archive=$(sq "$archive")
+mkdir -p "\$r_backup"
+marker_healthy="\$r_myntos/.release-healthy"
+marker_wip="\$r_myntos/.deploy-in-progress"
+meta_file="\$r_backup/prev-release.meta"
 
 can_snapshot=0
 if [ -f "\$marker_healthy" ] && [ ! -f "\$marker_wip" ]; then
   can_snapshot=1
 elif [ ! -f "\$marker_wip" ] \
   && ! grep -q '^verified_healthy=1$' "\$meta_file" 2>/dev/null \
-  && curl -fsS --max-time 3 "$local_api/api/v1/health" >/dev/null 2>&1; then
+  && curl -fsS --max-time 3 "\$r_api/api/v1/health" >/dev/null 2>&1; then
   echo "   (bootstrapping verified rollback snapshot from currently healthy running release)"
   can_snapshot=1
 fi
@@ -240,23 +249,24 @@ if [ "\$can_snapshot" = 1 ]; then
     myntos/backend/migrations \
     myntos/docs/agents \
     myntos/.deployed-commit; do
-    [ -e "$remote_base/\$rel" ] && targets+=("\$rel")
+    [ -e "\$r_base/\$rel" ] && targets+=("\$rel")
   done
-  if [ "$has_ki" = 1 ]; then
+  if [ "\$r_has_ki" = 1 ]; then
     for rel in \
       myntos-ki/src \
       myntos-ki/pyproject.toml \
       myntos-ki/uv.lock \
       myntos-ki/alembic.ini \
       myntos-ki/migrations; do
-      [ -e "$remote_base/\$rel" ] && targets+=("\$rel")
+      [ -e "\$r_base/\$rel" ] && targets+=("\$rel")
     done
   fi
   if [ "\${#targets[@]}" -eq 0 ]; then
     echo "   (nothing deployed yet on target; skipping pre-sync snapshot)"
   else
-    tmp_archive="$archive.tmp.\$\$"
-    tar -C "$remote_base" \
+    tmp_archive="\$(mktemp "\$r_backup/.prev-release.tar.gz.tmp.XXXXXX")"
+    trap 'rm -f "\$tmp_archive"' EXIT
+    tar -C "\$r_base" \
       --exclude='__pycache__' \
       --exclude='*.pyc' \
       --exclude='.env' \
@@ -265,26 +275,27 @@ if [ "\$can_snapshot" = 1 ]; then
       --exclude='*.db' \
       --exclude='*.db-*' \
       -czf "\$tmp_archive" "\${targets[@]}"
-    mv -f "\$tmp_archive" "$archive"
+    mv -f "\$tmp_archive" "\$r_archive"
+    trap - EXIT
     {
       echo "verified_healthy=1"
       echo "snapshot_utc=\$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-      if [ -f "$remote_myntos/.deployed-commit" ]; then
-        cat "$remote_myntos/.deployed-commit"
+      if [ -f "\$r_myntos/.deployed-commit" ]; then
+        cat "\$r_myntos/.deployed-commit"
       fi
     } > "\$meta_file"
-    echo "   verified snapshot saved: $archive"
+    echo "   verified snapshot saved: \$r_archive"
   fi
 else
   echo "   WARNING: On-disk release is not marked healthy (or prior deploy was interrupted)."
-  if [ -f "$archive" ]; then
-    echo "   Preserving existing last-known-good snapshot at $archive."
+  if [ -f "\$r_archive" ]; then
+    echo "   Preserving existing last-known-good snapshot at \$r_archive."
   else
     echo "   No prior verified snapshot exists; proceeding without overwriting archive."
   fi
 fi
 
-mkdir -p "$remote_myntos"
+mkdir -p "\$r_myntos"
 rm -f "\$marker_healthy"
 printf 'started_utc=%s\n' "\$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "\$marker_wip"
 EOF
@@ -307,43 +318,53 @@ emit_remote_restore_function() {
   local local_api="$7"
 
   cat <<EOF
+_RB_BASE=$(sq "$remote_base")
+_RB_MYNTOS=$(sq "$remote_myntos")
+_RB_KI=$(sq "$remote_ki")
+_RB_HAS_KI=$(sq "$has_ki")
+_RB_BACKUP=$(sq "$backup_dir")
+_RB_SERVICE=$(sq "$service")
+_RB_API=$(sq "$local_api")
+
 mark_release_healthy() {
-  rm -f "$remote_myntos/.deploy-in-progress"
+  rm -f "\$_RB_MYNTOS/.deploy-in-progress"
   {
     echo "healthy_utc=\$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    if [ -f "$remote_myntos/.deployed-commit" ]; then
-      cat "$remote_myntos/.deployed-commit"
+    if [ -f "\$_RB_MYNTOS/.deployed-commit" ]; then
+      cat "\$_RB_MYNTOS/.deployed-commit"
     fi
-  } > "$remote_myntos/.release-healthy"
+  } > "\$_RB_MYNTOS/.release-healthy"
 }
 
 restore_release_code() {
-  local archive="$backup_dir/prev-release.tar.gz"
+  local archive="\$_RB_BACKUP/prev-release.tar.gz"
   if [ ! -f "\$archive" ]; then
     echo "ERROR: No rollback snapshot found at \$archive" >&2
     return 1
   fi
   echo "--> Restoring previous verified backend snapshot from \$archive (preserving .env, secrets/, data/)"
-  if [ -f "$backup_dir/prev-release.meta" ]; then
-    sed 's/^/   /' "$backup_dir/prev-release.meta"
+  if [ -f "\$_RB_BACKUP/prev-release.meta" ]; then
+    sed 's/^/   /' "\$_RB_BACKUP/prev-release.meta"
   fi
-  rm -rf "$remote_myntos/backend/src" "$remote_myntos/backend/migrations" "$remote_myntos/docs/agents"
-  if [ "$has_ki" = 1 ]; then
-    rm -rf "$remote_ki/src" "$remote_ki/migrations"
+  [ -n "\$_RB_MYNTOS" ] && [ "\$_RB_MYNTOS" != "/" ] || { echo "ERROR: Invalid restore dir: '\$_RB_MYNTOS'" >&2; return 1; }
+  rm -rf "\$_RB_MYNTOS/backend/src" "\$_RB_MYNTOS/backend/migrations" "\$_RB_MYNTOS/docs/agents"
+  if [ "\$_RB_HAS_KI" = 1 ]; then
+    [ -n "\$_RB_KI" ] && [ "\$_RB_KI" != "/" ] || { echo "ERROR: Invalid KI restore dir: '\$_RB_KI'" >&2; return 1; }
+    rm -rf "\$_RB_KI/src" "\$_RB_KI/migrations"
   fi
-  tar -C "$remote_base" -xzf "\$archive"
+  tar -C "\$_RB_BASE" -xzf "\$archive"
 
   echo "--> Re-syncing Python dependencies for restored release"
-  if [ "$has_ki" = 1 ]; then
-    (cd "$remote_ki" && uv sync --frozen --no-dev)
+  if [ "\$_RB_HAS_KI" = 1 ]; then
+    (cd "\$_RB_KI" && uv sync --frozen --no-dev)
   else
-    (cd "$remote_myntos/backend" && uv sync --frozen --no-dev)
+    (cd "\$_RB_MYNTOS/backend" && uv sync --frozen --no-dev)
   fi
 }
 
 restore_pre_restart_release() {
   restore_release_code
-  if curl -fsS --max-time 3 "$local_api/api/v1/health" >/dev/null 2>&1; then
+  if curl -fsS --max-time 3 "\$_RB_API/api/v1/health" >/dev/null 2>&1; then
     mark_release_healthy
     echo "   Pre-restart restore complete; untouched running service is still healthy."
   else
@@ -356,20 +377,20 @@ restore_pre_restart_release() {
 restore_release_snapshot() {
   restore_release_code
 
-  echo "--> Restarting $service after rollback"
-  sudo systemctl restart "$service"
+  echo "--> Restarting \$_RB_SERVICE after rollback"
+  sudo systemctl restart "\$_RB_SERVICE"
   local rb_ok=0
   for _ in \$(seq 1 30); do
-    if curl -fsS --max-time 2 "$local_api/api/v1/health" >/dev/null 2>&1; then rb_ok=1; break; fi
+    if curl -fsS --max-time 2 "\$_RB_API/api/v1/health" >/dev/null 2>&1; then rb_ok=1; break; fi
     sleep 1
   done
   if [ "\$rb_ok" != 1 ]; then
-    echo "ERROR: Service $service failed health check even after rollback! Recent logs:" >&2
-    sudo journalctl -u "$service" -n 30 --no-pager >&2 || true
+    echo "ERROR: Service \$_RB_SERVICE failed health check even after rollback! Recent logs:" >&2
+    sudo journalctl -u "\$_RB_SERVICE" -n 30 --no-pager >&2 || true
     return 1
   fi
   mark_release_healthy
-  echo "   Rollback health OK: \$(curl -fsS "$local_api/api/v1/health")"
+  echo "   Rollback health OK: \$(curl -fsS "\$_RB_API/api/v1/health")"
   echo "   Note: any forward Alembic DB migrations already applied remain in place (migrations are forward-only)."
   return 0
 }

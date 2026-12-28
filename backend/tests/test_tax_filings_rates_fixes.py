@@ -322,8 +322,6 @@ def test_foreign_travel_2027_marked_provisional(client: TestClient) -> None:
     assert table_2026.foreign_provisional is False
     assert table_2027.provisional is False
     assert table_2027.foreign_provisional is True
-    assert reise_rates.foreign_rates_provisional(2026) is False
-    assert reise_rates.foreign_rates_provisional(2027) is True
 
     foreign_table_2026, entries_2026 = reise_rates.list_foreign_diett_rates(2026)
     foreign_table_2027, entries_2027 = reise_rates.list_foreign_diett_rates(2027)

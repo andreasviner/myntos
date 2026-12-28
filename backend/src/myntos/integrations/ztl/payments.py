@@ -18,7 +18,7 @@ from .errors import (
     _safe_path_segment,
     _translate_field_errors,
 )
-from .transport import _ZtlTransportBase
+from .transport import MAX_PROGRESS_PDF_BYTES, _parse_json_decimal, _ZtlTransportBase
 from .types import (
     PsuContext,
     ZtlApprovalResult,
@@ -139,6 +139,7 @@ class _ZtlPaymentsMixin(_ZtlTransportBase):
             f"/api/v2/payments/{_safe_path_segment(payment_id, label='betalings-ID')}/progress-pdf",
             action_nb="henting av betalingsbevis (PDF)",
             expect_bytes=True,
+            max_bytes=MAX_PROGRESS_PDF_BYTES,
         )
         if not isinstance(raw, (bytes, bytearray)) or not bytes(raw).startswith(b"%PDF"):
             raise OpenBankingRemoteError(
@@ -223,8 +224,8 @@ class _ZtlPaymentsMixin(_ZtlTransportBase):
             )
         if 200 <= response.status_code < 300:
             try:
-                raw: Any = response.json()
-            except ValueError as error:
+                raw: Any = _parse_json_decimal(response.content)
+            except (UnicodeDecodeError, ValueError, RecursionError) as error:
                 raise OpenBankingRemoteError(
                     "ZTL Payment returnerte et uleselig svar ved mottakerkontroll."
                 ) from error

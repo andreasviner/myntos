@@ -1,0 +1,161 @@
+---
+/**
+ * Nøkkeltall: hovedkortene, periodesammendraget, standardgrafene, fordelingen og
+ * linjene bak tallene. Alt fylles av `lib/analyse_page/`, og skjeletter holder
+ * plassen mens data hentes.
+ */
+import Mascot from '../Mascot.astro';
+---
+
+<div class="an-problem" id="an-problem" role="alert" hidden></div>
+
+<div id="an-results" aria-busy="true" data-first>
+  <section class="an-answer" id="an-answer" aria-labelledby="an-sentence">
+    <dl class="an-figures" id="an-figures">
+      {
+        ['Inntekter', 'Kostnader', 'Resultat før skatt'].map((name) => (
+          <div class="an-kpi-tile">
+            <dt>{name}</dt>
+            <dd class="an-figure">
+              <span class="skeleton" style="--skeleton-width: 9rem" />
+            </dd>
+            <dd class="an-change">
+              <span class="skeleton" style="--skeleton-width: 11rem" />
+            </dd>
+          </div>
+        ))
+      }
+    </dl>
+
+    <div class="an-summary">
+      <h3 class="an-sentence" id="an-sentence" aria-live="polite">
+        <span class="skeleton" style="--skeleton-width: 72%"></span>
+      </h3>
+      <div class="an-more" id="an-more"></div>
+      <p class="an-hours" id="an-hours" data-no-translate hidden></p>
+      <p class="an-dates" id="an-dates" data-no-translate></p>
+    </div>
+
+    <ul class="an-caveats" id="an-caveats" hidden></ul>
+    <div class="an-reading" id="an-reading-documents" hidden></div>
+    <div class="an-way" id="an-way" hidden></div>
+    <div class="an-topic-save" id="an-topic-save" hidden></div>
+  </section>
+
+  <div class="card empty-box empty-box-compact" id="an-period-empty" hidden>
+    <Mascot pose="tom" width={100} />
+    <h3 class="card-title">Ingen bilag i perioden</h3>
+    <p id="an-period-empty-text" data-no-translate></p>
+    <div class="empty-box-actions" id="an-period-empty-actions"></div>
+  </div>
+
+  {/* Standardgrafer i oversiktsvisning: inntekter, kostnader, resultat og fordeling. */}
+  <div class="an-std-grid" id="an-overview-charts">
+    <section class="card an-std-card">
+      <div class="an-std-chart" id="an-std-income">
+        <div class="an-chart-placeholder" aria-hidden="true">
+          {
+            [42, 56, 68, 58, 76, 82, 44, 64, 78, 88, 94, 80].map((height) => (
+              <span class="skeleton" style={`height: ${height}%`} />
+            ))
+          }
+        </div>
+      </div>
+    </section>
+
+    <section class="card an-std-card">
+      <div class="an-std-chart" id="an-std-costs">
+        <div class="an-chart-placeholder" aria-hidden="true">
+          {
+            [48, 52, 50, 56, 62, 74, 52, 58, 66, 70, 76, 68].map((height) => (
+              <span class="skeleton" style={`height: ${height}%`} />
+            ))
+          }
+        </div>
+      </div>
+    </section>
+
+    <section class="card an-std-card" id="an-std-result-card">
+      <div class="an-std-chart" id="an-std-result">
+        <div class="an-chart-placeholder" aria-hidden="true">
+          {
+            [36, 48, 60, 52, 66, 72, 34, 58, 68, 80, 86, 74].map((height) => (
+              <span class="skeleton" style={`height: ${height}%`} />
+            ))
+          }
+        </div>
+      </div>
+    </section>
+
+    <section class="card an-std-card an-std-split-card">
+      <div class="an-std-split-head">
+        <span class="an-std-split-label">Fordeling</span>
+        <div class="an-segments" id="an-std-split-switch" role="group" aria-label="Fordeling for kostnader eller inntekter" hidden></div>
+      </div>
+      <div class="an-std-chart" id="an-std-split">
+        <div class="an-chart-placeholder" aria-hidden="true">
+          {
+            [82, 64, 48, 36, 28, 22].map((height) => (
+              <span class="skeleton" style={`height: ${height}%`} />
+            ))
+          }
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="card an-money" id="an-money" aria-labelledby="an-money-title">
+    <div class="an-money-head">
+      <h3 id="an-money-title">Hva gikk pengene til?</h3>
+      <div class="an-segments" id="an-sides" role="group" aria-label="Kostnader eller inntekter" hidden></div>
+    </div>
+    <div class="an-money-grid">
+      <div class="an-chart" id="an-chart" hidden>
+        <div class="an-chart-placeholder" aria-hidden="true">
+          {
+            [46, 62, 38, 74, 55, 84, 48, 66, 92, 58, 70, 80].map((height) => (
+              <span class="skeleton" style={`height: ${height}%`} />
+            ))
+          }
+        </div>
+      </div>
+      <div class="an-split">
+        <div class="an-tabs" id="an-groupings" role="group" aria-label="Fordelt på" hidden></div>
+        <ol class="an-ranks" id="an-ranks">
+          {
+            [92, 70, 54, 38, 26].map((width) => (
+              <li>
+                <span class="skeleton" style={`--skeleton-width: ${width}%; height: 2.2rem`} />
+              </li>
+            ))
+          }
+        </ol>
+      </div>
+    </div>
+    <div class="an-reading" id="an-reading-vouchers" hidden></div>
+  </section>
+
+  <div class="an-details-bar">
+    <details class="an-lines" id="an-lines" hidden>
+      <summary><h3 id="an-lines-title">Linjene bak tallene</h3></summary>
+      <table class="an-line-table" role="table" aria-labelledby="an-lines-title">
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader">Dato</th>
+            <th scope="col" role="columnheader">Hva</th>
+            <th scope="col" role="columnheader">Kunde eller leverandør</th>
+            <th scope="col" role="columnheader">Bilag</th>
+            <th scope="col" role="columnheader" class="an-line-amount">Beløp</th>
+          </tr>
+        </thead>
+        <tbody id="an-lines-body" role="rowgroup"></tbody>
+      </table>
+      <div class="an-lines-foot" id="an-lines-foot"></div>
+    </details>
+
+    <details class="an-fold an-basis">
+      <summary>Slik er tallene regnet</summary>
+      <ul id="an-basis-list"></ul>
+    </details>
+  </div>
+</div>

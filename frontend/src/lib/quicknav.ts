@@ -641,7 +641,7 @@ export const PRIMARY_NAV_QUICK_ITEMS: readonly NavModuleItem[] = [
   { href: '/tilbakemelding/', label: 'Gi tilbakemelding', enLabel: 'Send feedback', group: 'Hjelp', enGroup: 'Help', keywords: 'tilbakemelding feedback feil bug forbedring ønske forslag melde si fra', enKeywords: 'feedback bug report suggestion feature request' },
   { href: '/planer/', label: 'KI-planer', enLabel: 'AI plans', group: 'Oppsett', enGroup: 'Setup', keywords: 'kvote plan abonnement ultra pro ekspert pris', enKeywords: 'ai plans quota subscription ultra pro expert pricing', kiOnly: true },
   { href: '/ki/about/', label: 'Om KI i Myntos', enLabel: 'About AI in Myntos', group: 'Oppsett', enGroup: 'Setup', keywords: 'ki modeller personvern eøs nivåer ultra', enKeywords: 'about ai models privacy eea tiers ultra', kiOnly: true },
-  { href: '/konto/', label: 'Din konto', enLabel: 'Your account', group: 'Oppsett', enGroup: 'Setup', keywords: 'passord 2fa tofaktor passnøkkel enheter', enKeywords: 'account password 2fa two-factor passkey devices language' },
+  { href: '/konto/', label: 'Din konto', enLabel: 'Your account', group: 'Oppsett', enGroup: 'Setup', keywords: 'passord 2fa tofaktor passnøkkel enheter epost e-post mail navn profil', enKeywords: 'account password 2fa two-factor passkey devices language email mail name profile' },
 ];
 
 export const ALL_QUICK_NAV_ITEMS: readonly NavModuleItem[] = [

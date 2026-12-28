@@ -359,8 +359,10 @@ def test_pain001_supplier_item_bic_country_and_manual_international_payment(
     )
     assert approved.status_code == 200, approved.text
 
-    xml_resp = client.get(
-        f"/api/v1/companies/{cid}/betalinger/remittering/{batch['id']}/pain001.xml"
+    xml_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/remittering/{batch['id']}/eksporter-pain001",
     )
     assert xml_resp.status_code == 200, xml_resp.text
     root = ET.fromstring(xml_resp.content)  # noqa: S314

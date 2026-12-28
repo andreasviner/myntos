@@ -5,8 +5,8 @@
 
 import { isEnglish } from './i18n';
 
-export const WEEKDAY_SHORT = ['Man', 'Tir', 'Ons', 'Tor', 'Fre', 'Lør', 'Søn'] as const;
-export const WEEKDAY_SHORT_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+const WEEKDAY_SHORT = ['Man', 'Tir', 'Ons', 'Tor', 'Fre', 'Lør', 'Søn'] as const;
+const WEEKDAY_SHORT_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 
 const EN_MONTHS_SHORT = [
   'Jan',
@@ -23,7 +23,7 @@ const EN_MONTHS_SHORT = [
   'Dec',
 ] as const;
 
-export const ENTRY_KIND_LABELS: Record<string, string> = {
+const ENTRY_KIND_LABELS: Record<string, string> = {
   normal: 'Normaltid',
   overtid_50: 'Overtid 50 %',
   overtid_100: 'Overtid 100 %',
@@ -31,7 +31,7 @@ export const ENTRY_KIND_LABELS: Record<string, string> = {
   avspasering: 'Avspasering',
 };
 
-export const ENTRY_KIND_LABELS_EN: Record<string, string> = {
+const ENTRY_KIND_LABELS_EN: Record<string, string> = {
   normal: 'Regular hours',
   overtid_50: 'Overtime 50%',
   overtid_100: 'Overtime 100%',
@@ -39,7 +39,7 @@ export const ENTRY_KIND_LABELS_EN: Record<string, string> = {
   avspasering: 'Time off in lieu',
 };
 
-export const PERIOD_STATUS_LABELS: Record<string, string> = {
+const PERIOD_STATUS_LABELS: Record<string, string> = {
   ikke_sendt: 'Ikke sendt',
   utkast: 'Utkast',
   innsendt: 'Til godkjenning',
@@ -48,7 +48,7 @@ export const PERIOD_STATUS_LABELS: Record<string, string> = {
   overfort_lonn: 'Overført til lønn',
 };
 
-export const PERIOD_STATUS_LABELS_EN: Record<string, string> = {
+const PERIOD_STATUS_LABELS_EN: Record<string, string> = {
   ikke_sendt: 'Not submitted',
   utkast: 'Draft',
   innsendt: 'Pending approval',
@@ -57,7 +57,7 @@ export const PERIOD_STATUS_LABELS_EN: Record<string, string> = {
   overfort_lonn: 'Transferred to payroll',
 };
 
-export const ROLE_LABELS: Record<string, string> = {
+const ROLE_LABELS: Record<string, string> = {
   owner: 'Eier',
   admin: 'Administrator',
   member: 'Medlem',
@@ -65,7 +65,7 @@ export const ROLE_LABELS: Record<string, string> = {
   ansatt: 'Ansatt (kun timelister & ansattportal)',
 };
 
-export const ROLE_LABELS_EN: Record<string, string> = {
+const ROLE_LABELS_EN: Record<string, string> = {
   owner: 'Owner',
   admin: 'Administrator',
   member: 'Member',
@@ -119,7 +119,7 @@ export function roleLabel(role: string): string {
   return Object.hasOwn(map, role) ? map[role] : role;
 }
 
-export function hourUnit(): 't' | 'h' {
+function hourUnit(): 't' | 'h' {
   return isEnglish() ? 'h' : 't';
 }
 
@@ -146,7 +146,7 @@ export function fmtSignedHoursUnit(value: string | number | null | undefined): s
 }
 
 /** Convert a decimal hour value (e.g. `"7.50"`) to exact integer seconds. */
-export function durationSecondsFromHours(value: string | number | null | undefined): number {
+function durationSecondsFromHours(value: string | number | null | undefined): number {
   if (value === null || value === undefined) return 0;
   const cleaned = String(value).trim().replace(/\s+/g, '').replace(',', '.');
   const num = Number(cleaned);
@@ -294,7 +294,7 @@ export function isoDate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-export function parseIsoDate(iso: string): Date {
+function parseIsoDate(iso: string): Date {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, (m || 1) - 1, d || 1);
 }
@@ -308,7 +308,7 @@ export function addDaysIso(iso: string, days: number): string {
 export function fmtDateNo(iso: string | null | undefined): string {
   if (!iso) return '–';
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  if (!match) return escapeHtml(iso);
+  if (!match) return iso;
   const [, y, m, d] = match;
   if (isEnglish()) {
     const mon = EN_MONTHS_SHORT[Number(m) - 1];
@@ -319,7 +319,7 @@ export function fmtDateNo(iso: string | null | undefined): string {
 
 export function fmtShortDateNo(iso: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  if (!match) return escapeHtml(iso);
+  if (!match) return iso;
   const [, , m, d] = match;
   if (isEnglish()) {
     const mon = EN_MONTHS_SHORT[Number(m) - 1];
@@ -344,41 +344,62 @@ export function computeRangeSeconds(
   return netMin * SECONDS_PER_MINUTE;
 }
 
-export function escapeHtml(input: string): string {
-  return input
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+export function safeFilenameSegment(raw: string | undefined, fallback = 'fil'): string {
+  const cleaned = (raw ?? '').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
+  return cleaned.length > 0 ? cleaned.slice(0, 64) : fallback;
 }
 
-export function renderMarkdownSimple(md: string): string {
-  const lines = escapeHtml(md).split('\n');
-  const out: string[] = [];
-  let inList = false;
+function appendInlineMarkdown(parent: Node, text: string): void {
+  const tokenRe = /`([^`]+)`|\*\*([^*\n]+?)\*\*/g;
+  let lastIdx = 0;
+  let m: RegExpExecArray | null = tokenRe.exec(text);
+  while (m !== null) {
+    if (m.index > lastIdx) {
+      parent.appendChild(document.createTextNode(text.slice(lastIdx, m.index)));
+    }
+    if (m[1] !== undefined) {
+      const code = document.createElement('code');
+      code.textContent = m[1];
+      parent.appendChild(code);
+    } else if (m[2] !== undefined) {
+      const strong = document.createElement('strong');
+      strong.textContent = m[2];
+      parent.appendChild(strong);
+    }
+    lastIdx = m.index + m[0].length;
+    m = tokenRe.exec(text);
+  }
+  if (lastIdx < text.length) {
+    parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+  }
+}
+
+/**
+ * Render simple markdown (`**bold**`, `` `code` ``, unordered `-`/`*` lists,
+ * paragraphs) into pure DOM nodes with zero `innerHTML` usage.
+ */
+export function renderMarkdownFragment(md: string): DocumentFragment {
+  const frag = document.createDocumentFragment();
+  const lines = md.split('\n');
+  let currentList: HTMLUListElement | null = null;
   for (const raw of lines) {
-    const line = raw
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/`([^`]+)`/g, '<code>$1</code>');
-    if (/^\s*[-*]\s+/.test(raw)) {
-      if (!inList) {
-        out.push('<ul>');
-        inList = true;
+    const listMatch = /^\s*[-*]\s+(.*)$/.exec(raw);
+    if (listMatch !== null) {
+      if (currentList === null) {
+        currentList = document.createElement('ul');
+        frag.appendChild(currentList);
       }
-      out.push(`<li>${line.replace(/^\s*[-*]\s+/, '')}</li>`);
+      const li = document.createElement('li');
+      appendInlineMarkdown(li, listMatch[1] ?? '');
+      currentList.appendChild(li);
     } else {
-      if (inList) {
-        out.push('</ul>');
-        inList = false;
-      }
-      if (line.trim() === '') {
-        out.push('');
-      } else {
-        out.push(`<p>${line}</p>`);
+      currentList = null;
+      if (raw.trim() !== '') {
+        const p = document.createElement('p');
+        appendInlineMarkdown(p, raw);
+        frag.appendChild(p);
       }
     }
   }
-  if (inList) out.push('</ul>');
-  return out.join('\n');
+  return frag;
 }

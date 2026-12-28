@@ -2,7 +2,7 @@
 import AnsattLayout from '../layouts/AnsattLayout.astro';
 ---
 
-<AnsattLayout title="KI-assistent | Myntos Ansattportal">
+<AnsattLayout title="KI-assistent | Myntos Ansattportal" hideFeedbackFab>
   <div class="privacy-banner">
     <strong>Privat ansatt-KI (null regnskapsinnsyn):</strong>
     Assistenten deler selskapets KI-kvote og modeller, men ser <em>kun</em> dine egne timer, egne
@@ -77,8 +77,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     type KiLevel,
     type ProposedTimerAction,
   } from '../lib/api';
-  import { escapeHtml, renderMarkdownSimple } from '../lib/format';
-  import { t, withLangParam } from '../lib/i18n';
+  import { renderMarkdownFragment } from '../lib/format';
+  import { LANG_EVENT, isEnglish, t, translateText, withLangParam } from '../lib/i18n';
   import { createEmployeeThinkingBlock } from '../lib/ki_thinking';
   import { isKiAvailable, requirePortalContext, safeNext } from '../lib/session';
 
@@ -109,12 +109,13 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   function renderLevels() {
     if (!kiStatus) return;
     const box = $('level-picker');
-    box.innerHTML = '';
+    box.replaceChildren();
     for (const lv of kiStatus.levels) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `chip${lv.level === selectedLevel ? ' active' : ''}${lv.level === 'ultra' ? ' chip-ultra' : ''}`;
-      btn.textContent = lv.name;
+      const label = isEnglish() ? translateText(lv.name) : lv.name;
+      btn.textContent = label;
       btn.disabled = !lv.available;
       btn.onclick = () => {
         selectedLevel = lv.level;
@@ -125,7 +126,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     const qBox = $('quota-box');
     if (kiStatus.weekly) {
       qBox.hidden = false;
-      $('quota-pct').textContent = `${kiStatus.weekly.remaining_percent} %`;
+      $('quota-pct').textContent = `${kiStatus.weekly.remaining_percent}${isEnglish() ? '%' : ' %'}`;
       $('quota-fill').style.width = `${kiStatus.weekly.remaining_percent}%`;
     } else {
       qBox.hidden = true;
@@ -134,25 +135,42 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
   function renderThreads() {
     const list = $('thread-list');
-    list.innerHTML = '';
+    list.replaceChildren();
     if (threads.length === 0) {
-      list.innerHTML = '<p class="muted-sm">Ingen lagrede samtaler ennå.</p>';
+      const p = document.createElement('p');
+      p.className = 'muted-sm';
+      p.textContent = t('Ingen lagrede samtaler ennå.', 'No saved conversations yet.');
+      list.appendChild(p);
       return;
     }
+    const delLabel = t('Slett samtale', 'Delete conversation');
     for (const thread of threads) {
       const row = document.createElement('div');
       row.className = `thread-item${thread.id === activeThreadId ? ' active' : ''}`;
-      row.innerHTML = `
-        <button class="thread-open" type="button">
-          <div class="thread-title" data-no-translate>${escapeHtml(thread.title)}</div>
-          <div class="thread-prev" data-no-translate>${escapeHtml(thread.preview ?? '')}</div>
-        </button>
-        <button class="thread-del" type="button" title="Slett samtale">×</button>
-      `;
-      row.querySelector<HTMLButtonElement>('.thread-open')!.onclick = () => {
+
+      const openBtn = document.createElement('button');
+      openBtn.className = 'thread-open';
+      openBtn.type = 'button';
+      const titleDiv = document.createElement('div');
+      titleDiv.className = 'thread-title';
+      titleDiv.setAttribute('data-no-translate', '');
+      titleDiv.textContent = thread.title;
+      const prevDiv = document.createElement('div');
+      prevDiv.className = 'thread-prev';
+      prevDiv.setAttribute('data-no-translate', '');
+      prevDiv.textContent = thread.preview ?? '';
+      openBtn.append(titleDiv, prevDiv);
+      openBtn.onclick = () => {
         void openThread(thread.id);
       };
-      row.querySelector<HTMLButtonElement>('.thread-del')!.onclick = async () => {
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'thread-del';
+      delBtn.type = 'button';
+      delBtn.title = delLabel;
+      delBtn.setAttribute('aria-label', delLabel);
+      delBtn.textContent = '×';
+      delBtn.onclick = async () => {
         if (!company) return;
         if (activeThreadId === thread.id) abortActiveStream();
         try {
@@ -165,7 +183,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           openThreadGen += 1;
           activeThreadId = null;
           $('active-thread-title').textContent = 'Ny samtale';
-          $('messages-box').innerHTML = '';
+          $('messages-box').replaceChildren();
         }
         try {
           await refreshThreads();
@@ -178,44 +196,75 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           );
         }
       };
+
+      row.append(openBtn, delBtn);
       list.appendChild(row);
     }
+  }
+
+  function makeExecutedFooterNodes(resultUrl: string | null | undefined, label: string): Node[] {
+    const badge = document.createElement('span');
+    badge.className = 'badge badge-ok';
+    badge.textContent = t('Registrert', 'Logged');
+    const link = document.createElement('a');
+    link.href = withLangParam(`${TIMELISTER_BASE_URL}${safeNext(resultUrl, '/')}`);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = label;
+    return [badge, document.createTextNode(' '), link];
   }
 
   function buildActionCard(action: ProposedTimerAction, threadId: number): HTMLElement {
     const card = document.createElement('div');
     card.className = 'action-card';
-    const resultPath = safeNext(action.result_url, '/');
-    card.innerHTML = `
-      <div class="action-title" data-no-translate>${escapeHtml(action.title)}</div>
-      <div class="muted-sm" data-no-translate>${escapeHtml(action.summary)}</div>
-      <div class="action-footer">
-        ${
-          action.executed
-            ? `<span class="badge badge-ok">Registrert</span> <a href="${escapeHtml(withLangParam(`${TIMELISTER_BASE_URL}${resultPath}`))}" target="_blank" rel="noopener noreferrer">${escapeHtml(action.result_label ?? 'Åpne i Timelister ↗')}</a>`
-            : `<button class="btn btn-primary btn-sm" type="button">Bekreft og registrer timer</button>`
-        }
-      </div>
-    `;
-    const btn = card.querySelector<HTMLButtonElement>('button');
-    if (btn && action.action_id !== null) {
-      const aid = action.action_id;
-      btn.onclick = async () => {
-        if (!company) return;
-        btn.disabled = true;
-        btn.textContent = 'Registrerer …';
-        try {
-          const res = await api.executeEmployeeProposal(company.id, threadId, aid);
-          const safePath = safeNext(res.result_url, '/');
-          card.querySelector('.action-footer')!.innerHTML =
-            `<span class="badge badge-ok">Registrert</span> <a href="${escapeHtml(withLangParam(`${TIMELISTER_BASE_URL}${safePath}`))}" target="_blank" rel="noopener noreferrer">${escapeHtml(res.result_label)} ↗</a>`;
-        } catch (err) {
-          btn.disabled = false;
-          btn.textContent = 'Bekreft og registrer timer';
-          showErr(err instanceof Error ? err.message : 'Kunne ikke registrere timene.');
-        }
-      };
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'action-title';
+    titleEl.setAttribute('data-no-translate', '');
+    titleEl.textContent = action.title;
+
+    const summaryEl = document.createElement('div');
+    summaryEl.className = 'muted-sm';
+    summaryEl.setAttribute('data-no-translate', '');
+    summaryEl.textContent = action.summary;
+
+    const footer = document.createElement('div');
+    footer.className = 'action-footer';
+
+    if (action.executed) {
+      footer.replaceChildren(
+        ...makeExecutedFooterNodes(
+          action.result_url,
+          action.result_label ?? t('Åpne i Timelister ↗', 'Open in Timelister ↗'),
+        ),
+      );
+    } else {
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-primary btn-sm';
+      btn.type = 'button';
+      btn.textContent = t('Bekreft og registrer timer', 'Confirm and log hours');
+      if (action.action_id !== null) {
+        const aid = action.action_id;
+        btn.onclick = async () => {
+          if (!company) return;
+          btn.disabled = true;
+          btn.textContent = t('Registrerer …', 'Logging …');
+          try {
+            const res = await api.executeEmployeeProposal(company.id, threadId, aid);
+            footer.replaceChildren(
+              ...makeExecutedFooterNodes(res.result_url, `${res.result_label} ↗`),
+            );
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = t('Bekreft og registrer timer', 'Confirm and log hours');
+            showErr(err instanceof Error ? err.message : 'Kunne ikke registrere timene.');
+          }
+        };
+      }
+      footer.appendChild(btn);
     }
+
+    card.append(titleEl, summaryEl, footer);
     return card;
   }
 
@@ -225,7 +274,15 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     if (empty) empty.remove();
     const wrap = document.createElement('div');
     wrap.className = `msg msg-${msg.role}`;
-    wrap.innerHTML = `<div class="msg-body" data-no-translate>${msg.role === 'assistant' ? renderMarkdownSimple(msg.content) : escapeHtml(msg.content)}</div>`;
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'msg-body';
+    bodyEl.setAttribute('data-no-translate', '');
+    if (msg.role === 'assistant') {
+      bodyEl.replaceChildren(renderMarkdownFragment(msg.content));
+    } else {
+      bodyEl.textContent = msg.content;
+    }
+    wrap.appendChild(bodyEl);
     for (const act of msg.proposed_actions ?? []) wrap.appendChild(buildActionCard(act, threadId));
     box.appendChild(wrap);
     box.scrollTop = box.scrollHeight;
@@ -241,7 +298,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       const detail = await api.getEmployeeThread(company.id, threadId);
       if (gen !== openThreadGen) return;
       $('active-thread-title').textContent = detail.title;
-      $('messages-box').innerHTML = '';
+      $('messages-box').replaceChildren();
       for (const m of detail.messages) appendMessageEl(m, detail.id);
     } catch (err) {
       if (gen !== openThreadGen) return;
@@ -327,13 +384,13 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
               if (controller.signal.aborted) return;
               settleThinking();
               streamed += piece;
-              aBody.innerHTML = renderMarkdownSimple(streamed);
+              aBody.replaceChildren(renderMarkdownFragment(streamed));
               box.scrollTop = box.scrollHeight;
             },
             onDone: (turn) => {
               if (controller.signal.aborted) return;
               settleThinking();
-              aBody.innerHTML = renderMarkdownSimple(turn.assistant_message.content);
+              aBody.replaceChildren(renderMarkdownFragment(turn.assistant_message.content));
               for (const act of turn.assistant_message.proposed_actions ?? []) {
                 aDiv.appendChild(buildActionCard(act, tid));
               }
@@ -410,12 +467,17 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       renderLevels();
       await refreshThreads();
 
+      document.addEventListener(LANG_EVENT, () => {
+        renderLevels();
+        renderThreads();
+      });
+
       $('btn-new-thread').onclick = () => {
         abortActiveStream();
         openThreadGen += 1;
         activeThreadId = null;
         $('active-thread-title').textContent = 'Ny samtale';
-        $('messages-box').innerHTML = '';
+        $('messages-box').replaceChildren();
         renderThreads();
       };
       document.querySelectorAll<HTMLButtonElement>('.prompt-chip').forEach((btn) => {
@@ -456,14 +518,38 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   .thread-list :global(.thread-open) { flex: 1; border: none; background: transparent; text-align: left; cursor: pointer; color: inherit; font-family: inherit; min-width: 0; }
   .thread-list :global(.thread-title) { font-size: 0.85rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .thread-list :global(.thread-prev) { font-size: 0.75rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .thread-list :global(.thread-del) { border: none; background: transparent; color: var(--muted); cursor: pointer; font-size: 1.05rem; padding: 0.1rem 0.35rem; }
+  .thread-list :global(.thread-del) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+    border: none;
+    border-radius: var(--radius-small);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 1.15rem;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+  .thread-list :global(.thread-del:hover) {
+    background: var(--surface-2);
+    color: var(--fg-strong);
+  }
+  @media (pointer: coarse), (max-width: 48rem) {
+    .thread-list :global(.thread-del) {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+    }
+  }
   .ki-main { display: flex; flex-direction: column; min-height: 68vh; }
   .ki-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--border); }
   .ki-header :global(.chip-ultra.active) { background: var(--ultra-soft); border-color: var(--ultra); color: var(--ultra-ink); }
   .messages-box { flex: 1; overflow-y: auto; padding: 1rem 0.25rem; display: flex; flex-direction: column; gap: 0.75rem; max-height: 55vh; }
   .empty-chat { text-align: center; padding: 2rem 1rem; color: var(--muted); }
   .messages-box :global(.msg) { max-width: 85%; padding: 0.7rem 0.95rem; border-radius: var(--radius); font-size: 0.92rem; }
-  .messages-box :global(.msg-user) { align-self: flex-end; background: var(--accent); color: var(--accent-fg); }
+  .messages-box :global(.msg-user) { align-self: flex-end; background: var(--accent-fill); color: var(--accent-fill-fg); }
   .messages-box :global(.msg-assistant) { align-self: flex-start; background: var(--surface-2); border: 1px solid var(--border); color: var(--fg); }
   .messages-box :global(.msg-body p) { margin: 0 0 0.45rem; }
   .messages-box :global(.msg-body p:last-child) { margin-bottom: 0; }

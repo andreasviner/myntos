@@ -154,7 +154,7 @@
     </div>
   </details>
 
-  {/* WP5b/WP6 (27. november 2026): oppdatert for bakgrunnslesing, «Dyp KI-analyse»
+  {/* WP5b/WP6 (27. november 2026): oppdatert for bakgrunnslesing, «Dyp analyse»
       på «Analyse» og navnebytte fra «Tenkende» til «Smart». Ordlyden gjennomgås
       av eieren før publisering. */}
   <details>
@@ -164,7 +164,7 @@
     </summary>
     <div class="acc-body">
   <p>
-    Det du gjør i en KI-boks, når du laster opp et bilag eller når du starter «Dyp KI-analyse» eller
+    Det du gjør i en KI-boks, når du laster opp et bilag eller når du starter «Dyp analyse» eller
     «KI-revisor», sender tekst eller bilder til <a href="https://loynd.no" rel="noopener">Løynd</a> når du ber om
     det. Når noen i selskapet åpner «Analyse» med KI på, leser Myntos i tillegg bilagene i perioden
     i bakgrunnen gjennom Løynd (se punktene om «Analyse» under). Ingenting bokføres uten at du
@@ -180,8 +180,9 @@
     Vertex AI i EU (multiregion <code>eu</code>), uten modelltrening, uten nettsøk og med kun
     kortvarig minnebuffer i RAM (<code>EPHEMERAL</code>, aldri skrevet til disk; automatiske
     misbruksfiltre hos Google kan i unntakstilfeller lagre en flagget forespørsel i EU i inntil
-    90 dager). Digitale PDF-er leses lokalt i Myntos uten KI-kall. Bilder (med EXIF-stedsdata
-    fjernet først) og skannede PDF-er leses direkte av KI-nivået du velger. Ingenting forlater EØS.
+    90 dager). Teksten i digitale PDF-er hentes ut lokalt i Myntos, så KI får bare teksten og ikke
+    selve filen. Bilder (med EXIF-stedsdata fjernet først) og skannede PDF-er leses direkte av
+    KI-nivået du velger. Ingenting forlater EØS.
   </p>
   <p>
     <strong>Egen KI-backend (valgfritt):</strong> En eier eller administrator kan velge å koble
@@ -265,33 +266,49 @@
       sammenligningsperioden året før) som ikke er lest fra før, sendes i bakgrunnen for å finne ut
       hva hver inntekt og kostnad gjaldt. Det som sendes, er dato, beløp, konto, beskrivelse,
       linjetekst, eventuell tekst fra «Beskriv bilaget», motpartens navn der bilaget har en, og de
-      samme offentlige opplysningene om selskapet fra Enhetsregisteret. Selve PDF-ene og bildene
-      sendes ikke. Motpartsnavn og bilagstekster kan inneholde personopplysninger, for eksempel
-      navnet på en privatperson eller et enkeltpersonforetak. Lesingen kjører alltid på nivået
-      «Lite» på Løynds egne servere i Norge, uten lagring og uten trening hos Løynd. For å slippe
-      å spørre om det samme bilaget på nytt, lagrer Myntos et kort sammendrag og merker per bilag i
-      vår egen database i EØS. Dette brukes bare til selskapets egen analyse, er ikke datadeling, og
-      slettes sammen med selskapet (se avsnitt 8).
+      samme offentlige opplysningene om selskapet fra Enhetsregisteret. Motpartsnavn og
+      bilagstekster kan inneholde personopplysninger, for eksempel navnet på en privatperson eller
+      et enkeltpersonforetak. Lesingen kjører alltid på nivået «Lite»: på Løynds egne servere i
+      Norge, uten lagring og uten trening hos Løynd, eller på selskapets egen KI-backend hvis en er
+      koblet til «Lite». For å slippe å spørre om det samme bilaget på nytt, lagrer Myntos et kort
+      sammendrag og merker per bilag i vår egen database i EØS. Dette brukes bare til selskapets
+      egen analyse, er ikke datadeling, og slettes sammen med selskapet (se avsnitt 8).
     </li>
     <li>
-      <strong>Når noen starter «Dyp KI-analyse» på «Analyse»:</strong> først leses eventuelle
-      uleste bilag i perioden (og sammenligningsperioden) på «Lite» slik punktet over beskriver.
-      Deretter sendes et sammenstilt sammendrag for perioden: offentlige opplysninger om selskapet
-      fra Enhetsregisteret, nøkkeltall, månedsrekker, fordelinger per kontogruppe og hva bilagene
-      gjelder, de ti største motpartene på hver side, faste kostnader, og sammendrag av de femten
-      største bilagene (aldri selve PDF-ene eller bildene). Motpartsnavn og bilagssammendrag kan
-      inneholde personopplysninger. Selve analysen kjører på KI-nivået som er valgt («Lite» i
-      Norge, «Medium» eller «Smart» via Løynd og eventuelt OVHcloud i Frankrike, eller «Ultra» via
-      Google Cloud Vertex AI i EU på KI Pro / KI Ekspert), uten modelltrening. Den ferdige rapporten
-      lagres i vår egen database i EØS så samme uendrede periode og nivå ikke må spørres på nytt.
-      Rapporten brukes bare i selskapet, er ikke datadeling, og slettes sammen med selskapet (se
-      avsnitt 8).
+      <strong>Dokumentene på bilagene leses en gang:</strong> for at det skal gå an å spørre om
+      varer og beløp på kvitteringer og fakturaer, leses også PDF-ene og bildene på bilagene når KI
+      er på og noen åpner eller søker i «Analyse», eller spør KI-chat om kjøp eller salg. Teksten,
+      varelinjene, håndskrift og stempler lagres i vår egen database i EØS, sammen med hvor sikker
+      lesingen er, hvilket KI-nivå som leste, og hvem som eventuelt har bekreftet den. Da slipper
+      dokumentet å leses på nytt. Det som står på et dokument, kan inneholde personopplysninger.
+      Bakgrunnslesingen kjører på «Lite», på samme måte som punktet over beskriver. Ber noen om at
+      et dokument leses på nytt på et høyere nivå, sendes dokumentet til det nivået. Det lagrede
+      brukes bare til selskapets egen analyse, KI-chat og KI-revisor, og er ikke datadeling. En
+      administrator kan slette alt når som helst med «Slett KI-analysene» nederst på «Analyse», og
+      det slettes sammen med selskapet (se avsnitt 8).
+    </li>
+    <li>
+      <strong>Når noen starter «Dyp analyse» på «Analyse»:</strong> først leses eventuelle uleste
+      bilag i perioden (og sammenligningsperioden) på «Lite» slik punktet over beskriver. Deretter
+      sendes et sammenstilt sammendrag for perioden: offentlige opplysninger om selskapet fra
+      Enhetsregisteret, nøkkeltall, månedsrekker, fordelinger per kontogruppe og hva bilagene
+      gjelder, de ti største motpartene på hver side, faste kostnader, prosjektene med ført tid,
+      temaene selskapet har laget selv, og sammendrag av de femten største bilagene (aldri selve
+      PDF-ene eller bildene). Motpartsnavn og bilagssammendrag kan inneholde personopplysninger.
+      Selve analysen kjører på KI-nivået som er valgt («Lite» i Norge, «Medium» eller «Smart» via
+      Løynd og eventuelt OVHcloud i Frankrike, eller «Ultra» via Google Cloud Vertex AI i EU på KI
+      Pro / KI Ekspert), uten modelltrening. Den ferdige rapporten lagres i vår egen database i EØS
+      så samme uendrede periode og nivå ikke må spørres på nytt. Rapporten brukes bare i selskapet,
+      er ikke datadeling, og slettes sammen med selskapet (se avsnitt 8).
     </li>
     <li>
       <strong>Når noen starter «KI-revisor» på «Analyse»:</strong> eventuelle uleste bilag i
       perioden leses først på «Lite» slik punktet over beskriver. Deretter kjører Myntos faste
       regnskapskontroller og sender det sammenstilte sammendraget for perioden sammen med
-      kontrollfunnene (aldri PDF-ene eller bildene) på valgt KI-nivå, uten modelltrening. Funn som noen i selskapet markerer som «Dette er riktig» (med eventuell valgfri
+      kontrollfunnene og det som er lagret fra dokumentene på bilagene funnene gjelder (aldri selve
+      PDF-ene eller bildene) på valgt KI-nivå, uten modelltrening. Kontrollfunnene kan inneholde
+      saldoer og bevegelser fra banken, både fra en tilkoblet bank og fra kontoutskrifter dere har
+      lastet opp. Funn som noen i selskapet markerer som «Dette er riktig» (med eventuell valgfri
       merknad), lagres i vår egen database i EØS så de holdes utenfor senere kjøringer. Rapporten og
       avvisningene brukes bare i selskapet, er ikke datadeling, og slettes sammen med selskapet (se
       avsnitt 8).
@@ -322,8 +339,8 @@
       <strong>Du kan slå det helt av.</strong> Bryteren står per selskap under
       <a href="/organisasjon/#ki">Innstillinger for selskapet</a>. Er den av, forlater ingen
       dokumenter eller bilagsopplysninger programmet, heller ikke til KI-chat, tekstuthenting,
-      «Analyse», «KI-revisor» eller setningen du skrev. Lesing av bilag, «Dyp KI-analyse» og
-      «KI-revisor» stopper, «Dyp KI-analyse», «KI-revisor» og KI-chat kan ikke brukes, og det som
+      «Analyse», «KI-revisor» eller setningen du skrev. Lesing av bilag, «Dyp analyse» og
+      «KI-revisor» stopper, «Dyp analyse», «KI-revisor» og KI-chat kan ikke brukes, og det som
       eventuelt ble lest tidligere brukes ikke så lenge KI er av. Skjemaene fylles da ut av vår egen
       lesing av PDF-en, og bilder kan ikke leses. De lagres som bilag som før.
     </li>
@@ -383,20 +400,37 @@
     <div class="acc-body">
   <p>
     Når du bruker KI-chat på <strong>KI</strong>, sender Myntos et sammendrag av selskapets tall
-    (resultatregnskap, balanse, utestående fakturaer, frister og relevante bokførte bilag for
-    spørsmålet) til valgt KI-nivå i Norge/EU (Løynd for «Lite», «Medium» og «Smart»; Google Cloud
-    Vertex AI i EU for «Ultra» på KI Pro og KI Ekspert), uten modelltrening og uten lagring på disk.
-    Samtaletrådene lagres per selskap i databasen vår i EØS slik at du kan lese dem igjen senere, og
-    slettes når du sletter samtalen eller når selskapet slettes.
+    (resultatregnskap, balanse, banksaldoer, utestående fakturaer, frister og relevante bokførte
+    bilag for spørsmålet) til valgt KI-nivå i Norge/EU (Løynd for «Lite», «Medium» og «Smart»;
+    Google Cloud Vertex AI i EU for «Ultra» på KI Pro og KI Ekspert), uten modelltrening og uten
+    lagring på disk. Samtaletrådene lagres per selskap i databasen vår i EØS slik at du kan lese dem
+    igjen senere, og slettes når du sletter samtalen eller når selskapet slettes.
+  </p>
+  <p>
+    <strong>Tall fra Skatteetaten:</strong> Spør noen i selskapet KI-en om krav, betalinger,
+    tilgodebeløp eller frister hos Skatteetaten, kan den hente dem der og da, hvis selskapet har
+    godkjent tilgangen i Altinn. I et enkeltpersonforetak kan det også gjelde krav mot innehaveren.
+    Tallene sendes bare til det innebygde KI-nivået du har valgt, og bare for å svare på spørsmålet.
+    Svaret lagres i samtalen, men aldri i den anonyme loggen under. Bruker selskapet sin egen
+    KI-modell, henter KI-en ikke disse tallene.
   </p>
   <p>
     For å forstå hva brukere faktisk lurer på og gjøre KI-en og funksjonene i Myntos bedre, lagrer
     vi spørsmål som stilles i KI-flatene (forsiden, KI-chat, hjelpevinduet, faktura, bilag,
-    timelister og ansattportalen) i en egen, anonym logg. Før et spørsmål lagres, maskerer vi
-    automatisk selskapsnavn, brukernavn, motpartsnavn, e-postadresser, organisasjonsnumre,
-    fødselsnumre, kontonumre/IBAN, telefonnumre, eksterne nettadresser og pengebeløp. Tabellen har
-    ingen kolonne for selskap, bruker, IP-adresse eller tråd-ID, leses kun av den som drifter
-    Myntos, trener ingen modeller og slettes automatisk etter 30 dager.
+    timelister og ansattportalen) og i spørsmålsfeltet på «Analyse» i en egen, anonym logg. Før et
+    spørsmål lagres, maskerer vi automatisk selskapsnavn, brukernavn, motpartsnavn, e-postadresser,
+    organisasjonsnumre, fødselsnumre, kontonumre/IBAN, telefonnumre, eksterne nettadresser og
+    pengebeløp. Tabellen har ingen kolonne for selskap, bruker, IP-adresse eller tråd-ID, leses kun
+    av den som drifter Myntos, trener ingen modeller og slettes automatisk etter 30 dager.
+  </p>
+  <p>
+    Når KI arbeider i bakgrunnen for «Analyse» (merker bilag, leser dokumenter eller lager «Dyp
+    analyse» og «KI-revisor»), fører vi også en teknisk logg, så vi kan finne feilen hvis noe
+    stopper. Den viser hvilket steg arbeidet var på, hvor lang tid det tok, hvilken modell som
+    svarte, eventuell feilkode og dokumentets interne nummer. Loggen er knyttet til selskapets
+    kjøring, men inneholder aldri noe av det som står i bilag, dokumenter eller svar. Den leses kun
+    av den som drifter Myntos og slettes automatisk etter 30 dager, og med en gang hvis en
+    administrator sletter KI-analysene.
   </p>
   <p>
     Velger en eier en KI-plan på <a href="/planer/">KI-planer</a>, aktiveres et månedlig

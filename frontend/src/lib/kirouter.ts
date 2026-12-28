@@ -24,6 +24,7 @@ import type {
   TilbudPrefill,
 } from './api';
 import { isKiLevel } from './kiinput';
+import { safeInternalPath } from './links';
 
 const HANDOFF_KEY = 'myntos.ki.handoff';
 const HANDOFF_TTL_MS = 60_000;
@@ -191,21 +192,12 @@ function defaultStore(): Storage | null {
 }
 
 /**
- * Only site-relative paths may be navigated to by the router. Rejects protocol-
- * relative URLs (`//evil.example`), absolute URLs, and backslash tricks.
+ * Only site-relative paths may be navigated to by the router. Delegates to
+ * `safeInternalPath` to reject protocol-relative URLs, dot-segment collapses
+ * (`/.//evil.example`), absolute URLs, encoded slashes, and backslash tricks.
  */
 export function safeRouteHref(href: string): string {
-  const trimmed = href.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
-    return '/ki/';
-  }
-  try {
-    const parsed = new URL(trimmed, 'https://myntos.invalid');
-    if (parsed.origin !== 'https://myntos.invalid') return '/ki/';
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-  } catch {
-    return '/ki/';
-  }
+  return safeInternalPath(href.trim()) ?? '/ki/';
 }
 
 /** Turn a server routing decision into a typed handoff object, or `null` for plain navigation. */

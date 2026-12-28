@@ -143,6 +143,8 @@ class VippsAdapter(BaseConnectorAdapter):
                 ),
             ),
         ),
+        settles_per_day=True,
+        max_catch_up_days=_VIPPS_MAX_DAYS_PER_PULL,
     )
 
     def validate_inputs(

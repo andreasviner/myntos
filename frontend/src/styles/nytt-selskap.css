@@ -56,9 +56,9 @@
   font-weight: 600;
 }
 .steg li[aria-current='step'] .steg-tall {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--accent-fill-fg);
 }
 .steg li[data-gjort='true'] {
   color: var(--muted);
@@ -198,9 +198,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.6rem;
-}
-.oppsett-avslutt {
-  margin-top: 0.4rem;
 }
 
 /* --- E-faktura i oppsettet ---------------------------------------------- */
@@ -404,32 +401,6 @@ button.oppsett-part-slettet:hover:not(:disabled) {
   font-weight: 600;
   color: var(--fg-strong);
 }
-.oppsett-snurr {
-  flex: none;
-  width: 2.4rem;
-  height: 2.4rem;
-  border-radius: 999px;
-  border: 3px solid color-mix(in srgb, var(--accent) 18%, transparent);
-  border-top-color: var(--accent);
-  animation: oppsett-snurr 0.8s linear infinite;
-}
-@keyframes oppsett-snurr {
-  to {
-    transform: rotate(360deg);
-  }
-}
-/* Uten bevegelse står ringen stille og pulserer i stedet, så det fortsatt
-   synes at noe pågår. */
-@media (prefers-reduced-motion: reduce) {
-  .oppsett-snurr {
-    animation: oppsett-puls 1.6s ease-in-out infinite;
-  }
-}
-@keyframes oppsett-puls {
-  50% {
-    opacity: 0.4;
-  }
-}
 
 /* --- Kvitteringen ------------------------------------------------------- */
 
@@ -440,21 +411,6 @@ button.oppsett-part-slettet:hover:not(:disabled) {
 }
 .oppsett-kvittering h2 {
   margin: 0 0 0.3rem;
-}
-.oppsett-hake {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.4rem;
-  height: 2.4rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
-}
-.oppsett-hake svg {
-  width: 1.3rem;
-  height: 1.3rem;
 }
 
 /* --- De inviterte ------------------------------------------------------- */

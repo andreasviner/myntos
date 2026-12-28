@@ -68,17 +68,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   <section class="card" id="form-card" hidden>
     <h2 class="card-title" id="form-title">Saldoer per 1. januar <span id="form-year"></span></h2>
     <label class="field">
-      <span>Last inn SAF-T-fil eller saldobalanse</span>
+      <span>Last inn SAF-T-fil eller saldobalanse (CSV, Excel eller PDF)</span>
       <input
         type="file"
         id="csv"
-        accept=".xml,.zip,.csv,.xlsx,application/xml,text/xml,application/zip,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        accept=".xml,.zip,.csv,.xlsx,.pdf,application/xml,text/xml,application/zip,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf"
       />
+      <div class="pdf-upload-bar">
+        <button type="button" class="btn btn-soft btn-small" id="pdf-preview-trigger">
+          Forhåndsvis fra PDF
+        </button>
+        <input type="file" id="pdf-file-input" accept=".pdf,application/pdf" class="visually-hidden" />
+        <span class="field-hint">
+          Les balansekontoer direkte fra saldobalanse eller årsregnskap i PDF-format.
+        </span>
+      </div>
       <span class="field-hint">
         SAF-T-filen (XML eller ZIP) for året du starter i Myntos, eller for hele året før, eller
-        saldobalansen etter årsoppgjøret (CSV eller Excel .xlsx). Myntos leser kontoene, saldoene
-        og kundene og leverandørene med åpne poster, og fyller inn skjemaet under. Ingenting føres
-        før du har kontrollert det.
+        saldobalansen etter årsoppgjøret (CSV, Excel .xlsx eller PDF). Myntos leser kontoene,
+        saldoene og kundene og leverandørene med åpne poster, og fyller inn skjemaet under.
+        Ingenting føres før du har kontrollert det.
       </span>
       <span class="field-hint">
         Bytter du midt i året? Inngående balanse gjelder kun balansekontoer per 1. januar (ikke
@@ -86,6 +95,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <a href="/tidligere-program/">Tidligere program</a>.
       </span>
     </label>
+
+    <div class="pdf-preview-box" id="pdf-preview-box" hidden>
+      <div class="pdf-preview-head">
+        <p class="pdf-preview-summary" id="pdf-preview-summary"></p>
+        <span class="pdf-method-badge" id="pdf-method-badge"></span>
+      </div>
+      <p class="pdf-ai-note" id="pdf-ai-note" hidden>
+        Linjene ble tolket med KI-støtte fordi tabelloppsettet i PDF-en ikke lot seg lese helt ut
+        deterministisk. Kontroller alle kontonumre og beløp i tabellen under før du kontrollerer og
+        fører balansen.
+      </p>
+      <ul class="findings notes" id="pdf-warnings" hidden></ul>
+      <details class="pdf-skipped-details" id="pdf-skipped-details" hidden>
+        <summary id="pdf-skipped-summary"></summary>
+        <ul class="missing" id="pdf-skipped-list"></ul>
+      </details>
+    </div>
 
     {/* Det SAF-T-filen nevner som Myntos ikke har ennå. Legges til gjennom de
         vanlige rutene for kontoplan og kunder/leverandører, og filen leses på
@@ -264,6 +290,64 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0.2rem 0 0;
     max-width: 44rem;
   }
+  .pdf-upload-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin-top: 0.45rem;
+  }
+  .pdf-preview-box {
+    margin: 0.85rem 0 1rem;
+    padding: 0.8rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    display: grid;
+    gap: 0.55rem;
+  }
+  .pdf-preview-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .pdf-preview-summary {
+    margin: 0;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-strong);
+  }
+  .pdf-method-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.16rem 0.6rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.78rem;
+    font-weight: 600;
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--fg-strong);
+  }
+  .pdf-method-badge[data-method='ki_fallback'] {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+  }
+  .pdf-ai-note {
+    margin: 0;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    font-size: 0.88rem;
+  }
+  .pdf-skipped-details summary {
+    cursor: pointer;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
 </style>
 
 <script>
@@ -273,10 +357,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     getOpeningState,
     listParties,
     createAccount,
-    createParty,
     postOpening,
-    readSaft,
-    readSaldobalanse,
     reverseOpening,
     reviewOpening,
     suggestAccount,
@@ -287,13 +368,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type OpeningReview,
     type OpeningState,
     type Party,
-    type SaftOpening,
   } from '../lib/api';
   import { normaliseAmount } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { companyOrgnrLabel, isoDate, kroner, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner } from '../lib/format';
   import { t } from '../lib/i18n';
+  import { mountOpeningFileUploads } from '../lib/inngaende_balanse/file_upload';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -641,187 +722,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
-  // SAF-T-filen fra det gamle programmet, holdt til den er lest på nytt etter
-  // at kontoene og partene den nevner er lagt til.
-  let saftFile: File | null = null;
-  let saftRead: SaftOpening | null = null;
-
-  /** Koden på merknadene SAF-T-lesingen selv gir; resten kommer igjen ved «Kontroller». */
-  const SAFT_NOTES = new Set([
-    'udisponert_resultat',
-    'mva_flyttet_til_2740',
-    'kontoer_slatt_sammen',
-    'gruppering_avviker',
-    'gruppering_fra_filen_brukes_ikke',
-    'reskontro_avviker',
-    'bankkonto_utenfor_1920',
-  ]);
-
-  function renderSaft(read: SaftOpening | null): void {
-    const accounts = read?.accounts_to_add ?? [];
-    const partiesToAdd = read?.parties_to_add ?? [];
-    show(el('#saft-missing'), accounts.length + partiesToAdd.length > 0);
-    el('#saft-missing-intro').textContent = t(
-      `Filen har saldoer på ${accounts.length} kontoer som ikke er i kontoplanen, og åpne poster på ${partiesToAdd.length} kunder og leverandører som ikke er registrert. De legges til med navnet, nummeret og grupperingen fra filen.`,
-      `The file contains balances on ${accounts.length} accounts not yet in your chart of accounts, and open items for ${partiesToAdd.length} unregistered customers and suppliers. They will be added with the name, number, and grouping from the file.`,
-    );
-    list(
-      el('#saft-accounts'),
-      accounts.map(
-        (add) => `${add.number} ${add.description} (fra ${add.source_accounts.join(', ')})`,
-      ),
-    );
-    list(
-      el('#saft-parties'),
-      partiesToAdd.map(
-        (add) =>
-          `${add.party_id ?? ''} ${add.name} (${add.party_type === 'kunde' ? 'kunde' : 'leverandør'}` +
-          `${add.orgnr === null ? '' : `, org.nr. ${orgnummer(add.orgnr)}`})`.trim(),
-      ),
-    );
-    // Spurt her, der knappen tegnes, og ikke husket: selskapet kan skifte.
-    const mayChart = canInCompany(company, 'ledger:chart');
-    el<HTMLButtonElement>('#saft-add').disabled = accounts.length > 0 && !mayChart;
-    show(el('#saft-add-hint'), accounts.length > 0 && !mayChart);
-    list(
-      el('#saft-notes'),
-      (read?.findings ?? []).filter((f) => SAFT_NOTES.has(f.code)).map((f) => f.message),
-    );
-  }
-
-  async function readSaftFile(file: File): Promise<void> {
-    const read = await readSaft(company.id, file);
-    saftFile = file;
-    saftRead = read;
-    archiveSource = {
-      source_kind: 'saft',
-      source_filename: read.source_filename ?? file.name,
-      source_sha256: read.source_sha256 ?? null,
-      archive_saldobalanse: true,
-    };
-    fill(read.lines);
-    renderSaft(read);
-    const which = read.source.balances === 'inngaende' ? 'inngående' : 'utgående';
-    const whichEn = read.source.balances === 'inngaende' ? 'opening' : 'closing';
-    const year = read.source.start_date.slice(0, 4);
-    setStatus(
-      formStatus,
-      t(
-        `Leste ${read.lines.length} linjer fra SAF-T-filen${read.source.software ? ` fra ${read.source.software}` : ''} (${which} saldoer for ${year}). Saldobalansen arkiveres automatisk som PDF-bilag ved føring.`,
-        `Read ${read.lines.length} lines from the SAF-T file${read.source.software ? ` from ${read.source.software}` : ''} (${whichEn} balances for ${year}). The trial balance is automatically archived as a PDF voucher on posting.`,
-      ),
-      'ok',
-    );
-  }
-
-  el<HTMLInputElement>('#csv').addEventListener('change', (event) => {
-    const file = (event.target as HTMLInputElement).files?.[0];
-    if (file === undefined) return;
-    setStatus(formStatus, '');
-    saftFile = null;
-    saftRead = null;
-    archiveSource = undefined;
-    renderSaft(null);
-    const reading = /\.(xml|zip)$/i.test(file.name)
-      ? readSaftFile(file)
-      : readSaldobalanse(company.id, file).then((review) => {
-          archiveSource = {
-            source_kind: 'saldobalanse',
-            source_filename: review.source_filename ?? file.name,
-            source_sha256: review.source_sha256 ?? null,
-            archive_saldobalanse: true,
-          };
-          fill(review.lines);
-          const errorCount = review.findings.filter((f) => f.severity === 'feil').length;
-          if (errorCount > 0) {
-            setStatus(
-              formStatus,
-              t(
-                `Leste ${review.lines.length} kontoer fra filen (${errorCount} funn å rette før føring). Trykk «Kontroller» for å se detaljer.`,
-                `Read ${review.lines.length} accounts from the file (${errorCount} issues to fix before posting). Press "Validate" to see details.`,
-              ),
-            );
-          } else {
-            setStatus(
-              formStatus,
-              `Leste ${review.lines.length} kontoer fra filen. Saldobalansen arkiveres automatisk som PDF-bilag ved føring.`,
-              'ok',
-            );
-          }
-        });
-    reading.catch((error: unknown) => {
-      setStatus(formStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke lest filen.');
-    });
-  });
-
-  el('#saft-add').addEventListener('click', () => {
-    const read = saftRead;
-    const file = saftFile;
-    if (read === null || file === null) return;
-    const button = el<HTMLButtonElement>('#saft-add');
-    const label = button.textContent;
-    button.disabled = true;
-    setStatus(formStatus, '');
-    const year = state.year ?? Number(read.source.start_date.slice(0, 4));
-    const total = read.accounts_to_add.length + read.parties_to_add.length;
-    let done = 0;
-    // Én om gangen: hver konto svarer med hele kontoplanen, og rekkefølgen er
-    // den filen ga, så en feil stopper på et sted man kan peke på.
-    const steps = async (): Promise<void> => {
-      for (const add of read.accounts_to_add) {
-        done += 1;
-        button.textContent = `Legger til konto ${add.number} … ${done} av ${total}`;
-        await createAccount(company.id, year, {
-          number: add.number,
-          description: add.description,
-          account_type: add.account_type,
-          grouping_category: add.grouping_category,
-          grouping_code: add.grouping_code,
-        });
-      }
-      for (const add of read.parties_to_add) {
-        done += 1;
-        button.textContent = `Legger til ${add.name} … ${done} av ${total}`;
-        await createParty(company.id, {
-          party_type: add.party_type,
-          name: add.name,
-          orgnr: add.orgnr,
-          party_id: add.party_id,
-          address_line: add.address_line,
-          postal_code: add.postal_code,
-          city: add.city,
-        });
-      }
-    };
-    steps()
-      .then(async () => {
-        // Det som ble bedt om er gjort. Å lese filen på nytt er sidens sak, og
-        // en feil der er ikke en feil ved å legge til.
-        parties = await listParties(company.id);
-        await readSaftFile(file);
-        setStatus(
-          formStatus,
-          `La til ${read.accounts_to_add.length} kontoer og ${read.parties_to_add.length} kunder og leverandører, og leste filen på nytt. Se over linjene og kontroller.`,
-          'ok',
-        );
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          formStatus,
-          (error instanceof ApiError ? error.message : 'Vi fikk ikke lagt til alt.') +
-            ` ${done - 1} av ${total} ble lagt til før dette.`,
-        );
-      })
-      .finally(() => {
-        button.textContent = label;
-        button.disabled = false;
-      });
+  const fileUploads = mountOpeningFileUploads({
+    getCompany: () => company,
+    getState: () => state,
+    setParties: (next) => {
+      parties = next;
+    },
+    setArchiveSource: (source) => {
+      archiveSource = source;
+    },
+    fillLines: fill,
+    renderList: list,
+    formStatus,
   });
 
   el('#add-row').addEventListener('click', () => addRow());
 
   el('#correct').addEventListener('click', () => {
     correcting = true;
+    fileUploads.clearUploads();
     fill(state.standing?.lines ?? []);
     renderState();
   });

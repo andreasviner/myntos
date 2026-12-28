@@ -64,7 +64,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
     <form id="key-form" class="key-form" novalidate>
       <input id="key-name" class="input" type="text" required maxlength="64" placeholder="Navn (f.eks. Min Claude MCP)" aria-label="Navn på nøkkel" />
-      <select id="key-scope" class="input" style="max-width:230px;" aria-label="Tilganger">
+      <select id="key-scope" class="input key-scope-select" aria-label="Tilganger">
         <option value="read">Kun lese (mine prosjekter &amp; uke)</option>
         <option value="read,write" selected>Lese og registrere egne timer</option>
       </select>
@@ -74,7 +74,11 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     <div id="new-key-box" class="notice notice-ok" hidden style="margin-top:0.75rem;">
       <strong>Lagre tilkoblingsnøkkelen nå (vises bare en gang):</strong>
       <div style="margin-top:0.4rem;">
-        <code id="new-key-secret" class="num" style="word-break:break-all;"></code>
+        <code id="new-key-secret" class="num" data-no-translate style="word-break:break-all;"></code>
+      </div>
+      <div class="row-actions" style="margin-top:0.55rem;">
+        <button id="btn-copy-key" class="btn btn-primary btn-sm" type="button">Kopier nøkkel</button>
+        <button id="btn-dismiss-key" class="btn btn-ghost btn-sm" type="button">Skjul nøkkel</button>
       </div>
     </div>
 
@@ -88,26 +92,28 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         ×
       </button>
     </div>
-    <div class="notice notice-warn portal-advarsel-boks">
-      <p>
-        De fleste KI-selskaper lagrer og trener på data du deler med dem, noe som kan gjøre
-        opplysningene til offentlig kunnskap.
-      </p>
-      <p>
-        Våre egne innebygde KI-modeller lagrer eller trener aldri på dataene dine, men vi kan ikke
-        love det samme for eksterne modeller du inviterer selv. Bruk skjer på eget ansvar.
-      </p>
-    </div>
-    <div class="portal-dialog-knapper">
-      <button type="button" class="btn btn-primary btn-sm" data-agent-advarsel-lukk>
-        Greit, avbryt
-      </button>
-      <button type="button" class="btn btn-gold btn-sm" id="agent-advarsel-fortsett">
-        Fortsett
-      </button>
-      <button type="button" class="btn btn-ghost btn-sm" id="agent-advarsel-ikke-vis">
-        Fortsett og ikke vis igjen
-      </button>
+    <div class="dialog-body">
+      <div class="notice notice-warn portal-advarsel-boks">
+        <p>
+          De fleste KI-selskaper lagrer og trener på data du deler med dem, noe som kan gjøre
+          opplysningene til offentlig kunnskap.
+        </p>
+        <p>
+          Våre egne innebygde KI-modeller lagrer eller trener aldri på dataene dine, men vi kan ikke
+          love det samme for eksterne modeller du inviterer selv. Bruk skjer på eget ansvar.
+        </p>
+      </div>
+      <div class="portal-dialog-knapper">
+        <button type="button" class="btn btn-primary btn-sm" data-agent-advarsel-lukk>
+          Greit, avbryt
+        </button>
+        <button type="button" class="btn btn-gold btn-sm" id="agent-advarsel-fortsett">
+          Fortsett
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm" id="agent-advarsel-ikke-vis">
+          Fortsett og ikke vis igjen
+        </button>
+      </div>
     </div>
   </dialog>
 </PortalLayout>
@@ -121,8 +127,9 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     type Company,
     type User,
   } from '../lib/api';
+  import { refreshAfterWrite } from '../lib/async_guards';
   import { reportUnexpectedError } from '../lib/clienterrors';
-  import { escapeHtml, fmtDateNo, roleLabel } from '../lib/format';
+  import { fmtDateNo, roleLabel } from '../lib/format';
   import {
     LANG_EVENT,
     currentLanguage,
@@ -160,9 +167,10 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     void api.updateAccountPreferences({ hide_agent_invite_warning: true }).catch(() => undefined);
   }
 
-  function showBanner(msg: string, kind: 'ok' | 'err' = 'ok') {
+  function showBanner(msg: string, kind: 'ok' | 'warn' | 'err' = 'ok') {
     const el = $('acc-banner');
     el.className = `notice notice-${kind}`;
+    el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
     el.textContent = msg;
     el.hidden = false;
   }
@@ -192,23 +200,54 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       );
       return;
     }
-    box.innerHTML = `<table class="data-table"><thead><tr><th>${escapeHtml(t('Navn', 'Name'))}</th><th>${escapeHtml(t('Tilganger', 'Permissions'))}</th><th>${escapeHtml(t('Opprettet', 'Created'))}</th><th></th></tr></thead><tbody>${ownActive
-      .map(
-        (k) =>
-          `<tr>
-            <td><strong data-no-translate>${escapeHtml(k.name)}</strong></td>
-            <td data-no-translate>${escapeHtml(k.scopes.join(', '))}</td>
-            <td class="num">${fmtDateNo(k.created_at)}</td>
-            <td style="text-align:right;"><button class="btn btn-ghost btn-sm" type="button" data-rev="${k.id}">${escapeHtml(t('Trekk tilbake', 'Revoke'))}</button></td>
-          </tr>`,
-      )
-      .join('')}</tbody></table>`;
-    box.querySelectorAll<HTMLButtonElement>('[data-rev]').forEach((btn) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'table-wrap';
+    const table = document.createElement('table');
+    table.className = 'data-table';
+    const thead = document.createElement('thead');
+    const hRow = document.createElement('tr');
+    for (const [heading, cls] of [
+      [t('Navn', 'Name'), ''],
+      [t('Tilganger', 'Permissions'), ''],
+      [t('Opprettet', 'Created'), ''],
+      ['', 'actions-col'],
+    ]) {
+      const th = document.createElement('th');
+      if (cls) th.className = cls;
+      th.textContent = heading;
+      hRow.appendChild(th);
+    }
+    thead.appendChild(hRow);
+    const tbody = document.createElement('tbody');
+    for (const k of ownActive) {
+      const tr = document.createElement('tr');
+
+      const tdName = document.createElement('td');
+      const nameStrong = document.createElement('strong');
+      nameStrong.setAttribute('data-no-translate', '');
+      nameStrong.textContent = k.name;
+      tdName.appendChild(nameStrong);
+
+      const tdScopes = document.createElement('td');
+      tdScopes.setAttribute('data-no-translate', '');
+      tdScopes.textContent = k.scopes.join(', ');
+
+      const tdCreated = document.createElement('td');
+      tdCreated.className = 'mono-cell';
+      tdCreated.textContent = fmtDateNo(k.created_at);
+
+      const tdAct = document.createElement('td');
+      tdAct.className = 'actions-col';
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-ghost btn-sm';
+      btn.type = 'button';
+      btn.textContent = t('Trekk tilbake', 'Revoke');
       btn.onclick = async () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = t('Trekker tilbake …', 'Revoking …');
         try {
-          await api.revokeAgentKey(cid, Number(btn.dataset.rev));
-          showBanner(t('Agentnøkkelen ble trukket tilbake.', 'The agent key was revoked.'));
-          await loadKeys();
+          await api.revokeAgentKey(cid, k.id);
         } catch (err) {
           showBanner(
             err instanceof Error
@@ -216,9 +255,22 @@ import PortalLayout from '../layouts/PortalLayout.astro';
               : t('Kunne ikke trekke tilbake nøkkelen.', 'Could not revoke the key.'),
             'err',
           );
+          btn.disabled = false;
+          btn.textContent = t('Trekk tilbake', 'Revoke');
+          return;
         }
+        const okMsg = t('Agentnøkkelen ble trukket tilbake.', 'The agent key was revoked.');
+        showBanner(okMsg);
+        await refreshAfterWrite(loadKeys, showBanner, okMsg);
       };
-    });
+      tdAct.appendChild(btn);
+
+      tr.append(tdName, tdScopes, tdCreated, tdAct);
+      tbody.appendChild(tr);
+    }
+    table.append(thead, tbody);
+    wrap.appendChild(table);
+    box.replaceChildren(wrap);
   }
 
   async function loadKeys() {
@@ -273,18 +325,49 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         !canInCompany(company, 'ledger:read')
       ) {
         $('agent-card').hidden = false;
+        const clearNewKeySecret = () => {
+          $('new-key-secret').textContent = '';
+          $('new-key-box').hidden = true;
+        };
+        window.addEventListener('pagehide', clearNewKeySecret);
+        $('btn-dismiss-key').onclick = clearNewKeySecret;
+        $('btn-copy-key').onclick = async () => {
+          const val = $('new-key-secret').textContent?.trim() ?? '';
+          if (!val) return;
+          const manualHint = t(
+            'Kunne ikke kopiere automatisk. Merk nøkkelen og kopier den manuelt.',
+            'Could not copy automatically. Select the key and copy it manually.',
+          );
+          if (!navigator.clipboard?.writeText) {
+            showBanner(manualHint, 'warn');
+            return;
+          }
+          try {
+            await navigator.clipboard.writeText(val);
+            showBanner(
+              t(
+                'Tilkoblingsnøkkelen er kopiert til utklippstavlen.',
+                'Connection key copied to clipboard.',
+              ),
+            );
+          } catch {
+            showBanner(manualHint, 'warn');
+          }
+        };
         const warnDialog = $<HTMLDialogElement>('agent-advarsel-dialog');
+        const submitBtn = $('key-form').querySelector<HTMLButtonElement>('button[type="submit"]');
         const submitKey = async () => {
-          if (!company) return;
+          if (!company || submitBtn?.disabled) return;
           const name = $<HTMLInputElement>('key-name').value.trim();
           const scopes = $<HTMLSelectElement>('key-scope').value.split(',');
           if (!name) return;
+          if (submitBtn) submitBtn.disabled = true;
           try {
             const issued = await api.createAgentKey(company.id, name, scopes);
             $<HTMLInputElement>('key-name').value = '';
             $('new-key-secret').textContent = issued.connection_key;
             $('new-key-box').hidden = false;
-            await loadKeys();
+            await refreshAfterWrite(loadKeys, showBanner);
           } catch (err) {
             showBanner(
               err instanceof Error
@@ -292,6 +375,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
                 : t('Kunne ikke opprette nøkkel.', 'Could not create key.'),
               'err',
             );
+          } finally {
+            if (submitBtn) submitBtn.disabled = false;
           }
         };
         $('agent-advarsel-lukk').onclick = () => warnDialog.close();
@@ -345,8 +430,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 <style>
   .acc-dl {
     display: grid;
-    grid-template-columns: 140px 1fr;
-    gap: 0.4rem 1rem;
+    grid-template-columns: minmax(7.5rem, auto) minmax(0, 1fr);
+    gap: 0.45rem 1.25rem;
     margin: 0;
   }
   .acc-dl dt {
@@ -356,6 +441,17 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   .acc-dl dd {
     margin: 0;
     color: var(--fg-strong);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 34rem) {
+    .acc-dl {
+      grid-template-columns: 1fr;
+      gap: 0.15rem;
+    }
+    .acc-dl dt:not(:first-child) {
+      margin-top: 0.6rem;
+    }
   }
   .key-form {
     display: flex;
@@ -364,44 +460,20 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     align-items: center;
   }
   .key-form input {
-    flex: 1;
-    min-width: 200px;
+    flex: 1 1 13rem;
+    min-width: 0;
   }
-  .portal-dialog {
-    width: min(36rem, calc(100vw - 2rem));
-    max-height: calc(100vh - 2rem);
-    padding: 1.35rem 1.45rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: inherit;
-    overflow-y: auto;
+  .key-scope-select {
+    flex: 0 1 15rem;
+    max-width: 100%;
   }
-  .portal-dialog::backdrop {
-    background: rgb(0 0 0 / 0.45);
-  }
-  .portal-dialog-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 0.85rem;
-  }
-  .portal-dialog-head h2 {
-    margin: 0;
-    font-size: 1.1rem;
-  }
-  .portal-dialog-lukk {
-    flex: none;
-    border: 0;
-    background: none;
-    color: var(--muted);
-    font-size: 1.5rem;
-    line-height: 1;
-    cursor: pointer;
+  @media (max-width: 34rem) {
+    .key-scope-select {
+      flex-basis: 100%;
+    }
   }
   .portal-advarsel-boks {
-    margin-bottom: 1rem;
+    margin-bottom: 0;
     color: var(--fg-strong);
   }
   .portal-advarsel-boks p {

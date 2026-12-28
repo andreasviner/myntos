@@ -298,6 +298,7 @@ def _faktura_response(
     violations_override: Sequence[compliance.Violation] | None = None,
     seller_bank_account_ocr_enabled: bool | None = None,
     seller_bank_account_kid_config: kid.KidConfig | None = None,
+    internal_note: str | None = None,
 ) -> FakturaResponse:
     computed = totals(document)
     nok = nok_restatement(document, computed)
@@ -370,6 +371,7 @@ def _faktura_response(
         payment_reference=document.payment_reference,
         payment_reference_auto=document.payment_reference_auto,
         note=document.note,
+        internal_note=internal_note,
         reverse_charge=document.reverse_charge,
         document_discount_percent=percent(document.document_discount_rate),
         document_discount_amount=document.document_discount_amount,
@@ -489,6 +491,8 @@ def _number_series_response(
     sep: Literal["-", ""] = "" if status_obj.year_separator == "" else "-"
     return InvoiceSeriesResponse(
         number_format=status_obj.number_format,
+        prefix=status_obj.prefix,
+        can_change_prefix=status_obj.can_change_prefix,
         sequence_digits=status_obj.sequence_digits,
         year_digits=status_obj.year_digits,
         year_separator=sep,
@@ -500,6 +504,7 @@ def _number_series_response(
             status_obj.next_document_number,
             issue_date=issue_date,
             config=kid_config,
+            prefix=status_obj.prefix,
         ),
         minimum_next_number=status_obj.minimum_next_number,
         highest_issued_number=status_obj.highest_issued_number,

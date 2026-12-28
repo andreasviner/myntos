@@ -177,12 +177,12 @@ def _build_warnings(
     if missing_live_balance_warning:
         warnings.append(
             (
-                "No real-time NOK balance from bank connection (PSD2) is available yet. "
+                "No NOK balance from a connected bank is available yet. "
                 "The forecast starts from the posted general ledger balance."
             )
             if en
             else (
-                "Ingen sanntidssaldo i NOK fra bankkobling (PSD2) er tilgjengelig ennå. "
+                "Ingen saldo i NOK fra en tilkoblet bank er tilgjengelig ennå. "
                 "Prognosen starter fra bokført saldo i hovedboken."
             )
         )

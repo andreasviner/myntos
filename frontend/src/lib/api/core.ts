@@ -178,6 +178,26 @@ export function assertCompanyScope(companyId: number, body: unknown): void {
   }
 }
 
+/**
+ * Assert that a company-scoped request targets the page's active company,
+ * reporting and throwing `WrongCompanyError` before any network call is made.
+ */
+export function assertActiveCompany(companyId: number): void {
+  const active = activeCompanyId();
+  if (active !== null && companyId !== active) {
+    const err = new WrongCompanyError(
+      t(
+        'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
+        'We stopped a request for a different company than the one you are viewing. Reload the page.',
+      ),
+      active,
+      companyId,
+    );
+    reportClientError('wrong_company', err);
+    throw err;
+  }
+}
+
 export async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
   // Before the fetch, not after: a request for the wrong company must not be
   // sent, let alone have its answer painted. Silent when no company has been
@@ -185,19 +205,7 @@ export async function request<T>(path: string, init: RequestOptions = {}): Promi
   // the first company-scoped call of a session is made on the way to settling
   // the choice.
   const scope = companyInPath(path);
-  const active = activeCompanyId();
-  if (scope !== null && active !== null && scope !== active) {
-    const err = new WrongCompanyError(
-      t(
-        'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-        'We stopped a request for a different company than the one you are viewing. Reload the page.',
-      ),
-      active,
-      scope,
-    );
-    reportClientError('wrong_company', err);
-    throw err;
-  }
+  if (scope !== null) assertActiveCompany(scope);
 
   const { idempotencyKey, ...fetchInit } = init;
   const idemp = prepareIdempotency(path, fetchInit, idempotencyKey);
@@ -282,22 +290,33 @@ export function json<T>(
   });
 }
 
+/**
+ * Non-scriptable binary and export MIME types safe to preserve on a `Blob`
+ * returned by `requestBlob()`. Any active/scriptable content type (such as
+ * `text/html`, `application/xhtml+xml`, `image/svg+xml`, `text/xml`,
+ * `application/xml`, or JavaScript) is coerced to `application/octet-stream`
+ * so a same-origin `blob:` URL created from it can never execute scripts as
+ * `myntos.no`.
+ */
+const SAFE_DOWNLOAD_BLOB_TYPES: ReadonlySet<string> = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/heic',
+  'text/csv',
+  'text/plain',
+  'application/json',
+  'application/zip',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/octet-stream',
+]);
+
 /** Fetch a binary file (PDF, XML, CSV, ZIP) through the same company-scope wall. */
 export async function requestBlob(path: string, init: RequestInit = {}): Promise<Blob> {
   const scope = companyInPath(path);
-  const active = activeCompanyId();
-  if (scope !== null && active !== null && scope !== active) {
-    const err = new WrongCompanyError(
-      t(
-        'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-        'We stopped a request for a different company than the one you are viewing. Reload the page.',
-      ),
-      active,
-      scope,
-    );
-    reportClientError('wrong_company', err);
-    throw err;
-  }
+  if (scope !== null) assertActiveCompany(scope);
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -329,8 +348,15 @@ export async function requestBlob(path: string, init: RequestInit = {}): Promise
     }
     throw err;
   }
-  return response.blob();
+  const rawType = (response.headers.get('Content-Type') ?? '')
+    .split(';', 1)[0]
+    .trim()
+    .toLowerCase();
+  const safeType = SAFE_DOWNLOAD_BLOB_TYPES.has(rawType) ? rawType : 'application/octet-stream';
+  return new Blob([await response.arrayBuffer()], { type: safeType });
 }
+
+export const PDF_FILE_TYPES: ReadonlySet<string> = new Set(['application/pdf']);
 
 export const VIEWABLE_FILE_TYPES = new Set([
   'application/pdf',
@@ -340,6 +366,87 @@ export const VIEWABLE_FILE_TYPES = new Set([
   'image/webp',
   'image/heic',
 ]);
+
+export interface FetchCompanyBlobOptions {
+  /** Strictly allowed lowercase media types (before any `;` parameter). */
+  allowedTypes: ReadonlySet<string>;
+  /**
+   * Optional opaque download fallback MIME type (e.g. `'application/octet-stream'`)
+   * for endpoints that serve arbitrary attachments to download rather than preview.
+   * When omitted, responses with a disallowed MIME type return `null`.
+   */
+  fallbackType?: string;
+  /** Optional `RequestInit` overrides (`signal`, `cache`, `method`, `headers`, `body`). */
+  init?: RequestInit;
+  /** Rethrow `DOMException('AbortError')` instead of returning `null`. */
+  rethrowAbort?: boolean;
+  /** Return `null` instead of throwing `WrongCompanyError` (still reports `wrong_company`). */
+  returnNullOnWrongCompany?: boolean;
+  /** Report non-JSON 5xx proxy responses via `reportClientError('api_unexpected_5xx')`. */
+  reportUnexpected5xx?: boolean;
+}
+
+/**
+ * Fetch a company-scoped binary preview or attachment safely as a `Blob` (or `null`).
+ *
+ * Centralizes all four security and localization invariants:
+ * 1. Enforces `activeCompanyId()` before any request leaves the browser and
+ *    reports mismatches via `reportClientError('wrong_company')`.
+ * 2. Sends `credentials: 'include'` and explicit `Accept-Language: nb|en`.
+ * 3. Validates `Content-Type` against an explicit non-scriptable allowlist so an
+ *    object URL created on the page's origin can never execute HTML or SVG.
+ * 4. Re-wraps the bytes with the validated MIME type.
+ */
+export async function fetchCompanyBlob(
+  companyId: number,
+  path: string,
+  options: FetchCompanyBlobOptions,
+): Promise<Blob | null> {
+  const scope = companyInPath(path);
+  const targetId = scope ?? companyId;
+  try {
+    assertActiveCompany(targetId);
+    if (targetId !== companyId) assertActiveCompany(companyId);
+  } catch (err) {
+    if (options.returnNullOnWrongCompany && err instanceof WrongCompanyError) {
+      return null;
+    }
+    throw err;
+  }
+
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      credentials: 'include',
+      ...withLanguageInit(options.init),
+    });
+    if (!response.ok) {
+      if (options.reportUnexpected5xx && response.status >= 500) {
+        const ct = response.headers.get('content-type') ?? '';
+        if (!ct.toLowerCase().includes('application/json')) {
+          reportClientError(
+            'api_unexpected_5xx',
+            new ApiError(response.status, messageFrom(response.status, null), null),
+          );
+        }
+      }
+      return null;
+    }
+    const contentType = (response.headers.get('Content-Type') ?? '')
+      .split(';', 1)[0]
+      .trim()
+      .toLowerCase();
+    const shown = options.allowedTypes.has(contentType)
+      ? contentType
+      : options.fallbackType ?? null;
+    if (shown === null) return null;
+    return new Blob([await response.arrayBuffer()], { type: shown });
+  } catch (error) {
+    if (options.rethrowAbort && error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
+    return null;
+  }
+}
 
 export const queryString = (entries: Record<string, string | boolean | undefined>): string => {
   const params = new URLSearchParams();

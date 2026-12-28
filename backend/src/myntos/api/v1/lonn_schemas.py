@@ -152,7 +152,7 @@ class ManualSkattekortRequest(BaseModel):
 
 class FetchSkattekortRequest(BaseModel):
     year: int | _BOUNDED_INPUT_STR
-    employee_ids: list[int] | None = None
+    employee_ids: list[int] | None = Field(default=None, max_length=500)
 
 
 class FetchSkattekortResponse(BaseModel):
@@ -254,9 +254,9 @@ class UpdatePayrollRunDraftRequest(BaseModel):
     payday: date | _BOUNDED_INPUT_STR | None = None
     is_june_settlement: bool | None = None
     halv_skatt: bool | None = None
-    overrides: list[PayrollDraftLineOverrideRequest] | None = None
-    variable_lines: list[PayrollVariableLineRequest] | None = None
-    travel_claim_ids: list[int] | None = None
+    overrides: list[PayrollDraftLineOverrideRequest] | None = Field(default=None, max_length=500)
+    variable_lines: list[PayrollVariableLineRequest] | None = Field(default=None, max_length=1000)
+    travel_claim_ids: list[int] | None = Field(default=None, max_length=500)
 
 
 class PayrollVariableLineResponse(BaseModel):
@@ -335,9 +335,9 @@ class PayrollRunInputRequest(BaseModel):
     halv_skatt: bool = False
     allow_duplicate: bool = False
     draft_run_id: int | None = None
-    overrides: list[PayrollLineOverrideRequest] = Field(default_factory=list)
-    variable_lines: list[PayrollVariableLineRequest] = Field(default_factory=list)
-    travel_claim_ids: list[int] = Field(default_factory=list)
+    overrides: list[PayrollLineOverrideRequest] = Field(default_factory=list, max_length=500)
+    variable_lines: list[PayrollVariableLineRequest] = Field(default_factory=list, max_length=1000)
+    travel_claim_ids: list[int] = Field(default_factory=list, max_length=500)
 
 
 class PostPayrollRunRequest(BaseModel):

@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.auth import agent_keys
+from myntos.auth import agent_keys, idempotency
 from myntos.auth.agent_keys import TokenPair
 from myntos.auth.oauth_models import OAuthAuthCode, OAuthClient
 from myntos.auth.tokens import generate_token, hash_token
@@ -102,7 +102,7 @@ def verify_pkce_s256(code_verifier: str, code_challenge: str) -> bool:
     if not _PKCE_VERIFIER_RE.match(code_verifier):
         return False
     expected = compute_pkce_s256_challenge(code_verifier)
-    return hmac.compare_digest(expected, code_challenge)
+    return hmac.compare_digest(expected.encode("utf-8"), code_challenge.encode("utf-8"))
 
 
 def _encode_oauth_scopes(
@@ -318,10 +318,16 @@ async def revoke_oauth_client(db: AsyncSession, user: User, *, client_id: str) -
         await db.execute(
             update(AgentKey)
             .where(AgentKey.id.in_(child_key_ids), AgentKey.revoked_at.is_(None))
-            .values(revoked_at=now, revoked_reason=AgentKeyStop.PERSON)
+            .values(
+                revoked_at=now,
+                revoked_reason=AgentKeyStop.PERSON,
+                psd2_read_allowed=False,
+                mottak_mail_read_allowed=False,
+            )
             .execution_options(synchronize_session="fetch")
         )
         await db.execute(delete(AgentToken).where(AgentToken.key_id.in_(child_key_ids)))
+        await idempotency.purge_for_keys(db, key_ids=child_key_ids)
     await db.flush()
 
 
@@ -524,6 +530,11 @@ async def exchange_oauth_code(
     company, membership = await ledger_service.get_company_for_user(
         db, company_id=auth_row.company_id, user_id=user.id
     )
+    from myntos.auth import passkeys as passkey_auth
+
+    # Re-verify mandatory company 2FA at exchange time in case policy changed
+    # or the user removed 2FA between consent and code exchange.
+    await passkey_auth.assert_company_2fa_satisfied(db, company, user)
     direct_scopes, approval_scopes = _decode_oauth_scopes(auth_row.scopes)
     key_name = f"OAuth: {client.name}"[:64]
 

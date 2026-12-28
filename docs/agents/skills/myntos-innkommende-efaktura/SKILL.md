@@ -220,6 +220,10 @@ the actual e-mails via `GET …/mottak/epost`.
      voucher onto that project's `PROSJEKT` SAF-T dimension automatically, and
      pass `"extra_mail_ids"` (up to 10 unhandled `ny` Innboks document IDs) to
      bundle supporting PDFs or receipts from Innboks onto the same voucher.
+   - When `"as_supplier_invoice": true` hits `409 duplicate_supplier_invoice`
+     because an active supplier invoice with the same invoice number already
+     exists for that supplier, verify with the person that it is not a
+     double-booking before resending with `"allow_duplicate": true`.
    - `occurred_on` defaults to `issue_date`.
    - Needs `post`; may answer 202 `approval_pending`. **Irreversible.**
 
@@ -411,8 +415,11 @@ year-end deadlines), choose the best method in this order:
      `"as_supplier_invoice": true`, `"party_id"` (a supplier in `…/parties`,
      creating one first via `POST /api/v1/companies/{company_id}/parties` if
      needed), `"invoice_number"`, and optionally `"due_date"`,
-     `"payment_reference"` (KID), `"supplier_bank_account"`, and
-     `"is_credit_note"`. The 201 answer then includes `supplier_invoice_id`.
+     `"payment_reference"` (KID), `"supplier_bank_account"`,
+     `"is_credit_note"`, and `"allow_duplicate": true` (only after explicit
+     confirmation from the person when `409 duplicate_supplier_invoice` reports
+     that the same supplier + invoice number is already registered). The 201
+     answer then includes `supplier_invoice_id`.
    - Pass `"project_id"` (a project from `/timer/prosjekter`) to tag the booked
      voucher onto that project's `PROSJEKT` SAF-T dimension automatically, and
      pass `"extra_mail_ids"` (up to 10 other unhandled `ny` Innboks document
@@ -531,6 +538,7 @@ Invoice / tax invoice PDF from the supplier's portal. Full guide:
 | 409 `incoming_invoice_already_booked` / `mail_document_already_booked` | Already booked as a voucher | Do not book again; `voucher_id` names the existing voucher |
 | 409 `incoming_invoice_dismissed` / `mail_document_dismissed` | Dismissed (`avvist`) | Call `…/gjenapne` first if it should be booked |
 | 409 `mail_document_in_spam` | Quarantined in **Søppelpost** (`spam`) | Inspect sender security, show the person, and call `…/gjenapne` (or request sender approval via `POST …/mottak/godkjente-avsendere`) before booking |
+| 409 `duplicate_supplier_invoice` | An active supplier invoice (or credit note) with this number already exists for this supplier on account 2400 | Check the existing voucher with the person so the bill is not double-booked; only resend with `"allow_duplicate": true` after their explicit yes |
 | 409 `closed_financial_year` | `occurred_on` is in a closed year | Tell the person; reopen the year first (myntos-arsavslutning) |
 | 422 `incoming_invoice_invalid` | Missing date or foreign-currency EHF without a NOK `gross_amount` | Ask the person for the paid NOK amount or date |
 | 422 `tax_code_not_allowed` | VAT deduction code used when company is not VAT registered on that date | Use `tax_code: "0"` |

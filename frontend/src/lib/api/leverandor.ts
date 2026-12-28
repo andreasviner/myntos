@@ -35,6 +35,44 @@ export interface SupplierAttachment {
   sha256: string;
 }
 
+export interface SupplierCreditNoteApplication {
+  id: number;
+  company_id: number;
+  credit_note_id: number;
+  credit_note_number: string;
+  supplier_invoice_id: number;
+  supplier_invoice_number: string;
+  party_id: number;
+  supplier_name: string;
+  currency: string;
+  applied_amount: string;
+  applied_date: string;
+  voucher_id: number;
+  voucher_no: string;
+  reversed_by_voucher_id: number | null;
+  reversed_by_voucher_no: string | null;
+  created_by_id: number | null;
+  created_by_name: string | null;
+  created_at: string;
+}
+
+export interface ApplySupplierCreditNotePayload {
+  supplier_invoice_id: number;
+  applied_amount?: string | null;
+  applied_date?: string | null;
+}
+
+export interface SupplierCreditNoteOffsetResponse {
+  company_id: number;
+  application: SupplierCreditNoteApplication;
+  credit_note_paid_amount: string;
+  credit_note_outstanding: string;
+  credit_note_payment_state: SupplierPaymentState;
+  invoice_paid_amount: string;
+  invoice_outstanding: string;
+  invoice_payment_state: SupplierPaymentState;
+}
+
 export interface SupplierInvoice {
   id: number;
   company_id: number;
@@ -68,6 +106,7 @@ export interface SupplierInvoice {
   lines: SupplierInvoiceLine[];
   attachments: SupplierAttachment[];
   removed_attachments?: RemovedAttachmentInfo[];
+  credit_note_applications?: SupplierCreditNoteApplication[];
 }
 
 export interface SupplierInvoiceList {
@@ -132,6 +171,28 @@ export const reverseSupplierInvoice = (
   request<SupplierInvoice>(
     `/api/v1/companies/${companyId}/leverandorfakturaer/${supplierInvoiceId}/reversering`,
     { method: 'POST' },
+  );
+
+export const applySupplierCreditNote = (
+  companyId: number,
+  creditNoteId: number,
+  payload: ApplySupplierCreditNotePayload,
+): Promise<SupplierCreditNoteOffsetResponse> =>
+  json<SupplierCreditNoteOffsetResponse>(
+    `/api/v1/companies/${companyId}/leverandorfakturaer/${creditNoteId}/avregn`,
+    'POST',
+    payload,
+  );
+
+export const reverseSupplierCreditNoteApplication = (
+  companyId: number,
+  applicationId: number,
+  reason: string,
+): Promise<SupplierCreditNoteOffsetResponse> =>
+  json<SupplierCreditNoteOffsetResponse>(
+    `/api/v1/companies/${companyId}/leverandorfakturaer/avregninger/${applicationId}/reversering`,
+    'POST',
+    { reason },
   );
 
 export type SupplierPrepaymentStatus = 'apen' | 'delvis_avregnet' | 'avregnet' | 'reversert';

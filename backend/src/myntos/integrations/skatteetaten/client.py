@@ -41,6 +41,7 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Literal
+from urllib.parse import quote
 from xml.parsers import expat
 
 import httpx
@@ -62,6 +63,17 @@ logger = logging.getLogger(__name__)
 # but inert (the portal shows "Tilgang mangler") until Skatteetaten grants the
 # organization access, in test as well as in production.
 SCOPE = "skatteetaten:formueinntekt/skattemelding"
+
+_IDENTIFIER_RE = re.compile(r"^(?:\d{9}|\d{11})$")
+_JOB_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+
+def _validate_identifier(identifier: str) -> str:
+    """Validate a 9-digit orgnr or 11-digit fødselsnummer without normalising it."""
+    if not _IDENTIFIER_RE.fullmatch(identifier):
+        raise SkatteetatenError("ugyldig skattyter-identifikator (forventet 9 eller 11 siffer)")
+    return identifier
+
 
 # The Altinn data types of the app. Names, not guesses: an unknown dataType is a
 # 400 from Altinn with no hint as to the right one. All three verified against
@@ -111,7 +123,7 @@ def _client() -> httpx.AsyncClient:
     Its own function so tests have a seam to replace with a stub transport, and
     so the timeout is decided in exactly one place.
     """
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 _PID_RE = re.compile(r"(?<=/)\d{11}(?=/|$)|\b\d{11}\b")
@@ -295,9 +307,10 @@ class SkattemeldingClient:
         ``systemuser_org`` + ``external_ref`` to authenticate with an approved
         Altinn 3 systembruker via Maskinporten.
         """
-        path = f"/api/skattemelding/v2/{inntektsaar}/{identifier}"
+        safe_identifier = _validate_identifier(identifier)
+        path = f"/api/skattemelding/v2/{inntektsaar}/{safe_identifier}"
         if variant != "gjeldende":
-            path = f"/api/skattemelding/v2/{variant}/{inntektsaar}/{identifier}"
+            path = f"/api/skattemelding/v2/{variant}/{inntektsaar}/{safe_identifier}"
         response = await self._request(
             "GET",
             path,
@@ -331,7 +344,10 @@ class SkattemeldingClient:
         Enhetsregisteret does not mark the company dissolved, ``UKJENT``).
         Accepts either a person's ID-porten token or an approved AS systembruker.
         """
-        path = f"/api/skattemelding/v2/klargjoerforhaandsfastsetting/{inntektsaar}/{identifier}"
+        safe_identifier = _validate_identifier(identifier)
+        path = (
+            f"/api/skattemelding/v2/klargjoerforhaandsfastsetting/{inntektsaar}/{safe_identifier}"
+        )
         try:
             response = await self._request(
                 "POST",
@@ -372,9 +388,10 @@ class SkattemeldingClient:
         *valider* response and not in the fetch), so its answer is worth
         keeping, not just checking.
         """
+        safe_identifier = _validate_identifier(identifier)
         response = await self._request(
             "POST",
-            f"/api/skattemelding/v2/valider/{inntektsaar}/{identifier}",
+            f"/api/skattemelding/v2/valider/{inntektsaar}/{safe_identifier}",
             content=payload,
             content_type=VALIDATION_CONTENT_TYPE,
             id_porten_token=id_porten_token,
@@ -403,7 +420,8 @@ class SkattemeldingClient:
         job instead. Accepts job IDs from JSON (``jobbId``/``jobId``/``id``),
         XML (``<jobbId>``/``<id>``), or the HTTP ``Location`` header.
         """
-        path = f"/api/skattemelding/v2/valider/asynkron/{inntektsaar}/{identifier}"
+        safe_identifier = _validate_identifier(identifier)
+        path = f"/api/skattemelding/v2/valider/asynkron/{inntektsaar}/{safe_identifier}"
         response = await self._request(
             "POST",
             path,
@@ -438,9 +456,9 @@ class SkattemeldingClient:
         JSON envelope carrying base64 XML or a completed status) when done.
         """
         safe_job_id = job_id.strip()
-        if not safe_job_id or "/" in safe_job_id or ".." in safe_job_id:
+        if not _JOB_ID_RE.fullmatch(safe_job_id) or safe_job_id == "." or ".." in safe_job_id:
             raise SkatteetatenError("invalid async validation job id")
-        path = f"/api/skattemelding/v2/valider/asynkron/{safe_job_id}"
+        path = f"/api/skattemelding/v2/valider/asynkron/{quote(safe_job_id, safe='')}"
         response = await self._request(
             "GET",
             path,
@@ -591,16 +609,6 @@ class SkattemeldingClient:
         """
         return await self._app.process_next(ref, token=id_porten_altinn_token)
 
-    async def receipt(self, ref: InstanceRef, *, altinn_token: str) -> Instance:
-        """Read the instance back to see whether the receipt has arrived.
-
-        Skatteetaten processes a submission after Altinn accepts it, so the
-        receipt appears on the instance a while later. Polling is the caller's
-        business; what counts as done is :attr:`Instance.process_ended` plus the
-        receipt's data element being present.
-        """
-        return await self._app.get_instance(ref, token=altinn_token)
-
     async def feedback(self, ref: InstanceRef, *, altinn_token: str) -> SkattemeldingAnswer:
         """Skatteetaten's answer to a submission, and where the instance has got to.
 
@@ -692,7 +700,12 @@ class SkattemeldingClient:
                     method, f"{base_url}{path}", content=content, headers=headers
                 )
             except httpx.HTTPError as error:
-                raise SkatteetatenError(f"could not reach {base_url}") from error
+                # Do not chain the raw httpx.HTTPError: its message embeds the
+                # full request URL, which carries an ENK taxpayer's 11-digit
+                # fødselsnummer and would bypass _redact_path in error logs.
+                raise SkatteetatenError(
+                    f"could not reach {base_url} ({type(error).__name__})"
+                ) from None
         if response.is_error:
             # The klargjør calls refuse with a 400 whose JSON names the reason;
             # kept on the error so the caller can return it as an answer.

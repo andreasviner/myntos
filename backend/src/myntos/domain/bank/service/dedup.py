@@ -63,8 +63,64 @@ from myntos.domain.ledger.cashflow import CashFlowDirection
 
 from ._common import _ORE, logger
 
-ImportSourceKind = Literal["ztl-v2", "camt053", "csv-v1"]
+ImportSourceKind = Literal["psd2", "ztl-v2", "camt053", "direct-api", "csv-v1"]
 PlannedRowStatus = Literal["ny", "finnes", "overlapp"]
+
+
+@dataclass(frozen=True)
+class _SourceCapabilities:
+    """Deduplication capabilities for an incoming bank-statement source kind."""
+
+    #: Deduplicate intra-batch duplicates sharing a strong EndToEndId.
+    dedup_intra_batch_e2e: bool
+    #: Pair ±2-day shifted booking dates sharing an identical strong EndToEndId or KID.
+    allows_shift_match: bool
+    #: Refresh stored provider references/dedup keys on lines from the same PSD2 source.
+    refreshes_provider_ref: bool
+    #: Prune unmatched duplicate lines disproved by a full live PSD2 window response.
+    supports_self_heal: bool
+    #: Restrict semantic matching against already-stored camt.053 entries to fp: rows only.
+    camt_strict_same_source: bool = False
+
+
+_PSD2_CAPABILITIES = _SourceCapabilities(
+    dedup_intra_batch_e2e=True,
+    allows_shift_match=True,
+    refreshes_provider_ref=True,
+    supports_self_heal=True,
+)
+
+_SOURCE_CAPABILITIES: dict[str, _SourceCapabilities] = {
+    "psd2": _PSD2_CAPABILITIES,
+    "direct-api": _SourceCapabilities(
+        dedup_intra_batch_e2e=True,
+        allows_shift_match=True,
+        refreshes_provider_ref=False,
+        supports_self_heal=False,
+    ),
+    "camt053": _SourceCapabilities(
+        dedup_intra_batch_e2e=False,
+        allows_shift_match=True,
+        refreshes_provider_ref=False,
+        supports_self_heal=False,
+        camt_strict_same_source=True,
+    ),
+    "csv-v1": _SourceCapabilities(
+        dedup_intra_batch_e2e=False,
+        allows_shift_match=False,
+        refreshes_provider_ref=False,
+        supports_self_heal=False,
+    ),
+}
+
+
+def _capabilities_for(source: str) -> _SourceCapabilities:
+    from myntos.integrations import open_banking
+
+    if source == "psd2" or open_banking.is_psd2_statement_format(source):
+        return _PSD2_CAPABILITIES
+    return _SOURCE_CAPABILITIES[source]
+
 
 _MIN_STRONG_E2E_LENGTH = 6
 _MIN_KID_LENGTH = 5
@@ -159,8 +215,10 @@ def _line_source(line: BankStatementLine) -> str:
     return str(stmt_file.camt_version or "").strip()
 
 
-def _is_ztl_line(line: BankStatementLine) -> bool:
-    return _line_source(line) == "ztl-v2"
+def _is_psd2_line(line: BankStatementLine) -> bool:
+    from myntos.integrations import open_banking
+
+    return open_banking.is_psd2_statement_format(_line_source(line))
 
 
 def _is_camt053_line(line: BankStatementLine) -> bool:
@@ -314,18 +372,19 @@ def _enrich_line_from_entry(
     if not line.additional_info and entry.additional_info:
         line.additional_info = _cut(entry.additional_info, 500)
 
+    caps = _capabilities_for(incoming_source)
     full_ref = _cut(entry.bank_reference, MAX_BANK_REFERENCE_LENGTH)
     if full_ref and (
         not line.bank_reference
         or (len(full_ref) > len(line.bank_reference) and full_ref.startswith(line.bank_reference))
-        or (incoming_source == "ztl-v2" and _is_ztl_line(line) and line.bank_reference != full_ref)
+        or (caps.refreshes_provider_ref and _is_psd2_line(line) and line.bank_reference != full_ref)
     ):
         line.bank_reference = full_ref
 
     if (
         allow_key_update
-        and incoming_source == "ztl-v2"
-        and _is_ztl_line(line)
+        and caps.refreshes_provider_ref
+        and _is_psd2_line(line)
         and incoming_key != line.dedup_key
         and incoming_key not in occupied_keys
     ):
@@ -424,11 +483,10 @@ def _is_effectively_matched(line: BankStatementLine, split_ids: set[int]) -> boo
 def _eligible_for_semantic_match(
     existing: BankStatementLine, *, incoming_source: ImportSourceKind
 ) -> bool:
-    if incoming_source == "ztl-v2":
+    caps = _capabilities_for(incoming_source)
+    if not caps.camt_strict_same_source:
         return True
-    if incoming_source == "csv-v1":
-        return True
-    # For camt.053 uploads: match cross-source rows (ztl-v2 / csv-v1) or
+    # For camt.053 uploads: match cross-source rows (PSD2 / direct-api / csv-v1) or
     # fingerprint-only rows (fp:), while keeping distinct AcctSvcrRef entries
     # across two camt.053 statements strictly separate.
     return (not _is_camt053_line(existing)) or existing.dedup_key.startswith("fp:")
@@ -442,7 +500,7 @@ def _can_pair_for_heal(
     if stale.id == kept.id or not _lines_compatible(stale, kept):
         return False
     # Never prune two lines when neither came from PSD2 sync.
-    if not (_is_ztl_line(stale) or _is_ztl_line(kept)):
+    if not (_is_psd2_line(stale) or _is_psd2_line(kept)):
         return False
     same_day = stale.booking_date == kept.booking_date
     strong_id = _shares_strong_identity(
@@ -453,8 +511,10 @@ def _can_pair_for_heal(
     ):
         return False
     # Two rows from the same statement are distinct bookings unless both carry
-    # the exact same strong EndToEndId/KID on a ZTL statement.
-    return not (stale.statement_id == kept.statement_id and not (strong_id and _is_ztl_line(stale)))
+    # the exact same strong EndToEndId/KID on a PSD2 statement.
+    return not (
+        stale.statement_id == kept.statement_id and not (strong_id and _is_psd2_line(stale))
+    )
 
 
 async def _heal_excess_ztl_duplicates(
@@ -524,7 +584,7 @@ async def _heal_excess_ztl_duplicates(
             drop = unmatched_candidates[0]
             new_key = drop.dedup_key
             new_ref = drop.bank_reference
-            drop_is_ztl = _is_ztl_line(drop)
+            drop_is_psd2 = _is_psd2_line(drop)
             _enrich_line_from_sibling(stale, drop)
 
             occupied_keys.discard(drop.dedup_key)
@@ -533,9 +593,9 @@ async def _heal_excess_ztl_duplicates(
             await db.delete(drop)
             await db.flush()
 
-            if new_ref and (not stale.bank_reference or (_is_ztl_line(stale) and drop_is_ztl)):
+            if new_ref and (not stale.bank_reference or (_is_psd2_line(stale) and drop_is_psd2)):
                 stale.bank_reference = new_ref
-            if _is_ztl_line(stale) and new_key not in occupied_keys:
+            if _is_psd2_line(stale) and new_key not in occupied_keys:
                 occupied_keys.discard(stale.dedup_key)
                 stale.dedup_key = new_key
                 occupied_keys.add(new_key)
@@ -630,12 +690,13 @@ async def plan_bank_lines(
     paired_this_call: set[int] = set()
 
     # Pass 1: exact dedup_key matching (enforcing bank_reference conflict checks)
-    # plus intra-batch strong EndToEndId duplicate protection on ZTL responses.
+    # plus intra-batch strong EndToEndId duplicate protection for live API sources.
+    caps = _capabilities_for(source)
     preliminary: list[tuple[str, camt.ParsedEntry, PlannedRowStatus | None, int | None]] = []
     seen_strong_e2e: set[tuple[date, CashFlowDirection, Decimal, str, str]] = set()
 
     for key, entry in zip(keys, entries, strict=True):
-        s_e2e = _strong_e2e(entry.end_to_end_id) if source == "ztl-v2" else None
+        s_e2e = _strong_e2e(entry.end_to_end_id) if caps.dedup_intra_batch_e2e else None
         e2e_sig = (
             (
                 entry.booking_date,
@@ -727,7 +788,7 @@ async def plan_bank_lines(
                     reverse=True,
                 )
                 best = exact_day_candidates[0]
-            elif source in {"ztl-v2", "camt053"}:
+            elif caps.allows_shift_match:
                 # Tier 2: ±2 day booking-date shift carrying identical strong EndToEndId or KID.
                 shifted_candidates = [
                     line
@@ -780,7 +841,7 @@ async def plan_bank_lines(
         planned_rows.append(PlannedBankLine(dedup_key=key, entry=entry, status="ny"))
 
     healed = 0
-    if heal_duplicates and mutate_existing and source == "ztl-v2":
+    if heal_duplicates and mutate_existing and caps.supports_self_heal:
         healed = await _heal_excess_ztl_duplicates(
             db,
             company_id=company_id,

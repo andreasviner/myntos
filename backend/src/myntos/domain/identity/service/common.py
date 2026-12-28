@@ -14,7 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.auth.oauth_models import OAuthAuthCode
 from myntos.auth.passkey_models import PasskeyChallenge, PasskeyCredential
 from myntos.core.clock import utc_now
-from myntos.domain.identity.errors import InvalidEmailError
+from myntos.domain.identity.errors import (
+    AccountDisabledError,
+    InvalidEmailError,
+    InvalidFullNameError,
+)
 from myntos.domain.identity.models import (
     BiometricDevice,
     BiometricLoginChallenge,
@@ -46,6 +50,8 @@ _SLUG_TRANSLITERATION = str.maketrans(
 _SLUG_MAX_LENGTH = 48
 _SLUG_FALLBACK = "organisasjon"
 _EMAIL_ADAPTER: TypeAdapter[EmailStr] = TypeAdapter(EmailStr)
+FULL_NAME_MIN_LENGTH = 2
+FULL_NAME_MAX_LENGTH = 120
 
 # How recently an account with no password must have signed in before it may
 # delete itself or switch to BankID. There is nothing to type, so a fresh login
@@ -100,6 +106,39 @@ def _clean_name(name: str | None) -> str | None:
         return None
     trimmed = " ".join(name.split())
     return trimmed or None
+
+
+def validate_full_name(full_name: str) -> str:
+    """Validate and normalise a user's self-service display name.
+
+    Rejects control characters and line breaks before whitespace normalisation
+    so display names placed in account emails or audit logs can never inject
+    headers or spoof multi-line content.
+    """
+    if any(ch in "\r\n\x00" or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in full_name):
+        raise InvalidFullNameError("navnet kan ikke inneholde linjeskift eller kontrolltegn")
+    cleaned = " ".join(full_name.split())
+    if not cleaned:
+        raise InvalidFullNameError("skriv inn navnet ditt")
+    if len(cleaned) < FULL_NAME_MIN_LENGTH:
+        raise InvalidFullNameError("navnet må ha minst 2 tegn")
+    if len(cleaned) > FULL_NAME_MAX_LENGTH:
+        raise InvalidFullNameError("navnet kan være høyst 120 tegn")
+    return cleaned
+
+
+async def update_full_name(db: AsyncSession, user: User, *, full_name: str) -> User:
+    """Update ``user.full_name`` without touching any organization or historical tombstone.
+
+    Organization names and deleted-user audit tombstones stay untouched: an
+    account's organization is never renamed after a person or company, and
+    tombstones belong to already-erased accounts.
+    """
+    if not user.is_active:
+        raise AccountDisabledError("kontoen er deaktivert")
+    user.full_name = validate_full_name(full_name)
+    await db.flush()
+    return user
 
 
 async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
@@ -171,6 +210,24 @@ async def _purge_non_federated_credentials(db: AsyncSession, user_id: int) -> No
     await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user_id))
     await db.execute(delete(PasskeyCredential).where(PasskeyCredential.user_id == user_id))
     await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user_id))
+    # Also retire any live email-change, password-reset, or switch-to-password
+    # tokens so a squatter on an unverified address cannot hijack the account
+    # after the real owner reclaims it via Google/Microsoft/Apple (or BankID).
+    await db.execute(
+        update(UserEmailToken)
+        .where(
+            UserEmailToken.user_id == user_id,
+            UserEmailToken.purpose.in_(
+                (
+                    EmailTokenPurpose.CHANGE_EMAIL,
+                    EmailTokenPurpose.RESET_PASSWORD,
+                    EmailTokenPurpose.SWITCH_TO_PASSWORD,
+                )
+            ),
+            UserEmailToken.consumed_at.is_(None),
+        )
+        .values(consumed_at=utc_now(), new_email=None)
+    )
 
 
 async def _become_bankid_only(db: AsyncSession, user: User, *, keep: UserIdentity) -> None:

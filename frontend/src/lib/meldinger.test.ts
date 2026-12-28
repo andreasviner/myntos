@@ -10,6 +10,8 @@ import {
   dialogStatusTone,
   formatAccountNumber,
   formatDialogResource,
+  inferCashFlowTypeForKrav,
+  isComplete,
   isKravOverdue,
   isPositiveAmount,
   isSafeExternalUrl,
@@ -148,5 +150,33 @@ describe('Krav og betalinger decimal and status helpers', () => {
   it('formats 11-digit Norwegian bank accounts', () => {
     expect(formatAccountNumber('76940512036')).toBe('7694.05.12036');
     expect(formatAccountNumber(null)).toBe('');
+  });
+});
+
+describe('An incomplete answer from Skatteetaten', () => {
+  it('is complete only when nothing is missing from the parts asked about', () => {
+    expect(isComplete({ mangler: [] }, ['krav'])).toBe(true);
+    expect(isComplete({}, ['krav', 'innbetalinger', 'utbetalinger'])).toBe(true);
+
+    const shielded = { mangler: [{ omraade: 'krav', aarsak: 'skjermet' }] } as const;
+    expect(isComplete({ mangler: [...shielded.mangler] }, ['krav'])).toBe(false);
+    expect(isComplete({ mangler: [...shielded.mangler] }, ['innbetalinger'])).toBe(true);
+    expect(isComplete({ mangler: [...shielded.mangler] }, ['utbetalinger', 'krav'])).toBe(false);
+  });
+});
+
+describe('inferCashFlowTypeForKrav', () => {
+  it.each([
+    ['merverdiavgift', 'Merverdiavgift', 'mva_oppgjor'],
+    ['forskuddstrekk', 'Forskuddstrekk', 'forskuddstrekk'],
+    ['arbeidsgiveravgift', 'Arbeidsgiveravgift', 'arbeidsgiveravgift_oppgjor'],
+    ['forskuddsskatt', 'Forskuddsskatt', 'forskuddsskatt'],
+    ['ukjent', 'Value added tax', 'mva_oppgjor'],
+    ['ukjent', 'Tax deduction', 'forskuddstrekk'],
+    ['ukjent', "Employer's national insurance contributions", 'arbeidsgiveravgift_oppgjor'],
+    ['ukjent', 'Advance tax', 'forskuddsskatt'],
+    ['restskatt', 'Restskatt 2025', 'skatt_oppgjor'],
+  ])('reads %s (%s) as %s', (kravtype, beskrivelse, expected) => {
+    expect(inferCashFlowTypeForKrav({ kravtype, beskrivelse })).toBe(expected);
   });
 });

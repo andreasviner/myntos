@@ -99,8 +99,8 @@ def test_stocktake_blocks_unconfirmed_1460_writeoff_and_supports_full_reversal(
     )
     assert refused.status_code == 409, refused.text
     assert refused.json()["code"] == "stocktake_reconciliation_confirmation_required"
-    assert "500000.00" in refused.json()["detail"]
-    assert "-499000.00" in refused.json()["detail"]
+    assert "500 000,00 kr" in refused.json()["detail"]
+    assert "-499 000,00 kr" in refused.json()["detail"]
 
     # Neither GL 1460 nor stock movements were mutated by the refused call!
     assert _trial_balance(client, cid, THIS_YEAR)["1460"]["closing_balance"] == "500000.00"

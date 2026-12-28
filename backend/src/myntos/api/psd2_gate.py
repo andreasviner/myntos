@@ -7,17 +7,21 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.bank.models import BankStatement, BankStatementFile, BankStatementLine
+from myntos.integrations.open_banking import psd2_statement_formats
 
 _TRUTHY_QUERY_VALUES = frozenset({"1", "true", "yes", "on", "t", "y"})
 
 
 async def company_has_psd2_statements(db: AsyncSession, company_id: int) -> bool:
     """Whether this company has bank statements synced via Open Banking / PSD2."""
+    formats = psd2_statement_formats()
+    if not formats:
+        return False
     found = await db.scalar(
         select(BankStatementFile.id)
         .where(
             BankStatementFile.company_id == company_id,
-            BankStatementFile.camt_version == "ztl-v2",
+            BankStatementFile.camt_version.in_(formats),
         )
         .limit(1)
     )
@@ -46,7 +50,8 @@ def parse_int_path_param(raw_value: object) -> int | None:
 async def statement_is_psd2(db: AsyncSession, company_id: int, raw_statement_id: object) -> bool:
     """Whether ``raw_statement_id`` belongs to this company and came from PSD2 sync."""
     stmt_id = parse_int_path_param(raw_statement_id)
-    if stmt_id is None:
+    formats = psd2_statement_formats()
+    if stmt_id is None or not formats:
         return False
     found = await db.scalar(
         select(BankStatement.id)
@@ -54,7 +59,7 @@ async def statement_is_psd2(db: AsyncSession, company_id: int, raw_statement_id:
         .where(
             BankStatement.id == stmt_id,
             BankStatement.company_id == company_id,
-            BankStatementFile.camt_version == "ztl-v2",
+            BankStatementFile.camt_version.in_(formats),
         )
         .limit(1)
     )
@@ -64,7 +69,8 @@ async def statement_is_psd2(db: AsyncSession, company_id: int, raw_statement_id:
 async def line_is_psd2(db: AsyncSession, company_id: int, raw_line_id: object) -> bool:
     """Whether ``raw_line_id`` belongs to a PSD2-synced statement in this company."""
     line_id = parse_int_path_param(raw_line_id)
-    if line_id is None:
+    formats = psd2_statement_formats()
+    if line_id is None or not formats:
         return False
     found = await db.scalar(
         select(BankStatementLine.id)
@@ -73,7 +79,7 @@ async def line_is_psd2(db: AsyncSession, company_id: int, raw_line_id: object) -
         .where(
             BankStatementLine.id == line_id,
             BankStatementLine.company_id == company_id,
-            BankStatementFile.camt_version == "ztl-v2",
+            BankStatementFile.camt_version.in_(formats),
         )
         .limit(1)
     )
@@ -99,9 +105,18 @@ async def dynamic_psd2_label(request: Request, db: AsyncSession, company_id: int
         "/companies/{company_id}/betalinger/splitt-bilag",
         "/companies/{company_id}/bank/ki-forslag",
         "/companies/{company_id}/bank/kontoutskrifter/forhandsvis-csv",
+        "/companies/{company_id}/bank/pdf/forhandsvis",
     ):
         if await company_has_psd2_statements(db, company_id):
             return "bokføre banktransaksjoner synkronisert fra Open Banking (PSD2)"
+        return None
+    if request.method.upper() == "POST" and normalized in (
+        "/companies/{company_id}/bank/kontoutskrifter",
+        "/companies/{company_id}/bank/kontoutskrifter/csv",
+        "/companies/{company_id}/bank/pdf",
+    ):
+        if await company_has_psd2_statements(db, company_id):
+            return "importere kontoutskrift når selskapet har Open Banking (PSD2)"
         return None
     if request.method.upper() != "GET":
         return None

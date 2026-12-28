@@ -68,6 +68,8 @@ _PDF_MAGIC: Final = b"%PDF-"
 _CHILD_ADDRESS_SPACE: Final = 2 * 1024 * 1024 * 1024
 _CHILD_TIMEOUT_SECONDS: Final = 120.0
 _CHILD_CONCURRENCY: Final = 2
+_MAX_READ_STDOUT_BYTES: Final = 16 * 1024 * 1024
+_MAX_CUT_STDOUT_BYTES: Final = 300 * 1024 * 1024
 _children: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
     weakref.WeakKeyDictionary()
 )
@@ -392,9 +394,19 @@ def _voucher_from_dict(data: dict[str, object]) -> PrintedVoucher:
     )
 
 
-async def _run_child(mode: str, name: str, payload: bytes) -> bytes:
+async def _run_child(
+    mode: str,
+    name: str,
+    payload: bytes,
+    *,
+    max_stdout_bytes: int = _MAX_READ_STDOUT_BYTES,
+) -> bytes:
     """Run ``read`` or ``cut`` inside a memory- and time-bounded child interpreter."""
-    from myntos.core.media_subprocess import safe_media_subprocess_env
+    from myntos.core.media_subprocess import (
+        SubprocessOutputLimitError,
+        communicate_bounded,
+        safe_media_subprocess_env,
+    )
 
     safe_name = name.replace("\x00", "")
     async with _limiter():
@@ -411,20 +423,23 @@ async def _run_child(mode: str, name: str, payload: bytes) -> bytes:
             env=safe_media_subprocess_env(),
         )
         try:
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(payload), timeout=_CHILD_TIMEOUT_SECONDS
+            stdout, stderr = await communicate_bounded(
+                process,
+                payload,
+                timeout_seconds=_CHILD_TIMEOUT_SECONDS,
+                max_stdout_bytes=max_stdout_bytes,
             )
         except TimeoutError as error:
-            process.kill()
-            await process.wait()
             logger.warning("SAFT printout %s timed out in isolated child process", mode)
             raise InvalidPrintoutError(
                 f"«{name}» tok for lang tid å lese som PDF. Skriv ut en kortere periode om gangen"
             ) from error
-        except BaseException:
-            process.kill()
-            await process.wait()
-            raise
+        except SubprocessOutputLimitError as error:
+            logger.warning("SAFT printout %s exceeded stdout limit in isolated child process", mode)
+            raise InvalidPrintoutError(
+                f"«{name}» produserte for store data ved lesing av PDF. Skriv ut en kortere "
+                "periode om gangen"
+            ) from error
 
     if process.returncode == 2:
         try:
@@ -445,7 +460,7 @@ async def _run_child(mode: str, name: str, payload: bytes) -> bytes:
 
 async def read_isolated(content: bytes, *, name: str) -> Printout:
     """Isolated async wrapper around :func:`read` with RLIMIT_AS and timeout guards."""
-    stdout = await _run_child("read", name, content)
+    stdout = await _run_child("read", name, content, max_stdout_bytes=_MAX_READ_STDOUT_BYTES)
     try:
         data = json.loads(stdout.decode("utf-8"))
         vouchers = tuple(_voucher_from_dict(item) for item in data["vouchers"])
@@ -464,7 +479,7 @@ async def cut_isolated(
     """Isolated async wrapper around :func:`cut` with RLIMIT_AS and timeout guards."""
     meta = json.dumps([_voucher_to_dict(v) for v in vouchers], ensure_ascii=False).encode("utf-8")
     payload = struct.pack(">I", len(meta)) + meta + content
-    stdout = await _run_child("cut", name, payload)
+    stdout = await _run_child("cut", name, payload, max_stdout_bytes=_MAX_CUT_STDOUT_BYTES)
     try:
         if len(stdout) < 4:
             raise ValueError("truncated cut output")
@@ -490,7 +505,7 @@ async def cut_isolated(
 def _main() -> int:
     from myntos.core.media_subprocess import apply_media_worker_limits
 
-    apply_media_worker_limits(_CHILD_ADDRESS_SPACE)
+    apply_media_worker_limits(_CHILD_ADDRESS_SPACE, cpu_seconds=int(_CHILD_TIMEOUT_SECONDS))
     if len(sys.argv) != 3 or sys.argv[1] not in ("read", "cut"):
         return 1
     mode, name = sys.argv[1], sys.argv[2]

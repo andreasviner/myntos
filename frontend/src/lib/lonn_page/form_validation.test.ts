@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { incomeDescriptionLabel, incomeFordelLabel } from '../amelding';
+import { incomeDescriptionLabel } from '../amelding';
 import { formatPeriodLabelEn } from '../lonn';
 import {
   formatSkattekortFetchStatus,
@@ -146,7 +146,6 @@ describe('lonn_page form validation helpers', () => {
     expect(incomeDescriptionLabel('styrehonorarOgGodtgjoerelseIVerv')).toBe(
       'Styrehonorar / godtgjørelse i verv',
     );
-    expect(incomeFordelLabel('naturalytelse')).toBe('Naturalytelse');
     expect(formatPeriodLabelEn(2026, 5)).toBe('May 2026');
   });
 });

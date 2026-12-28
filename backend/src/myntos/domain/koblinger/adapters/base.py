@@ -13,10 +13,9 @@ import base64
 import hashlib
 import hmac
 import json
-import re
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -49,7 +48,6 @@ from myntos.domain.webhooks.ssrf import (
 
 OSLO_TZ = ZoneInfo("Europe/Oslo")
 _MAX_CONNECTOR_RESPONSE_BYTES = 10 * 1024 * 1024
-_SHOPIFY_SUBDOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 ALLOWED_ACCOUNTING_CONFIG_KEYS: frozenset[str] = frozenset(
     {
         "default_tax_code",
@@ -116,6 +114,14 @@ class ConnectorManifest:
     default_event_kind: EventKind
     credential_fields: tuple[ConnectorFieldSpec, ...] = ()
     config_fields: tuple[ConnectorFieldSpec, ...] = ()
+    #: How ``external_event_id`` starts for a whole day's sales and for a single order, when
+    #: the provider sends both. The sync uses it to warn before a sale is booked twice.
+    day_event_prefix: str = ""
+    order_event_prefix: str = ""
+    #: One settlement covers a whole trading day, so it is not complete until the day is over.
+    settles_per_day: bool = False
+    #: The longest period to ask for at a time when catching up after an outage.
+    max_catch_up_days: int = 90
 
 
 @dataclass(frozen=True)
@@ -218,27 +224,6 @@ def validate_external_https_url(raw_url: str, *, label: str) -> str:
             f"{label}: nettadressen kan ikke inneholde spørrestreng (?...) eller fragment (#...)"
         )
     return validated.rstrip("/")
-
-
-def normalize_shopify_domain(raw: str) -> str:
-    """Normalize and strictly validate a Shopify ``*.myshopify.com`` shop domain."""
-    cleaned = raw.strip().lower()
-    if "://" in cleaned:
-        parsed = urlparse(cleaned)
-        cleaned = (parsed.hostname or "").lower()
-    cleaned = cleaned.split("/", 1)[0].strip()
-    if cleaned and "." not in cleaned:
-        cleaned = f"{cleaned}.myshopify.com"
-    if not cleaned.endswith(".myshopify.com") or len(cleaned) <= len(".myshopify.com"):
-        raise InvalidConnectorConfigError(
-            "Shopify-domenet må være på formen «din-butikk.myshopify.com»"
-        )
-    sub = cleaned[: -len(".myshopify.com")]
-    if not _SHOPIFY_SUBDOMAIN_RE.match(sub):
-        raise InvalidConnectorConfigError("ugyldig Shopify-butikknavn")
-    # Pass through SSRF validator as full HTTPS URL for defense in depth.
-    validate_external_https_url(f"https://{cleaned}", label="Shopify-domene")
-    return cleaned
 
 
 def oslo_date_range_to_utc(since: date, until: date) -> tuple[datetime, datetime]:
@@ -477,6 +462,14 @@ class BaseConnectorAdapter(ABC):
     ) -> list[CanonicalCommerceEvent]:
         """Pull provider payouts/orders in ``[since, until]`` and return canonical events."""
 
+    def produces_daily_aggregates(self, config: dict[str, Any]) -> bool:
+        """Whether polling gives sums for a whole day, so it must stop at yesterday."""
+        del config
+        return (
+            self.manifest.settles_per_day
+            or self.manifest.default_event_kind is EventKind.DAILY_SALES
+        )
+
     def verify_and_parse_webhook(
         self,
         *,
@@ -503,6 +496,16 @@ class BaseConnectorAdapter(ABC):
         raise ConnectorOAuthNotConfiguredError(
             f"OAuth-tilkobling er ikke konfigurert for {self.manifest.name} i denne installasjonen"
         )
+
+    def verify_oauth_callback(
+        self,
+        *,
+        settings: Settings,
+        query: Sequence[tuple[str, str]],
+        config: dict[str, Any],
+    ) -> None:
+        """Check what the provider signs on its way back from sign-in, when it signs anything."""
+        del settings, query, config
 
     async def exchange_oauth_code(
         self,

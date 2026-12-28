@@ -9,8 +9,6 @@ row paired with the initiating browser's host-only flow cookie (:func:`bind_flow
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import logging
 import secrets
 from datetime import timedelta
@@ -46,7 +44,6 @@ from myntos.domain.identity.models import CompanyMembership
 from myntos.domain.koblinger import service as koblinger_service
 from myntos.domain.koblinger import sync as koblinger_sync
 from myntos.domain.koblinger.adapters import get_adapter
-from myntos.domain.koblinger.adapters.base import normalize_shopify_domain
 from myntos.domain.koblinger.canonical import AuthMode
 from myntos.domain.koblinger.errors import (
     ConnectorAuthError,
@@ -82,34 +79,6 @@ def _redirect(params: dict[str, str], *, clear_state: str | None = None) -> Redi
     if clear_state:
         clear_flow(response, clear_state)
     return response
-
-
-def _verify_shopify_callback_hmac(request: Request, *, expected_shop: str) -> None:
-    """Verify Shopify's mandatory OAuth callback ``shop`` and ``hmac`` parameters (fail-closed)."""
-    settings = get_settings()
-    secret = settings.shopify_client_secret.get_secret_value().strip()
-    if not secret:
-        raise ConnectorAuthError("Shopify OAuth-hemmelighet er ikke konfigurert")
-    shop_param = (request.query_params.get("shop") or "").strip()
-    if not shop_param:
-        raise ConnectorAuthError("Shopify callback mangler shop-parameter")
-    normalized_shop = normalize_shopify_domain(shop_param)
-    if normalized_shop != expected_shop:
-        raise ConnectorAuthError("Shopify callback shop-domene samsvarer ikke")
-    provided_hmac = (request.query_params.get("hmac") or "").strip().lower()
-    if not provided_hmac:
-        raise ConnectorAuthError("Shopify callback mangler HMAC-signatur")
-    pairs = sorted(
-        (k, v) for k, v in request.query_params.multi_items() if k not in {"hmac", "signature"}
-    )
-    message = urlencode(pairs)
-    expected = (
-        hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256)
-        .hexdigest()
-        .encode("ascii")
-    )
-    if not hmac.compare_digest(expected, provided_hmac.encode("utf-8")):
-        raise ConnectorAuthError("ugyldig Shopify OAuth HMAC-signatur")
 
 
 @router.post(
@@ -258,9 +227,9 @@ async def connector_oauth_callback(
 
         cfg = dict(attempt.config_json or {})
         adapter = get_adapter(provider)
-        if provider == "shopify":
-            expected_shop = normalize_shopify_domain(str(cfg.get("shop_domain") or ""))
-            _verify_shopify_callback_hmac(request, expected_shop=expected_shop)
+        adapter.verify_oauth_callback(
+            settings=get_settings(), query=request.query_params.multi_items(), config=cfg
+        )
         await release_db_before_io(db)
         async with koblinger_sync.build_connector_http_client() as http_client:
             creds = await adapter.exchange_oauth_code(

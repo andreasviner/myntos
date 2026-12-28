@@ -891,8 +891,10 @@ def test_partly_rejected_salary_payout_is_partially_failed_not_completed(
     items[1]["payrollStatus"] = "Rejected"
     items[1]["statusReason"] = "InvalidAccount"
 
-    polled = client.get(
-        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{pr_instr['id']}?oppdater=true",
+    polled = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{pr_instr['id']}/oppdater",
         headers=hdr,
     )
     assert polled.status_code == 200, polled.text

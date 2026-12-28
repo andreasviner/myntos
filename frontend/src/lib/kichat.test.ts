@@ -70,6 +70,13 @@ describe('kichat markdown parser', () => {
     expect(safeInternalMarkdownHref('https://evil.example')).toBeNull();
     expect(safeInternalMarkdownHref('javascript:alert(1)')).toBeNull();
     expect(safeInternalMarkdownHref('/\\evil.example')).toBeNull();
+    expect(safeInternalMarkdownHref('/%2fevil.example')).toBeNull();
+    expect(safeInternalMarkdownHref('/%5cevil.example')).toBeNull();
+    expect(safeInternalMarkdownHref('https://myntos.no/%2fevil.example')).toBeNull();
+    expect(safeInternalMarkdownHref('/a/..//evil.example')).toBeNull();
+    expect(safeInternalMarkdownHref('/guide.%6dd')).toBeNull();
+    expect(safeInternalMarkdownHref('/%6clms/help/vat/send-the-vat-return.md')).toBeNull();
+    expect(safeInternalMarkdownHref('/%E0%A4%A')).toBeNull();
 
     expect(
       parseInline(

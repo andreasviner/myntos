@@ -1,35 +1,57 @@
 """Skatteetaten Krav og betalinger API HTTP client (``regnskapssystem``).
 
-Fetches a company's open claims (krav), payments (innbetalinger / utbetalinger),
-and refunds/credits (tilgodebeløp) from Skatteetaten using Maskinporten + Altinn
-3 systembruker (:data:`SCOPE`, Altinn resource ``ske-krav-og-betalinger``).
+Fetches a company's open claims, payments and refunds from Skatteetaten using
+Maskinporten + Altinn 3 systembruker (:data:`SCOPE`, Altinn resource
+``ske-krav-og-betalinger``). Follows version 1.5.0 of the published spec:
+``skatteetaten.github.io/api-dokumentasjon/api/kravogbetalinger``.
 
-Official documentation:
-``skatteetaten.github.io/api-dokumentasjon/api/kravogbetalinger``
-(SwaggerHub ``skatteetaten/krav-og-betalinger-api``).
+The API has its own host and four endpoints under
+``/{rettighetspakke}/{norskidentifikator}/``:
 
-Every monetary amount is parsed strictly as :class:`~decimal.Decimal` (using
-``json.loads(..., parse_float=Decimal)`` so IEEE-754 floats never touch an
-amount, per CLAUDE.md rule 4). Neither raw upstream bodies nor payment details
-are logged.
+- ``aapnekrav``: claims with something left to pay, and payments not yet placed
+  on a claim, as they stand now. Takes no dates.
+- ``krav``: every claim in a period of at most one year.
+- ``innbetalinger`` and ``utbetalinger``: payments in the same kind of period.
+
+**An answer is only empty when Skatteetaten says so.** A company that reads
+«nothing outstanding» may let a claim go to collection, so the only two ways to
+an empty list are a readable HTTP 200 without rows and HTTP 404 with the code
+:data:`NOTHING_FOUND_CODE`. Any other 404 (an unknown address, an unknown
+identifier) is an error. A 200 can also be incomplete: ``skjermet`` hides
+claims, ``feilmelding`` says a source was down, and a row may be unreadable.
+Each of those becomes a :class:`Mangel`, never a missing row nobody hears about.
+
+Amounts are :class:`~decimal.Decimal` from the first byte
+(``json.loads(..., parse_float=Decimal)``). Identifiers of persons, names of
+account owners and the upstream error texts are neither returned nor logged.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import re
+from collections.abc import Awaitable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Literal
 
 import httpx
 
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
+from myntos.core.i18n import current_language
 from myntos.integrations.altinn import systemregister
+from myntos.integrations.skatteetaten._common import (
+    ParsedErrorPayload,
+    parse_error_payload,
+    resolve_dedicated_base_url,
+    safe_correlation_id,
+    safe_error_code,
+)
 from myntos.integrations.skatteetaten._common import clean_text as _clean_text
-from myntos.integrations.skatteetaten._common import parse_error_payload
 from myntos.integrations.skatteetaten._common import parse_iso_date as _parse_date
 
 logger = logging.getLogger(__name__)
@@ -37,19 +59,35 @@ logger = logging.getLogger(__name__)
 SCOPE = "skatteetaten:kravogbetalinger"
 RESOURCE = systemregister.KRAV_OG_BETALINGER_RESOURCE
 RETTIGHETSPAKKE = "regnskapssystem"
-_BASE_PATH = "/api/kravogbetalinger/v1"
+PROD_BASE_URL = "https://kravogbetalinger.api.skatteetaten.no/v1"
+TEST_BASE_URL = "https://kravogbetalinger.api.skatteetaten-test.no/v1"
+_HOST_MARKER = "kravogbetalinger"
 _HTTP_TIMEOUT = httpx.Timeout(20.0, connect=8.0)
 _TWO_PLACES = Decimal("0.01")
 _ZERO = Decimal("0.00")
 
-# Skatteetaten restricts historical lookups in Krav og betalinger to at most one
-# year per call.
+# The only 404 that means «nothing registered for this company and period».
+# KB-009 is also a 404 and means that the identifier was not recognised.
+NOTHING_FOUND_CODE = "KB-007"
+UNKNOWN_IDENTIFIER_CODE = "KB-009"
+
+# Skatteetaten answers for at most one year (365 inclusive days) per lookup.
 MAX_RANGE_DAYS = 365
+
+_AMOUNT_RE = re.compile(r"^-?\d{1,15}(?:\.\d+)?$")
+# The spec's ``Kundeidentifikator``. A trailing hyphen is a real control
+# character in a KID (modulus 11), so it is part of the number.
+_KID_RE = re.compile(r"^\d{1,24}-$|^\d{1,25}$")
+_ORGNR_RE = re.compile(r"^\d{9}$")
+_PREFERRED_LANGUAGES = {"en": ("en", "nb", "no", "nn"), "nb": ("nb", "no", "nn")}
+
+KravOmraade = Literal["krav", "innbetalinger", "utbetalinger"]
+MangelAarsak = Literal["skjermet", "teknisk_feil", "planlagt_nedetid", "uleselig", "ikke_hentet"]
 
 
 def _client() -> httpx.AsyncClient:
     """HTTP client seam so tests can supply an ``httpx.MockTransport``."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 class SkatteetatenKravError(Exception):
@@ -76,7 +114,7 @@ class SkatteetatenKravNotConfiguredError(SkatteetatenKravError):
 
 @dataclass(frozen=True)
 class KravItem:
-    """One tax or VAT claim from Skatteetaten."""
+    """One due date of a claim, or the whole claim when its parts do not add up."""
 
     krav_id: str | None
     kravtype: str
@@ -85,11 +123,14 @@ class KravItem:
     opprinnelig_belop: Decimal
     gjenstaaende_belop: Decimal
     renter_belop: Decimal
+    # The API reports no fee of its own. Kept so readers of the field still work.
     gebyr_belop: Decimal
     forfallsdato: date | None
     kid: str | None
     kontonummer: str | None
     status: str
+    # A sole proprietor's answer can hold claims on the owner as a person.
+    annen_part: bool = False
 
 
 @dataclass(frozen=True)
@@ -108,13 +149,21 @@ class BetalingItem:
 
 @dataclass(frozen=True)
 class TilgodeItem:
-    """One credit / refund amount owed to the company by Skatteetaten."""
+    """One amount Skatteetaten holds for the company: a credit, or an unplaced payment."""
 
     tilgode_id: str | None
     beskrivelse: str
     belop: Decimal
     periode: str | None
     status: str | None
+
+
+@dataclass(frozen=True)
+class Mangel:
+    """One part of the answer that is missing or incomplete, and why."""
+
+    omraade: KravOmraade
+    aarsak: MangelAarsak
 
 
 @dataclass(frozen=True)
@@ -126,6 +175,24 @@ class KravOgBetalingerSnapshot:
     krav: tuple[KravItem, ...]
     betalinger: tuple[BetalingItem, ...]
     tilgode: tuple[TilgodeItem, ...]
+    mangler: tuple[Mangel, ...] = ()
+
+
+@dataclass(frozen=True)
+class KravSvar:
+    """What ``aapnekrav`` or ``krav`` answered."""
+
+    krav: tuple[KravItem, ...] = ()
+    tilgode: tuple[TilgodeItem, ...] = ()
+    mangler: tuple[Mangel, ...] = ()
+
+
+@dataclass(frozen=True)
+class BetalingSvar:
+    """What ``innbetalinger`` or ``utbetalinger`` answered."""
+
+    betalinger: tuple[BetalingItem, ...] = ()
+    mangler: tuple[Mangel, ...] = ()
 
 
 def is_configured(settings: Settings | None = None) -> bool:
@@ -138,369 +205,640 @@ def is_configured(settings: Settings | None = None) -> bool:
 
 
 def base_url(settings: Settings | None = None) -> str:
-    """Resolve Skatteetaten's Krav og betalinger base URL."""
+    """Resolve Skatteetaten's Krav og betalinger base URL (production or test)."""
     cfg = settings or get_settings()
-    override = (cfg.skatteetaten_krav_api_base_url or "").strip().rstrip("/")
-    if override:
-        return override
-    raw = (cfg.skatteetaten_api_base_url or "").strip().rstrip("/")
-    if not raw:
+    resolved = resolve_dedicated_base_url(
+        explicit_override=cfg.skatteetaten_krav_api_base_url,
+        general_api_url=cfg.skatteetaten_api_base_url,
+        host_marker=_HOST_MARKER,
+        prod_url=PROD_BASE_URL,
+        test_url=TEST_BASE_URL,
+    )
+    if resolved is None:
         raise SkatteetatenKravNotConfiguredError(
             "Skatteetaten Krav og betalinger API er ikke konfigurert på denne installasjonen."
         )
-    return f"{raw}{_BASE_PATH}"
+    return resolved
 
 
-def _parse_decimal(value: Any, *, default: Decimal = _ZERO) -> Decimal:
-    """Convert JSON strings/ints/Decimals to a 2-decimal ``Decimal`` without floats."""
-    if value is None or isinstance(value, bool):
-        return default
-    if isinstance(value, Decimal):
-        if not value.is_finite() or abs(value.adjusted()) > 15:
-            return default
-        try:
-            return value.quantize(_TWO_PLACES)
-        except InvalidOperation:
-            return default
-    if isinstance(value, int):
-        try:
-            dec = Decimal(value)
-            if abs(dec.adjusted()) > 15:
-                return default
-            return dec.quantize(_TWO_PLACES)
-        except InvalidOperation:
-            return default
-    if isinstance(value, str):
-        cleaned = value.strip().replace(" ", "").replace(",", ".")
-        if not cleaned:
-            return default
-        try:
-            dec = Decimal(cleaned)
-            if not dec.is_finite() or abs(dec.adjusted()) > 15:
-                return default
-            return dec.quantize(_TWO_PLACES)
-        except InvalidOperation:
-            return default
-    return default
+# --- Reading single values ----------------------------------------------------------
 
 
-def _clean_digits(value: Any, *, max_len: int = 40) -> str | None:
+def _amount(value: Any) -> Decimal | None:
+    """An amount in kroner and øre, or ``None`` when it cannot be read.
+
+    Never zero for something unreadable: zero is an answer («nothing left to
+    pay»), and the caller has to be able to tell the two apart.
+    """
+    if isinstance(value, bool) or not isinstance(value, (Decimal, int, str)):
+        return None
+    if isinstance(value, str) and not _AMOUNT_RE.match(value.strip()):
+        return None
+    try:
+        amount = Decimal(value.strip() if isinstance(value, str) else value)
+        if not amount.is_finite() or amount.adjusted() > 14:
+            return None
+        return amount.quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
+    except InvalidOperation:
+        return None
+
+
+def _kid(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
-    cleaned = "".join(ch for ch in value if ch.isdigit())
-    if not cleaned:
+    cleaned = "".join(value.split())
+    return cleaned if _KID_RE.match(cleaned) else None
+
+
+def _kontonummer(value: Any) -> str | None:
+    """A full Norwegian account number. Skatteetaten masks private ones, which are left out."""
+    if not isinstance(value, str):
         return None
-    return cleaned[:max_len]
+    cleaned = re.sub(r"[\s.]", "", value)
+    return cleaned if len(cleaned) == 11 and cleaned.isdecimal() else None
 
 
-def _extract_payment_info(raw: dict[str, Any]) -> tuple[str | None, str | None]:
-    pay = raw.get("betalingsinformasjon")
-    pay_dict = pay if isinstance(pay, dict) else {}
-    kid = _clean_digits(
-        raw.get("kid") or raw.get("kidNummer") or pay_dict.get("kid") or pay_dict.get("kidNummer")
+def _own_text(nb: str, en: str) -> str:
+    """Words of our own beside Skatteetaten's, in the language :func:`_spraaktekst` picks.
+
+    Chosen here and not translated in the API layer: that translation reports
+    texts it does not know, and Skatteetaten's texts must not end up in a log.
+    """
+    return en if current_language() == "en" else nb
+
+
+def _object(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _payment_info(raw: Any) -> tuple[str | None, str | None]:
+    info = _object(raw)
+    return _kid(info.get("kidnummer")), _kontonummer(_object(info.get("konto")).get("kontonummer"))
+
+
+def _spraaktekst(value: Any, *, max_len: int = 240) -> str | None:
+    """The text of a ``MultiSpraakTekst`` in the reader's language, else Norwegian, else any."""
+    entries = _object(value).get("spraakTekst")
+    if not isinstance(entries, list):
+        return None
+    texts: dict[str, str] = {}
+    for entry in entries:
+        text = _clean_text(_object(entry).get("tekst"), max_len=max_len)
+        if text is None:
+            continue
+        language = _object(entry).get("spraak")
+        key = language.strip().lower()[:2] if isinstance(language, str) else ""
+        texts.setdefault(key, text)
+    for language in _PREFERRED_LANGUAGES[current_language()]:
+        if language in texts:
+            return texts[language]
+    return next(iter(texts.values()), None)
+
+
+def _periode(value: Any) -> str | None:
+    """The period in words. ``aar`` is added when the text alone does not say which year."""
+    period = _object(value)
+    raw_year = period.get("aar")
+    year = str(raw_year).strip() if isinstance(raw_year, (str, int)) else ""
+    if not re.fullmatch(r"\d{4}", year):
+        year = ""
+    text = _spraaktekst(period.get("periodeBeskrivelse"), max_len=48) or _clean_text(
+        period.get("terminTekniskNavn"), max_len=48
     )
-    konto = _clean_digits(
-        raw.get("kontonummer")
-        or raw.get("mottakerKontonummer")
-        or pay_dict.get("kontonummer")
-        or pay_dict.get("bankkontonummer")
-    )
-    return kid, konto
+    if text is not None:
+        return text if not year or year in text else f"{text} {year}"
+    if year:
+        return year
+    start, end = _parse_date(period.get("fraDato")), _parse_date(period.get("tilDato"))
+    if start is not None and end is not None:
+        return f"{start.isoformat()} – {end.isoformat()}"  # noqa: RUF001
+    return None
 
 
-def _parse_krav(raw: Any) -> KravItem | None:
+def _is_other_party(raw: dict[str, Any], orgnr: str) -> bool:
+    party = raw.get("partIdentifikator")
+    return isinstance(party, str) and bool(party.strip()) and party.strip() != orgnr
+
+
+# --- Reading claims -----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Forfall:
+    """One due date of a claim, before it is known whether the parts add up."""
+
+    forfallsdato: date | None
+    opprinnelig: Decimal
+    gjenstaaende: Decimal
+    kid: str | None
+    kontonummer: str | None
+
+
+@dataclass(frozen=True)
+class _ParsedKrav:
+    rows: tuple[KravItem, ...]
+    tilgode: TilgodeItem | None
+    complete: bool
+
+
+def _read_forfall(raw: Any) -> _Forfall | None:
     if not isinstance(raw, dict):
         return None
-    opprinnelig_raw = (
-        raw.get("opprinneligBeloep")
-        if raw.get("opprinneligBeloep") is not None
-        else raw.get("opprinneligBelop")
-    )
-    gjenstaaende_raw = next(
-        (
-            raw.get(key)
-            for key in (
-                "gjenstaaendeBeloep",
-                "gjenstaaendeBelop",
-                "utestaaendeBeloep",
-                "utestaaendeBelop",
-                "beloep",
-                "belop",
-            )
-            if raw.get(key) is not None
-        ),
-        None,
-    )
-    gjenstaaende = _parse_decimal(gjenstaaende_raw, default=_ZERO)
-    opprinnelig = (
-        _parse_decimal(opprinnelig_raw, default=gjenstaaende)
-        if opprinnelig_raw is not None
-        else gjenstaaende
-    )
-    raw_renter = (
-        raw.get("renteBeloep")
-        if raw.get("renteBeloep") is not None
-        else (
-            raw.get("renterBeloep")
-            if raw.get("renterBeloep") is not None
-            else (
-                raw.get("renter") if raw.get("renter") is not None else raw.get("forsinkelsesrente")
-            )
-        )
-    )
-    renter = _parse_decimal(raw_renter, default=_ZERO)
-    gebyr = _parse_decimal(
-        raw.get("gebyrBeloep") if raw.get("gebyrBeloep") is not None else raw.get("gebyr"),
-        default=_ZERO,
-    )
-    forfallsdato = (
-        _parse_date(raw.get("forfallsdato"))
-        or _parse_date(raw.get("betalingsfrist"))
-        or _parse_date(raw.get("fristdato"))
-    )
-    kravtype = (
-        _clean_text(raw.get("kravtype") or raw.get("type") or raw.get("skatteart"), max_len=80)
-        or "krav"
-    )
-    beskrivelse = (
-        _clean_text(raw.get("beskrivelse") or raw.get("navn") or raw.get("tittel")) or kravtype
-    )
-    periode = _clean_text(
-        raw.get("periode") or raw.get("skattleggingsperiode") or raw.get("inntektsaar"),
-        max_len=64,
-    )
-    if periode is None and isinstance(raw.get("inntektsaar"), int):
-        periode = str(raw["inntektsaar"])
-    kid, kontonummer = _extract_payment_info(raw)
-    status_raw = _clean_text(raw.get("status"), max_len=48)
-    status_norm = (
-        status_raw.lower() if status_raw else ("betalt" if gjenstaaende <= _ZERO else "aapen")
-    )
-
-    return KravItem(
-        krav_id=_clean_text(
-            raw.get("kravidentifikator") or raw.get("id") or raw.get("kravId"),
-            max_len=128,
-        ),
-        kravtype=kravtype,
-        beskrivelse=beskrivelse,
-        periode=periode,
-        opprinnelig_belop=opprinnelig,
-        gjenstaaende_belop=gjenstaaende,
-        renter_belop=renter,
-        gebyr_belop=gebyr,
-        forfallsdato=forfallsdato,
+    opprinnelig = _amount(raw.get("opprinneligBeloep"))
+    gjenstaaende = _amount(raw.get("gjenstaaendeBeloep"))
+    if opprinnelig is None or gjenstaaende is None:
+        return None
+    kid, kontonummer = _payment_info(raw.get("betalingsinformasjon"))
+    return _Forfall(
+        forfallsdato=_parse_date(raw.get("forfallsdato")),
+        opprinnelig=opprinnelig,
+        gjenstaaende=gjenstaaende,
         kid=kid,
         kontonummer=kontonummer,
-        status=status_norm,
     )
 
 
-def _parse_betaling(
-    raw: Any,
-    *,
-    default_retning: Literal["innbetaling", "utbetaling"] = "innbetaling",
-) -> BetalingItem | None:
+def _shared[T](values: Iterable[T | None]) -> T | None:
+    """The value all parts agree on, so nobody pays one part with another part's KID."""
+    distinct = set(values)
+    return distinct.pop() if len(distinct) == 1 else None
+
+
+def _claim_status(opprinnelig: Decimal, gjenstaaende: Decimal) -> str:
+    if gjenstaaende <= _ZERO:
+        return "betalt"
+    return "delvis_betalt" if gjenstaaende < opprinnelig else "aapen"
+
+
+def _read_krav(raw: Any, *, orgnr: str) -> _ParsedKrav | None:
+    """One ``Krav``. ``None`` when it cannot be read at all, so the caller says so."""
     if not isinstance(raw, dict):
         return None
-    raw_dir = str(raw.get("retning") or raw.get("betalingstype") or raw.get("type") or "").lower()
-    retning: Literal["innbetaling", "utbetaling"] = (
-        "utbetaling" if "utbetal" in raw_dir or default_retning == "utbetaling" else "innbetaling"
-    )
-    belop = abs(
-        _parse_decimal(
-            raw.get("beloep") if raw.get("beloep") is not None else raw.get("belop"),
-            default=_ZERO,
+    opprinnelig = _amount(raw.get("opprinneligBeloep"))
+    gjenstaaende = _amount(raw.get("gjenstaaendeBeloep"))
+    if opprinnelig is None or gjenstaaende is None:
+        return None
+
+    krav_id = _clean_text(raw.get("kravidentifikator"), max_len=128)
+    kravtype = _clean_text(raw.get("kravtype"), max_len=80) or "krav"
+    beskrivelse = _spraaktekst(raw.get("kravbeskrivelse")) or kravtype
+    periode = _periode(raw.get("kravperiode"))
+    if gjenstaaende < _ZERO:
+        # Skatteetaten writes a credit as a claim with a negative amount.
+        credit = TilgodeItem(
+            tilgode_id=krav_id,
+            beskrivelse=beskrivelse,
+            belop=-gjenstaaende,
+            periode=periode,
+            status=None,
         )
+        return _ParsedKrav(rows=(), tilgode=credit, complete=True)
+
+    raw_interest = raw.get("stipulerteRenter")
+    renter = _ZERO if raw_interest is None else _amount(raw_interest)
+    raw_parts = raw.get("kravforfall")
+    parts = [_read_forfall(part) for part in raw_parts] if isinstance(raw_parts, list) else [None]
+    readable = [part for part in parts if part is not None]
+    complete = (
+        renter is not None
+        and len(readable) == len(parts)
+        and all(part.forfallsdato is not None for part in readable)
     )
-    dato = (
-        _parse_date(raw.get("betalingsdato"))
-        or _parse_date(raw.get("dato"))
-        or _parse_date(raw.get("posteringsdato"))
-        or _parse_date(raw.get("utbetalingsdato"))
+
+    open_parts = sorted(
+        (part for part in readable if part.gjenstaaende > _ZERO),
+        key=lambda part: part.forfallsdato or date.max,
     )
-    default_desc = (
-        "Utbetaling fra Skatteetaten" if retning == "utbetaling" else "Innbetaling til Skatteetaten"
+    adds_up = sum((part.gjenstaaende for part in readable), _ZERO) == gjenstaaende and all(
+        part.gjenstaaende >= _ZERO for part in readable
     )
-    beskrivelse = (
-        _clean_text(raw.get("beskrivelse") or raw.get("tekst") or raw.get("forklaring"))
-        or default_desc
+    if not open_parts or not adds_up:
+        # The claim's own amount is what is owed. The parts then only tell when.
+        source = open_parts or readable
+        dates = [part.forfallsdato for part in source if part.forfallsdato is not None]
+        open_parts = [
+            _Forfall(
+                forfallsdato=min(dates, default=None),
+                opprinnelig=opprinnelig,
+                gjenstaaende=gjenstaaende,
+                kid=_shared(part.kid for part in source),
+                kontonummer=_shared(part.kontonummer for part in source),
+            )
+        ]
+
+    rows = tuple(
+        KravItem(
+            krav_id=krav_id,
+            kravtype=kravtype,
+            beskrivelse=beskrivelse,
+            periode=periode,
+            opprinnelig_belop=part.opprinnelig,
+            gjenstaaende_belop=part.gjenstaaende,
+            # The interest belongs to the claim, so it is counted once.
+            renter_belop=(renter or _ZERO) if index == 0 else _ZERO,
+            gebyr_belop=_ZERO,
+            forfallsdato=part.forfallsdato,
+            kid=part.kid,
+            kontonummer=part.kontonummer,
+            status=_claim_status(part.opprinnelig, part.gjenstaaende),
+            annen_part=_is_other_party(raw, orgnr),
+        )
+        for index, part in enumerate(open_parts)
     )
-    kid, kontonummer = _extract_payment_info(raw)
+    return _ParsedKrav(rows=rows, tilgode=None, complete=complete)
+
+
+# --- Reading payments ---------------------------------------------------------------
+
+
+def _joined_descriptions(items: Any) -> str | None:
+    """What a payment covered, as «Restskatt 2023/02, Forskuddsskatt»."""
+    if not isinstance(items, list):
+        return None
+    names: list[str] = []
+    for item in items:
+        text = _spraaktekst(_object(item).get("kravbeskrivelse"), max_len=80)
+        if text is None:
+            continue
+        periode = _periode(_object(item).get("kravperiode"))
+        name = text if periode is None or periode in text else f"{text} {periode}"
+        if name not in names:
+            names.append(name)
+    return ", ".join(names[:3]) or None
+
+
+def _read_innbetaling(raw: Any) -> BetalingItem | None:
+    if not isinstance(raw, dict):
+        return None
+    belop = _amount(raw.get("innbetaltBeloep"))
+    dato = _parse_date(raw.get("innbetalingsdato"))
+    if belop is None or dato is None:
+        return None
+    unplaced = _amount(raw.get("uplassertBeloep"))
     return BetalingItem(
-        betaling_id=_clean_text(
-            raw.get("betalingsidentifikator") or raw.get("id") or raw.get("transaksjonsid"),
-            max_len=128,
-        ),
-        retning=retning,
+        betaling_id=_clean_text(raw.get("innbetalingsidentifikator"), max_len=128),
+        retning="innbetaling",
         dato=dato,
-        belop=belop,
-        beskrivelse=beskrivelse,
-        kid=kid,
-        kontonummer=kontonummer,
-        status=_clean_text(raw.get("status"), max_len=48),
+        belop=abs(belop),
+        beskrivelse=_joined_descriptions(raw.get("plassertKrav"))
+        or _own_text("Innbetaling til Skatteetaten", "Payment to Skatteetaten"),
+        kid=_payment_info(raw.get("innbetaltFra"))[0],
+        kontonummer=_kontonummer(_object(raw.get("mottakersKontonummer")).get("kontonummer")),
+        status="uplassert" if unplaced is not None and unplaced > _ZERO else None,
     )
 
 
-def _parse_tilgode(raw: Any) -> TilgodeItem | None:
+def _read_utbetaling(raw: Any) -> BetalingItem | None:
     if not isinstance(raw, dict):
         return None
-    belop = abs(
-        _parse_decimal(
-            raw.get("beloep")
-            if raw.get("beloep") is not None
-            else (raw.get("belop") if raw.get("belop") is not None else raw.get("tilgodebeloep")),
-            default=_ZERO,
-        )
-    )
-    if belop <= _ZERO:
+    belop = _amount(raw.get("utbetaltBeloep"))
+    dato = _parse_date(raw.get("utbetaltdato"))
+    if belop is None or dato is None:
         return None
-    beskrivelse = (
-        _clean_text(raw.get("beskrivelse") or raw.get("navn") or raw.get("type"))
-        or "Tilgodebeløp hos Skatteetaten"
-    )
-    periode = _clean_text(raw.get("periode") or raw.get("skattleggingsperiode"), max_len=64)
-    return TilgodeItem(
-        tilgode_id=_clean_text(raw.get("id") or raw.get("kravidentifikator"), max_len=128),
-        beskrivelse=beskrivelse,
-        belop=belop,
-        periode=periode,
-        status=_clean_text(raw.get("status"), max_len=48),
-    )
-
-
-def _parse_error(response: httpx.Response) -> SkatteetatenKravError:
-    default = f"Skatteetaten Krav og betalinger API svarte HTTP {response.status_code}."
-    parsed = parse_error_payload(response, default_message=default)
-    return SkatteetatenKravError(
-        default,
-        status_code=response.status_code,
-        code=parsed.code,
-        correlation_id=parsed.correlation_id,
+    grunnlag = _object(raw.get("grunnlagForUtbetaling"))
+    kid, kontonummer = _payment_info(raw.get("betaltTil"))
+    status = {"bekreftet": "bekreftet", "underUtbetaling": "under_utbetaling"}
+    return BetalingItem(
+        betaling_id=_clean_text(raw.get("utbetalingsidentifikator"), max_len=128),
+        retning="utbetaling",
+        dato=dato,
+        belop=abs(belop),
+        beskrivelse=_joined_descriptions(grunnlag.get("kreditKrav"))
+        or _own_text("Utbetaling fra Skatteetaten", "Payment from Skatteetaten"),
+        kid=kid,
+        kontonummer=kontonummer,
+        status=status.get(str(raw.get("utbetalingstatus"))),
     )
 
 
-def parse_krav_response(orgnr: str, payload: Any) -> KravOgBetalingerSnapshot:
-    """Parse a Krav og betalinger JSON body into exact ``Decimal`` models."""
-    now = utc_now()
+def _read_unplaced(raw: Any) -> tuple[TilgodeItem | None, bool]:
+    """The part of a payment no claim has used yet, and whether the row could be read."""
+    unplaced = _amount(_object(raw).get("uplassertBeloep"))
+    if unplaced is None:
+        return None, False
+    if unplaced <= _ZERO:
+        return None, True
+    return (
+        TilgodeItem(
+            tilgode_id=_clean_text(raw.get("innbetalingsidentifikator"), max_len=128),
+            beskrivelse=_own_text(
+                "Innbetaling som ikke er plassert på et krav",
+                "Payment not yet placed on a claim",
+            ),
+            belop=unplaced,
+            periode=None,
+            status="uplassert",
+        ),
+        True,
+    )
+
+
+# --- Reading whole answers ----------------------------------------------------------
+
+
+def _unreadable() -> SkatteetatenKravError:
+    return SkatteetatenKravError("Uventet svar fra Skatteetatens tjeneste for krav og betalinger.")
+
+
+def _read_envelope(payload: Any, *, orgnr: str, omraade: KravOmraade) -> set[Mangel]:
+    """Check the fields every answer must have, and collect what it says is missing.
+
+    ``partIdentifikator`` and ``skjermet`` are required by the spec. An answer
+    without them is some other JSON, for instance from a proxy, and must not be
+    read as a company with no claims.
+    """
     if not isinstance(payload, dict):
-        logger.error("Skatteetaten Krav og betalinger API returned non-object JSON")
-        raise SkatteetatenKravError(
-            "Uventet svar fra Skatteetatens tjeneste for krav og betalinger."
-        )
+        raise _unreadable()
+    party = payload.get("partIdentifikator")
+    shielded = payload.get("skjermet")
+    if not isinstance(party, str) or not isinstance(shielded, bool):
+        raise _unreadable()
+    if _ORGNR_RE.match(party.strip()) and party.strip() != orgnr:
+        logger.error("Skatteetaten Krav og betalinger answered for another organisation")
+        raise _unreadable()
 
-    krav_items: list[KravItem] = []
-    for key in ("krav", "aapneKrav", "apneKrav"):
-        entries = payload.get(key)
-        if isinstance(entries, list):
-            for entry in entries:
-                parsed = _parse_krav(entry)
-                if parsed is not None:
-                    krav_items.append(parsed)
+    missing: set[Mangel] = set()
+    if shielded:
+        missing.add(Mangel(omraade, "skjermet"))
+    deviations = payload.get("feilmelding")
+    for deviation in deviations if isinstance(deviations, list) else [deviations]:
+        if deviation is None:
+            continue
+        planned = _object(deviation).get("avvikstype") == "planlagtNedetid"
+        missing.add(Mangel(omraade, "planlagt_nedetid" if planned else "teknisk_feil"))
+    return missing
 
-    betalinger_items: list[BetalingItem] = []
-    if isinstance(payload.get("betalinger"), list):
-        for entry in payload["betalinger"]:
-            parsed_b = _parse_betaling(entry, default_retning="innbetaling")
-            if parsed_b is not None:
-                betalinger_items.append(parsed_b)
-    if isinstance(payload.get("innbetalinger"), list):
-        for entry in payload["innbetalinger"]:
-            parsed_in = _parse_betaling(entry, default_retning="innbetaling")
-            if parsed_in is not None:
-                betalinger_items.append(parsed_in)
-    if isinstance(payload.get("utbetalinger"), list):
-        for entry in payload["utbetalinger"]:
-            parsed_out = _parse_betaling(entry, default_retning="utbetaling")
-            if parsed_out is not None:
-                betalinger_items.append(parsed_out)
 
-    tilgode_items: list[TilgodeItem] = []
-    for key in ("tilgodebeloep", "tilgodebelop", "tilgode"):
-        raw_tilgode = payload.get(key)
-        if isinstance(raw_tilgode, list):
-            for entry in raw_tilgode:
-                parsed_t = _parse_tilgode(entry)
-                if parsed_t is not None:
-                    tilgode_items.append(parsed_t)
-        elif raw_tilgode is not None and not isinstance(raw_tilgode, dict):
-            # Some responses report a single aggregate scalar tilgodebeløp.
-            scalar = abs(_parse_decimal(raw_tilgode, default=_ZERO))
-            if scalar > _ZERO:
-                tilgode_items.append(
-                    TilgodeItem(
-                        tilgode_id=None,
-                        beskrivelse="Tilgodebeløp hos Skatteetaten",
-                        belop=scalar,
-                        periode=None,
-                        status=None,
-                    )
-                )
+def _rows(payload: dict[str, Any], key: str) -> list[Any]:
+    """A list of rows. The spec lets an empty list be left out, but not be anything else."""
+    rows = payload.get(key)
+    if rows is None:
+        return []
+    if not isinstance(rows, list):
+        raise _unreadable()
+    return rows
 
-    return KravOgBetalingerSnapshot(
-        orgnr=orgnr,
-        hentet_tidspunkt=now,
-        krav=tuple(krav_items),
-        betalinger=tuple(betalinger_items),
-        tilgode=tuple(tilgode_items),
+
+def _sorted(missing: Iterable[Mangel]) -> tuple[Mangel, ...]:
+    return tuple(sorted(missing, key=lambda item: (item.omraade, item.aarsak)))
+
+
+def _parse_claims(payload: Any, *, orgnr: str, claims_key: str) -> KravSvar:
+    missing = _read_envelope(payload, orgnr=orgnr, omraade="krav")
+    krav: list[KravItem] = []
+    tilgode: list[TilgodeItem] = []
+    for raw in _rows(payload, claims_key):
+        parsed = _read_krav(raw, orgnr=orgnr)
+        if parsed is None or not parsed.complete:
+            missing.add(Mangel("krav", "uleselig"))
+        if parsed is None:
+            continue
+        krav.extend(parsed.rows)
+        if parsed.tilgode is not None:
+            tilgode.append(parsed.tilgode)
+    for raw in _rows(payload, "innbetalingMedUplassertBeloep"):
+        unplaced, readable = _read_unplaced(raw)
+        if not readable:
+            missing.add(Mangel("krav", "uleselig"))
+        if unplaced is not None:
+            tilgode.append(unplaced)
+    return KravSvar(krav=tuple(krav), tilgode=tuple(tilgode), mangler=_sorted(missing))
+
+
+def parse_aapne_krav(payload: Any, *, orgnr: str) -> KravSvar:
+    """Read an ``aapnekrav`` answer (``AapneKrav``)."""
+    return _parse_claims(payload, orgnr=orgnr, claims_key="aapentKravMedGjenstaaendeBeloep")
+
+
+def parse_alle_krav(payload: Any, *, orgnr: str) -> KravSvar:
+    """Read a ``krav`` answer (``AlleKrav``), settled claims included."""
+    return _parse_claims(payload, orgnr=orgnr, claims_key="krav")
+
+
+def parse_innbetalinger(payload: Any, *, orgnr: str) -> BetalingSvar:
+    """Read an ``innbetalinger`` answer (``Innbetalinger``)."""
+    missing = _read_envelope(payload, orgnr=orgnr, omraade="innbetalinger")
+    parsed = [_read_innbetaling(raw) for raw in _rows(payload, "innbetaling")]
+    if None in parsed:
+        missing.add(Mangel("innbetalinger", "uleselig"))
+    return BetalingSvar(
+        betalinger=tuple(item for item in parsed if item is not None), mangler=_sorted(missing)
     )
+
+
+def parse_utbetalinger(payload: Any, *, orgnr: str) -> BetalingSvar:
+    """Read an ``utbetalinger`` answer (``Utbetalinger``)."""
+    missing = _read_envelope(payload, orgnr=orgnr, omraade="utbetalinger")
+    parsed = [_read_utbetaling(raw) for raw in _rows(payload, "utbetaling")]
+    if None in parsed:
+        missing.add(Mangel("utbetalinger", "uleselig"))
+    return BetalingSvar(
+        betalinger=tuple(item for item in parsed if item is not None), mangler=_sorted(missing)
+    )
+
+
+# --- HTTP ---------------------------------------------------------------------------
+
+
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"unexpected JSON constant {name}")
+
+
+def _error_from(
+    response: httpx.Response,
+    *,
+    endpoint: str,
+    parsed: ParsedErrorPayload | None = None,
+    code: str | None = None,
+) -> SkatteetatenKravError:
+    message = f"Skatteetaten Krav og betalinger API svarte HTTP {response.status_code}."
+    err_payload = parsed or parse_error_payload(response, default_message=message)
+    err_code = code if parsed is not None else safe_error_code(err_payload.code)
+    corr_id = safe_correlation_id(err_payload.correlation_id)
+    detail_keys = ",".join(err_payload.detail_keys) if err_payload.detail_keys else "-"
+    expected = response.status_code in (401, 403) or err_code == UNKNOWN_IDENTIFIER_CODE
+    logger.log(
+        logging.WARNING if expected else logging.ERROR,
+        "Skatteetaten Krav og betalinger (%s) answered HTTP %d, code %s "
+        "(correlation_id=%s, detail_keys=%s)",
+        endpoint,
+        response.status_code,
+        err_code,
+        corr_id or "-",
+        detail_keys,
+    )
+    return SkatteetatenKravError(
+        message,
+        status_code=response.status_code,
+        code=err_code,
+        correlation_id=err_payload.correlation_id,
+    )
+
+
+async def _get(
+    token: str,
+    *,
+    orgnr: str,
+    endpoint: str,
+    params: dict[str, str] | None = None,
+    settings: Settings | None = None,
+) -> Any | None:
+    """GET one endpoint. ``None`` only when Skatteetaten says nothing is registered."""
+    if not _ORGNR_RE.match(orgnr):
+        raise SkatteetatenKravError("Krav og betalinger krever 9-sifret organisasjonsnummer.")
+    url = f"{base_url(settings)}/{RETTIGHETSPAKKE}/{orgnr}/{endpoint}"
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    try:
+        async with _client() as client:
+            response = await client.get(url, params=params, headers=headers)
+    except httpx.HTTPError as err:
+        logger.error(
+            "Skatteetaten Krav og betalinger (%s) request failed: %s", endpoint, type(err).__name__
+        )
+        raise SkatteetatenKravError(
+            "Klarte ikke å nå Skatteetatens tjeneste for krav og betalinger."
+        ) from err
+
+    if response.status_code != httpx.codes.OK:
+        parsed = parse_error_payload(
+            response,
+            default_message=(
+                f"Skatteetaten Krav og betalinger API svarte HTTP {response.status_code}."
+            ),
+        )
+        code = safe_error_code(parsed.code)
+        # HTTP 404 KB-007 is Skatteetaten's normal "nothing registered" answer, not an error.
+        if response.status_code == httpx.codes.NOT_FOUND and code == NOTHING_FOUND_CODE:
+            return None
+        raise _error_from(response, endpoint=endpoint, parsed=parsed, code=code)
+    try:
+        # Numbers go straight to Decimal, so a float never touches an amount.
+        body = json.loads(
+            response.content.decode("utf-8"),
+            parse_float=Decimal,
+            parse_constant=_reject_constant,
+        )
+    except (UnicodeDecodeError, ValueError, RecursionError) as err:
+        logger.error("Skatteetaten Krav og betalinger (%s) returned unreadable JSON", endpoint)
+        raise _unreadable() from err
+    if body is None:
+        raise _unreadable()
+    return body
+
+
+def _period_params(from_date: date, to_date: date) -> dict[str, str]:
+    # fraOgMed and tilOgMed are inclusive: end - 365 days through end is 366 days
+    # (1 year + 1 day in a non-leap year), which Skatteetaten refuses with 400 KB-006.
+    if from_date > to_date or (to_date - from_date).days + 1 > MAX_RANGE_DAYS:
+        raise ValueError("Skatteetaten answers for at most one year per lookup")
+    return {"fraOgMed": from_date.isoformat(), "tilOgMed": to_date.isoformat()}
+
+
+async def fetch_aapne_krav(token: str, *, orgnr: str, settings: Settings | None = None) -> KravSvar:
+    """GET ``/regnskapssystem/{orgnr}/aapnekrav``: what is open right now."""
+    body = await _get(token, orgnr=orgnr, endpoint="aapnekrav", settings=settings)
+    return KravSvar() if body is None else parse_aapne_krav(body, orgnr=orgnr)
+
+
+async def fetch_alle_krav(
+    token: str,
+    *,
+    orgnr: str,
+    from_date: date,
+    to_date: date,
+    settings: Settings | None = None,
+) -> KravSvar:
+    """GET ``/regnskapssystem/{orgnr}/krav``: every claim in a period, settled ones too."""
+    body = await _get(
+        token,
+        orgnr=orgnr,
+        endpoint="krav",
+        params=_period_params(from_date, to_date),
+        settings=settings,
+    )
+    return KravSvar() if body is None else parse_alle_krav(body, orgnr=orgnr)
+
+
+async def fetch_innbetalinger(
+    token: str,
+    *,
+    orgnr: str,
+    from_date: date,
+    to_date: date,
+    settings: Settings | None = None,
+) -> BetalingSvar:
+    """GET ``/regnskapssystem/{orgnr}/innbetalinger``: payments from the company."""
+    body = await _get(
+        token,
+        orgnr=orgnr,
+        endpoint="innbetalinger",
+        params=_period_params(from_date, to_date),
+        settings=settings,
+    )
+    return BetalingSvar() if body is None else parse_innbetalinger(body, orgnr=orgnr)
+
+
+async def fetch_utbetalinger(
+    token: str,
+    *,
+    orgnr: str,
+    from_date: date,
+    to_date: date,
+    settings: Settings | None = None,
+) -> BetalingSvar:
+    """GET ``/regnskapssystem/{orgnr}/utbetalinger``: payments to the company."""
+    body = await _get(
+        token,
+        orgnr=orgnr,
+        endpoint="utbetalinger",
+        params=_period_params(from_date, to_date),
+        settings=settings,
+    )
+    return BetalingSvar() if body is None else parse_utbetalinger(body, orgnr=orgnr)
+
+
+async def _or_missing(answer: Awaitable[BetalingSvar], omraade: KravOmraade) -> BetalingSvar:
+    try:
+        return await answer
+    except SkatteetatenKravError:
+        return BetalingSvar(mangler=(Mangel(omraade, "ikke_hentet"),))
 
 
 async def fetch_krav_og_betalinger(
     token: str,
     *,
     orgnr: str,
-    from_date: date | None = None,
-    to_date: date | None = None,
+    from_date: date,
+    to_date: date,
     settings: Settings | None = None,
 ) -> KravOgBetalingerSnapshot:
-    """GET ``/regnskapssystem/{orgnr}`` with optional ``fraDato`` / ``tilDato``.
+    """The open claims as they stand now, and the payments in the period.
 
-    Uses ``json.loads(..., parse_float=Decimal)`` so floats never enter monetary
-    calculations. Returns an empty snapshot on HTTP 404. Raises
-    :class:`SkatteetatenKravError` on 403, other 4xx/5xx, or network errors.
+    The open claims are the answer people act on, so a failure there raises
+    :class:`SkatteetatenKravError`. The payments are history beside it: when
+    one of them fails, the snapshot is returned with that part in ``mangler``.
     """
-    url = f"{base_url(settings)}/{RETTIGHETSPAKKE}/{orgnr}"
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/json",
-    }
-    params: dict[str, str] = {}
-    if from_date is not None:
-        params["fraDato"] = from_date.isoformat()
-    if to_date is not None:
-        params["tilDato"] = to_date.isoformat()
+    aapne = await fetch_aapne_krav(token, orgnr=orgnr, settings=settings)
 
-    try:
-        async with _client() as client:
-            response = await client.get(url, params=params or None, headers=headers)
-    except httpx.HTTPError as err:
-        logger.error(
-            "Skatteetaten Krav og betalinger request failed: %s", type(err).__name__, exc_info=err
-        )
-        raise SkatteetatenKravError(
-            "Klarte ikke å nå Skatteetatens tjeneste for krav og betalinger."
-        ) from err
-
-    if response.status_code == httpx.codes.NOT_FOUND:
-        return KravOgBetalingerSnapshot(
-            orgnr=orgnr, hentet_tidspunkt=utc_now(), krav=(), betalinger=(), tilgode=()
-        )
-    if response.status_code >= 400:
-        if response.status_code in (401, 403):
-            logger.warning("Skatteetaten Krav og betalinger answered HTTP %d", response.status_code)
-        else:
-            logger.error("Skatteetaten Krav og betalinger answered HTTP %d", response.status_code)
-        raise _parse_error(response)
-
-    try:
-        # Parse JSON numbers directly into Decimal so floats never touch money.
-        body: Any = json.loads(response.content.decode("utf-8"), parse_float=Decimal)
-    except (UnicodeDecodeError, ValueError) as err:
-        logger.error("Skatteetaten Krav og betalinger returned unreadable JSON", exc_info=err)
-        raise SkatteetatenKravError(
-            "Uventet svar fra Skatteetatens tjeneste for krav og betalinger.",
-            status_code=response.status_code,
-        ) from err
-
-    return parse_krav_response(orgnr, body)
+    inn, ut = await asyncio.gather(
+        _or_missing(
+            fetch_innbetalinger(
+                token, orgnr=orgnr, from_date=from_date, to_date=to_date, settings=settings
+            ),
+            "innbetalinger",
+        ),
+        _or_missing(
+            fetch_utbetalinger(
+                token, orgnr=orgnr, from_date=from_date, to_date=to_date, settings=settings
+            ),
+            "utbetalinger",
+        ),
+    )
+    return KravOgBetalingerSnapshot(
+        orgnr=orgnr,
+        hentet_tidspunkt=utc_now(),
+        krav=aapne.krav,
+        betalinger=(*inn.betalinger, *ut.betalinger),
+        tilgode=aapne.tilgode,
+        mangler=(*aapne.mangler, *inn.mangler, *ut.mangler),
+    )

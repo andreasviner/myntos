@@ -414,7 +414,7 @@ async def refresh_system_user_status(
         ) from err
 
     remote_orgnr = remote.customer_orgnr.strip()
-    if remote_orgnr and remote_orgnr != orgnr:
+    if not remote_orgnr or remote_orgnr != orgnr:
         raise SystemUserOrgnrMismatchError(
             "Forespørselen om systembruker i Altinn gjelder et annet organisasjonsnummer "
             "enn selskapet har nå. Opprett en ny forespørsel."
@@ -425,7 +425,7 @@ async def refresh_system_user_status(
             db,
             company=context.company,
             user_id=user.id,
-            confirmed_orgnr=remote_orgnr or orgnr,
+            confirmed_orgnr=remote_orgnr,
             even_if_claimed=bool(body and body.even_if_claimed),
         )
         # Best effort: mirror ``POST /companies/{id}/bekreft`` so a company

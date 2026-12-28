@@ -8,27 +8,15 @@
  * difference indicator honest before the user submits.
  */
 
-import { normaliseAmount } from './amount';
-import type { BankRule, BankRuleDirection, Direction, UnmatchedBankVoucher } from './api';
+import { formatOreNumber, parseDecimalToOreNumber } from './amount';
+import type { BankRuleDirection, Direction, UnmatchedBankVoucher } from './api';
 
 /**
  * Parse a decimal string (Norwegian or English format) into exact integer øre.
  * Returns null on empty, non-numeric, or more than 2 decimal places.
  */
 export function toOre(raw: string): number | null {
-  if (raw.trim() === '') return null;
-  const normalised = normaliseAmount(raw, 2);
-  if (normalised === null) return null;
-  const negative = normalised.startsWith('-');
-  const unsigned = negative ? normalised.slice(1) : normalised;
-  const [wholePart = '0', fracPart = ''] = unsigned.split('.');
-  const padded = (fracPart + '00').slice(0, 2);
-  const whole = Number.parseInt(wholePart, 10);
-  const cents = Number.parseInt(padded, 10);
-  if (!Number.isSafeInteger(whole) || !Number.isSafeInteger(cents)) return null;
-  const magnitude = whole * 100 + cents;
-  if (!Number.isSafeInteger(magnitude)) return null;
-  return negative && magnitude !== 0 ? -magnitude : magnitude;
+  return parseDecimalToOreNumber(raw);
 }
 
 /**
@@ -36,11 +24,7 @@ export function toOre(raw: string): number | null {
  * (e.g. `125050 -> "1250.50"`, `-50 -> "-0.50"`).
  */
 export function fromOre(ore: number): string {
-  const negative = ore < 0;
-  const abs = Math.abs(ore);
-  const whole = Math.floor(abs / 100);
-  const cents = String(abs % 100).padStart(2, '0');
-  return `${negative ? '-' : ''}${whole}.${cents}`;
+  return formatOreNumber(ore);
 }
 
 /**
@@ -290,36 +274,6 @@ export function filterAndSortVoucherCandidates(
     }
   }
   return [...exact, ...rest];
-}
-
-/** Human-readable Norwegian label for a bank rule's direction filter. */
-export function ruleDirectionLabel(direction: BankRuleDirection): string {
-  switch (direction) {
-    case 'inn':
-      return 'Inn på konto';
-    case 'ut':
-      return 'Ut fra konto';
-    case 'begge':
-      return 'Inn og ut';
-  }
-}
-
-/** Build a short, readable description of the matching filters on a bank rule. */
-export function ruleCriteriaParts(
-  rule: Pick<BankRule, 'direction' | 'match_text' | 'match_counterparty' | 'min_amount' | 'max_amount'>,
-  formatAmount: (value: string) => string,
-): string[] {
-  const parts: string[] = [ruleDirectionLabel(rule.direction)];
-  if (rule.match_text) parts.push(`tekst inneholder «${rule.match_text}»`);
-  if (rule.match_counterparty) parts.push(`motpart inneholder «${rule.match_counterparty}»`);
-  if (rule.min_amount !== null && rule.max_amount !== null) {
-    parts.push(`beløp ${formatAmount(rule.min_amount)} til ${formatAmount(rule.max_amount)}`);
-  } else if (rule.min_amount !== null) {
-    parts.push(`minst ${formatAmount(rule.min_amount)}`);
-  } else if (rule.max_amount !== null) {
-    parts.push(`høyst ${formatAmount(rule.max_amount)}`);
-  }
-  return parts;
 }
 
 export interface RuleDraftValidation {

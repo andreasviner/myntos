@@ -209,6 +209,12 @@ class MyntosPlugin(Protocol):
     priority: int
     logger_prefixes: tuple[str, ...]
     source_prefixes: tuple[str, ...]
+    #: Switches one plugin sets to leave out a part of another plugin's KI:
+    #: the chat routes (it brings its own), a company's choice of its own KI
+    #: provider, and the KI-revisor runs and reports.
+    replaces_ki_router: bool
+    disables_ki_backend: bool
+    disables_ki_revisor: bool
 
     def register_models(self) -> None: ...
 
@@ -259,6 +265,16 @@ class MyntosPlugin(Protocol):
         max_tokens: int,
     ) -> str | None: ...
 
+    async def complete_structured_extraction(
+        self,
+        db: AsyncSession,
+        company_id: int,
+        *,
+        system: str,
+        prompt: str,
+        max_tokens: int = 2400,
+    ) -> str | None: ...
+
     async def analyze_mottak_document(
         self,
         db: AsyncSession,
@@ -293,6 +309,8 @@ class MyntosPlugin(Protocol):
         self, db: AsyncSession, *, company_id: int
     ) -> list[str]: ...
 
+    async def collect_working_storage_keys(self, db: AsyncSession) -> list[str]: ...
+
     def validate_company_creation(self, *, options: CompanyCreationOptions) -> None: ...
 
     async def on_company_created(
@@ -325,6 +343,9 @@ class BaseMyntosPlugin:
     priority: int = 0
     logger_prefixes: tuple[str, ...] = ()
     source_prefixes: tuple[str, ...] = ()
+    replaces_ki_router: bool = False
+    disables_ki_backend: bool = False
+    disables_ki_revisor: bool = False
 
     def register_models(self) -> None:
         return None
@@ -394,6 +415,18 @@ class BaseMyntosPlugin:
         del db, company_id, system, prompt, max_tokens
         return None
 
+    async def complete_structured_extraction(
+        self,
+        db: AsyncSession,
+        company_id: int,
+        *,
+        system: str,
+        prompt: str,
+        max_tokens: int = 2400,
+    ) -> str | None:
+        del db, company_id, system, prompt, max_tokens
+        return None
+
     async def analyze_mottak_document(
         self,
         db: AsyncSession,
@@ -435,6 +468,10 @@ class BaseMyntosPlugin:
 
     async def collect_company_storage_keys(self, db: AsyncSession, *, company_id: int) -> list[str]:
         del db, company_id
+        return []
+
+    async def collect_working_storage_keys(self, db: AsyncSession) -> list[str]:
+        del db
         return []
 
     def validate_company_creation(self, *, options: CompanyCreationOptions) -> None:
@@ -619,6 +656,24 @@ async def classify_autopost_line(
     return None
 
 
+async def complete_structured_extraction(
+    db: AsyncSession,
+    company_id: int,
+    *,
+    system: str,
+    prompt: str,
+    max_tokens: int = 2400,
+) -> str | None:
+    """Optional interactive structured-extraction completion when a KI plugin is active."""
+    for plugin in loaded_plugins():
+        raw = await plugin.complete_structured_extraction(
+            db, company_id, system=system, prompt=prompt, max_tokens=max_tokens
+        )
+        if raw is not None:
+            return raw
+    return None
+
+
 async def ehf_plan_policy(db: AsyncSession, company_id: int, *, now: datetime) -> EhfPlanPolicy:
     """Return the active EHF plan policy (highest-priority plugin wins)."""
     for plugin in reversed(loaded_plugins()):
@@ -673,6 +728,14 @@ async def collect_company_storage_keys(db: AsyncSession, *, company_id: int) -> 
     keys: list[str] = []
     for plugin in loaded_plugins():
         keys.extend(await plugin.collect_company_storage_keys(db, company_id=company_id))
+    return keys
+
+
+async def collect_working_storage_keys(db: AsyncSession) -> list[str]:
+    """Collect plugin-owned ``WorkingStore`` keys that must survive orphan sweeps."""
+    keys: list[str] = []
+    for plugin in loaded_plugins():
+        keys.extend(await plugin.collect_working_storage_keys(db))
     return keys
 
 

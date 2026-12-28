@@ -46,12 +46,11 @@ is no longer something every company can be given without asking.
 **Anonymous AI questions are not a level either.** `ki_question_log`
 ([operator.md](operator.md)) records what users type into Myntos's interactive
 AI surfaces (`frontpage`, `chat`, `help`, `faktura`, `bilag`, `timelister`,
-`ansatt`) strictly *after* deterministic PII and figure redaction (company
+`ansatt`) and into the question field on `/analyse/` (`analyse`) strictly *after* deterministic PII and figure redaction (company
 name, user name, party names, emails, orgnrs, national IDs, bank accounts/IBANs,
 phone numbers, external URLs, and monetary amounts). Like `server_error`, it
-carries zero `company_id`, `user_id`, IP, or foreign keys, runs through the
-single centralized `KiRequest.finish` hook, is readable only with the operator
-key on `/drift/`, trains no model, and auto-purges after 30 days.
+carries zero `company_id`, `user_id`, IP, or foreign keys, is readable only with
+the operator key on `/drift/`, trains no model, and auto-purges after 30 days.
 
 ## The promises
 
@@ -63,7 +62,7 @@ breaking one breaks what a company agreed to.
    `none` and writes no log row, because a row would claim a decision nobody
    made. `ki_enabled` is not read as a yes. It lets Myntos send a bilag to a
    model to answer the company's own question, and says nothing about Myntos
-   keeping it. Summaries and tags stored in the `ki_*` tables for the company's
+   keeping it. Summaries, tags and document readings stored in the `ki_*` tables for the company's
    own use on `/analyse/` (provided by the optional `myntos-ki` plugin) are not data sharing
    either: they answer the company's own question, stay scoped to its
    `company_id`, are never read for Myntos's own use, and go with the company

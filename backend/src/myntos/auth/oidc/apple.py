@@ -25,6 +25,7 @@ import hashlib
 import hmac
 import json
 import logging
+import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ from typing import Any
 import httpx
 import jwt
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
 
 from myntos.auth.oidc import client as oidc_client
@@ -43,6 +45,7 @@ from myntos.core.config import get_settings
 logger = logging.getLogger(__name__)
 
 _JWKS_TTL = timedelta(hours=1)
+_JWKS_REFRESH_COOLDOWN_SECONDS = 60.0
 _APPLE_CLIENT_SECRET_TTL = timedelta(minutes=5)
 
 
@@ -70,7 +73,9 @@ def load_apple_private_key(
         raise ProviderNotConfiguredError(
             f"Apple Sign-In private key is not valid PEM: {error}"
         ) from error
-    if not isinstance(loaded, EllipticCurvePrivateKey):
+    if not isinstance(loaded, EllipticCurvePrivateKey) or not isinstance(
+        loaded.curve, ec.SECP256R1
+    ):
         raise ProviderNotConfiguredError("Apple Sign-In private key must be an ECDSA P-256 key")
     return loaded
 
@@ -123,7 +128,7 @@ def parse_apple_form_user(raw_user: str | None) -> str | None:
         return None
     try:
         parsed: Any = json.loads(raw_user)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(parsed, dict):
         return None
@@ -155,11 +160,20 @@ class AppleIdentityVerifier:
         self._jwks_url = jwks_url
         self._jwks: dict[str, Any] | None = None
         self._jwks_fetched_at = utc_now() - _JWKS_TTL
+        self._last_forced_jwks_refresh: float | None = None
 
     async def _get_jwks(self, *, refresh: bool = False) -> dict[str, Any]:
         now = utc_now()
         if self._jwks is not None and not refresh and now - self._jwks_fetched_at < _JWKS_TTL:
             return self._jwks
+        if refresh and self._jwks is not None:
+            mono_now = time.monotonic()
+            if (
+                self._last_forced_jwks_refresh is not None
+                and (mono_now - self._last_forced_jwks_refresh) < _JWKS_REFRESH_COOLDOWN_SECONDS
+            ):
+                return self._jwks
+            self._last_forced_jwks_refresh = mono_now
         can_reuse_stale = (
             not refresh
             and self._jwks is not None
@@ -238,6 +252,8 @@ class AppleIdentityVerifier:
         full_name: str | None = None,
     ) -> OidcProfile:
         """Verify an Apple ``identityToken`` and return its :class:`OidcProfile`."""
+        if not raw_nonce or not raw_nonce.strip():
+            raise OidcError("Apple identity_token requires a non-empty nonce")
         try:
             header = jwt.get_unverified_header(identity_token)
             key_id = header.get("kid")
@@ -264,9 +280,18 @@ class AppleIdentityVerifier:
         except jwt.PyJWTError as error:
             raise OidcError(f"Apple identity_token failed verification: {error}") from error
 
+        aud = claims.get("aud")
+        azp = claims.get("azp")
+        if isinstance(aud, list) and len(aud) > 1 and azp != self._audience:
+            raise OidcError("Apple identity_token azp does not match this app")
+        if azp is not None and azp != self._audience:
+            raise OidcError("Apple identity_token azp does not match this app")
+
         token_nonce = claims.get("nonce")
         expected_nonce = hashlib.sha256(raw_nonce.encode("utf-8")).hexdigest()
-        if not isinstance(token_nonce, str) or not hmac.compare_digest(token_nonce, expected_nonce):
+        if not isinstance(token_nonce, str) or not hmac.compare_digest(
+            token_nonce.encode("utf-8"), expected_nonce.encode("utf-8")
+        ):
             raise OidcError("Apple identity_token nonce does not match")
 
         subject = claims.get("sub")

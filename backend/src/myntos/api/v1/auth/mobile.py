@@ -5,12 +5,12 @@ from __future__ import annotations
 import hmac
 from typing import Any, cast
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import CursorResult, select, update
 from sqlalchemy.exc import IntegrityError
 
 from myntos.api.deps import DbSession
-from myntos.auth import agent_keys, idempotency
+from myntos.auth import agent_keys, idempotency, rate_limit
 from myntos.auth.oidc import OidcError
 from myntos.auth.sessions import revoke_all_sessions
 from myntos.auth.tokens import hash_token
@@ -49,7 +49,10 @@ from .schemas import (
 router = APIRouter(tags=["auth"])
 
 
-@router.post("/mobile/exchange")
+@router.post(
+    "/mobile/exchange",
+    dependencies=[Depends(rate_limit.check_public_token_rate_limit)],
+)
 async def exchange_mobile_oauth(
     payload: MobileOAuthExchangeRequest,
     request: Request,
@@ -120,7 +123,10 @@ async def exchange_mobile_oauth(
     )
 
 
-@router.post("/apple/native")
+@router.post(
+    "/apple/native",
+    dependencies=[Depends(rate_limit.check_login_rate_limit)],
+)
 async def login_apple_native(
     payload: AppleNativeLoginRequest,
     request: Request,
@@ -144,6 +150,7 @@ async def login_apple_native(
             full_name=payload.full_name,
         )
     except OidcError:
+        rate_limit.record_failed_login_attempt(request)
         logger.warning("Native Apple sign-in token verification failed", exc_info=True)
         raise InvalidCredentialsError(
             "vi fikk ikke bekreftet innloggingen med Apple. Prøv igjen."

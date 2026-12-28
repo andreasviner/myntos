@@ -105,7 +105,7 @@ class UpdateWorkShiftRequest(BaseModel):
 
 class PublishShiftsRequest(BaseModel):
     week_start: date | None = None
-    shift_ids: list[int] | None = None
+    shift_ids: list[int] | None = Field(default=None, max_length=500)
 
 
 class PublishShiftsResponse(BaseModel):
@@ -543,7 +543,7 @@ async def decide_vaktplan_swap(
     Approving atomically reassigns ``WorkShift.employee_id`` to the replacement
     employee (or makes the shift open if none is given) and restores shift
     status to ``publisert``. Rejecting marks the request ``avslatt`` and keeps
-    the original assignment. Requires ``ledger:write``.
+    the original assignment. Requires ``ledger:close``.
     """
     require_permission(context.membership.role, Permission.LEDGER_CLOSE)
     swap = await vaktplan_service.decide_swap_request(

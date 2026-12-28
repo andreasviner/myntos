@@ -4,9 +4,7 @@ import type { Party, SubledgerReport } from './api';
 import {
   buildOpenBalanceMap,
   describeSubledgerImpact,
-  hasPositiveOpenBalance,
   isSubledgerSettlementType,
-  missingSubledgerPartyConfirmMessage,
   partitionPartiesForSubledger,
   subledgerCutoffDateIso,
   subledgerTargetForType,
@@ -119,22 +117,11 @@ describe('buildOpenBalanceMap & partitionPartiesForSubledger', () => {
         { party_id: 3, closing_balance: '12500.00' },
       ]),
     );
-    expect(hasPositiveOpenBalance(openMap)).toBe(true);
 
     const { open, other } = partitionPartiesForSubledger(parties, 'kunde', openMap);
     expect(open.map((row) => row.party.id)).toEqual([3, 2]);
     expect(open.map((row) => row.balance)).toEqual(['12500.00', '2500.00']);
     expect(other.map((p) => p.id)).toEqual([1]);
-  });
-
-  it('reports false for hasPositiveOpenBalance when balances are zero or negative', () => {
-    const openMap = buildOpenBalanceMap(
-      makeSubledger('kunde', [
-        { party_id: 1, closing_balance: '0.00' },
-        { party_id: 2, closing_balance: '-500.00' },
-      ]),
-    );
-    expect(hasPositiveOpenBalance(openMap)).toBe(false);
   });
 });
 
@@ -163,14 +150,5 @@ describe('describeSubledgerImpact', () => {
     const impact = describeSubledgerImpact('kunde', undefined, '500.00');
     expect(impact.tone).toBe('none');
     expect(impact.text).toContain('1500');
-  });
-
-  it('returns clear confirmation prompt without em dashes when party is omitted', () => {
-    const msgCustomer = missingSubledgerPartyConfirmMessage('kunde');
-    const msgSupplier = missingSubledgerPartyConfirmMessage('leverandor');
-    expect(msgCustomer).toContain('1500');
-    expect(msgSupplier).toContain('2400');
-    expect(msgCustomer).not.toContain('\u2014');
-    expect(msgSupplier).not.toContain('\u2014');
   });
 });

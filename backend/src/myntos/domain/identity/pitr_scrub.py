@@ -430,8 +430,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 async def _run_cli(args: argparse.Namespace) -> ScrubReport:
-    import myntos.db.models  # noqa: F401  # ensure all ORM models are registered
+    import myntos.db.models
 
+    myntos.db.models.load_all_core_models()
     ext.load_plugins()
     settings = get_settings()
     url = (args.database_url or settings.database_url).strip()

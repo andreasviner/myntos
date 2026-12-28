@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Request, status
 
 from myntos.api.deps import (
     KEY_READ,
@@ -14,6 +15,7 @@ from myntos.api.deps import (
     key_send,
     key_write,
 )
+from myntos.core.security import is_portal_origin
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError
 from myntos.domain.ledger.test_company import require_non_test_company
@@ -128,8 +130,46 @@ async def update_payroll_settings(
     return await _settings_response(db, context, row)
 
 
+def _portal_employee_response(emp: EmployeeResponse) -> EmployeeResponse:
+    """Minimal employee projection for separated portal origins (SEC-31).
+
+    Exposes only identity/link fields needed by the invite picker on
+    ``timelister.myntos.no``; strips bank account, national ID, address,
+    tax card details, and salary/employment figures.
+    """
+    return EmployeeResponse(
+        id=emp.id,
+        user_id=emp.user_id,
+        employee_number=None,
+        full_name=emp.full_name,
+        email=emp.email,
+        bank_account=None,
+        fnr_masked="",
+        birth_date=None,
+        address_line=None,
+        postal_code=None,
+        city=None,
+        country_code="",
+        feriepenger_rate=None,
+        skattekort_type="",
+        skattekort_year=None,
+        skattekort_tabell=None,
+        skattekort_prosent=None,
+        skattekort_frikort_belop=None,
+        skattekort_frikort_brukt=Decimal("0.00"),
+        skattekort_source=None,
+        skattekort_fetched_at=None,
+        extra_tax_amount=None,
+        extra_tax_min_percent=None,
+        is_active=emp.is_active,
+        employments=[],
+        tax_cards=[],
+    )
+
+
 @router.get("/companies/{company_id}/lonn/ansatte", openapi_extra=KEY_READ)
 async def list_employees(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     include_inactive: Annotated[bool, Query()] = False,
@@ -139,8 +179,14 @@ async def list_employees(
     National IDs (fødselsnummer / D-nummer) are encrypted at rest and returned
     strictly masked (``fnr_masked``, e.g. ``150585 *****``). Pass
     ``include_inactive=true`` to include deactivated employees. Needs
-    ``ledger:read``; keys need ``read``.
+    ``ledger:read``; keys need ``read``. From separated portal origins
+    (``timelister.myntos.no``), requires ``member:manage`` and strips bank,
+    address, tax-card, and salary fields (SEC-31).
     """
+    if is_portal_origin(request):
+        require_permission(context.membership.role, Permission.MEMBER_MANAGE)
+        rows = await service.list_employees(db, context.company, include_inactive=include_inactive)
+        return [_portal_employee_response(_employee_response(emp)) for emp in rows]
     require_permission(context.membership.role, Permission.LEDGER_READ)
     rows = await service.list_employees(db, context.company, include_inactive=include_inactive)
     return [_employee_response(emp) for emp in rows]

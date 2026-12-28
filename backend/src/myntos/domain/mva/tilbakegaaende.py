@@ -82,7 +82,6 @@ from myntos.domain.mva.models import MvaRetroactiveClaim
 
 ZERO = Decimal("0.00")
 _ORE = Decimal("0.01")
-_HUNDRED = Decimal("100")
 _STD_RATE = Decimal("0.25")
 
 #: Voucher type for tilbakegående avgiftsoppgjør postings in journal MVAJ.

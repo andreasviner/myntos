@@ -7,6 +7,7 @@
  * remains the authoritative validator on `PUT .../kontokobling`.
  */
 
+import { isZeroDecimal } from '../amount';
 import type {
   LedgerAccount,
   SaftAccountMappingEntry,
@@ -71,7 +72,7 @@ export type MappingValidationResult = { ok: true } | { ok: false; error: string 
 
 /** True when a decimal string represents zero (no floating-point conversion). */
 export function isZeroAmount(amount: string): boolean {
-  return /^[-+]?0+(?:\.0+)?$/.test(amount.trim());
+  return isZeroDecimal(amount, { emptyIsZero: false });
 }
 
 /** True for NS 4102 balance-sheet classes (1–2), false for P&L classes (3–8). */
@@ -147,11 +148,6 @@ export function otherCollisionGroups(accounts: SaftSourceAccount[]): CollisionGr
     if (list.length >= 2) groups.push({ base, accounts: list });
   }
   return groups;
-}
-
-/** Flat list of non-bank colliding sub-accounts shown in the collapsed disclosure. */
-export function otherCollisionCandidates(accounts: SaftSourceAccount[]): SaftSourceAccount[] {
-  return otherCollisionGroups(accounts).flatMap((group) => group.accounts);
 }
 
 function candidatePoolFor(base: string): string[] {

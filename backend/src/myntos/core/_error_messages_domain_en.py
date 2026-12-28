@@ -85,6 +85,20 @@ DOMAIN_EXTRA_EXACT_EN: dict[str, str] = {
     "for mange innloggingsforsøk fra denne tilkoblingen. Vent litt og prøv igjen.": (
         "Too many sign-in attempts from this connection. Wait a moment and try again."
     ),
+    "For mange testvarsler på kort tid. Vent litt og prøv igjen.": (
+        "Too many test notifications in a short time. Wait a moment and try again."
+    ),
+    "oppgi både grupperingskategori og grupperingskode, eller utelat begge": (
+        "Provide both grouping category and grouping code, or omit both."
+    ),
+    "ukjent dokumenttype": "Unknown document type.",
+    (
+        "signaturdokumentet inneholder fødselsnummer og kan bare lastes ned av et menneske "
+        "i Myntos."
+    ): (
+        "The signature document contains a national identity number and can only be downloaded "
+        "by a human in Myntos."
+    ),
     # M1: Auto-purring, recurring, quotes, leases, dues
     "Kunden mangler registrert e-postadresse": "The customer has no registered email address.",
     (
@@ -123,13 +137,13 @@ DOMAIN_EXTRA_EXACT_EN: dict[str, str] = {
         "The quote was modified after you opened it. Reload the page and review the "
         "contents before accepting."
     ),
-    # M2: Payroll
+    # M2: Payroll & HR
     "avlønningstype kan ikke være tom": "Remuneration type cannot be empty.",
+    "en avsluttet arbeidsavtale kan ikke settes tilbake til signert": (
+        "A terminated employment contract cannot be reverted to signed."
+    ),
     # M3: Currency revaluation, MVA settlement, RF-1086
     "bilaget er ikke et valutavurderingsbilag": "This voucher is not a currency revaluation entry.",
-    "et reverseringsbilag kan ikke reverseres på nytt": (
-        "A reversal voucher cannot be reversed again."
-    ),
     "valutavurderingsbilaget er allerede reversert": (
         "This currency revaluation voucher has already been reversed."
     ),
@@ -213,7 +227,6 @@ DOMAIN_EXTRA_EXACT_EN: dict[str, str] = {
     "begrunnelsen for reversering må være minst 10 tegn (bokføringsforskriften § 5-12)": (
         "The reversal reason must be at least 10 characters (Bookkeeping Regulation § 5-12)."
     ),
-    "begrunnelsen kan være høyst 500 tegn": "The reason may be at most 500 characters.",
     "bilaget er ikke et varetellingsbilag": "This voucher is not a stocktake voucher.",
     "varetellingsbilaget er allerede reversert": (
         "This stocktake voucher has already been reversed."
@@ -278,6 +291,28 @@ DOMAIN_EXTRA_EXACT_EN: dict[str, str] = {
     ): (
         "The bank account number on this supplier invoice changed after it was submitted for "
         "approval. Withdraw the request and submit the invoice again."
+    ),
+    # Multi-client API key administration (/klienter/#api-nokler)
+    ("samlet nøkkeladministrasjon må åpnes i Myntos, ikke fra ansatt- eller timelisteportalen."): (
+        "Multi-client API key administration must be opened in Myntos, not from the "
+        "employee or timesheet portal."
+    ),
+    "velg minst ett selskap å opprette nøkkel for": (
+        "Select at least one company to create a key for."
+    ),
+    "velg minst en nøkkel å stoppe": "Select at least one key to stop.",
+    "du har ikke regnskapstilgang i alle valgte selskaper.": (
+        "You do not have accounting access in all selected companies."
+    ),
+    "betalingsbunten er ikke eksportert som pain.001 ennå; eksporter den først i Myntos": (
+        "The payment batch has not been exported as pain.001 yet; export it first in Myntos."
+    ),
+    "nøkkelen mangler tilgangen «post» for å synkronisere banktransaksjoner inn i bilagsarkivet": (
+        "The key lacks the 'post' scope required to sync bank transactions into the "
+        "voucher archive."
+    ),
+    "Fant ikke banktransaksjonen i lagrede kontoutskrifter.": (
+        "Could not find the bank transaction in stored bank statements."
     ),
 }
 
@@ -538,11 +573,11 @@ DOMAIN_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^(.+?) er ikke integrert i Myntos ennå\. Bruk ZTL Payment for direkte "
-            r"PSD2-bankkobling, eller importer camt\.053-kontoutskrifter og OCR/camt\.054-filer "
-            r"manuelt\.$"
+            r"^(.+?) er ikke integrert i Myntos ennå\. Bruk en aktivert PSD2-leverandør for "
+            r"direkte bankkobling, eller importer camt\.053-kontoutskrifter og "
+            r"OCR/camt\.054-filer manuelt\.$"
         ),
-        r"\1 is not integrated into Myntos yet. Use ZTL Payment for direct PSD2 bank "
+        r"\1 is not integrated into Myntos yet. Use an enabled PSD2 provider for direct bank "
         r"connectivity, or import camt.053 bank statements and OCR/camt.054 files manually.",
     ),
     # Partial credit notes per VAT code
@@ -565,18 +600,18 @@ DOMAIN_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     # Stocktake 1460 confirmation guard & FX revaluation
     (
         re.compile(
-            r"^Telleavviket for de talte varene er (-?[0-9.,]+) kr, men bokføring vil justere "
-            r"hovedbokskonto 1460 fra (-?[0-9.,]+) kr til (-?[0-9.,]+) kr \(bokført "
-            r"beholdningsendring (-?[0-9.,]+) kr, avvik (-?[0-9.,]+) kr\)\. Dette skjer når "
-            r"konto 1460 inneholder varelager som ikke samsvarer med lagermodulen\. Bekreft med "
-            r"confirm_ledger_reconciliation=true hvis konto 1460 faktisk skal justeres til "
+            r"^Telleavviket for de talte varene er (-?[0-9 ]+,[0-9]{2}) kr, men bokføring vil "
+            r"justere hovedbokskonto 1460 fra (-?[0-9 ]+,[0-9]{2}) kr til (-?[0-9 ]+,[0-9]{2}) kr "
+            r"\(bokført beholdningsendring (-?[0-9 ]+,[0-9]{2}) kr, avvik (-?[0-9 ]+,[0-9]{2}) kr"
+            r"\)\. Dette skjer når konto 1460 inneholder varelager som ikke samsvarer med "
+            r"lagermodulen\. Bekreft bare hvis konto 1460 faktisk skal justeres til "
             r"lagermodulens totale verdi\.$"
         ),
         r"The counted variance for the counted items is \1 NOK, but posting will adjust general "
         r"ledger account 1460 from \2 NOK to \3 NOK (posted inventory change \4 NOK, difference "
         r"\5 NOK). This happens when account 1460 holds inventory that does not match the stock "
-        r"module. Confirm with confirm_ledger_reconciliation=true if account 1460 should be "
-        r"reconciled to the stock module's total value.",
+        r"module. Confirm only if account 1460 should be adjusted to the stock module's "
+        r"total value.",
     ),
     (
         re.compile(
@@ -825,6 +860,13 @@ DOMAIN_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"Project '\1' is deactivated. Re-activate it before linking vouchers or invoices to it.",
     ),
     (
+        re.compile(
+            r"^«(.+?)» er registrert som kunde, ikke leverandør\. Opprett eller velg en "
+            r"leverandør$"
+        ),
+        r"'\1' is registered as a customer, not a supplier. Create or choose a supplier.",
+    ),
+    (
         re.compile(r"^dokumentet «(.+?)» i Innboks er allerede bokført$"),
         r"Inbox document '\1' has already been booked.",
     ),
@@ -850,5 +892,53 @@ DOMAIN_EXTRA_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         r"\1 of \2 NOK exceeds the remaining unpaid amount (\3 NOK) on this payroll run. "
         r"Check Bank Reconciliation before booking again.",
+    ),
+    (
+        re.compile(r"^du kan opprette nøkler for høyst (\d+) selskaper om gangen$"),
+        r"You can create keys for at most \1 companies at a time.",
+    ),
+    (
+        re.compile(r"^du kan stoppe høyst (\d+) nøkler om gangen$"),
+        r"You can stop at most \1 keys at a time.",
+    ),
+    (
+        re.compile(
+            r"^nøkler for KI-agenter og API er slått av for (.+?), og bare en eier eller "
+            r"administrator kan slå dem på\.$"
+        ),
+        r"AI agent and API keys are turned off for \1, and only an owner or administrator "
+        r"can turn them on.",
+    ),
+    (
+        re.compile(
+            r"^nøkler for KI-agenter og API er slått av for (.+?)\. Bekreft at du vil slå på "
+            r"nøkler for de valgte selskapene før du oppretter\.$"
+        ),
+        r"AI agent and API keys are turned off for \1. Confirm that you want to enable keys "
+        r"for the selected companies before creating.",
+    ),
+    (
+        re.compile(
+            r"^selskapet har allerede (\d+) aktive sammenligninger\. "
+            r"Slett en eksisterende sammenligning før du laster opp en ny\.$"
+        ),
+        r"The company already has \1 active comparisons. "
+        r"Delete an existing comparison before uploading a new one.",
+    ),
+    (
+        re.compile(
+            r"^selskapet har allerede (\d+) aktive vedleggsopplastinger\. "
+            r"Slett eller arkiver en eksisterende opplasting før du laster opp en ny\.$"
+        ),
+        r"The company already has \1 active attachment uploads. "
+        r"Delete or archive an existing upload before uploading a new one.",
+    ),
+    (
+        re.compile(r"^opplastede filer overstiger maksgrensen på (\d+) MB samlet$"),
+        r"Uploaded files exceed the combined \1 MB limit.",
+    ),
+    (
+        re.compile(r"^du kan laste opp høyst (\d+) filer om gangen$"),
+        r"You can upload at most \1 files at a time.",
     ),
 )

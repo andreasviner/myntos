@@ -17,12 +17,15 @@ import { ApiError, attachFeedbackScreenshot, sendFeedback } from './api';
 import { closeMenus } from './chrome';
 import { reportUnexpectedError } from './clienterrors';
 import { setStatus, show } from './dom';
-import { currentFeedbackPage, type FeedbackKind } from './feedback';
+import { currentFeedbackPage, feedbackPageWithContext, type FeedbackKind } from './feedback';
 import { mountFeedbackScreenshot } from './feedback_screenshot';
 import { t } from './i18n';
 import { safePortalLinkUrl } from './links';
 
 const DIALOG_ID = 'tilbakemelding-dialog';
+
+/** Hidden debugging context (such as an analysis run id) attached on submit without showing in the UI. */
+const hiddenContextByDialog = new WeakMap<HTMLDialogElement, string | null>();
 
 function findDialog(): HTMLDialogElement | null {
   return document.getElementById(DIALOG_ID) as HTMLDialogElement | null;
@@ -41,12 +44,19 @@ function closeOtherDialogs(keep: HTMLDialogElement): void {
  * dialog is mounted (for example on minimal-chrome pages), so callers can fall
  * back to navigating to `/tilbakemelding/`.
  */
-export function openFeedbackDialog(options?: { kind?: FeedbackKind }): boolean {
+export function openFeedbackDialog(options?: {
+  kind?: FeedbackKind;
+  text?: string;
+  context?: string | null;
+}): boolean {
   const dialog = findDialog();
   if (dialog === null) return false;
 
   closeMenus();
   closeOtherDialogs(dialog);
+
+  const hiddenContext = options?.context?.trim() ?? '';
+  hiddenContextByDialog.set(dialog, hiddenContext === '' ? null : hiddenContext);
 
   if (options?.kind !== undefined) {
     const radio = dialog.querySelector<HTMLInputElement>(
@@ -64,6 +74,10 @@ export function openFeedbackDialog(options?: { kind?: FeedbackKind }): boolean {
 
   const sentBox = dialog.querySelector<HTMLElement>('[data-fb-sent]');
   const textArea = dialog.querySelector<HTMLTextAreaElement>('textarea[name="text"]');
+  // Never over something the person has begun to write.
+  if (options?.text !== undefined && textArea !== null && textArea.value.trim() === '') {
+    textArea.value = options.text;
+  }
   if (sentBox !== null && !sentBox.hidden) {
     dialog.querySelector<HTMLButtonElement>('[data-fb-copy]')?.focus();
   } else {
@@ -119,6 +133,7 @@ export function initFeedbackWidget(): void {
   function resetToEmptyForm(): void {
     form!.reset();
     screenshot?.reset();
+    hiddenContextByDialog.delete(dialog!);
     delete pageInput!.dataset.touched;
     pageInput!.value = currentFeedbackPage(window.location.pathname) ?? '';
     setStatus(statusEl!, '');
@@ -179,9 +194,13 @@ export function initFeedbackWidget(): void {
         const answer = await sendFeedback({
           kind: chosenKind(),
           text: message,
-          page: pageInput.value.trim() || null,
+          page: feedbackPageWithContext(
+            pageInput.value.trim() || null,
+            hiddenContextByDialog.get(dialog) ?? null,
+          ),
           contact_email: contactEmail,
         });
+        hiddenContextByDialog.delete(dialog);
         let screenshotError: string | null = null;
         if (imagePayload !== null) {
           try {

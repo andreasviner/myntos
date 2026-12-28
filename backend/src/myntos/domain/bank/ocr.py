@@ -36,19 +36,10 @@ from sqlalchemy.orm import selectinload
 from myntos.core.clock import utc_now
 from myntos.domain.bank import camt
 from myntos.domain.bank._ocr_parsers import (
-    ParsedOcrFile as ParsedOcrFile,
-)
-from myntos.domain.bank._ocr_parsers import (
     ParsedOcrPayment as ParsedOcrPayment,
 )
 from myntos.domain.bank._ocr_parsers import (
     build_nets_ocr_file as build_nets_ocr_file,
-)
-from myntos.domain.bank._ocr_parsers import (
-    parse_camt054 as parse_camt054,
-)
-from myntos.domain.bank._ocr_parsers import (
-    parse_nets_ocr as parse_nets_ocr,
 )
 from myntos.domain.bank._ocr_parsers import (
     parse_ocr_file as parse_ocr_file,

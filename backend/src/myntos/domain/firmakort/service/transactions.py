@@ -104,16 +104,19 @@ async def import_csv(
     )
     parsed = parsers.parse_card_csv(content, invert_signs=invert_signs)
 
-    incoming_hashes = [r.dedup_hash for r in parsed.rows]
-    existing_hashes = set(
-        await db.scalars(
-            select(CardTransaction.dedup_hash).where(
-                CardTransaction.company_id == company.id,
-                CardTransaction.card_id == card.id,
-                CardTransaction.dedup_hash.in_(incoming_hashes),
+    incoming_hashes = list(dict.fromkeys(r.dedup_hash for r in parsed.rows))
+    existing_hashes: set[str] = set()
+    for start in range(0, len(incoming_hashes), 1000):
+        chunk = incoming_hashes[start : start + 1000]
+        existing_hashes.update(
+            await db.scalars(
+                select(CardTransaction.dedup_hash).where(
+                    CardTransaction.company_id == company.id,
+                    CardTransaction.card_id == card.id,
+                    CardTransaction.dedup_hash.in_(chunk),
+                )
             )
         )
-    )
 
     warnings = list(parsed.warnings)
     created_rows: list[CardTransaction] = []
@@ -171,6 +174,8 @@ async def list_transactions(
     mangler_kvittering: bool | None = None,
     from_date: date | None = None,
     to_date: date | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[CardTransactionView]:
     """List corporate card transactions for ``company`` with optional filters."""
     stmt = (
@@ -229,9 +234,12 @@ async def list_transactions(
     if to_date is not None:
         stmt = stmt.where(CardTransaction.tx_date <= to_date)
 
-    rows = list(
-        await db.scalars(stmt.order_by(CardTransaction.tx_date.desc(), CardTransaction.id.desc()))
-    )
+    ordered = stmt.order_by(CardTransaction.tx_date.desc(), CardTransaction.id.desc())
+    if offset > 0:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        ordered = ordered.limit(limit)
+    rows = list(await db.scalars(ordered))
     return await _hydrate_transactions(db, company, rows)
 
 

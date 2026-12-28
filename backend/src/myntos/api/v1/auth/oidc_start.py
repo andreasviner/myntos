@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 
 from myntos.api.deps import (
@@ -311,7 +311,10 @@ async def start_provider_link(
     return AuthorizationUrlResponse(authorization_url=url)
 
 
-@router.post("/provider-signup/lookup")
+@router.post(
+    "/provider-signup/lookup",
+    dependencies=[Depends(rate_limit.check_public_token_rate_limit)],
+)
 async def lookup_provider_signup(
     payload: EmailTokenRequest, db: DbSession
 ) -> ProviderSignupLookupResponse:

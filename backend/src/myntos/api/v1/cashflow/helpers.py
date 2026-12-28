@@ -189,6 +189,7 @@ def _cash_flow_response(
     *,
     removed_attachments: list[Attachment] | None = None,
     removed_by_names: dict[int, str] | None = None,
+    internal_note: str | None = None,
 ) -> CashFlowResponse:
     names = removed_by_names or {}
     return CashFlowResponse(
@@ -224,6 +225,7 @@ def _cash_flow_response(
         ],
         parts=[_part_response(part) for part in view.parts],
         dimension_value_ids=list(view.dimension_value_ids),
+        internal_note=internal_note,
     )
 
 

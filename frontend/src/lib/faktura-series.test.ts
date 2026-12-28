@@ -5,7 +5,9 @@ import {
   clampSeriesDigits,
   formatInvoicePreview,
   modeBounds,
+  normalizeDocumentPrefix,
   validateSeriesInput,
+  validateSeriesPrefix,
 } from './faktura-series';
 
 function makeSeries(overrides: Partial<InvoiceNumberSeries> = {}): InvoiceNumberSeries {
@@ -108,5 +110,28 @@ describe('validateSeriesInput', () => {
     const backSeqPadded = validateSeriesInput('28', 29, 'sequential', 2026, { digits: 4 });
     expect(backSeqPadded.ok).toBe(false);
     if (!backSeqPadded.ok) expect(backSeqPadded.message).toContain('0029');
+  });
+});
+
+describe('invoice prefix normalization, validation, and preview', () => {
+  it('formats yearly and sequential previews with optional prefixes', () => {
+    expect(
+      formatInvoicePreview('year_sequence', 1, 2026, { digits: 4, separator: '-', prefix: 'inv-' }),
+    ).toBe('INV-2026-0001');
+    expect(formatInvoicePreview('sequential', 1001, 2026, { digits: 1, prefix: 'FAK-' })).toBe(
+      'FAK-1001',
+    );
+    expect(normalizeDocumentPrefix('  b2b- ')).toBe('B2B-');
+  });
+
+  it('validates allowed alphanumeric prefixes and refuses invalid or TEST- prefixes', () => {
+    expect(validateSeriesPrefix('')).toEqual({ ok: true, value: '' });
+    expect(validateSeriesPrefix('inv-')).toEqual({ ok: true, value: 'INV-' });
+    expect(validateSeriesPrefix('B2B2-')).toEqual({ ok: true, value: 'B2B2-' });
+    expect(validateSeriesPrefix('FAK')).toEqual({ ok: true, value: 'FAK' });
+    expect(validateSeriesPrefix('123-').ok).toBe(false);
+    expect(validateSeriesPrefix('TOOLONGPREFIX-').ok).toBe(false);
+    expect(validateSeriesPrefix('TEST-').ok).toBe(false);
+    expect(validateSeriesPrefix('test').ok).toBe(false);
   });
 });

@@ -1,5 +1,4 @@
-import { activeCompanyId } from '../tenant';
-import { API_BASE_URL, json, request, WrongCompanyError } from './core';
+import { API_BASE_URL, fetchCompanyBlob, json, PDF_FILE_TYPES, request } from './core';
 import type { InvoiceLanguage } from './faktura';
 
 // --- Customers and suppliers -------------------------------------------------------
@@ -269,25 +268,10 @@ export const convertQuoteToInvoice = (
 export const quotePdfUrl = (companyId: number, quoteId: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/tilbud/${quoteId}/pdf`;
 
-export const fetchQuotePdf = async (companyId: number, quoteId: number): Promise<Blob | null> => {
-  const path = `/api/v1/companies/${companyId}/tilbud/${quoteId}/pdf`;
-  const active = activeCompanyId();
-  if (active !== null && companyId !== active) {
-    throw new WrongCompanyError(
-      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-      active,
-      companyId,
-    );
-  }
-  try {
-    const response = await fetch(`${API_BASE_URL}${path}`, { credentials: 'include' });
-    const type = response.headers.get('Content-Type') ?? '';
-    if (!response.ok || !type.startsWith('application/pdf')) return null;
-    return await response.blob();
-  } catch {
-    return null;
-  }
-};
+export const fetchQuotePdf = (companyId: number, quoteId: number): Promise<Blob | null> =>
+  fetchCompanyBlob(companyId, `/api/v1/companies/${companyId}/tilbud/${quoteId}/pdf`, {
+    allowedTypes: PDF_FILE_TYPES,
+  });
 
 // --- Counterparty register and VAT warnings (Tier 3 #39) -------------------------
 

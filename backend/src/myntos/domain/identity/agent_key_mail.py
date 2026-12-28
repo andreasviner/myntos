@@ -90,6 +90,53 @@ def key_created_mail(
     )
 
 
+def batch_keys_created_mail(
+    *,
+    to: str,
+    full_name: str | None,
+    key_name: str,
+    company_names: list[str],
+    url: str,
+    language: Language = "nb",
+) -> Mail:
+    """Tell a person they created multiple company-pinned keys in one batch."""
+    en = language == "en"
+    greeting = _greeting(full_name, language=language)
+    count = len(company_names)
+    shown = ", ".join(company_names[:8])
+    extra = count - 8
+    if extra > 0:
+        shown = f"{shown} (+{extra} more)" if en else f"{shown} (+{extra} til)"
+    if en:
+        lead = f"You created {count} separate API keys named '{key_name}' in Myntos ({shown})."
+        notes = (
+            "Each key is locked to one company and carries your access level for that company. "
+            "Only share connection keys with tools or agents you trust.",
+            "If this was not you, someone was signed in to your account. Stop the keys under "
+            "Client overview -> API keys across clients immediately, and change your password.",
+        )
+        subject = f"{count} new API keys created in Myntos"
+        button = "Manage keys"
+    else:
+        lead = f"Du laget {count} separate API-nøkler med navnet «{key_name}» i Myntos ({shown})."
+        notes = (
+            "Hver nøkkel er låst til ett selskap og følger din tilgang i det selskapet. Del bare "
+            "tilkoblingsnøkler med verktøy eller agenter du stoler på.",
+            "Var det ikke deg, har noen vært logget inn på kontoen din. Stopp nøklene under "
+            "Klientoversikt → API-nøkler på tvers av klienter med en gang, og bytt passord.",
+        )
+        subject = f"{count} nye API-nøkler opprettet i Myntos"
+        button = "Administrer nøkler"
+    return _mail(
+        to=to,
+        subject=subject,
+        text=_text(greeting, lead, url, notes, language=language),
+        html_body=_html(
+            greeting=greeting, lead=lead, button=button, url=url, notes=notes, language=language
+        ),
+    )
+
+
 def key_first_used_mail(
     *,
     to: str,

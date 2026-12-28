@@ -7,6 +7,7 @@ import {
   MYNTOS_BASE_URL,
   TIMELISTER_BASE_URL,
   api,
+  clearPendingIdempotencyKeys,
   type Company,
   type Session,
 } from './api';
@@ -77,6 +78,7 @@ function clearPortalLogoCache(): void {
 export function clearPortalSessionState(options: { keepPendingInvite?: boolean } = {}): void {
   clearActiveCompany();
   clearPortalLogoCache();
+  clearPendingIdempotencyKeys();
   setClientErrorReportingEnabled(false);
   try {
     const keys: string[] = [];
@@ -196,6 +198,15 @@ export function safeNext(value: string | null | undefined, fallback = '/'): stri
   return safeRedirectPath(value, fallback);
 }
 
+/**
+ * Validate a post-login `?neste=` redirect target and prevent redirecting back
+ * onto `/logg-inn` (self-redirect loop).
+ */
+export function safeLoginContinuePath(value: unknown, fallback = '/'): string {
+  const resolved = safeRedirectPath(value, fallback);
+  return /^\/logg-inn(?:\/|$|\?|#)/i.test(resolved) ? fallback : resolved;
+}
+
 export function canInCompany(company: Company | null | undefined, perm: string): boolean {
   return Boolean(company && Array.isArray(company.permissions) && company.permissions.includes(perm));
 }
@@ -213,7 +224,7 @@ export function isKiAvailable(session?: Session | null): boolean {
   return true;
 }
 
-export function applyPortalFeatures(features?: Record<string, boolean>): boolean {
+function applyPortalFeatures(features?: Record<string, boolean>): boolean {
   if (features === undefined) return isKiAvailable();
   const available = features.ki === true;
   if (typeof document !== 'undefined') {
@@ -229,7 +240,7 @@ export function applyPortalFeatures(features?: Record<string, boolean>): boolean
 
 function syncThemeChrome(dark: boolean): void {
   const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  if (themeMeta) themeMeta.content = dark ? '#0a100f' : '#ffffff';
+  if (themeMeta) themeMeta.content = dark ? '#131416' : '#ffffff';
   const btn = document.getElementById('btn-theme');
   if (btn) {
     const isEn = document.documentElement.dataset.lang === 'en';
@@ -316,6 +327,12 @@ export async function requirePortalContext(): Promise<PortalContext | null> {
   } catch (err) {
     if (err instanceof ApiError && err.isUnauthenticated) {
       forgetActiveCompanyName();
+      clearPortalLogoCache();
+      clearPendingIdempotencyKeys();
+      setClientErrorReportingEnabled(false);
+      if (typeof document !== 'undefined') {
+        delete document.documentElement.dataset.auth;
+      }
       const next = `${window.location.pathname}${window.location.search}`;
       window.location.replace(`/logg-inn/?neste=${encodeURIComponent(next)}`);
       return null;
@@ -340,7 +357,7 @@ export async function requirePortalContext(): Promise<PortalContext | null> {
   return { session, companies, company: chosen };
 }
 
-export function paintChrome(ctx: PortalContext): void {
+function paintChrome(ctx: PortalContext): void {
   document.documentElement.dataset.auth = 'inn';
   applyPortalFeatures(ctx.session.features);
   syncLanguageFromSession(ctx.session.user.preferred_language);
@@ -355,7 +372,7 @@ export function paintChrome(ctx: PortalContext): void {
   const single = document.getElementById('chrome-company-name');
   if (picker && single) {
     if (ctx.companies.length > 1) {
-      picker.innerHTML = '';
+      picker.replaceChildren();
       for (const c of ctx.companies) {
         const opt = document.createElement('option');
         opt.value = String(c.id);
@@ -381,10 +398,12 @@ export function paintChrome(ctx: PortalContext): void {
     if (isTestCo(ctx.company)) {
       const badge = existingBadge ?? document.createElement('span');
       badge.id = 'chrome-company-test';
+      badge.className = 'company-test-badge';
       badge.textContent = t('Testforetak', 'Test company');
-      badge.style.cssText =
-        'display:inline-flex;align-items:center;padding:0.08rem 0.44rem;border-radius:999px;border:1px solid #d4b06a;background:#fcf3e3;color:#7c490d;font-size:0.72rem;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;white-space:nowrap;';
-      if (!existingBadge) picker.insertAdjacentElement('afterend', badge);
+      if (!existingBadge) {
+        if (userEl) userEl.insertAdjacentElement('beforebegin', badge);
+        else picker.insertAdjacentElement('afterend', badge);
+      }
     } else if (existingBadge) {
       existingBadge.remove();
     }

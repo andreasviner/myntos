@@ -26,31 +26,31 @@ On `timelister.myntos.no`, employees and invited external contractors (role **«
 ## Before they start
 
 - Create at least one active project under «Timer og prosjekter» (`/timer/`).
-- To submit, approve, and transfer timesheets to payroll, register the employee under «Lønn» (`/lonn/`).
-- Submitting timesheets and clocking in/out require «Medlem» or higher (`ledger:write`). Approving, rejecting, and transferring to payroll require «Administrator» or «Eier» (`ledger:close`).
+- To transfer approved timesheets to payroll, link the person to an employee card under «Lønn» (`/lonn/`). External contractors can still log and submit hours on `timelister.myntos.no` without a payroll employee card.
+- Clocking in/out, logging hours, and submitting own timesheets on `timelister.myntos.no` work for any company member, including the zero-books «Ansatt» role (`time:self:write`), as well as «Medlem», «Administrator», and «Eier». Approving, rejecting, and transferring to payroll under «Godkjenning & team» require «Administrator» or «Eier» (`ledger:close`).
 
 ## Steps: clock in and out (stempling)
 
-1. Open «Timelister» (`https://timelister.myntos.no/`, or `https://myntos.no/timelister/` which redirects there) and choose the person under «Ansatt».
-2. Under «Stempling (stoppeklokke)», choose «Prosjekt», fill in «Aktivitet», pick «Timetype» (`Normaltid`, `Overtid 50 %`, `Overtid 100 %`, or `Kveld/helg`), optionally add «Beskrivelse (valgfritt)», and tick or untick «Fakturerbar tid».
-3. Press «Start stempling». A live `HH:MM:SS` counter runs until stopped.
-4. When done, enter any unpaid break in «Pause (min)» and press «Stopp og lagre timer». Myntos deducts the break and saves exact rounded hours to «Min uke».
+1. Open «Min uke» on Myntos Timelister (`https://timelister.myntos.no/`, or `https://myntos.no/timelister/` which redirects there).
+2. In the «Live stempling» card, choose a project («Prosjekt for stempling»), optionally type «Aktivitet (f.eks. Utvikling)» or click an activity preset chip, and pick «Timetype» (`Normaltid`, `Overtid 50 %`, `Overtid 100 %`, `Kveld / helg`, or `Avspasering`).
+3. Press «▶ Start». A live `HH:MM:SS` counter runs across page reloads; use «⏸ Pause» and «▶ Gjenoppta» during breaks.
+4. When done, enter any extra unpaid break in «Pause (min)» and press «⏹ Stopp og lagre». Myntos deducts the break and saves the entry to «Min uke».
 
 ## Steps: log hours, overtime, and flexitime in «Min uke»
 
-1. Use «← Forrige uke», «Denne uken», and «Neste uke →» to open the desired ISO week.
-2. Enter hours directly in any cell of «Ukesskjema (Man–Søn)» (for example `7,5` or `1:20`) and press Enter or Tab to save, or expand «Detaljregistrering (timer, TT:MM eller fra–til)» to choose «Prosjekt», «Dato», «Aktivitet», «Timetype» (including «Avspasering» when taking time off from flexitime), «Timer (eller bruk fra–til)» (placeholder «7,5 eller 1:20») or «Fra (kl.)» / «Til (kl.)» and «Pause (min)», plus an optional description, then press «Lagre timeregistrering».
-3. Check the four summary cards at the top: «Timer denne uken», «Normaltid», «Overtid og tillegg», and «Fleksitidssaldo» (cumulative balance including «Inngående fleksitidssaldo (timer)»).
-4. To configure weekly normal hours, internal cost rate (for project profitability), hourly wage, overtime rates, or opening flexitime balance, expand «Ansattinnstillinger (satser og fleksitid)», edit the rates, and press «Lagre innstillinger».
+1. Use «← Forrige uke», «I dag», and «Neste uke →» to open the desired ISO week (or press «Kopier forrige uke» to reuse last week's entries).
+2. Enter hours directly in any cell of «Ukesskjema (Man–Søn)» (for example `7,5` or `1:20`) and press Enter or Tab to save, or expand «Detaljregistrering (timer, TT:MM eller fra–til)» to choose «Prosjekt», «Dato», «Aktivitet», «Timetype» (including «Avspasering» when taking time off from flexitime), «Timer (eller bruk fra–til)» (placeholder «7,5 eller 1:20») or «Fra (kl.)» / «Til (kl.)» and «Pause (min)», plus an optional description and «Fakturerbar tid», then press «Lagre timeregistrering».
+3. Check the four summary cards at the top: «Ført denne uken», «Normal arbeidstid», «Overtid / kveld-helg», and «Fleksitidssaldo».
+4. Financial rates (weekly normal hours, internal cost rate, hourly wage, overtime rates, and opening flexitime balance) stay strictly inside the main accounting app under «Timer og prosjekter» (`https://myntos.no/timer/`) so rates are never exposed on `timelister.myntos.no`.
 
 ## Steps: submit, approve, reject, and transfer to payroll
 
-1. Once all entries for the week are logged, press «Send inn uke til godkjenning». The week badge changes to «Innsendt».
-2. Under «Innsendte timelister og overføring til lønn», an administrator or owner reviews the row:
+1. Once all entries for the week are logged, press «Send inn uke til godkjenning». The week badge changes to «Til godkjenning».
+2. Under «Godkjenning & team» (`https://timelister.myntos.no/godkjenning/`) → «Godkjenningskø», an administrator or owner reviews submitted rows (or ticks multiple rows and presses «Godkjenn valgte»):
    - Press «Godkjenn» to approve and lock the period against edits.
-   - Or press «Avvis», enter «Begrunnelse for avvisning», and press «Bekreft avvisning» to unlock the period for correction and re-submission.
-3. For an approved («Godkjent») period, choose «Mål for lønnsoverføring» (either «Opprett nytt utkast for periodens måned» or an existing draft (`utkast`) payroll run) and press «Overfør til lønnskjøring».
-4. A confirmation banner appears with the transferred variable lines (`timelonn`, `overtid`, `tillegg`) and total amount. Press «Åpne lønnskjøring →» to inspect tax withholding, feriepenger, and AGA and post the run on «Lønn».
+   - Or press «Avvis», enter «Begrunnelse til den ansatte (minst 3 tegn)», and press «Avvis timeliste» to unlock the period for correction and re-submission.
+3. For an approved («Godkjent») payroll-linked period, press «Overfør til lønn» and confirm in the «Bekreft overføring til lønn» dialog (or choose a specific target draft payroll run under «Timer og prosjekter» on `https://myntos.no/timer/`).
+4. A confirmation banner confirms the transferred payroll run period so the administrator can inspect tax withholding, feriepenger, and AGA and post the run on «Lønn» (`https://myntos.no/lonn/`).
 
 ## Good to know
 

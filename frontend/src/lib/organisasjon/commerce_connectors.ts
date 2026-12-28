@@ -113,7 +113,14 @@ export function createCommerceConnectors(ctx: OrgContext) {
       right.className = 'org-conn-right';
 
       const badge = connectionStatusBadge(conn);
-      if (conn.pending_events > 0 || conn.needs_review_events > 0) {
+      if (conn.category === 'bank') {
+        const bankLink = document.createElement('a');
+        bankLink.className = 'org-conn-pill';
+        bankLink.dataset.tone = badge.tone;
+        bankLink.href = '/bank/';
+        bankLink.textContent = t('Åpne Bankavstemming →', 'Open Bank reconciliation →');
+        right.append(bankLink);
+      } else if (conn.pending_events > 0 || conn.needs_review_events > 0) {
         const badgeLink = document.createElement('a');
         badgeLink.className = 'org-conn-pill';
         badgeLink.dataset.tone = badge.tone;
@@ -240,27 +247,66 @@ export function createCommerceConnectors(ctx: OrgContext) {
     try {
       const res = await syncCommerceConnection(company.id, conn.id);
       await load(company, true);
-      const msg =
-        res.created_count === 0
-          ? t(
-              `${conn.display_name}: ingen nye oppgjør funnet (${res.duplicate_count} allerede hentet).`,
-              `${conn.display_name}: no new settlements found (${res.duplicate_count} already fetched).`,
-            )
-          : t(
-              `${conn.display_name}: hentet ${res.created_count} nye oppgjør` +
-                (res.auto_booked_count > 0 ? `, ${res.auto_booked_count} bokført automatisk` : '') +
-                (res.needs_review_count > 0
-                  ? `, ${res.needs_review_count} trenger gjennomsyn i Oppgjør`
-                  : '') +
-                '.',
-              `${conn.display_name}: fetched ${res.created_count} new settlements` +
-                (res.auto_booked_count > 0 ? `, ${res.auto_booked_count} auto-booked` : '') +
-                (res.needs_review_count > 0
-                  ? `, ${res.needs_review_count} need review in Settlements`
-                  : '') +
-                '.',
-            );
-      setStatus(statusEl, msg, 'ok');
+      const isBankSync = conn.category === 'bank' || (res.statement_ids?.length ?? 0) > 0;
+      if (isBankSync) {
+        const statementsCount = res.statement_ids?.length ?? 0;
+        const unbooked = res.skipped_unbooked_count ?? 0;
+        const warnings = res.warnings ?? [];
+        const parts: string[] = [
+          res.created_count === 0
+            ? t(
+                `${conn.display_name}: ingen nye bokførte bankbevegelser funnet (${res.duplicate_count} allerede hentet).`,
+                `${conn.display_name}: no new booked bank transactions found (${res.duplicate_count} already fetched).`,
+              )
+            : t(
+                `${conn.display_name}: hentet ${res.created_count} nye bankbevegelser` +
+                  (statementsCount > 0 ? ` i ${statementsCount} kontoutskrift(er)` : '') +
+                  '.',
+                `${conn.display_name}: fetched ${res.created_count} new bank transactions` +
+                  (statementsCount > 0 ? ` across ${statementsCount} statement(s)` : '') +
+                  '.',
+              ),
+        ];
+        if (unbooked > 0) {
+          parts.push(
+            t(
+              `${unbooked} ubokførte bevegelser ble hoppet over.`,
+              `${unbooked} unbooked transactions were skipped.`,
+            ),
+          );
+        }
+        if (warnings.length > 0) {
+          parts.push(warnings.join(' '));
+        }
+        statusEl.hidden = false;
+        statusEl.dataset.tone = 'ok';
+        const link = document.createElement('a');
+        link.href = '/bank/';
+        link.textContent = t('Gå til Bankavstemming →', 'Go to Bank reconciliation →');
+        statusEl.replaceChildren(document.createTextNode(`${parts.join(' ')} `), link);
+      } else {
+        const msg =
+          res.created_count === 0
+            ? t(
+                `${conn.display_name}: ingen nye oppgjør funnet (${res.duplicate_count} allerede hentet).`,
+                `${conn.display_name}: no new settlements found (${res.duplicate_count} already fetched).`,
+              )
+            : t(
+                `${conn.display_name}: hentet ${res.created_count} nye oppgjør` +
+                  (res.auto_booked_count > 0 ? `, ${res.auto_booked_count} bokført automatisk` : '') +
+                  (res.needs_review_count > 0
+                    ? `, ${res.needs_review_count} trenger gjennomsyn i Oppgjør`
+                    : '') +
+                  '.',
+                `${conn.display_name}: fetched ${res.created_count} new settlements` +
+                  (res.auto_booked_count > 0 ? `, ${res.auto_booked_count} auto-booked` : '') +
+                  (res.needs_review_count > 0
+                    ? `, ${res.needs_review_count} need review in Settlements`
+                    : '') +
+                  '.',
+              );
+        setStatus(statusEl, msg, 'ok');
+      }
     } catch (error: unknown) {
       await load(company, true);
       setStatus(

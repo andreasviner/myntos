@@ -57,4 +57,14 @@ describe('appView chromeless legal mode', () => {
     expect(classifyAppViewLink('/funksjoner/')).toEqual({ kind: 'delink' });
     expect(classifyAppViewLink('https://myntos.no/priser/')).toEqual({ kind: 'delink' });
   });
+
+  it('delinks unsafe non-HTTP(S) schemes such as javascript:, data:, blob:, and vbscript:', () => {
+    expect(classifyAppViewLink('javascript:alert(1)')).toEqual({ kind: 'delink' });
+    expect(classifyAppViewLink('JavaScript:alert(1)')).toEqual({ kind: 'delink' });
+    expect(classifyAppViewLink('data:text/html,<script>alert(1)</script>')).toEqual({
+      kind: 'delink',
+    });
+    expect(classifyAppViewLink('blob:https://myntos.no/abc')).toEqual({ kind: 'delink' });
+    expect(classifyAppViewLink('vbscript:msgbox(1)')).toEqual({ kind: 'delink' });
+  });
 });

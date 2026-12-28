@@ -1,15 +1,23 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   computeRangeSeconds,
+  fmtDateNo,
   fmtDurationClock,
   fmtHours,
+  fmtShortDateNo,
   fmtSignedHours,
   formatDuration,
   formatGridCellDuration,
   parseDurationInput,
+  renderMarkdownFragment,
   resolveDurationSeconds,
+  safeFilenameSegment,
 } from './format';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('timelister format helpers', () => {
   it('formats Norwegian hours and signed flexitime', () => {
@@ -69,5 +77,55 @@ describe('timelister format helpers', () => {
   it('formats elapsed stopwatch seconds as HH:MM:SS', () => {
     expect(fmtDurationClock(0)).toBe('00:00:00');
     expect(fmtDurationClock(3665)).toBe('01:01:05');
+  });
+
+  it('returns plain non-ISO dates without double-escaping and sanitizes filename segments', () => {
+    expect(fmtDateNo('A & B')).toBe('A & B');
+    expect(fmtShortDateNo('A & B')).toBe('A & B');
+    expect(safeFilenameSegment('2026-05-01')).toBe('2026-05-01');
+    expect(safeFilenameSegment('../../evil')).toBe('_.._evil');
+    expect(safeFilenameSegment('...', 'fra')).toBe('fra');
+  });
+
+  it('renders markdown into pure DOM nodes with XSS payloads kept strictly as text', () => {
+    interface FakeNode {
+      tag?: string;
+      text?: string;
+      textContent?: string;
+      children: FakeNode[];
+      appendChild: (node: FakeNode) => FakeNode;
+    }
+    const makeNode = (tag?: string): FakeNode => ({
+      tag,
+      children: [],
+      appendChild(node: FakeNode) {
+        this.children.push(node);
+        return node;
+      },
+    });
+    vi.stubGlobal('document', {
+      createDocumentFragment: () => makeNode('#fragment'),
+      createElement: (tag: string) => makeNode(tag),
+      createTextNode: (text: string) => ({ text, children: [], appendChild: (n: FakeNode) => n }),
+    });
+
+    const frag = renderMarkdownFragment(
+      'Hei **<img src=x onerror=alert(1)>** og `**literal**`\n- Punkt **en**\n- <a href="javascript:alert(1)">x</a>',
+    ) as unknown as FakeNode;
+
+    const tags: string[] = [];
+    const texts: string[] = [];
+    const walk = (n: FakeNode) => {
+      if (n.tag) tags.push(n.tag);
+      if (n.text !== undefined) texts.push(n.text);
+      if (n.textContent !== undefined) texts.push(n.textContent);
+      for (const c of n.children) walk(c);
+    };
+    walk(frag);
+
+    expect(tags).toEqual(['#fragment', 'p', 'strong', 'code', 'ul', 'li', 'strong', 'li']);
+    expect(texts).toContain('<img src=x onerror=alert(1)>');
+    expect(texts).toContain('**literal**');
+    expect(texts).toContain('<a href="javascript:alert(1)">x</a>');
   });
 });

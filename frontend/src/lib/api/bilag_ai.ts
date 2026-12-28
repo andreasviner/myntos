@@ -1,15 +1,14 @@
 import { reportClientError } from '../clienterrors';
 import { t } from '../i18n';
-import { activeCompanyId } from '../tenant';
 import type { Direction, DuplicateDocumentMatch } from './cashflow';
 import {
   API_BASE_URL,
   ApiError,
+  assertActiveCompany,
   assertCompanyScope,
   companyInPath,
   messageFrom,
   withLanguageInit,
-  WrongCompanyError,
 } from './core';
 import type { KiLevel } from './ki';
 
@@ -24,7 +23,7 @@ import type { KiLevel } from './ki';
  * published Norges Bank rate. Shown differently because the user can check it
  * against a rate table, which is true of no other proposal.
  */
-export type FieldSource = 'dokument' | 'ki' | 'beregnet' | 'bank';
+export type FieldSource = 'dokument' | 'ki' | 'beregnet' | 'bank' | 'tidligere';
 
 export type NoteSeverity = 'info' | 'warn' | 'danger' | 'ok';
 
@@ -113,6 +112,9 @@ export interface InvoiceSuggestion {
    * model was asked.
    */
   ki_level?: KiLevel | null;
+  /** Concrete model ID and checkpoint revision that actually answered. */
+  ki_model?: string | null;
+  ki_model_revision?: string | null;
   /**
    * What the register still needs to know. Answered with `answerSuggestionStreaming`,
    * which comes back with a better proposal.
@@ -293,16 +295,7 @@ export const interpretDocumentStreaming = async (
   // The same guard the plain path applies, and for the same reason: a request
   // for the wrong company must not be sent, let alone have its answer painted.
   const scope = companyInPath(path);
-  const active = activeCompanyId();
-  if (scope !== null && active !== null && scope !== active) {
-    const err = new WrongCompanyError(
-      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-      active,
-      scope,
-    );
-    reportClientError('wrong_company', err);
-    throw err;
-  }
+  if (scope !== null) assertActiveCompany(scope);
 
   const form = new FormData();
   for (const file of files) form.append('files', file);

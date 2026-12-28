@@ -1,135 +1,81 @@
 version: 2
 
+# Bundle all ecosystems (GitHub Actions, Python/uv, all three Astro portals,
+# Dockerfiles, and docker-compose) into one monthly pull request instead of
+# opening a flood of per-ecosystem and per-portal PRs.
+multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: "monthly"
+
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
-    schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 3
-    groups:
-      github-actions-minor-and-patch:
-        applies-to: "version-updates"
-        patterns:
-          - "*"
+    multi-ecosystem-group: "dependencies"
+    patterns:
+      - "*"
+    ignore:
+      - dependency-name: "*"
         update-types:
-          - "minor"
-          - "patch"
+          - "version-update:semver-major"
 
   - package-ecosystem: "uv"
     directory: "/backend"
-    schedule:
-      interval: "monthly"
+    multi-ecosystem-group: "dependencies"
     # Respect explicit upper bounds in backend/pyproject.toml (e.g. starlette<1.4,
     # anyio<4.15, fastapi<0.140) instead of widening them automatically.
     versioning-strategy: "lockfile-only"
-    open-pull-requests-limit: 3
-    groups:
-      python-minor-and-patch:
-        applies-to: "version-updates"
-        patterns:
-          - "*"
+    patterns:
+      - "*"
+    ignore:
+      - dependency-name: "*"
         update-types:
-          - "minor"
-          - "patch"
+          - "version-update:semver-major"
 
   - package-ecosystem: "npm"
-    # Keep all three Astro portals in one `directories` entry so Astro and
-    # `@astrojs/*` bumps land in a single cross-portal PR (otherwise a
-    # single-portal bump breaks `test_all_three_portals_pin_the_same_astro_version`).
+    # Keep all three Astro portals together so Astro and `@astrojs/*` bump in
+    # lockstep (preserving `test_all_three_portals_pin_the_same_astro_version`).
     directories:
       - "/frontend"
       - "/ansatt"
       - "/timelister"
-    schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 3
-    groups:
-      astro-across-portals:
-        applies-to: "version-updates"
-        group-by: "dependency-name"
-        patterns:
-          - "astro"
-          - "@astrojs/*"
+    multi-ecosystem-group: "dependencies"
+    patterns:
+      - "*"
+    ignore:
+      # Handle major JS/Astro/Vitest upgrades intentionally rather than opening
+      # noisy or breaking per-portal major PRs.
+      - dependency-name: "*"
         update-types:
-          - "minor"
-          - "patch"
-      astro-major-across-portals:
-        applies-to: "version-updates"
-        group-by: "dependency-name"
-        patterns:
-          - "astro"
-          - "@astrojs/*"
-        update-types:
-          - "major"
-      portals-minor-and-patch:
-        applies-to: "version-updates"
-        patterns:
-          - "*"
-        exclude-patterns:
-          - "astro"
-          - "@astrojs/*"
-        update-types:
-          - "minor"
-          - "patch"
+          - "version-update:semver-major"
 
   - package-ecosystem: "docker"
-    directory: "/backend"
-    schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 3
-    groups:
-      backend-docker-minor-and-patch:
-        applies-to: "version-updates"
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
+    # Combine backend and frontend Dockerfiles into the shared group; omitting
+    # `update-types` lets digest-only `@sha256` refreshes join the same PR while
+    # `ignore` blocks breaking runtime bumps.
+    directories:
+      - "/backend"
+      - "/frontend"
+    multi-ecosystem-group: "dependencies"
+    patterns:
+      - "*"
     ignore:
-      # Stay on Python 3.12 until an intentional runtime upgrade: 3.12 -> 3.15
-      # is a semver-minor jump, so block both major and minor bumps on python.
+      # Stay on current major runtimes (Node 22 LTS, Caddy 2, Python 3.12,
+      # uv 0.x); Python 3.12 -> 3.15 is a semver-minor jump, so block both.
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
       - dependency-name: "python"
         update-types:
-          - "version-update:semver-major"
           - "version-update:semver-minor"
-
-  - package-ecosystem: "docker"
-    directory: "/frontend"
-    schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 3
-    groups:
-      frontend-docker-minor-and-patch:
-        applies-to: "version-updates"
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-    ignore:
-      # Stay on Node 22 LTS and Caddy 2 until an intentional runtime upgrade.
-      - dependency-name: "node"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "caddy"
-        update-types:
-          - "version-update:semver-major"
 
   - package-ecosystem: "docker-compose"
     directory: "/"
-    schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 3
-    groups:
-      compose-docker-minor-and-patch:
-        applies-to: "version-updates"
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
+    multi-ecosystem-group: "dependencies"
+    patterns:
+      - "*"
     ignore:
       # Stay on PostgreSQL 17 until an intentional major-version migration.
-      - dependency-name: "postgres"
+      - dependency-name: "*"
         update-types:
           - "version-update:semver-major"

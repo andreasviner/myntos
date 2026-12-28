@@ -865,7 +865,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     anyApprover.value = '';
     approverSelect.append(anyApprover);
     for (const member of members) {
-      if (member.role === 'viewer' || member.role === 'revisor' || member.role === 'ansatt') continue;
+      if (!member.permissions?.includes('ledger:write')) continue;
       const opt = node('option', `${member.full_name} (${member.email})`);
       opt.value = String(member.user_id);
       approverSelect.append(opt);

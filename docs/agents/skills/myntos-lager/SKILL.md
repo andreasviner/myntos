@@ -111,6 +111,15 @@ All paths are on `https://api.myntos.no`.
    person both the counted variance and the resulting `1460` adjustment before
    passing `confirm_ledger_reconciliation: true`.
 
+   The complete count list is always saved, also when nothing differed
+   (`count_id`). So a year-end count where everything matched is worth sending:
+   the list is the documentation bokføringsforskriften § 6-1 asks for.
+   - Read the saved lists: `GET /api/v1/companies/{company_id}/lager/varetelling`
+     (optional `aar`). Newest first, each with `counted_on`, `warehouse_name`,
+     `counted_by`, `reversed`, the total, and per item quantity, unit, unit cost,
+     value and `valuation` (`vektet_snitt`, `fifo`, or `oppgitt` when a cost was
+     entered). Counts from before Myntos kept the lists are not there.
+
 7. **Reverse a posted stocktake (varetelling) voucher.**
    `POST /api/v1/companies/{company_id}/lager/varetelling/{voucher_id}/reverser`
    Needs `post`; may answer 202 `approval_pending`.

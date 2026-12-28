@@ -114,7 +114,7 @@ Code:
     betaling» when `Completed`, «Prøv BankID på nytt» if `Unsigned`, remaining
     sibling SCA prompt for split payroll/forskuddstrekk, and «Oppdater status»).
   - Live cash & status visibility: `/` dashboard («Bank i sanntid» card),
-    `/likviditet/` («Sanntidssaldo i banken (PSD2)» starting balance option),
+    `/likviditet/` («Start fra saldoen i banken» starting balance option),
     `/avstemming/` (bank reconciliation status & live-balance delta),
     `/klienter/` (client portfolio PSD2 health badges), and `/organisasjon/`
     (live balances and consent badge per registered company bank account).

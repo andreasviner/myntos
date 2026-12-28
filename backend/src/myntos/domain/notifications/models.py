@@ -33,6 +33,7 @@ from sqlalchemy import (
     Index,
     String,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -69,6 +70,9 @@ ALLOWED_DEADLINE_STAGES: tuple[str, ...] = (
     "reminder_6h",
 )
 DEFAULT_DEADLINE_STAGES_CSV = "deliverable,reminder_7d,reminder_24h,reminder_6h"
+
+DEFAULT_DEADLINE_EMAIL_STAGES: tuple[str, ...] = ("reminder_7d", "reminder_24h")
+DEFAULT_DEADLINE_EMAIL_STAGES_CSV = "reminder_7d,reminder_24h"
 
 ALLOWED_UNPAID_INVOICE_STAGES: tuple[str, ...] = ("overdue_3d", "overdue_14d")
 DEFAULT_UNPAID_INVOICE_STAGES_CSV = "overdue_3d,overdue_14d"
@@ -135,6 +139,14 @@ class NotificationPreference(Base):
     deadline_stages: Mapped[str] = mapped_column(String(80), default=DEFAULT_DEADLINE_STAGES_CSV)
     unpaid_invoice_stages: Mapped[str] = mapped_column(
         String(48), default=DEFAULT_UNPAID_INVOICE_STAGES_CSV
+    )
+    deadline_email_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    deadline_email_stages: Mapped[str] = mapped_column(
+        String(80),
+        default=DEFAULT_DEADLINE_EMAIL_STAGES_CSV,
+        server_default=DEFAULT_DEADLINE_EMAIL_STAGES_CSV,
     )
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 

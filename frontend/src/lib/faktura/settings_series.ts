@@ -12,12 +12,15 @@ import { setStatus, show } from '../dom';
 import {
   formatInvoicePreview,
   modeBounds,
+  normalizeDocumentPrefix,
   SEQUENTIAL_DIGIT_OPTIONS,
   validateSeriesInput,
+  validateSeriesPrefix,
   YEAR_DIGIT_OPTIONS,
 } from '../faktura-series';
 import { t } from '../i18n';
 import { applySettingsSummaryBadge, invoiceSeriesSummaryBadge } from '../invoice-settings-summary';
+import { buildKidPreview, normalizeKidFormat } from '../kid';
 import type { FakturaContext } from './state';
 
 export function paintSettingsSummarySeries(ctx: FakturaContext): void {
@@ -44,6 +47,7 @@ export function populateSeriesDigitsOptions(
   year: number,
   sep: InvoiceYearSeparator,
   desiredDigits: number,
+  prefix = '',
 ): void {
   const allowed = fmt === 'year_sequence' ? YEAR_DIGIT_OPTIONS : SEQUENTIAL_DIGIT_OPTIONS;
   ctx.dom.seriesDigitsSelect.replaceChildren();
@@ -51,12 +55,15 @@ export function populateSeriesDigitsOptions(
     const opt = document.createElement('option');
     opt.value = String(count);
     if (fmt === 'sequential' && count === 1) {
-      opt.textContent = t(
-        'Ingen nullutfylling (1, 2, 3 …)',
-        'No zero-padding (1, 2, 3 …)',
-      );
+      opt.textContent =
+        prefix !== ''
+          ? t(
+              `Ingen nullutfylling (${prefix}1, ${prefix}2, ${prefix}3 …)`,
+              `No zero-padding (${prefix}1, ${prefix}2, ${prefix}3 …)`,
+            )
+          : t('Ingen nullutfylling (1, 2, 3 …)', 'No zero-padding (1, 2, 3 …)');
     } else {
-      const example = formatInvoicePreview(fmt, 1, year, { digits: count, separator: sep });
+      const example = formatInvoicePreview(fmt, 1, year, { digits: count, separator: sep, prefix });
       opt.textContent = t(`${count} sifre (${example})`, `${count} digits (${example})`);
     }
     ctx.dom.seriesDigitsSelect.append(opt);
@@ -69,15 +76,20 @@ export function populateSeriesDigitsOptions(
   ctx.dom.seriesDigitsSelect.value = String(valid);
 }
 
-export function syncSeparatorLabels(ctx: FakturaContext, year: number, digits: number): void {
+export function syncSeparatorLabels(
+  ctx: FakturaContext,
+  year: number,
+  digits: number,
+  prefix = '',
+): void {
   const hyphenOpt = ctx.dom.seriesSeparatorSelect.querySelector<HTMLOptionElement>('option[value="-"]');
   const noneOpt = ctx.dom.seriesSeparatorSelect.querySelector<HTMLOptionElement>('option[value=""]');
   if (hyphenOpt !== null) {
-    const ex = formatInvoicePreview('year_sequence', 1, year, { digits, separator: '-' });
+    const ex = formatInvoicePreview('year_sequence', 1, year, { digits, separator: '-', prefix });
     hyphenOpt.textContent = t(`Bindestrek (${ex})`, `Hyphen (${ex})`);
   }
   if (noneOpt !== null) {
-    const ex = formatInvoicePreview('year_sequence', 1, year, { digits, separator: '' });
+    const ex = formatInvoicePreview('year_sequence', 1, year, { digits, separator: '', prefix });
     noneOpt.textContent = t(`Ingen skilletegn (${ex})`, `No separator (${ex})`);
   }
 }
@@ -93,33 +105,58 @@ export function renderSeriesPreviewAndBounds(
   const fmt = selectedSeriesFormat(ctx);
   const year = ctx.state.currentSeries.current_year;
   const bounds = modeBounds(ctx.state.currentSeries, fmt);
+  const serverPrefix = normalizeDocumentPrefix(ctx.state.currentSeries.prefix);
+  const canChangePrefix = ctx.state.currentSeries.can_change_prefix !== false;
 
   if (syncControlsFromServer) {
+    ctx.dom.seriesPrefixInput.value = serverPrefix;
     ctx.dom.seriesSeparatorSelect.value = ctx.state.currentSeries.year_separator === '' ? '' : '-';
-    populateSeriesDigitsOptions(ctx, fmt, year, selectedSeriesSeparator(ctx), bounds.digits);
+    populateSeriesDigitsOptions(
+      ctx,
+      fmt,
+      year,
+      selectedSeriesSeparator(ctx),
+      bounds.digits,
+      serverPrefix,
+    );
     ctx.dom.seriesNextInput.value = String(bounds.nextNumber);
   } else {
     const currentDigits = Number(ctx.dom.seriesDigitsSelect.value) || bounds.digits;
-    populateSeriesDigitsOptions(ctx, fmt, year, selectedSeriesSeparator(ctx), currentDigits);
+    const livePrefix = canChangePrefix
+      ? normalizeDocumentPrefix(ctx.dom.seriesPrefixInput.value)
+      : serverPrefix;
+    populateSeriesDigitsOptions(
+      ctx,
+      fmt,
+      year,
+      selectedSeriesSeparator(ctx),
+      currentDigits,
+      livePrefix,
+    );
   }
 
+  const activePrefix = canChangePrefix
+    ? normalizeDocumentPrefix(ctx.dom.seriesPrefixInput.value)
+    : serverPrefix;
   const activeDigits = Number(ctx.dom.seriesDigitsSelect.value) || bounds.digits;
   const activeSep = selectedSeriesSeparator(ctx);
   syncSeparatorLabels(
     ctx,
     year,
     fmt === 'year_sequence' ? activeDigits : ctx.state.currentSeries.year_digits,
+    activePrefix,
   );
 
   ctx.dom.seriesExampleYear.textContent = formatInvoicePreview('year_sequence', 1, year, {
     digits: fmt === 'year_sequence' ? activeDigits : ctx.state.currentSeries.year_digits,
     separator: fmt === 'year_sequence' ? activeSep : ctx.state.currentSeries.year_separator,
+    prefix: activePrefix,
   });
   const seqPreviewDigits =
     fmt === 'sequential' ? activeDigits : ctx.state.currentSeries.sequential_digits;
   ctx.dom.seriesExampleSeq.textContent =
-    seqPreviewDigits > 1
-      ? `${formatInvoicePreview('sequential', 1, year, { digits: seqPreviewDigits })}, ${formatInvoicePreview('sequential', 2, year, { digits: seqPreviewDigits })} …`
+    seqPreviewDigits > 1 || activePrefix !== ''
+      ? `${formatInvoicePreview('sequential', 1, year, { digits: seqPreviewDigits, prefix: activePrefix })}, ${formatInvoicePreview('sequential', 2, year, { digits: seqPreviewDigits, prefix: activePrefix })} …`
       : '1, 2, 3 …';
 
   show(ctx.dom.seriesSeparatorField, fmt === 'year_sequence');
@@ -128,14 +165,24 @@ export function renderSeriesPreviewAndBounds(
       ? t(`Neste løpenummer i ${year}`, `Next sequence number in ${year}`)
       : t('Neste fakturanummer', 'Next invoice number');
   ctx.dom.seriesNextInput.min = String(bounds.minimumNextNumber);
-  ctx.dom.seriesNextInput.disabled = !ctx.state.mayWrite;
-  ctx.dom.seriesFmtYear.disabled = !ctx.state.mayWrite;
-  ctx.dom.seriesFmtSeq.disabled = !ctx.state.mayWrite;
-  ctx.dom.seriesDigitsSelect.disabled = !ctx.state.mayWrite;
-  ctx.dom.seriesSeparatorSelect.disabled = !ctx.state.mayWrite;
-  show(ctx.dom.seriesActions, ctx.state.mayWrite);
+  ctx.dom.seriesPrefixInput.disabled = !ctx.state.mayWriteBooks || !canChangePrefix;
+  ctx.dom.seriesPrefixHint.textContent = canChangePrefix
+    ? t(
+        '1–8 bokstaver eller tall, valgfritt bindestrek til slutt (f.eks. INV- eller FAK-). Kan ikke endres etter første utstedte faktura.',
+        '1–8 letters or digits, optional trailing hyphen (e.g. INV- or FAK-). Locked once the first invoice is issued.',
+      )
+    : t(
+        'Prefikset er låst fordi det allerede er utstedt minst ett dokument (bokføringsforskriften § 5-1-3).',
+        'Prefix is locked because at least one document has already been issued (Bookkeeping Regulation § 5-1-3).',
+      );
+  ctx.dom.seriesNextInput.disabled = !ctx.state.mayWriteBooks;
+  ctx.dom.seriesFmtYear.disabled = !ctx.state.mayWriteBooks;
+  ctx.dom.seriesFmtSeq.disabled = !ctx.state.mayWriteBooks;
+  ctx.dom.seriesDigitsSelect.disabled = !ctx.state.mayWriteBooks;
+  ctx.dom.seriesSeparatorSelect.disabled = !ctx.state.mayWriteBooks;
+  show(ctx.dom.seriesActions, ctx.state.mayWriteBooks);
 
-  const formatOpts = { digits: activeDigits, separator: activeSep };
+  const formatOpts = { digits: activeDigits, separator: activeSep, prefix: activePrefix };
   const parsed = Number(ctx.dom.seriesNextInput.value.trim());
   const previewSeq =
     Number.isInteger(parsed) && parsed >= bounds.minimumNextNumber ? parsed : bounds.nextNumber;
@@ -143,12 +190,22 @@ export function renderSeriesPreviewAndBounds(
   ctx.dom.seriesPreviewNumber.textContent = formattedNext;
   const unchanged =
     fmt === ctx.state.currentSeries.number_format &&
+    activePrefix === serverPrefix &&
     previewSeq === ctx.state.currentSeries.next_number &&
     activeDigits === ctx.state.currentSeries.sequence_digits &&
     (fmt === 'sequential' || activeSep === ctx.state.currentSeries.year_separator);
+  const primaryAccount =
+    ctx.state.company?.bank_accounts.find((konto) => konto.is_primary) ??
+    ctx.state.company?.bank_accounts[0];
+  const kidFormat = normalizeKidFormat(primaryAccount?.ocr_kid_format);
   ctx.dom.seriesPreviewKid.textContent = unchanged
     ? ctx.state.currentSeries.next_payment_reference
-    : t('Beregnes ved lagring', 'Calculated on save');
+    : buildKidPreview(formattedNext, {
+        format: kidFormat,
+        length: primaryAccount?.ocr_kid_length ?? null,
+        modulus: primaryAccount?.ocr_kid_modulus ?? 'mod10',
+        prefix: activePrefix,
+      });
   show(ctx.dom.seriesPreview, true);
 
   if (bounds.highestIssued !== null) {
@@ -212,24 +269,44 @@ export function bindSeriesEvents(ctx: FakturaContext): void {
     renderSeriesPreviewAndBounds(ctx, false);
   });
 
+  ctx.dom.seriesPrefixInput.addEventListener('input', () => {
+    setStatus(ctx.dom.seriesStatus, '');
+    renderSeriesPreviewAndBounds(ctx, false);
+  });
+
   ctx.dom.seriesNextInput.addEventListener('input', () => {
     renderSeriesPreviewAndBounds(ctx, false);
   });
 
   ctx.dom.seriesForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!ctx.state.mayWrite || ctx.state.currentSeries === null) return;
+    if (!ctx.state.mayWriteBooks || ctx.state.currentSeries === null) return;
     setStatus(ctx.dom.seriesStatus, '');
     const fmt = selectedSeriesFormat(ctx);
     const bounds = modeBounds(ctx.state.currentSeries, fmt);
     const activeDigits = Number(ctx.dom.seriesDigitsSelect.value) || bounds.digits;
     const activeSep = selectedSeriesSeparator(ctx);
+    const canChangePrefix = ctx.state.currentSeries.can_change_prefix !== false;
+    let validatedPrefix: string | undefined = undefined;
+    if (canChangePrefix) {
+      const checkedPrefix = validateSeriesPrefix(ctx.dom.seriesPrefixInput.value);
+      if (!checkedPrefix.ok) {
+        setStatus(ctx.dom.seriesStatus, checkedPrefix.message);
+        ctx.dom.seriesPrefixInput.focus();
+        return;
+      }
+      validatedPrefix = checkedPrefix.value;
+    }
     const checked = validateSeriesInput(
       ctx.dom.seriesNextInput.value,
       bounds.minimumNextNumber,
       fmt,
       ctx.state.currentSeries.current_year,
-      { digits: activeDigits, separator: activeSep },
+      {
+        digits: activeDigits,
+        separator: activeSep,
+        prefix: validatedPrefix ?? normalizeDocumentPrefix(ctx.state.currentSeries.prefix),
+      },
     );
     if (!checked.ok) {
       setStatus(ctx.dom.seriesStatus, checked.message);
@@ -247,11 +324,13 @@ export function bindSeriesEvents(ctx: FakturaContext): void {
             next_number: checked.value,
             sequence_digits: activeDigits,
             year_separator: activeSep,
+            ...(validatedPrefix !== undefined ? { prefix: validatedPrefix } : {}),
           }
         : {
             number_format: fmt,
             next_number: checked.value,
             sequence_digits: activeDigits,
+            ...(validatedPrefix !== undefined ? { prefix: validatedPrefix } : {}),
           };
     void updateInvoiceNumberSeries(ctx.state.company.id, payload)
       .then(async (updated) => {

@@ -435,21 +435,6 @@ def read_xlsx(content: bytes) -> list[XlsxSheet]:
         return sheets
 
 
-def read_xlsx_sheet_names(content: bytes) -> list[str]:
-    """Fast inspection of sheet names in an ``.xlsx`` workbook (for auto-detection)."""
-    if not content.startswith(_ZIP_MAGIC):
-        return []
-    try:
-        with zipfile.ZipFile(io.BytesIO(content)) as archive:
-            if "xl/workbook.xml" not in {info.filename for info in archive.infolist()}:
-                return []
-            budget = [4 * 1024 * 1024]
-            _, specs = _workbook_sheets(archive, budget)
-            return [name for name, _ in specs]
-    except (zipfile.BadZipFile, InvalidSaftFileError):
-        return []
-
-
 __all__ = [
     "MAX_XLSX_COLS",
     "MAX_XLSX_ROWS",
@@ -458,5 +443,4 @@ __all__ = [
     "XlsxSheet",
     "is_xlsx",
     "read_xlsx",
-    "read_xlsx_sheet_names",
 ]

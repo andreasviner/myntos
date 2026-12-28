@@ -73,15 +73,11 @@ from myntos.domain.skatt_ekstra.regneark_import.expense_rules import (
 from myntos.domain.skatt_ekstra.regneark_import.expenses import (
     ExpenseImportOutcome,
     ExpenseSpreadsheetImportResult,
-    _expense_error_outcome,
     import_expenses_spreadsheet,
 )
 from myntos.domain.skatt_ekstra.regneark_import.sales_invoices import (
     SalesInvoiceImportOutcome,
     SalesInvoiceSpreadsheetImportResult,
-    _group_invoice_rows,
-    _RawInvoiceGroup,
-    _sales_vat_code_for_company,
     import_sales_invoices_spreadsheet,
 )
 from myntos.domain.skatt_ekstra.regneark_import.templates import (
@@ -113,13 +109,10 @@ __all__ = [
     "ExpenseSpreadsheetImportResult",
     "SalesInvoiceImportOutcome",
     "SalesInvoiceSpreadsheetImportResult",
-    "_RawInvoiceGroup",
     "_available_expense_types",
     "_check_date_postable_readonly",
     "_derive_unit_price_from_gross",
-    "_expense_error_outcome",
     "_fold_text",
-    "_group_invoice_rows",
     "_map_explicit_input_vat_code",
     "_name_key",
     "_normalize_input_vat_code",
@@ -132,7 +125,6 @@ __all__ = [
     "_parse_unit_code",
     "_pick",
     "_resolve_expense_category",
-    "_sales_vat_code_for_company",
     "_validate_raw_spreadsheet",
     "expenses_template_csv",
     "import_expenses_spreadsheet",

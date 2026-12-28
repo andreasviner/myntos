@@ -8,7 +8,6 @@ import {
   filterEventsByCategory,
   formatOre,
   formatSignedKroner,
-  groupEventsByMonth,
   isNegativeAmount,
   isPositiveAmount,
   monthLabel,
@@ -158,20 +157,10 @@ describe('likviditet helpers', () => {
     expect(categoryTone('aga', '-4000.00')).toBe('tax');
   });
 
-  it('filters events by category and groups into exact monthly buckets', () => {
+  it('filters events by category and formats month labels', () => {
     const forecast = sampleForecast();
     expect(filterEventsByCategory(forecast.events, 'alle')).toHaveLength(3);
     expect(filterEventsByCategory(forecast.events, 'mva')).toHaveLength(1);
-
-    const grouped = groupEventsByMonth(forecast.events);
-    expect(grouped).toHaveLength(2);
-    expect(grouped[0]?.period).toBe('2026-06');
-    expect(grouped[0]?.label).toBe('Juni 2026');
-    expect(grouped[0]?.inflows).toBe('45000.00');
-    expect(grouped[0]?.outflows).toBe('15000.00');
-    expect(grouped[0]?.net).toBe('30000.00');
-    expect(grouped[1]?.period).toBe('2026-07');
-    expect(grouped[1]?.net).toBe('-15000.00');
     expect(monthLabel('2026-12')).toBe('Desember 2026');
   });
 

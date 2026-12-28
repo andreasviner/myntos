@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
-from zoneinfo import ZoneInfo
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import OSLO, oslo_today
 from myntos.domain.analyse.charts import Chart
 from myntos.domain.budsjett.errors import InvalidBudgetError
 from myntos.domain.budsjett.models import DEFAULT_SCENARIO, BudgetKind
@@ -18,7 +17,7 @@ _ORE = Decimal("0.01")
 _PCT = Decimal("0.1")
 _HUNDRED = Decimal("100")
 _TWELVE = Decimal("12")
-_OSLO = ZoneInfo("Europe/Oslo")
+_OSLO = OSLO
 
 MAX_SCENARIO_LEN = 64
 
@@ -81,8 +80,7 @@ def groups_for_kind(
     return PL_GROUPS
 
 
-def today_in_norway() -> date:
-    return utc_now().astimezone(_OSLO).date()
+today_in_norway = oslo_today
 
 
 def _money(value: Decimal) -> Decimal:

@@ -1,0 +1,116 @@
+---
+import Mascot from '../Mascot.astro';
+---
+
+{/* Loggen over spørsmål til KI på /drift/. Fylles av lib/drift_ki_controller.ts,
+    og stilene står i styles/drift.css. */}
+<section class="block" aria-labelledby="ki-questions-title" data-ki-only>
+  <div class="block-head">
+    <h2 id="ki-questions-title">Spørsmål til KI <span class="tally" id="ki-questions-tally"></span></h2>
+    <div class="ki-head-actions">
+      <button
+        class="btn btn-ghost btn-small"
+        type="button"
+        id="ki-questions-classify"
+      >
+        Klassifiser ubehandlede
+      </button>
+      <button
+        class="btn btn-ghost btn-small"
+        type="button"
+        id="ki-questions-toggle"
+        aria-expanded="false"
+        aria-controls="ki-questions-panel"
+      >
+        Vis KI-spørsmål
+      </button>
+    </div>
+  </div>
+  <p class="card-hint">
+    Anonyme og maskerte spørsmål, svar fra KI, brukte skills og tidligere meldinger i samme
+    samtale fra alle KI-flater i Myntos, uten kobling til selskap, bruker eller tråd-ID. Navn,
+    e-post, orgnr, kontonummer, telefonnummer og beløp fjernes før lagring, og loggen (inkludert
+    statusmerking) slettes automatisk etter 30 dager.
+  </p>
+  <p class="card-hint ki-questions-summary" id="ki-questions-summary" hidden></p>
+  <div class="ki-triage-chips" id="ki-questions-chips" role="group" aria-label="Filtrer KI-spørsmål etter status" hidden></div>
+  <p class="status" id="ki-questions-status" hidden></p>
+
+  <div id="ki-questions-panel" hidden>
+    <div class="ki-questions-toolbar">
+      <label class="filter">
+        <span>Status</span>
+        <select id="ki-questions-triage">
+          <option value="all" selected>Alle statuser</option>
+          <optgroup label="Åpne">
+            <option value="0">0 · Ubehandlet</option>
+            <option value="1">1 · OK</option>
+            <option value="2">2 · Teknisk feil</option>
+            <option value="3">3 · Mangler funksjon</option>
+            <option value="4">4 · Kunnskapshull</option>
+            <option value="5">5 · Spam / test</option>
+            <option value="6">6 · UX-friksjon</option>
+            <option value="7">7 · Trenger vurdering</option>
+            <option value="8">8 · Modell for svak</option>
+          </optgroup>
+          <optgroup label="Behandlet (+20)">
+            <option value="22">22 · Teknisk feil (behandlet)</option>
+            <option value="23">23 · Mangler funksjon (behandlet)</option>
+            <option value="24">24 · Kunnskapshull (behandlet)</option>
+            <option value="26">26 · UX-friksjon (behandlet)</option>
+            <option value="27">27 · Trenger vurdering (behandlet)</option>
+            <option value="28">28 · Modell for svak (behandlet)</option>
+          </optgroup>
+        </select>
+      </label>
+      <label class="filter">
+        <span>Flate</span>
+        <select id="ki-questions-surface">
+          <option value="all" selected>Alle flater</option>
+          <option value="frontpage">Forside</option>
+          <option value="chat">KI-chat</option>
+          <option value="help">Hjelp</option>
+          <option value="faktura">Faktura</option>
+          <option value="bilag">Bilag</option>
+          <option value="timelister">Timelister</option>
+          <option value="ansatt">Ansatt</option>
+        </select>
+      </label>
+      <label class="filter">
+        <span>Søk</span>
+        <input
+          type="search"
+          id="ki-questions-search"
+          class="ki-questions-search"
+          placeholder="Søk i spørsmål …"
+          maxlength="120"
+        />
+      </label>
+    </div>
+
+    <div class="ki-pager" id="ki-questions-pager-top" hidden>
+      <span class="ki-pager-info" id="ki-questions-pager-info-top"></span>
+      <div class="ki-pager-actions">
+        <button class="btn btn-ghost btn-small" type="button" id="ki-questions-prev-top">Forrige</button>
+        <span class="ki-pager-page" id="ki-questions-page-top"></span>
+        <button class="btn btn-ghost btn-small" type="button" id="ki-questions-next-top">Neste</button>
+      </div>
+    </div>
+
+    <ul class="rows" id="ki-questions"></ul>
+
+    <div class="ki-pager" id="ki-questions-pager-bottom" hidden>
+      <span class="ki-pager-info" id="ki-questions-pager-info-bottom"></span>
+      <div class="ki-pager-actions">
+        <button class="btn btn-ghost btn-small" type="button" id="ki-questions-prev-bottom">Forrige</button>
+        <span class="ki-pager-page" id="ki-questions-page-bottom"></span>
+        <button class="btn btn-ghost btn-small" type="button" id="ki-questions-next-bottom">Neste</button>
+      </div>
+    </div>
+
+    <div class="empty-box empty-box-compact" id="ki-questions-empty" hidden>
+      <Mascot pose="kaffe" width={88} />
+      <p>Ingen KI-spørsmål i denne visningen.</p>
+    </div>
+  </div>
+</section>

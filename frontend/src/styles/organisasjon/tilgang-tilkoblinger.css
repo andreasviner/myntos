@@ -18,19 +18,9 @@
 .org-form > .field {
   min-width: 0;
 }
-.org-form-tittel,
 .org-form .check,
-.org-form .org-par,
 .org-form-knapper {
   grid-column: 1 / -1;
-}
-.org-form-tittel {
-  margin: 0 0 0.8rem;
-}
-.org-par {
-  display: grid;
-  grid-template-columns: minmax(8rem, 1fr) minmax(8rem, 1fr);
-  gap: 0 1.2rem;
 }
 .org-form .check .field-hint {
   display: block;
@@ -38,11 +28,6 @@
 }
 .org-form-knapper {
   margin-top: 0.8rem;
-}
-@media (max-width: 34rem) {
-  .org-par {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 /* --- KI-agenter og API-nøkler -------------------------------------------- */
@@ -434,98 +419,6 @@
 .org-altinn > .btn {
   margin-top: 0.9rem;
 }
-.org-parter {
-  list-style: none;
-  margin: 1rem 0 0;
-  padding: 0;
-  display: grid;
-  gap: 0.5rem;
-  /* Nok til en håndfull uten å rulle, og en rullelist for regnskapsføreren
-     med førti klienter i stedet for en side som aldri tar slutt. */
-  max-height: 22rem;
-  overflow-y: auto;
-}
-.org-part {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem 1rem;
-  width: 100%;
-  padding: 0.7rem 0.9rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-small);
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 120ms ease,
-    background-color 120ms ease;
-}
-.org-part:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--surface-2);
-}
-/* Navnet, nummeret og rollene under hverandre, og hver på sin linje: det er
-   hele forskjellen fra listen som sto her før, der navnet og de ni sifrene
-   var sveiset sammen til ett ord. */
-.org-part-tekst {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 0.1rem;
-}
-.org-part-navn {
-  font-weight: 620;
-  line-height: 1.3;
-}
-.org-part-meta {
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-.org-part-orgnr {
-  font-family: var(--font-numeric);
-}
-.org-part-roller {
-  color: var(--faint);
-  font-size: 0.8rem;
-}
-/* Statusen til høyre, der øyet leter etter den, og på egen linje når raden
-   blir smal. */
-.org-part-tag {
-  padding: 0.2rem 0.6rem;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: 0.76rem;
-  font-weight: 650;
-  white-space: nowrap;
-}
-/* Allerede satt opp. Blir stående i listen i stedet for å bli filtrert bort:
-   å se at en klient er der er svaret på «la jeg inn Bergen avdeling eller
-   ikke?», og en liste som stilltiende kortet seg selv ned kunne ikke svart. */
-.org-part:disabled {
-  cursor: default;
-  background: var(--surface-2);
-  color: var(--muted);
-}
-.org-part:disabled .org-part-navn {
-  font-weight: 600;
-}
-/* Tatt av noen andre. Ikke deaktivert, slik «allerede satt opp» er: her er
-   det noe å gjøre, det er bare ikke det man trodde. */
-.org-part[data-claimed='true'] .org-part-tag {
-  border-color: var(--gold);
-  background: var(--gold-soft);
-  color: var(--gold);
-}
-@media (max-width: 34rem) {
-  .org-part {
-    flex-wrap: wrap;
-    align-items: flex-start;
-  }
-}
 
 /* --- Medlemmer ----------------------------------------------------------- */
 
@@ -735,17 +628,6 @@
 .org-datadeling-fare .org-agent-check {
   margin: 0;
   color: var(--fg);
-}
-.org-epost-hode {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  margin-bottom: 0.5rem;
-}
-.org-epost-hode h3 {
-  margin: 0;
 }
 .org-epost-antall {
   font-size: 0.85rem;

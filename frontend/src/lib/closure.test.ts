@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ClosurePlan } from './api';
-import { asksForSaft, dayInWords, nameMatches, readyToClose } from './closure';
+import {
+  asksForSaft,
+  dayInWords,
+  nameMatches,
+  readyToClose,
+  saftExportableYears,
+} from './closure';
 
 const NOW = Date.parse('2026-10-15T12:00:00Z');
 
@@ -58,6 +64,15 @@ describe('readyToClose', () => {
       expect(readyToClose(plan({ requires_password, recent_login_until: fresh }), ALL)).toBe(true);
       expect(readyToClose(plan({ requires_password, recent_login_until: stale }), ALL)).toBe(false);
     }
+  });
+});
+
+describe('saftExportableYears', () => {
+  it('omits pre-2025 years that /saft/ refuses with 422 unsupported_saft_version', () => {
+    expect(saftExportableYears(plan({ years: [2024] }))).toEqual([]);
+    expect(saftExportableYears(plan({ years: [2024, 2025, 2026] }))).toEqual([2025, 2026]);
+    // The complete ZIP export step still applies when only pre-2025 entries exist.
+    expect(asksForSaft(plan({ years: [2024] }))).toBe(true);
   });
 });
 

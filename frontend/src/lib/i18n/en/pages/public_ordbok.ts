@@ -24,7 +24,6 @@ const EXACT: Record<string, string> = {
   'Grunnbegreper og bokføring': 'Core concepts and bookkeeping',
   'Debet, kredit, bilag, balanse, resultatregnskap, kontoplan og avskrivning.':
     'Debit, credit, vouchers, balance sheet, income statement, chart of accounts, and depreciation.',
-  'Merverdiavgift (MVA)': 'Value-added tax (VAT)',
   'Mva-grense, inngående og utgående mva, omvendt avgiftsplikt og mva-melding.':
     'VAT threshold, input and output VAT, reverse-charge VAT, and VAT returns.',
   'Faktura, reskontro og bank': 'Invoicing, sub-ledgers, and banking',
@@ -57,8 +56,22 @@ const EXACT: Record<string, string> = {
 const PATTERNS: readonly PatternRule[] = [
   ...(ordbokUtdypning.patterns ?? []),
   {
-    pattern: /^(.+) – ordbok \| Myntos$/,
+    pattern: /^(.+): enkelt forklart med eksempel \| Myntos$/,
+    replace: (_m, term: string) =>
+      `${GLOSSARY_TERM_TITLES_EN[term] ?? term}: explained with example | Myntos`,
+  },
+  {
+    pattern: /^(.+): forklaring og eksempel \| Myntos$/,
+    replace: (_m, term: string) =>
+      `${GLOSSARY_TERM_TITLES_EN[term] ?? term}: guide & example | Myntos`,
+  },
+  {
+    pattern: /^(.+) – (?:regnskaps)?ordbok \| Myntos$/,
     replace: (_m, term: string) => `${GLOSSARY_TERM_TITLES_EN[term] ?? term} – glossary | Myntos`,
+  },
+  {
+    pattern: /^(.+) \| Myntos$/,
+    replace: (_m, term: string) => `${GLOSSARY_TERM_TITLES_EN[term] ?? term} | Myntos`,
   },
 ];
 

@@ -16,6 +16,11 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from myntos.core._error_messages_analyse_en import (
+    ANALYSE_BY_CODE_EN,
+    ANALYSE_EXACT_EN,
+    ANALYSE_PATTERNS_EN,
+)
 from myntos.core._error_messages_domain_en import (
     DOMAIN_EXTRA_EXACT_EN,
     DOMAIN_EXTRA_PATTERNS_EN,
@@ -23,6 +28,17 @@ from myntos.core._error_messages_domain_en import (
 from myntos.core._error_messages_review_en import (
     REVIEW_EXTRA_EXACT_EN,
     REVIEW_EXTRA_PATTERNS_EN,
+)
+from myntos.core._error_messages_skatt_en import SKATT_EXACT_EN, SKATT_PATTERNS_EN
+from myntos.core._error_messages_toll_en import (
+    TOLL_BY_CODE_EN,
+    TOLL_EXACT_EN,
+    TOLL_PATTERNS_EN,
+)
+from myntos.core._error_messages_waves_en import (
+    WAVES_BY_CODE_EN,
+    WAVES_EXTRA_EXACT_EN,
+    WAVES_EXTRA_PATTERNS_EN,
 )
 from myntos.core.findings_en import FINDINGS_EXACT_EN, FINDINGS_PATTERNS_EN
 from myntos.core.i18n import Language, current_language
@@ -33,6 +49,28 @@ _EXACT_EN: dict[str, str] = {
     "varigheten må være mellom 1 sekund og 24 timer": (
         "Duration must be between 1 second and 24 hours."
     ),
+    (
+        "skattemeldingsdokumenter for enkeltpersonforetak (ENK) inneholder "
+        "fødselsnummer og kan bare lastes ned av et menneske i Myntos."
+    ): (
+        "Tax return documents for sole proprietorships (ENK) contain national "
+        "identity numbers and can only be downloaded by a human in Myntos."
+    ),
+    (
+        "agentnøkler for roller med regnskapstilgang må administreres under "
+        "Innstillinger og Tilgang i Myntos, ikke fra ansatt- eller timelisteportalen."
+    ): (
+        "Agent keys for roles with accounting access must be managed under "
+        "Settings and Access in Myntos, not from the employee or timesheet portal."
+    ),
+    "ZTL Payment krever bankvalg (bic) for å opprette PSD2-samtykke via ZTL V2.": (
+        "ZTL Payment requires selecting a bank (bic) to create a PSD2 consent via ZTL V2."
+    ),
+    "Mottakeradressen er midlertidig sperret etter tidligere permanent retur (bounce).": (
+        "The recipient address is temporarily suppressed after a previous permanent bounce."
+    ),
+    "Filen er for stor (maks 5 MB)": "The file is too large (max 5 MB).",
+    "ZIP-filen er for stor (maks 100 MB)": "The ZIP file is too large (max 100 MB).",
     "varighet i minutter må være mellom 1 og 1440": (
         "Duration in minutes must be between 1 and 1440."
     ),
@@ -205,9 +243,6 @@ _EXACT_EN: dict[str, str] = {
     "krypteringsnøkkel for lagring av tredjepartsnøkler er ikke konfigurert i produksjon": (
         "Encryption key for storing third-party credentials is not configured in production."
     ),
-    "krypteringsnøkkel for signering av OAuth-tilstand mangler i produksjon": (
-        "Encryption key for signing OAuth state is missing in production."
-    ),
     "Stripe avviste OAuth-utvekslingen": "Stripe rejected the OAuth token exchange.",
     "Stripe returnerte ingen access_token": "Stripe did not return an access_token.",
     "Zettle avviste OAuth-utvekslingen": "Zettle rejected the OAuth token exchange.",
@@ -220,10 +255,7 @@ _EXACT_EN: dict[str, str] = {
         "Provide either a category (type_code) or an account number (account_number)."
     ),
     "oppgi beløp (gross_amount) når du ikke sender linjer (lines)": (
-        "Provide an amount (gross_amount) when not sending composite lines."
-    ),
-    "oppgi kategori (type_code) eller linjer (lines)": (
-        "Provide a category (type_code) or composite lines (lines)."
+        "Provide an amount (gross_amount) when not sending lines (lines)."
     ),
     "oppgi enten linjer (lines) eller eksplisitt mva-beløp (vat_amount), ikke begge": (
         "Provide either composite lines (lines) or an explicit VAT amount (vat_amount), not both."
@@ -542,7 +574,6 @@ _EXACT_EN: dict[str, str] = {
     "For mange enhetsregistreringer for push-varsler. Vent litt og prøv igjen.": (
         "Too many push device registration requests. Please wait a moment and try again."
     ),
-    "finner ikke økten": "Session not found.",
     "fremtidig banktilgang kan bare gis når du godkjenner en PSD2-forespørsel om bankdata": (
         "Ongoing bank access can only be granted when approving a PSD2 bank data request."
     ),
@@ -697,7 +728,6 @@ _EXACT_EN: dict[str, str] = {
     "kunne ikke lese bildestørrelse fra logo": "Could not read image dimensions from the logo.",
     "kunne ikke behandle logobildet i tide": "Could not process the logo image in time.",
     "filen er tom": "The file is empty.",
-    "bare PDF-filer kan lastes opp": "Only PDF files can be uploaded.",
     "filtypen stemmer ikke med innholdet": "The file type does not match its content.",
     "last opp minst én fil eller skriv en beskrivelse": (
         "Upload at least one file or enter a description."
@@ -988,7 +1018,6 @@ _EXACT_EN: dict[str, str] = {
         "The attachment must contain either text or a valid image."
     ),
     "kontoen er deaktivert": "This account is disabled.",
-    "for mange mislykkede forsøk": "Too many failed attempts. Please try again later.",
     "denne handlingen kan ikke vente på godkjenning": "This action cannot be held for approval.",
     "dette kan ikke gjøres med en API-nøkkel": "This action cannot be performed with an API key.",
     "dette kan ikke gjøres med en API-nøkkel, uansett hvilken tilgang den har. "
@@ -1068,7 +1097,6 @@ _EXACT_EN: dict[str, str] = {
     "kunne ikke slå opp kundens EHF-mottak i Peppol akkurat nå": (
         "Could not check the customer's EHF reception in Peppol right now."
     ),
-    "Peppol-tilgangspunkt er ikke konfigurert": "Peppol access point is not configured.",
     "selskapet må aktivere e-faktura (EHF) før automatisk EHF-sending": (
         "The company must activate e-invoicing (EHF) before automatic EHF delivery."
     ),
@@ -1085,9 +1113,6 @@ _EXACT_EN: dict[str, str] = {
     "kunden kan ikke motta EHF og malen mangler e-postadresse for automatisk utsending": (
         "The customer cannot receive EHF and the template has no email address for "
         "automatic delivery."
-    ),
-    "EØS-dokument-e-post er ikke konfigurert og kunden kan ikke motta EHF": (
-        "EEA document email is not configured and the customer cannot receive EHF."
     ),
     (
         "en API-nøkkel kan ikke aktivere eller endre en fast faktura med automatisk utsending "
@@ -1351,13 +1376,6 @@ _EXACT_EN: dict[str, str] = {
     "fakturaen er ikke utstedt ennå og har ingen innbetalinger å reversere": (
         "The invoice has not been issued yet and has no payments to reverse."
     ),
-    (
-        "innbetalinger som er omført ved datoendring kan ikke reverseres direkte her: "
-        "reverser det opprinnelige betalingsbilaget under Bokfør i stedet"
-    ): (
-        "Payments reallocated during an invoice date change cannot be reversed directly here: "
-        "reverse the original payment voucher under Post instead."
-    ),
     "neste fakturanummer må være minst 1": "Next invoice number must be at least 1.",
     "neste fakturanummer er for høyt": "Next invoice number is too high.",
     "årstallet må være et firesifret årstall": "The year must be a four-digit year.",
@@ -1510,9 +1528,6 @@ _EXACT_EN: dict[str, str] = {
     "ZTL Payment returnerte en ugyldig bankliste.": "ZTL Payment returned an invalid bank list.",
     "ZTL Payment returnerte et ufullstendig lønnssvar.": (
         "ZTL Payment returned an incomplete payroll response."
-    ),
-    "Støttede land for ZTL-onboarding er NO, SE og DK.": (
-        "Supported countries for ZTL onboarding are NO, SE, and DK."
     ),
     "Fant ingen aktiv onboarding å avbryte for dette selskapet.": (
         "No active onboarding found to cancel for this company."
@@ -1945,11 +1960,11 @@ _EXACT_EN: dict[str, str] = {
     (
         "CSV-filen har ingen saldokolonne. Bevegelsene importeres som vanlig, men utgående "
         "banksaldo kontrolleres ikke i Avstemming før du importerer en kontoutskrift med saldo "
-        "eller kobler banken med PSD2."
+        "eller kobler til banken."
     ): (
         "This CSV file has no balance column. Transactions will import normally, but the closing "
         "bank balance will not be checked in Reconciliation until you import a statement with a "
-        "balance or connect your bank via PSD2."
+        "balance or connect your bank."
     ),
     (
         "Saldokolonnen i CSV-filen kunne ikke bekreftes rad for rad mot bevegelsene "
@@ -1980,18 +1995,18 @@ _EXACT_EN: dict[str, str] = {
         "This exact CSV file has already been imported. Nothing new will be saved."
     ),
     (
-        "Importerte CSV-kontoutskrifter mangler bekreftet sluttbeholdning. Importer en "
-        "camt.053-fil, en CSV-fil med saldokolonne eller koble banken med PSD2 for å dokumentere "
+        "De importerte kontoutskriftene mangler bekreftet sluttbeholdning. Importer en "
+        "camt.053-fil eller en CSV-fil med saldokolonne, eller koble til banken, for å dokumentere "
         "banksaldoen."
     ): (
-        "Imported CSV bank statements lack a verified closing balance. Import a camt.053 file, a "
-        "CSV with a balance column, or connect your bank via PSD2 to document the bank balance."
+        "The imported bank statements lack a verified closing balance. Import a camt.053 file or a "
+        "CSV with a balance column, or connect your bank, to document the bank balance."
     ),
     (
-        "Last opp camt.053- eller CSV-kontoutskrift fra banken (eller koble banken med PSD2) for "
+        "Last opp camt.053- eller CSV-kontoutskrift fra banken (eller koble til banken) for "
         "å dokumentere banksaldoen."
     ): (
-        "Upload a camt.053 or CSV bank statement from your bank (or connect your bank via PSD2) "
+        "Upload a camt.053 or CSV bank statement from your bank (or connect your bank) "
         "to document the bank balance."
     ),
     "Ugyldig e-postadresse for fakturering.": "Invalid billing email address.",
@@ -2198,7 +2213,6 @@ _EXACT_EN: dict[str, str] = {
         "No active passkey with that ID was found on your account."
     ),
     "ukjent eller tilbakekalt passnøkkel": "Unknown or revoked passkey.",
-    "passnøkkelen tilhører ikke denne kontoen": "This passkey does not belong to this account.",
     ("signaturtelleren økte ikke (mulig klonet sikkerhetsnøkkel). Passnøkkelen ble avvist."): (
         "The signature counter did not increase (possible cloned security key). "
         "The passkey was rejected."
@@ -3099,9 +3113,6 @@ _EXACT_EN: dict[str, str] = {
         "This company does not yet have an approved Altinn system user for the shareholder "
         "register return. Create and approve the system user under Company settings."
     ),
-    "En opplastet fil er for stor (maks 25 MB).": (
-        "One of the uploaded files is too large (maximum 25 MB)."
-    ),
     "Fant ingen gyldige RF-1086- eller RF-1086-U-skjemaer i de opplastede filene.": (
         "No valid RF-1086 or RF-1086-U forms were found in the uploaded files."
     ),
@@ -3420,6 +3431,10 @@ _EXACT_EN: dict[str, str] = {
     ),
     **DOMAIN_EXTRA_EXACT_EN,
     **REVIEW_EXTRA_EXACT_EN,
+    **WAVES_EXTRA_EXACT_EN,
+    **ANALYSE_EXACT_EN,
+    **SKATT_EXACT_EN,
+    **TOLL_EXACT_EN,
     **FINDINGS_EXACT_EN,
 }
 
@@ -3427,6 +3442,10 @@ _EXACT_EN: dict[str, str] = {
 _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     *DOMAIN_EXTRA_PATTERNS_EN,
     *REVIEW_EXTRA_PATTERNS_EN,
+    *WAVES_EXTRA_PATTERNS_EN,
+    *ANALYSE_PATTERNS_EN,
+    *SKATT_PATTERNS_EN,
+    *TOLL_PATTERNS_EN,
     *FINDINGS_PATTERNS_EN,
     (
         re.compile(
@@ -4815,14 +4834,6 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"Financial year \1 is already closed.",
     ),
     (
-        re.compile(r"^Et bilag kan ha høyst (\d+) linjer\.$"),
-        r"A voucher can have at most \1 lines.",
-    ),
-    (
-        re.compile(r"^Begrunnelsen kan være høyst (\d+) tegn\.$"),
-        r"The explanation can be at most \1 characters.",
-    ),
-    (
         re.compile(r"^Linje (\d+): kunden eller leverandøren finnes ikke\.$"),
         r"Line \1: customer or supplier not found.",
     ),
@@ -4938,12 +4949,12 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^Kontoen har allerede (\d+) bevegelser fra tidligere import eller PSD2 i perioden "
-            r"(\d{2}\.\d{2}\.\d{4})\u2013(\d{2}\.\d{2}\.\d{4})\. "
+            r"^Kontoen har allerede (\d+) bevegelser fra tidligere import eller en tilkoblet "
+            r"bank i perioden (\d{2}\.\d{2}\.\d{4})\u2013(\d{2}\.\d{2}\.\d{4})\. "
             r"Kontroller at du ikke importerer duplikater\.$"
         ),
-        "This account already has \\1 transactions from an earlier import or PSD2 in the period "
-        "\\2\u2013\\3. Check carefully that you are not importing duplicates.",
+        "This account already has \\1 transactions from an earlier import or a connected bank in "
+        "the period \\2\u2013\\3. Check carefully that you are not importing duplicates.",
     ),
     (
         re.compile(
@@ -5043,10 +5054,10 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"^(\d+) CSV-kontoutskrift\(er\) uten bekreftet saldokolonne er importert per "
+            r"^(\d+) kontoutskrift\(er\) uten bekreftet saldo er importert per "
             r"(\d{2}\.\d{2}\.\d{4})\. Hovedbok 1920 viser (.+)\.$"
         ),
-        r"\1 CSV bank statement(s) without a verified balance column have been imported as of \2. "
+        r"\1 bank statement(s) without a verified balance have been imported as of \2. "
         r"Ledger account 1920 shows \3.",
     ),
     (
@@ -5653,10 +5664,6 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r'Pay code "\1" is deactivated.',
     ),
     (
-        re.compile(r"^lønnsart med kode «(.+?)» finnes allerede i selskapet$"),
-        r'A pay code with code "\1" already exists in this company.',
-    ),
-    (
         re.compile(
             r"^ugyldig variabel lønnstype «(.+?)»\. Velg timelonn, overtid, bonus, provisjon, "
             r"tillegg, trekk, styrehonorar, frilanser eller kaar\.$"
@@ -5665,44 +5672,8 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"trekk, styrehonorar, frilanser, or kaar.",
     ),
     (
-        re.compile(
-            r"^ugyldig kategori «(.+?)»\. Velg lonn, tillegg, styrehonorar, frilanser, "
-            r"kaar eller trekk\.$"
-        ),
-        r'Invalid pay code category "\1". Choose lonn, tillegg, styrehonorar, frilanser, '
-        r"kaar, or trekk.",
-    ),
-    (
         re.compile(r"^beløp \((.+?) kr\) stemmer ikke med timer \* timesats \((.+?) kr\)$"),
         r"Amount (\1 NOK) does not match hours * hourly rate (\2 NOK).",
-    ),
-    (
-        re.compile(
-            r"^reiseregning nr\. (\d+) er allerede utbetalt eller reversert og kan ikke "
-            r"bokføres i lønn$"
-        ),
-        r"Travel claim no. \1 has already been paid or reversed and cannot be booked in payroll.",
-    ),
-    (
-        re.compile(
-            r"^reiseregning nr\. (\d+) er allerede koblet til en lønnskjøring og kan ikke "
-            r"utbetales to ganger$"
-        ),
-        r"Travel claim no. \1 is already linked to a payroll run and cannot be paid twice.",
-    ),
-    (
-        re.compile(
-            r"^reiseregning nr\. (\d+) er allerede utbetalt og kan ikke utbetales på nytt via lønn$"
-        ),
-        r"Travel claim no. \1 has already been paid and cannot be paid again via payroll.",
-    ),
-    (
-        re.compile(r"^reiseregning nr\. (\d+) er reversert og kan ikke tas med i lønn$"),
-        r"Travel claim no. \1 has been reversed and cannot be included in payroll.",
-    ),
-    (
-        re.compile(r"^reiseregning nr\. (\d+) må godkjennes før den kan tas med i lønn$"),
-        r"Travel claim no. \1 must be approved before it can be included in payroll.",
     ),
     (
         re.compile(
@@ -5729,10 +5700,6 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
         r"Invalid income year: \1.",
     ),
     (
-        re.compile(r"^Feriepengeavsetningen stemmer allerede med valgt sats for (\d{4})\.$"),
-        r"The holiday pay accrual already matches the selected rate for \1.",
-    ),
-    (
         re.compile(
             r"^(.+?) har allerede fått utbetalt feriepenger for (\d{4}) i (\d{4}) "
             r"som overstiger ny avsetning\.$"
@@ -5752,28 +5719,6 @@ _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(r"^begrunnelsen kan være høyst (\d+) tegn$"),
         r"The reason may be at most \1 characters.",
-    ),
-    (
-        re.compile(
-            r"^A-melding for (\d{4}-\d{2}) er merket som sendt fra et annet program\. "
-            r"Angre merkingen først hvis du vil sende en erstatningsmelding fra Myntos\.$"
-        ),
-        r"A-melding for \1 is marked as filed from another program. Undo that mark first "
-        r"if you want to submit a replacement from Myntos.",
-    ),
-    (
-        re.compile(
-            r"^A-melding for (\d{4}-\d{2}) er allerede sendt og godkjent fra Myntos, og kan "
-            r"ikke merkes som sendt fra et annet program\.$"
-        ),
-        r"A-melding for \1 has already been submitted and accepted from Myntos and cannot "
-        r"be marked as filed from another program.",
-    ),
-    (
-        re.compile(
-            r"^A-melding for (\d{4}-\d{2}) er allerede merket som sendt fra et annet program\.$"
-        ),
-        r"A-melding for \1 is already marked as filed from another program.",
     ),
     (
         re.compile(r"^ugyldig år for (a-melding|sammenstillingsoppgave|A07-import): (.+)$"),
@@ -7328,6 +7273,9 @@ _BY_CODE_EN: dict[str, str] = {
     "product_has_stock_movements": (
         "This product has stock movements and cannot be deleted. Deactivate it instead."
     ),
+    **WAVES_BY_CODE_EN,
+    **ANALYSE_BY_CODE_EN,
+    **TOLL_BY_CODE_EN,
     "internal_error": "Something went wrong on our end.",
 }
 

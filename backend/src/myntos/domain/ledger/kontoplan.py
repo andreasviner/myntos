@@ -77,6 +77,7 @@ from myntos.domain.ledger.errors import (
     AccountNotFoundError,
     ClosedFinancialYearError,
     DuplicateAccountError,
+    InactiveAccountError,
     InvalidAccountNumberError,
     InvalidGroupingError,
     PeriodOutsideBooksError,
@@ -595,6 +596,18 @@ async def ensure_seeded_account(db: AsyncSession, *, company: Company, number: s
         description=seed.description,
         account_type=seed.account_type,
     )
+
+
+async def ensure_known_active_account(
+    db: AsyncSession, *, company: Company, number: str
+) -> Account:
+    """Ensure seeded account ``number`` exists on ``company`` and is currently active."""
+    account = await ensure_seeded_account(db, company=company, number=number)
+    if not account.is_active:
+        raise InactiveAccountError(
+            f"konto {number} er deaktivert. Aktiver den i kontoplanen før du bokfører"
+        )
+    return account
 
 
 async def _history(db: AsyncSession, account: Account) -> str | None:

@@ -47,6 +47,7 @@ from myntos.domain.ledger import cashflow, dimensions, landbruk, parties
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES, CashFlowDirection
 from myntos.domain.ledger.chart import NO_VAT_CODE, PAYABLES_ACCOUNT, RECEIVABLES_ACCOUNT
+from myntos.domain.ledger.errors import CashFlowTypeNotAllowedError
 from myntos.domain.ledger.models import Company, PartyType, Transaction
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.ledger.service import PaymentMethod
@@ -206,6 +207,7 @@ def rule_matches(
     line: matching.LineFacts,
     *,
     enabled_segments: frozenset[str] | None = None,
+    organisation_form: str | None = None,
 ) -> bool:
     """Pure, regex-free check whether ``rule`` matches ``line`` and can book it."""
     if not rule.active:
@@ -214,6 +216,11 @@ def rule_matches(
         return False
     entry_type = CASH_FLOW_TYPES.get(rule.type_code)
     if entry_type is None or entry_type.direction is not line.direction:
+        return False
+    if (
+        entry_type.code == cashflow.PRIVATE_WITHDRAWAL_TYPE_CODE
+        and not cashflow.allows_private_withdrawal(organisation_form)
+    ):
         return False
     if (
         enabled_segments is not None
@@ -260,10 +267,16 @@ def evaluate_line(
     rules: Sequence[BankRule],
     *,
     enabled_segments: frozenset[str] | None = None,
+    organisation_form: str | None = None,
 ) -> RuleSuggestion | None:
     """Return the first active matching rule in priority order, or ``None``."""
     for rule in rules:
-        if rule_matches(rule, line, enabled_segments=enabled_segments):
+        if rule_matches(
+            rule,
+            line,
+            enabled_segments=enabled_segments,
+            organisation_form=organisation_form,
+        ):
             return build_suggestion(rule, line)
     return None
 
@@ -323,6 +336,13 @@ async def _validate_rule_fields(
 
     entry_type = cashflow.get_type(type_code)
     landbruk.require_segment(company, entry_type.segment)
+    if (
+        entry_type.code == cashflow.PRIVATE_WITHDRAWAL_TYPE_CODE
+        and not cashflow.allows_private_withdrawal(company.organisation_form)
+    ):
+        raise CashFlowTypeNotAllowedError(
+            cashflow.private_withdrawal_refusal_message(company.organisation_form)
+        )
     if direction is not RuleDirection.BEGGE and direction.value != entry_type.direction.value:
         way = "penger inn" if entry_type.direction is CashFlowDirection.INN else "penger ut"
         raise InvalidBankRuleError(
@@ -774,6 +794,7 @@ async def suggest_rules(
             bank_service.facts(line),
             active_rules,
             enabled_segments=enabled_segments,
+            organisation_form=company.organisation_form,
         )
         if suggestion is not None:
             found[line.id] = suggestion
@@ -812,7 +833,12 @@ async def apply_rule_to_line(
             (
                 candidate
                 for candidate in active_rules
-                if rule_matches(candidate, line_facts, enabled_segments=enabled_segments)
+                if rule_matches(
+                    candidate,
+                    line_facts,
+                    enabled_segments=enabled_segments,
+                    organisation_form=company.organisation_form,
+                )
             ),
             None,
         )
@@ -821,7 +847,12 @@ async def apply_rule_to_line(
     else:
         if not chosen_rule.active:
             raise BankRuleNotMatchedError(f"bankregelen «{chosen_rule.name}» er deaktivert")
-        if not rule_matches(chosen_rule, line_facts, enabled_segments=enabled_segments):
+        if not rule_matches(
+            chosen_rule,
+            line_facts,
+            enabled_segments=enabled_segments,
+            organisation_form=company.organisation_form,
+        ):
             raise BankRuleNotMatchedError(
                 f"bankregelen «{chosen_rule.name}» passer ikke denne banklinjen"
             )

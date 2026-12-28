@@ -17,28 +17,23 @@
  */
 
 import {
-  ApiError,
-  createKiChatThread,
   getCompanyKontohjelp,
   getPublicKontohjelp,
-  streamKiChatMessage,
-  type Chart,
   type Company,
-  type KiChatMessage,
   type KontohjelpAccount,
   type KontohjelpGlossaryTerm,
   type KontohjelpResponse,
   type KontohjelpScenario,
 } from './api';
-import { createUserChatMessageElement } from './chat_user_message';
 import { closeMenus } from './chrome';
 import { reportUnexpectedError } from './clienterrors';
 import { currentCompany, loadCompanies } from './company';
-import { clearStatus, setStatus, show } from './dom';
+import { setStatus, show } from './dom';
 import { isKiAvailable } from './features';
-import { defaultAttachmentQuestion } from './kiattachments';
-import type { KiInputs } from './kiinput';
 import { t } from './i18n';
+import { mountComposer } from './ki_conversation/composer';
+import type { Conversation } from './ki_conversation/conversation';
+import type { KiInputs } from './kiinput';
 import {
   appPathLabel,
   fallbackRouteHelp,
@@ -250,8 +245,14 @@ export async function fetchKontohjelp(
   query: string,
   route: string,
 ): Promise<KontohjelpResponse | null> {
+  const isLimitedWorkspace =
+    document.documentElement.dataset.portalOnly === 'true' ||
+    document.documentElement.dataset.salesOnly === 'true' ||
+    document.documentElement.dataset.quotesOnly === 'true';
   const companyId =
-    document.documentElement.dataset.auth === 'inn' ? activeCompanyId() : null;
+    document.documentElement.dataset.auth === 'inn' && !isLimitedWorkspace
+      ? activeCompanyId()
+      : null;
   try {
     if (companyId !== null) {
       return await getCompanyKontohjelp(companyId, { q: query, side: route });
@@ -271,24 +272,6 @@ export async function fetchKontohjelp(
   }
 }
 
-async function buildChartCard(chart: Chart): Promise<HTMLElement> {
-  const [{ renderChart }, { chartPeriodLabel }] = await Promise.all([
-    import('./charts'),
-    import('./kichat'),
-  ]);
-  const card = document.createElement('div');
-  card.className = 'hjelp-ki-chart-card';
-  card.append(renderChart(chart));
-  const period = chartPeriodLabel(chart);
-  if (period !== null && period !== '') {
-    const caption = document.createElement('p');
-    caption.className = 'hjelp-ki-chart-period';
-    caption.textContent = period;
-    card.append(caption);
-  }
-  return card;
-}
-
 export function initHelpDrawer(): void {
   const dialog = document.getElementById('hjelp-skuff') as HTMLDialogElement | null;
   if (dialog === null || dialog.dataset.helpBound === 'true') return;
@@ -306,6 +289,7 @@ export function initHelpDrawer(): void {
   const mascotBlock = dialog.querySelector<HTMLElement>('[data-hjelp-maskot]');
   const chatPanel = dialog.querySelector<HTMLElement>('[data-hjelp-ki-samtale]');
   const chatMessages = dialog.querySelector<HTMLElement>('[data-hjelp-ki-meldinger]');
+  const fullChatLink = dialog.querySelector<HTMLAnchorElement>('[data-hjelp-ki-full]');
   const chatClearBtn = dialog.querySelector<HTMLButtonElement>('[data-hjelp-ki-tom]');
   const kiForm = dialog.querySelector<HTMLFormElement>('[data-hjelp-ki-skjema]');
   const questionInput = dialog.querySelector<HTMLTextAreaElement>('[data-hjelp-sporsmal]');
@@ -332,6 +316,7 @@ export function initHelpDrawer(): void {
     mascotBlock === null ||
     chatPanel === null ||
     chatMessages === null ||
+    fullChatLink === null ||
     chatClearBtn === null ||
     kiForm === null ||
     questionInput === null ||
@@ -356,10 +341,7 @@ export function initHelpDrawer(): void {
   let kiInitPromise: Promise<void> | null = null;
   let activeCompany: Company | null = null;
   let kiInputs: KiInputs | null = null;
-  let chatThreadId: number | null = null;
-  let chatSending = false;
-  let activeChatController: AbortController | null = null;
-  let pdfUrlsRevoke: (() => void) | null = null;
+  let conversation: Conversation | null = null;
   let searchTimer: number | null = null;
   let activeRequestId = 0;
   let currentArticles: HelpArticleButtonItem[] = mergeDrawerHelpArticles([], embeddedArticles);
@@ -623,354 +605,52 @@ export function initHelpDrawer(): void {
     return kiInitPromise;
   }
 
-  async function createAssistantChatMessageEl(
-    msg: KiChatMessage,
-    options?: { thinkingOpen?: boolean; thinkingLabel?: string },
-  ): Promise<HTMLElement> {
-    const [{ renderMarkdown }, { KI_LEVEL_NAMES }, { createSavedThinkingBlock }] =
-      await Promise.all([import('./kichat'), import('./kiinput'), import('./kithinking')]);
+  const composer = mountComposer(kiForm, questionInput, () => void askQuestion());
 
-    const wrap = document.createElement('article');
-    wrap.className = 'hjelp-ki-msg hjelp-ki-msg--assistant';
-
-    const savedThinking = createSavedThinkingBlock(msg.thinking, {
-      open: options?.thinkingOpen,
-      label: options?.thinkingLabel,
+  /** Fetched the first time somebody asks, since the drawer is on every page. */
+  async function openConversation(): Promise<Conversation> {
+    if (conversation !== null) return conversation;
+    const { mountConversation } = await import('./ki_conversation/styled');
+    conversation ??= mountConversation({
+      composer,
+      send: sendButton!,
+      sendLabel: () => t('Spør', 'Ask'),
+      inputId: 'hjelp-skuff-ki',
+      inputs: () => kiInputs,
+      company: () => activeCompany ?? undefined,
+      list: chatMessages!,
+      error: kiErrorEl!,
+      scroller: scrollArea!,
+      page: route,
+      surface: 'help',
+      compact: true,
+      fullChat: fullChatLink!,
+      onOpen: setConversationVisible,
     });
-    if (savedThinking !== null) {
-      wrap.append(savedThinking);
-    }
-
-    const docs = msg.documents ?? [];
-    if (msg.content.trim() !== '' || (msg.charts.length === 0 && docs.length === 0)) {
-      const bubble = document.createElement('div');
-      bubble.className = 'hjelp-ki-boble';
-      bubble.append(renderMarkdown(msg.content));
-      wrap.append(bubble);
-    }
-
-    if (msg.charts.length > 0) {
-      const chartsWrap = document.createElement('div');
-      chartsWrap.className = 'hjelp-ki-charts';
-      for (const chart of msg.charts) {
-        chartsWrap.append(await buildChartCard(chart));
-      }
-      wrap.append(chartsWrap);
-    }
-
-    if (docs.length > 0) {
-      const { createPdfUrlRegistry, renderChatPdfCard } = await import('./chatpdf');
-      const registry = createPdfUrlRegistry();
-      const prevRevoke = pdfUrlsRevoke;
-      pdfUrlsRevoke = () => {
-        prevRevoke?.();
-        registry.revokeAll();
-      };
-      const docsWrap = document.createElement('div');
-      docsWrap.className = 'chat-pdfs';
-      for (const doc of docs) {
-        docsWrap.append(
-          renderChatPdfCard(doc, {
-            companyId: activeCompany?.id ?? null,
-            threadId: chatThreadId,
-            compact: true,
-            urlRegistry: registry,
-          }),
-        );
-      }
-      wrap.append(docsWrap);
-    }
-
-    if (msg.level !== null) {
-      const meta = document.createElement('div');
-      meta.className = 'hjelp-ki-msg-meta';
-      const pill = document.createElement('span');
-      pill.className = 'hjelp-ki-level-pill';
-      pill.textContent = KI_LEVEL_NAMES[msg.level] ?? msg.level;
-      meta.append(pill);
-      wrap.append(meta);
-    }
-
-    if (msg.notices.length > 0) {
-      const notices = document.createElement('div');
-      notices.className = 'hjelp-ki-notices';
-      for (const line of msg.notices) {
-        const item = document.createElement('div');
-        item.textContent = line;
-        notices.append(item);
-      }
-      wrap.append(notices);
-    }
-
-    return wrap;
+    return conversation;
   }
 
-  async function askQuestion(rawText: string): Promise<void> {
+  async function askQuestion(): Promise<void> {
     await initKiOnce();
-    if (chatSending) return;
-
-    if (kiInputs?.isReadingFiles('hjelp-skuff-ki')) {
-      chatSending = true;
-      sendButton!.disabled = true;
-      kiInputs.setAttachmentsDisabled('hjelp-skuff-ki', true);
-      sendButton!.textContent = t('Leser …', 'Reading …');
-      clearStatus(kiErrorEl!);
-      await kiInputs.waitForPendingReads('hjelp-skuff-ki');
-      chatSending = false;
-      sendButton!.disabled = false;
-      kiInputs.setAttachmentsDisabled('hjelp-skuff-ki', false);
-      sendButton!.textContent = t('Spør', 'Ask');
-    }
-
-    const attachments = kiInputs?.attachments('hjelp-skuff-ki') ?? [];
-    const summaries = kiInputs?.attachmentSummaries('hjelp-skuff-ki') ?? [];
-    const trimmed = rawText.trim();
-    if (trimmed === '' && attachments.length === 0) return;
-    const text = trimmed !== '' ? trimmed : defaultAttachmentQuestion(attachments.length);
-
-    if (!canUseLiveKi() || activeCompany === null) {
-      if (trimmed === '') return;
-      searchInput!.value = trimmed;
-      questionInput!.value = '';
-      questionInput!.style.height = '';
-      void runSearch(trimmed);
+    if (!canUseLiveKi()) {
+      const words = composer.text;
+      if (words === '') return;
+      searchInput!.value = words;
+      composer.set('');
+      void runSearch(words);
       return;
     }
-
-    if (chatSending) return;
-    chatSending = true;
-    sendButton!.disabled = true;
-    kiInputs?.setAttachmentsDisabled('hjelp-skuff-ki', true);
-    sendButton!.textContent = 'Svarer …';
-    clearStatus(kiErrorEl!);
-    setConversationVisible(true);
-
-    let targetThreadId = chatThreadId;
     try {
-      if (targetThreadId === null) {
-        const created = await createKiChatThread(activeCompany.id);
-        targetThreadId = created.id;
-        chatThreadId = created.id;
-      }
-    } catch (error) {
-      chatSending = false;
-      sendButton!.disabled = false;
-      kiInputs?.setAttachmentsDisabled('hjelp-skuff-ki', false);
-      sendButton!.textContent = 'Spør';
-      if (chatMessages!.childElementCount === 0) {
-        setConversationVisible(false);
-      }
-      setStatus(
-        kiErrorEl!,
-        error instanceof ApiError ? error.message : 'Fikk ikke kontakt med Myntos KI akkurat nå.',
-      );
-      return;
-    }
-
-    questionInput!.value = '';
-    questionInput!.style.height = '';
-    kiInputs?.clearAttachments('hjelp-skuff-ki');
-
-    let renderMarkdown: (typeof import('./kichat'))['renderMarkdown'];
-    let createLiveThinkingBlock: (typeof import('./kithinking'))['createLiveThinkingBlock'];
-    try {
-      const [kiChatMod, kiThinkingMod] = await Promise.all([
-        import('./kichat'),
-        import('./kithinking'),
-      ]);
-      renderMarkdown = kiChatMod.renderMarkdown;
-      createLiveThinkingBlock = kiThinkingMod.createLiveThinkingBlock;
+      await (await openConversation()).ask();
     } catch (error) {
       reportUnexpectedError(error);
-      chatSending = false;
-      sendButton!.disabled = false;
-      kiInputs?.setAttachmentsDisabled('hjelp-skuff-ki', false);
-      sendButton!.textContent = 'Spør';
-      if (chatMessages!.childElementCount === 0) {
-        setConversationVisible(false);
-      }
-      setStatus(kiErrorEl!, 'Fikk ikke lastet svarvisningen akkurat nå. Prøv igjen.');
-      return;
-    }
-    const userEl = createUserChatMessageElement({
-      content: text,
-      attachments: summaries,
-      articleClass: 'hjelp-ki-msg hjelp-ki-msg--user',
-      bubbleClass: 'hjelp-ki-boble',
-    });
-
-    const assistantWrap = document.createElement('article');
-    assistantWrap.className = 'hjelp-ki-msg hjelp-ki-msg--assistant';
-    const liveThink = createLiveThinkingBlock({
-      initialPhase: 'tenker',
-      loaderSize: 26,
-    });
-    const liveBubble = document.createElement('div');
-    liveBubble.className = 'hjelp-ki-boble';
-    liveBubble.hidden = true;
-    const liveCharts = document.createElement('div');
-    liveCharts.className = 'hjelp-ki-charts';
-    liveCharts.hidden = true;
-    const livePdfs = document.createElement('div');
-    livePdfs.className = 'chat-pdfs';
-    livePdfs.hidden = true;
-    assistantWrap.append(liveThink.element, liveBubble, liveCharts, livePdfs);
-    chatMessages!.append(userEl, assistantWrap);
-    scrollArea!.scrollTop = scrollArea!.scrollHeight;
-
-    let streamedText = '';
-    let streamedCharts = 0;
-    let streamedDocs = 0;
-    let buildingPdfEl: HTMLElement | null = null;
-    const requestedLevel = kiInputs?.level('hjelp-skuff-ki') ?? 'free';
-    const controller = new AbortController();
-    activeChatController = controller;
-    let userPersisted = false;
-
-    try {
-      const turn = await streamKiChatMessage(
-        activeCompany.id,
-        targetThreadId,
-        text,
-        requestedLevel,
-        {
-          currentPage: route,
-          surface: 'help',
-          attachments,
-          onStart: () => {
-            userPersisted = true;
-          },
-          onStatus: (statusEvent) => {
-            if (controller.signal.aborted) return;
-            liveThink.setPhase(statusEvent.fase, statusEvent.detalj);
-            if (statusEvent.fase === 'bygger_pdf' && (streamedText !== '' || streamedDocs > 0)) {
-              void import('./chatpdf')
-                .then(({ renderBuildingPdfCard }) => {
-                  if (controller.signal.aborted || buildingPdfEl !== null) return;
-                  buildingPdfEl = renderBuildingPdfCard(statusEvent.detalj);
-                  livePdfs.append(buildingPdfEl);
-                  show(livePdfs, true);
-                  scrollArea!.scrollTop = scrollArea!.scrollHeight;
-                })
-                .catch((error: unknown) => reportUnexpectedError(error));
-            }
-            scrollArea!.scrollTop = scrollArea!.scrollHeight;
-          },
-          onThinking: (piece) => {
-            if (controller.signal.aborted) return;
-            liveThink.appendThinking(piece);
-            scrollArea!.scrollTop = scrollArea!.scrollHeight;
-          },
-          onDelta: (piece) => {
-            if (controller.signal.aborted) return;
-            if (streamedText === '') {
-              liveThink.finish();
-            }
-            streamedText += piece;
-            show(liveBubble, true);
-            liveBubble.replaceChildren(renderMarkdown(streamedText));
-            scrollArea!.scrollTop = scrollArea!.scrollHeight;
-          },
-          onReset: () => {
-            if (controller.signal.aborted) return;
-            streamedText = '';
-            streamedCharts = 0;
-            streamedDocs = 0;
-            buildingPdfEl = null;
-            liveBubble.replaceChildren();
-            show(liveBubble, false);
-            liveCharts.replaceChildren();
-            show(liveCharts, false);
-            livePdfs.replaceChildren();
-            show(livePdfs, false);
-            liveThink.resume();
-            scrollArea!.scrollTop = scrollArea!.scrollHeight;
-          },
-          onChart: (chart) => {
-            if (controller.signal.aborted) return;
-            if (streamedText === '' && streamedCharts === 0 && streamedDocs === 0) {
-              liveThink.finish();
-            }
-            streamedCharts += 1;
-            if (streamedText === '') show(liveBubble, false);
-            show(liveCharts, true);
-            void buildChartCard(chart)
-              .then((card) => {
-                if (controller.signal.aborted) return;
-                liveCharts.append(card);
-                scrollArea!.scrollTop = scrollArea!.scrollHeight;
-              })
-              .catch((error: unknown) => reportUnexpectedError(error));
-          },
-          onDocument: (doc) => {
-            if (controller.signal.aborted) return;
-            if (streamedText === '' && streamedCharts === 0 && streamedDocs === 0) {
-              liveThink.finish();
-            }
-            streamedDocs += 1;
-            if (streamedText === '') show(liveBubble, false);
-            show(livePdfs, true);
-            void import('./chatpdf')
-              .then(({ renderChatPdfCard }) => {
-                if (controller.signal.aborted) return;
-                if (buildingPdfEl !== null) {
-                  buildingPdfEl.remove();
-                  buildingPdfEl = null;
-                }
-                livePdfs.append(
-                  renderChatPdfCard(doc, {
-                    companyId: activeCompany?.id ?? null,
-                    threadId: targetThreadId,
-                    compact: true,
-                  }),
-                );
-                scrollArea!.scrollTop = scrollArea!.scrollHeight;
-              })
-              .catch((error: unknown) => reportUnexpectedError(error));
-          },
-        },
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
-      const thought = liveThink.finish();
-      const finalMsg =
-        turn.assistant_message.thinking || !thought.hasThinking
-          ? turn.assistant_message
-          : { ...turn.assistant_message, thinking: thought.thinking };
-      assistantWrap.replaceWith(
-        await createAssistantChatMessageEl(finalMsg, {
-          thinkingOpen: thought.wasOpen,
-          thinkingLabel: thought.label,
-        }),
-      );
-      kiInputs?.answered(requestedLevel, turn.ki_level);
-      scrollArea!.scrollTop = scrollArea!.scrollHeight;
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
-        if (!userPersisted) {
-          userEl.remove();
-          assistantWrap.remove();
-        }
-        return;
-      }
-      liveThink.finish();
-      if (!userPersisted) {
-        userEl.remove();
-      }
-      if (streamedText === '' && streamedCharts === 0 && streamedDocs === 0) {
-        assistantWrap.remove();
-      }
       setStatus(
         kiErrorEl!,
-        error instanceof ApiError ? error.message : 'Myntos KI svarte ikke akkurat nå. Prøv igjen.',
+        t(
+          'Fikk ikke lastet svarvisningen akkurat nå. Prøv igjen.',
+          'Could not load the answer view just now. Try again.',
+        ),
       );
-    } finally {
-      if (activeChatController === controller) activeChatController = null;
-      chatSending = false;
-      sendButton!.disabled = false;
-      kiInputs?.setAttachmentsDisabled('hjelp-skuff-ki', false);
-      sendButton!.textContent = 'Spør';
-      questionInput!.focus();
     }
   }
 
@@ -1020,34 +700,8 @@ export function initHelpDrawer(): void {
     }, 180);
   });
 
-  kiForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    void askQuestion(questionInput.value);
-  });
-
-  questionInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      void askQuestion(questionInput.value);
-    }
-  });
-
-  questionInput.addEventListener('input', () => {
-    questionInput.style.height = 'auto';
-    questionInput.style.height = `${Math.min(questionInput.scrollHeight, 160)}px`;
-  });
-
   chatClearBtn.addEventListener('click', () => {
-    if (activeChatController !== null) {
-      activeChatController.abort();
-      activeChatController = null;
-    }
-    chatThreadId = null;
-    pdfUrlsRevoke?.();
-    pdfUrlsRevoke = null;
-    chatMessages.replaceChildren();
-    clearStatus(kiErrorEl);
-    setConversationVisible(false);
+    conversation?.clear();
     questionInput.focus();
   });
 

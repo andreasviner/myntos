@@ -49,10 +49,15 @@ appear; books belonging to other users and closed companies are never shown.
 - **Altinn clients on the same page.** Below the table, «Hent klienter fra
   Altinn» lists clients delegated to you in Altinn 3 so you can open existing
   ones or create missing ones in Myntos.
+- **Multi-client API keys (collapsed by default).** Users with two or more
+  companies also have a collapsed «API-nøkler på tvers av klienter» card at the
+  bottom of the page to inspect, batch-create or revoke separate company-scoped
+  API and OAuth keys without leaving «Klientoversikt».
 
 ## Related
 
 - [Import clients from Altinn](https://myntos.no/llms/help/company-and-access/import-clients-from-altinn.md)
+- [Manage API keys across multiple clients](https://myntos.no/llms/help/company-and-access/manage-api-keys-across-clients.md)
 - [Invite an auditor (revisor)](https://myntos.no/llms/help/company-and-access/invite-an-auditor-revisor.md)
 - [Roles and what each may do](https://myntos.no/llms/help/company-and-access/roles-and-permissions.md)
 - [Add another company](https://myntos.no/llms/help/company-and-access/add-another-company.md)

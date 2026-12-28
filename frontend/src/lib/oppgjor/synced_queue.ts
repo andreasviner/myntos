@@ -265,10 +265,20 @@ export function createSyncedOppgjorQueue(deps: SyncedQueueDeps) {
         const table = document.createElement('table');
         table.className = 'oppgjor-sync-table';
         const thead = document.createElement('thead');
-        thead.innerHTML =
-          `<tr><th>${t('Konto', 'Account')}</th><th>${t('Tekst', 'Description')}</th>` +
-          `<th>${t('MVA', 'VAT')}</th><th class="num">${t('Debet', 'Debit')}</th>` +
-          `<th class="num">${t('Kredit', 'Credit')}</th></tr>`;
+        const headRow = document.createElement('tr');
+        for (const [label, isNum] of [
+          [t('Konto', 'Account'), false],
+          [t('Tekst', 'Description'), false],
+          [t('MVA', 'VAT'), false],
+          [t('Debet', 'Debit'), true],
+          [t('Kredit', 'Credit'), true],
+        ] as const) {
+          const th = document.createElement('th');
+          if (isNum) th.className = 'num';
+          th.textContent = label;
+          headRow.append(th);
+        }
+        thead.append(headRow);
         const tbody = document.createElement('tbody');
         for (const ln of preview.lines) {
           const tr = document.createElement('tr');

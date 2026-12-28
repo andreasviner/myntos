@@ -24,6 +24,16 @@ interface ForwardableEmailMessage {
 }
 
 const MAX_RAW_BYTES = 25 * 1024 * 1024;
+const MAX_ENVELOPE_HEADER_CHARS = 512;
+
+function isAllowedWebhookUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "https:" && parsed.username === "" && parsed.password === "";
+  } catch {
+    return false;
+  }
+}
 
 function toHex(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -89,22 +99,37 @@ const RETRYABLE_CLIENT_STATUSES = new Set([401, 403, 404, 405, 408, 429]);
 
 export default {
   async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
-    if (!env.INBOUND_EMAIL_WEBHOOK_SECRET || !env.WEBHOOK_URL) {
+    if (!env.INBOUND_EMAIL_WEBHOOK_SECRET?.trim() || !env.WEBHOOK_URL?.trim()) {
       // Throw so Cloudflare retries rather than silently dropping invoices on misconfiguration (SEC-41).
       throw new Error("myntos-inbound-email: missing WEBHOOK_URL or INBOUND_EMAIL_WEBHOOK_SECRET");
     }
 
-    if (message.rawSize > MAX_RAW_BYTES) {
+    if (!isAllowedWebhookUrl(env.WEBHOOK_URL)) {
+      // Never transmit raw customer invoices or HMAC signatures over cleartext HTTP.
+      throw new Error("myntos-inbound-email: WEBHOOK_URL must use https://");
+    }
+
+    if (Number.isFinite(message.rawSize) && message.rawSize > MAX_RAW_BYTES) {
       message.setReject("Message exceeds the 25 MB limit for Myntos invoice intake.");
       return;
     }
 
     const timestamp = String(Math.floor(Date.now() / 1000));
-    // Restrict envelope headers to printable ASCII so Fetch Headers never
-    // throws TypeError on non-ISO-8859-1 SMTPUTF8 addresses and signing
-    // delimiters (\r/\n) can never be smuggled.
-    const envelopeFrom = (message.from || "").replace(/[^\x20-\x7e]/g, "").trim();
-    const envelopeTo = (message.to || "").replace(/[^\x20-\x7e]/g, "").trim();
+    // Restrict envelope headers to printable ASCII and bounded length so Fetch
+    // Headers never throws TypeError on non-ISO-8859-1 SMTPUTF8 addresses and
+    // signing delimiters (\r/\n) or oversized values can never be smuggled.
+    // Trim AFTER slicing so a space at byte 512 is never signed while Fetch
+    // strips trailing HTTP OWS from the header value.
+    const envelopeFrom = (message.from || "")
+      .replace(/[^\x20-\x7e]/g, "")
+      .trim()
+      .slice(0, MAX_ENVELOPE_HEADER_CHARS)
+      .trim();
+    const envelopeTo = (message.to || "")
+      .replace(/[^\x20-\x7e]/g, "")
+      .trim()
+      .slice(0, MAX_ENVELOPE_HEADER_CHARS)
+      .trim();
     const prefix = new TextEncoder().encode(
       `${timestamp}\n${envelopeTo.toLowerCase()}\n${envelopeFrom.toLowerCase()}\n`,
     );

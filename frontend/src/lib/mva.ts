@@ -3,6 +3,7 @@
  * on `/mva/` (Tier 4 #48). Kept pure so they can be unit-tested with Vitest.
  */
 
+import { isZeroDecimal } from './amount';
 import type {
   MvaFiling,
   MvaPeriodRow,
@@ -13,11 +14,9 @@ import type {
 } from './api';
 import { t } from './i18n';
 
-const ZERO_DECIMAL_RE = /^-?0(?:\.0+)?$/;
-
 /** True when a decimal string represents zero (e.g. "0", "0.00", "-0.00"). */
 export function isZeroAmount(value: string | null | undefined): boolean {
-  return value !== null && value !== undefined && ZERO_DECIMAL_RE.test(value.trim());
+  return isZeroDecimal(value, { emptyIsZero: false });
 }
 
 export interface ElsewhereDiscrepancyBadge {
@@ -136,7 +135,7 @@ export function isZeroOverduePeriod(row: MvaPeriodVisibilityRow): boolean {
     row.status === null &&
     row.elsewhere_proposal === null &&
     (row.line_count ?? 0) === 0 &&
-    ZERO_DECIMAL_RE.test(row.fastsatt_merverdiavgift.trim())
+    isZeroAmount(row.fastsatt_merverdiavgift)
   );
 }
 

@@ -4,17 +4,21 @@ from __future__ import annotations
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
 
-from myntos.api.deps import CurrentUser, DbSession, OutgoingMail
+from myntos.api.deps import CurrentUser, DbSession, OutgoingMail, clear_session_cookie
 from myntos.auth import agent_keys, idempotency, rate_limit
 from myntos.auth.sessions import revoke_all_sessions
 from myntos.core.config import get_settings
 from myntos.core.i18n import current_language, normalize_language
 from myntos.core.turnstile import verify_turnstile
 from myntos.domain.identity import biometric_service, email_tokens, service
-from myntos.domain.identity.account_mail import bankid_sign_in_mail, password_reset_mail
+from myntos.domain.identity.account_mail import (
+    bankid_sign_in_mail,
+    email_changed_notice_mail,
+    password_reset_mail,
+)
 from myntos.domain.identity.email_tokens import BankidNotice
 from myntos.domain.identity.errors import EmailDeliveryUnavailableError
-from myntos.domain.identity.models import AgentKeyKind, AgentKeyStop
+from myntos.domain.identity.models import AgentKeyStop
 
 from .helpers import (
     _frontend_link,
@@ -25,6 +29,7 @@ from .helpers import (
 )
 from .schemas import (
     AcceptInvitationRequest,
+    EmailChangeConfirmResponse,
     EmailTokenRequest,
     ForgotPasswordRequest,
     InvitationLookupResponse,
@@ -61,6 +66,71 @@ async def verify_email(payload: EmailTokenRequest, db: DbSession) -> None:
     """
     await email_tokens.verify_email(db, token=payload.token)
     await db.commit()
+
+
+@router.post(
+    "/email-change/confirm",
+    status_code=status.HTTP_200_OK,
+    summary="Confirm a self-service email address change with the mailed link",
+    dependencies=[Depends(rate_limit.check_public_token_rate_limit)],
+)
+async def confirm_email_change(
+    payload: EmailTokenRequest,
+    db: DbSession,
+    post: OutgoingMail,
+    background: BackgroundTasks,
+    response: Response,
+) -> EmailChangeConfirmResponse:
+    """Confirm a requested email address change using the single-use mailed link.
+
+    Step 2 of two-step verified self-service email change (opened from
+    ``/bekreft-epostbytte/#token=...``). Atomically spends the token, updates
+    ``app_user.email`` to the verified target address, stamps
+    ``email_verified_at``, revokes every active session and enrolled mobile
+    biometric device for the account (and clears any session cookie on this
+    response) so the owner signs in cleanly with the new email address, and
+    mails a security confirmation to the previous address if that previous
+    address was already verified. Preserves all company memberships, linked
+    federated identities (matched by ``provider_subject``), two-factor settings,
+    and historical voucher audit attribution. No session required and none
+    issued. Human-only; closed to API keys (403 ``not_for_agent_keys``).
+
+    Refusals:
+
+    - 400 ``invalid_email_token``: the link is unknown, expired, already used,
+      superseded, belongs to another purpose, or the account's email changed
+      since the link was issued.
+    - 409 ``email_already_registered``: another account claimed the target
+      email address before this link was confirmed.
+    - 429 ``auth_rate_limited``: too many public token verification attempts.
+    """
+    result = await email_tokens.confirm_email_change(db, token=payload.token)
+    await revoke_all_sessions(db, result.user.id)
+    await biometric_service.revoke_all_devices(db, result.user.id)
+    clear_session_cookie(response)
+    await idempotency.purge_for_user(db, user_id=result.user.id)
+
+    if (
+        post.configured
+        and result.old_email_verified
+        and not email_tokens.is_released_placeholder_email(result.old_email)
+    ):
+        mail_lang = normalize_language(result.user.preferred_language)
+        if current_language() == "en":
+            mail_lang = "en"
+        background.add_task(
+            _send_quietly,
+            post,
+            email_changed_notice_mail(
+                to=result.old_email,
+                full_name=result.user.full_name,
+                url=_frontend_url("/logg-inn/"),
+                language=mail_lang,
+            ),
+        )
+
+    await db.commit()
+    return EmailChangeConfirmResponse(email=result.new_email)
 
 
 @router.post(
@@ -273,7 +343,6 @@ async def confirm_switch_to_email(payload: ResetPasswordRequest, db: DbSession) 
         db,
         reason=AgentKeyStop.PASSWORD_RESET,
         user_id=user.id,
-        kind=AgentKeyKind.AGENT,
     )
     await idempotency.purge_for_user(db, user_id=user.id)
     await db.commit()

@@ -50,17 +50,14 @@ from myntos.domain.bank.payment_models import BankConsent, BankConsentStatus
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
 from myntos.domain.faktura.payments import PaymentState, Settlement
-from myntos.domain.identity.access import Permission, has_permission
-from myntos.domain.identity.models import CompanyMembership, OrganizationRole, User
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.notifications import service as notifications_service
+from myntos.domain.notifications._psd2_eligibility import eligible_company_ids_for_push
 from myntos.domain.notifications.deadlines import OSLO_TZ
 from myntos.domain.notifications.models import (
-    NotificationCompanyMute,
     NotificationPreference,
-    PushDevice,
 )
 from myntos.domain.notifications.service import SweepSummary
 
@@ -202,14 +199,6 @@ def _unpaid_category_enabled(prefs: NotificationPreference | None) -> bool:
     return bool(prefs.enabled) and bool(prefs.unpaid_invoices)
 
 
-def _role_has_ledger_read(role_str: str) -> bool:
-    try:
-        role = OrganizationRole(role_str)
-    except ValueError:
-        return False
-    return has_permission(role, Permission.LEDGER_READ)
-
-
 def _effective_issue_date(doc: SalesDocument) -> date | None:
     if doc.issue_date is not None:
         return doc.issue_date
@@ -220,70 +209,7 @@ def _effective_issue_date(doc: SalesDocument) -> date | None:
 
 async def _eligible_company_ids(db: AsyncSession) -> list[int]:
     """Return open company IDs with at least one unmuted push recipient for unpaid invoices."""
-    active_user_ids = list(
-        await db.scalars(
-            select(PushDevice.user_id)
-            .join(User, User.id == PushDevice.user_id)
-            .where(
-                PushDevice.is_active.is_(True),
-                User.is_active.is_(True),
-                User.deleted_at.is_(None),
-            )
-            .distinct()
-        )
-    )
-    if not active_user_ids:
-        return []
-
-    prefs_by_user = {
-        row.user_id: row
-        for row in await db.scalars(
-            select(NotificationPreference).where(
-                NotificationPreference.user_id.in_(active_user_ids)
-            )
-        )
-    }
-    unpaid_user_ids = [
-        uid for uid in active_user_ids if _unpaid_category_enabled(prefs_by_user.get(uid))
-    ]
-    if not unpaid_user_ids:
-        return []
-
-    muted_pairs = {
-        (int(uid), int(cid))
-        for uid, cid in (
-            await db.execute(
-                select(
-                    NotificationCompanyMute.user_id,
-                    NotificationCompanyMute.company_id,
-                ).where(NotificationCompanyMute.user_id.in_(unpaid_user_ids))
-            )
-        ).all()
-    }
-
-    membership_rows = (
-        await db.execute(
-            select(
-                CompanyMembership.company_id,
-                CompanyMembership.user_id,
-                CompanyMembership.role,
-            )
-            .join(Company, Company.id == CompanyMembership.company_id)
-            .where(
-                CompanyMembership.user_id.in_(unpaid_user_ids),
-                Company.closed_at.is_(None),
-                Company.is_test.is_(False),
-            )
-        )
-    ).all()
-
-    return sorted(
-        {
-            int(cid)
-            for cid, uid, role_str in membership_rows
-            if _role_has_ledger_read(role_str) and (int(uid), int(cid)) not in muted_pairs
-        }
-    )
+    return await eligible_company_ids_for_push(db, is_enabled=_unpaid_category_enabled)
 
 
 async def _latest_psd2_sync_by_company(

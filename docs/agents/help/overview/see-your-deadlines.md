@@ -1,6 +1,6 @@
 ---
 title: See your deadlines
-description: Where a person in Myntos sees the company's deadlines with Skatteetaten and Brønnøysundregistrene for the coming year («Frister»): each VAT return, the skattemelding, the årsregnskap, the aksjonærregisteroppgave and forskuddsskatt, which of them are met, and which are «Over fristen». Use when someone asks what is due, when the next deadline is, whether they have missed one, or why a deadline shows no status.
+description: Where a person in Myntos sees the company's deadlines with Skatteetaten and Brønnøysundregistrene for the coming year («Frister»), turns on optional e-mail deadline reminders («Fristpåminnelser på e-post») on /frister/ or /konto/, and checks which deadlines are met or «Over fristen». Use when someone asks what is due, when the next deadline is, how to get e-mail reminders before tax or VAT deadlines, whether they have missed one, or why a deadline shows no status.
 pages: /frister/ /
 skill: myntos-frister
 ---
@@ -21,7 +21,8 @@ nothing at all where it cannot know.
 - «Når er neste mva-frist?»
 - «Har vi glemt å sende noe?»
 - «Hvorfor står det ingen status på forskuddsskatten?»
-- "Where do I see my tax deadlines in Myntos?"
+- «Kan jeg få e-postpåminnelse før mva-frist, skattemelding eller forskuddsskatt?»
+- "Where do I see my tax deadlines and enable deadline email reminders in Myntos?"
 
 ## Before they start
 
@@ -63,8 +64,10 @@ it is registered for VAT, both on the company page.
    «Hent frister fra Skatteetaten» at the top right to fetch the company's
    official deadlines directly from Skatteetaten (including any granted
    extensions). Skatteetaten's date overrides the calculated date and marks the
-   row «Skatteetaten». Without a systembruker, follow «Altinn-tilkobling» at
-   the bottom to set one up.
+   row «Skatteetaten». If Skatteetaten only gives some of its deadlines, a line
+   on the page says which part is missing, and those dates are the calculated
+   ones. Without a systembruker, follow «Altinn-tilkobling» at the bottom to set
+   one up.
 5. Click «Meldinger og krav →» at the top right (or «Meldinger og krav» at the
    bottom) to view Altinn messages and open claims with Skatteetaten.
 6. Met deadlines from the past are left out; a missed one stays at the top
@@ -86,6 +89,7 @@ it is registered for VAT, both on the company page.
 | «Over fristen» on a VAT return they sent from another program | The period is inside the books in Myntos and nothing was filed from Myntos | Record it on the VAT return page, and the row goes: [Mark a VAT period as filed from another program](https://myntos.no/llms/help/vat/mark-a-termin-filed-in-another-program.md) |
 | «Over fristen» on an A-melding they sent from another program | A posted payroll run exists for that month in Myntos, and nothing was filed from Myntos or confirmed via A07 yet | Open «A-melding» (`/amelding/`) and click «Hent A07 fra Skatteetaten» to confirm past months automatically, or click «Marker som sendt fra annet program» to clear it manually: [Submit A-melding, check A03 payment info, and reconcile A07](https://myntos.no/llms/help/payroll/submit-a-melding-and-reconcile.md) |
 | No status on a VAT return, with «Perioden er fra før regnskapet i Myntos begynner» | The period is from before the books in Myntos, so the old program may have sent it | Nothing, if it was sent. To have it shown as met, mark it the same way |
+| No status on a row marked «Skatteetaten», with «Står på Skatteetatens liste over frister som er gått ut» | Skatteetaten lists the deadline, but does not tell Myntos whether it was met | Nothing, if it was delivered. If unsure, check on skatteetaten.no |
 | No status on the forskuddsskatt | Myntos does not see payments to Skatteetaten, and the amount is Skatteetaten's | Check the amount and the KID in Skatteetaten's letter or on skatteetaten.no. If the company has no forskuddsskatt, there is nothing to pay |
 | «Over fristen» on «Årsregnskapet for …» | Enhetsregisteret had not received the year's accounts when Myntos last asked, after the deadline. The date it asked is under the table | Send the accounts to Regnskapsregisteret. The row goes once the register lists them |
 | «Myntos viser foreløpig bare mva-fristene for organisasjonsformen …» | Myntos lists the yearly deadlines only for AS, ASA and ENK so far | The skattemelding and other yearly deadlines for that form are not here; check them with Skatteetaten |
@@ -102,6 +106,13 @@ it is registered for VAT, both on the company page.
   (e.g. «Flyttet fra 31. jan. 2027 (søndag)») on both the overview card and
   `/frister/`. Annual accounts (`Årsregnskapet`) to Brønnøysundregistrene stay
   fixed on 31 July even on weekends because late fees start on 1 August.
+- You can turn on **«Fristpåminnelser på e-post»** on either «Frister»
+  (`https://myntos.no/frister/`) or «Din konto» (`https://myntos.no/konto/`).
+  Reminders are opt-in, sent from Myntos's EEA mail transport
+  (`post.myntos.no`) without sensitive ledger figures, only fire for
+  **unfulfilled** upcoming deadlines (including MVA, A-melding, Skattemelding,
+  Årsregnskap, Aksjonærregisteroppgave, and `Forskuddsskatt`), and carry a
+  1-click unsubscribe link in every e-mail.
 - You can subscribe to your company's deadlines in Apple Calendar, Google
   Calendar, or Outlook from the «Abonner i kalender (.ics)» card below the
   table.

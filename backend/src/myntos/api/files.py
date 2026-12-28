@@ -6,6 +6,7 @@ import re
 import unicodedata
 from typing import Literal
 
+from fastapi import UploadFile
 from fastapi.responses import Response
 
 FILE_SECURITY_HEADERS: dict[str, str] = {
@@ -16,7 +17,27 @@ FILE_SECURITY_HEADERS: dict[str, str] = {
 _SAFE_CHAR_RE = re.compile(r"[^A-Za-z0-9._ -]")
 _WHITESPACE_RE = re.compile(r"\s+")
 _MAX_FILENAME_LEN = 120
+_UPLOAD_CHUNK_BYTES = 64 * 1024
 _NORWEGIAN_MAP = str.maketrans({"æ": "ae", "ø": "o", "å": "a", "Æ": "Ae", "Ø": "O", "Å": "A"})
+
+
+async def read_upload_capped(upload: UploadFile, *, max_bytes: int) -> bytes:
+    """Read at most ``max_bytes + 1`` bytes from ``upload`` in fixed chunks.
+
+    Stopping one byte past ``max_bytes`` lets downstream domain validators emit
+    their exact localized 413/422 refusal while preventing an oversized upload
+    from buffering unbounded RAM.
+    """
+    limit = max_bytes + 1
+    chunks: list[bytes] = []
+    total = 0
+    while total < limit:
+        chunk = await upload.read(min(_UPLOAD_CHUNK_BYTES, limit - total))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    return b"".join(chunks)
 
 
 def safe_download_filename(filename: str | None, *, fallback: str = "dokument") -> str:

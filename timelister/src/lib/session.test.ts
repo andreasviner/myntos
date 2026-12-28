@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { safeNext, safeRedirectPath } from './session';
+import { safeLoginContinuePath, safeNext, safeRedirectPath } from './session';
 
 describe('safeNext / safeRedirectPath (timelister)', () => {
   it('accepts safe relative paths on the portal origin', () => {
@@ -37,6 +37,14 @@ describe('safeNext / safeRedirectPath (timelister)', () => {
       expect(safeRedirectPath(bad)).toBe('/');
     }
     expect(safeRedirectPath('https://evil.example', '/ki/')).toBe('/ki/');
+  });
+
+  it('prevents self-redirect loops back onto /logg-inn in safeLoginContinuePath', () => {
+    expect(safeLoginContinuePath('/ki/')).toBe('/ki/');
+    expect(safeLoginContinuePath('/logg-inn/')).toBe('/');
+    expect(safeLoginContinuePath('/logg-inn')).toBe('/');
+    expect(safeLoginContinuePath('/LOGG-INN/?neste=%2Fki%2F')).toBe('/');
+    expect(safeLoginContinuePath('//evil.example/steal')).toBe('/');
   });
 });
 
@@ -100,15 +108,18 @@ describe('requirePortalContext (timelister)', () => {
     });
   });
 
-  it('clears auth state, forgets company name, and redirects on 401', async () => {
+  it('clears auth state, logos, idempotency keys, error reporting, forgets company name, and redirects on 401', async () => {
     const { map, storage } = setupStorage({
       'myntos.timelister.company': JSON.stringify({ id: 9, name: 'Test AS', verified: true }),
+    });
+    const sess = setupStorage({
+      'myntos.logo.9': '{"v":"1","d":"data:image/png;base64,AA=="}',
     });
     const dataset: Record<string, string> = { auth: 'inn' };
     const replace = vi.fn();
     vi.stubGlobal('window', {
       localStorage: storage,
-      sessionStorage: setupStorage({}).storage,
+      sessionStorage: sess.storage,
       location: { pathname: '/ki/', search: '', replace },
       addEventListener: vi.fn(),
     });
@@ -117,21 +128,35 @@ describe('requirePortalContext (timelister)', () => {
       getElementById: () => null,
       addEventListener: vi.fn(),
     });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ detail: 'Ikke innlogget' }), {
-          status: 401,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      ),
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: 'Ikke innlogget' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
     );
+    vi.stubGlobal('fetch', fetchMock);
     vi.resetModules();
+
+    const { prepareIdempotency } = await import('./idempotency');
+    const { setClientErrorReportingEnabled, reportClientError } = await import('./clienterrors');
+    setClientErrorReportingEnabled(true);
+    const beforeIdemp = prepareIdempotency('/api/v1/companies/9/timelister/meg/registreringer', {
+      method: 'POST',
+      body: '{"hours":"7.5"}',
+    });
 
     const { requirePortalContext } = await import('./session');
     await expect(requirePortalContext()).resolves.toBeNull();
     expect(replace).toHaveBeenCalledWith('/logg-inn/?neste=%2Fki%2F');
     expect(dataset.auth).toBeUndefined();
+    expect(sess.map.has('myntos.logo.9')).toBe(false);
+    reportClientError('caught_error', new Error('after-401'));
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/klientfeil'))).toBe(false);
+    const afterIdemp = prepareIdempotency('/api/v1/companies/9/timelister/meg/registreringer', {
+      method: 'POST',
+      body: '{"hours":"7.5"}',
+    });
+    expect(afterIdemp.key).not.toBe(beforeIdemp.key);
     expect(JSON.parse(map.get('myntos.timelister.company') ?? '{}')).toEqual({
       id: 9,
       name: '',
@@ -161,7 +186,17 @@ describe('requirePortalContext (timelister)', () => {
     vi.resetModules();
 
     const { clearPortalSessionState } = await import('./session');
+    const { prepareIdempotency } = await import('./idempotency');
+    const firstIdemp = prepareIdempotency('/api/v1/companies/9/timelister/meg/registreringer', {
+      method: 'POST',
+      body: '{"hours":"7.5"}',
+    });
     clearPortalSessionState({ keepPendingInvite: true });
+    const afterClearIdemp = prepareIdempotency('/api/v1/companies/9/timelister/meg/registreringer', {
+      method: 'POST',
+      body: '{"hours":"7.5"}',
+    });
+    expect(afterClearIdemp.key).not.toBe(firstIdemp.key);
     expect(local.map.has('myntos.timelister.company')).toBe(false);
     expect(local.map.has('myntos_hide_agent_invite_warning:42')).toBe(false);
     expect(local.map.get('myntos.theme')).toBe('dark');

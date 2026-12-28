@@ -1,0 +1,774 @@
+/* --------------------------------------------------------------------------
+   Analyse (/analyse/): KI-input med interaktive grafer øverst, deretter
+   «Dyp analyse» og «KI-revisor», etterfulgt av «Nøkkeltall» med faste
+   standardgrafer, fordeling og linjene bak tallene.
+
+   Skriptet i lib/analyse_page/ bygger det meste av innholdet, og en sides
+   egen <style> når aldri script-bygde noder. Derfor står alt her med an-.
+   ----------------------------------------------------------------------- */
+
+.an-page {
+  --an-press: 2.4rem;
+}
+
+@media (pointer: coarse), (max-width: 46rem) {
+  .an-page {
+    --an-press: 2.75rem;
+  }
+
+  .an-page :is(.btn, .btn-danger-link) {
+    min-height: var(--an-press);
+  }
+}
+
+/* --- Topptekst og seksjonshoder ------------------------------------------ */
+
+.an-head {
+  display: block;
+  margin-bottom: 1.5rem;
+}
+
+.an-head h1 {
+  margin: 0;
+}
+
+.an-head p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.55rem;
+  margin: 0.3rem 0 0;
+  font-size: 0.94rem;
+  color: var(--muted);
+}
+
+.an-head-dot {
+  opacity: 0.55;
+}
+
+.an-page h2 {
+  margin: 0;
+  font-size: 1.32rem;
+  font-weight: 720;
+  letter-spacing: -0.02em;
+  color: var(--fg-strong);
+}
+
+.an-page :is(h3, h4, h5, h6) {
+  margin: 0;
+  font-family: var(--font-display);
+  color: var(--fg-strong);
+}
+
+.an-section {
+  margin-top: clamp(2.25rem, 4vw, 3.25rem);
+}
+
+.an-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  margin-bottom: 1.15rem;
+}
+
+.an-section-head .card-hint {
+  margin: 0.25rem 0 0;
+}
+
+.an-reuse-note {
+  font-size: 0.88rem;
+}
+
+.an-quiet {
+  font-size: 0.92rem;
+}
+
+.btn-link.an-quiet {
+  min-height: var(--an-press);
+}
+
+/* --- 1. KI-input og samtale over feltet ---------------------------------- */
+
+.an-ask {
+  padding: 1.5rem 1.75rem;
+}
+
+.an-ask-head {
+  margin-bottom: 1rem;
+}
+
+.an-ask-label {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 1.28rem;
+  font-weight: 720;
+  letter-spacing: -0.02em;
+  color: var(--fg-strong);
+}
+
+.an-ask-sub {
+  margin: 0.28rem 0 0;
+  max-width: 62ch;
+}
+
+.an-talk {
+  margin: 0 0 1.35rem;
+  padding: 0.85rem 0 0;
+  border-top: 1px solid var(--border);
+}
+
+.an-talk .ki-conversation-head {
+  margin-bottom: 0.85rem;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.an-talk .chat-chart-card {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.an-ask .ki-input-box {
+  border-radius: var(--radius);
+  border-color: var(--border-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.an-ask .ki-input-box:focus-within {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 3px var(--accent-soft),
+    var(--shadow);
+}
+
+:root[data-theme='dark'] .an-ask .ki-input-box {
+  background: var(--bg);
+}
+
+#an-question {
+  min-height: 4.1rem;
+  max-height: 12rem;
+  padding: 0.9rem 1.05rem 0.55rem;
+  font-size: 1.02rem;
+  line-height: 1.5;
+  resize: none;
+}
+
+.an-ask .ki-input-bar {
+  padding: 0.45rem 0.65rem 0.55rem;
+}
+
+.an-ask-said {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.6rem;
+  margin: 0.75rem 0 0;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+
+.an-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.an-row-label {
+  margin-right: 0.2rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.an-choice {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 2.15rem;
+  padding: 0.34rem 0.85rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  font: inherit;
+  font-size: 0.88rem;
+  line-height: 1.3;
+  text-align: left;
+  color: var(--fg);
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.an-choice:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.an-choice[aria-pressed='true'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  font-weight: 650;
+  color: var(--accent);
+}
+
+.an-choice-add {
+  border-style: dashed;
+}
+
+@media (max-width: 46rem) {
+  .an-ask {
+    padding: 1.2rem;
+  }
+
+  .an-choice {
+    min-height: var(--an-press);
+  }
+}
+
+/* --- 2. Dyp analyse og KI-revisor ---------------------------------------- */
+
+.an-helpers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+}
+
+.an-page .an-helpers > .card {
+  margin: 0;
+}
+
+@media (min-width: 60rem) {
+  .an-helpers {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .an-helper-top {
+    min-height: 9.75rem;
+  }
+}
+
+.an-helper {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+  padding: 1.45rem 1.6rem;
+}
+
+.an-helper-top {
+  display: grid;
+  grid-template-columns: 10.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: 1.35rem;
+}
+
+.an-helper-scene {
+  padding: 0.55rem 0.65rem 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 4px);
+  background: var(--surface-2);
+}
+
+@media (max-width: 38rem) {
+  .an-helper-top {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.85rem;
+  }
+
+  .an-helper-scene {
+    width: 10.5rem;
+  }
+}
+
+.an-helper-text h3 {
+  font-size: 1.2rem;
+  font-weight: 720;
+  letter-spacing: -0.015em;
+}
+
+.an-helper-text p {
+  margin: 0.4rem 0 0;
+  font-size: 0.95rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.an-helper-safe {
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.an-helper-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding-top: 1.05rem;
+  border-top: 1px solid var(--border);
+}
+
+.an-helper-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.85rem;
+}
+
+.an-helper-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1.25rem;
+  width: 100%;
+}
+
+.an-helper-period {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+}
+
+.an-helper-period span {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.an-helper-period select {
+  width: auto;
+  min-width: 9.5rem;
+  max-width: 100%;
+  padding-block: 0.44rem;
+  font-size: 0.9rem;
+}
+
+.an-helper .ki-picker > .ki-level {
+  margin-top: 0;
+}
+
+.an-helper-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.an-helper-working {
+  display: grid;
+  justify-items: start;
+  gap: 0.9rem;
+}
+
+.an-helper-progress {
+  width: 100%;
+}
+
+.an-notices p {
+  margin: 0;
+}
+
+.an-helper .status {
+  margin: 0;
+}
+
+/* Forbeholdet skal være tydelig og lett å lese uten å ta over kortet. */
+.an-auditor-note {
+  margin: 0.15rem 0 0;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* --- 3. Nøkkeltall: periodevelger, filtre og KPI-kort -------------------- */
+
+.an-nokkeltall {
+  padding-top: 2rem;
+  border-top: 1px solid var(--border);
+}
+
+.an-filters {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.an-nokkeltall-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.9rem 1.5rem;
+}
+
+.an-nokkeltall-head .card-hint {
+  margin: 0.25rem 0 0;
+}
+
+.an-filter-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.15rem;
+}
+
+.an-topic-fold {
+  margin-top: 0;
+}
+
+.an-segments {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-self: start;
+  gap: 0.18rem;
+  padding: 0.22rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius-small) + 0.18rem);
+  background: var(--surface-2);
+}
+
+.an-segment {
+  min-height: 2.05rem;
+  padding: 0.3rem 0.82rem;
+  border: 0;
+  border-radius: calc(var(--radius-small) - 2px);
+  background: none;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background-color 130ms ease,
+    color 130ms ease,
+    box-shadow 130ms ease;
+}
+
+.an-segment:hover {
+  color: var(--fg);
+}
+
+.an-segment[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: var(--shadow);
+}
+
+@media (max-width: 38rem) {
+  .an-nokkeltall-head .an-segments {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .an-segment {
+    min-height: calc(var(--an-press) - 0.25rem);
+    padding-inline: 0.45rem;
+  }
+}
+
+.an-panel {
+  padding: 1.1rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.an-panel > :last-child {
+  margin-bottom: 0;
+}
+
+.an-own-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem 1rem;
+}
+
+.an-own-dates .field {
+  flex: 0 1 12rem;
+  margin: 0;
+}
+
+.an-problem-text {
+  margin: 0.75rem 0 0;
+  color: var(--danger);
+}
+
+#an-older-years {
+  margin-top: 1rem;
+}
+
+.an-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  min-height: 2.15rem;
+  padding: 0.32rem 0.7rem 0.32rem 0.88rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 650;
+  line-height: 1.3;
+  text-align: left;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.an-chip:hover {
+  border-color: var(--accent);
+}
+
+.an-chip-kind {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.an-cross {
+  flex: none;
+  width: 0.78rem;
+  height: 0.78rem;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.an-option-group {
+  margin-top: 1rem;
+}
+
+.an-option-title {
+  margin: 0 0 0.45rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+/* --- Små merker ---------------------------------------------------------- */
+
+.an-tag {
+  display: inline-block;
+  padding: 0.1rem 0.55rem;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-pill);
+  background: var(--gold-soft);
+  font-size: 0.8rem;
+  font-weight: 650;
+  line-height: 1.5;
+  white-space: nowrap;
+  color: var(--gold-ink);
+}
+
+.an-tag-quiet {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* --- 4. Verdt en titt ---------------------------------------------------- */
+
+.an-attention-card {
+  padding: 0.25rem 1.5rem 1.15rem;
+}
+
+.an-attention-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.an-attention {
+  padding: 1.05rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.an-attention:first-child {
+  border-top: 0;
+}
+
+.an-attention > p {
+  max-width: 56rem;
+  margin: 0.3rem 0 0;
+}
+
+.an-attention[data-settled] {
+  color: var(--muted);
+}
+
+.an-attention-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+}
+
+.an-attention-head :is(h3, h6) {
+  overflow-wrap: anywhere;
+  font-size: 1.02rem;
+  font-weight: 650;
+}
+
+.an-attention-amount {
+  margin-left: auto;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 36rem) {
+  .an-attention-card {
+    padding: 0.25rem 1.1rem 1rem;
+  }
+
+  .an-attention-amount {
+    margin-left: 0;
+  }
+}
+
+.an-attention-actions {
+  margin-top: 0.75rem;
+}
+
+.an-attention-said {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 0.9rem;
+}
+
+.an-attention-said:empty {
+  display: none;
+}
+
+.an-alike,
+.an-vouchers {
+  font-size: 0.92rem;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+
+.an-document {
+  display: grid;
+  gap: 1.25rem 2rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px dashed var(--border-strong);
+}
+
+@media (min-width: 60rem) {
+  .an-document {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  }
+}
+
+.an-document-file,
+.an-document-form {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+  min-width: 0;
+}
+
+.an-document-name {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.an-reasons {
+  padding-left: 1.2rem;
+}
+
+.an-document-form > .btn-link {
+  justify-self: start;
+}
+
+.an-document-line {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  align-items: end;
+  gap: 0.5rem;
+  padding: 0.6rem 0;
+}
+
+.an-document-line + .an-document-line {
+  border-top: 1px solid var(--border);
+}
+
+.an-document-line label > span {
+  display: block;
+  margin-bottom: 0.2rem;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+.an-document-line .btn-danger-link {
+  min-height: 2.75rem;
+}
+
+@media (max-width: 46rem) {
+  .an-document-line {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .an-document-line label:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .an-document-line .btn-danger-link {
+    justify-self: start;
+  }
+}
+
+.an-document-sum {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Slett KI-analysene -------------------------------------------------- */
+
+.an-delete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem 2rem;
+  margin-top: clamp(2.5rem, 5vw, 3.5rem);
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.an-delete-copy {
+  max-width: 48rem;
+}
+
+.an-page .an-delete h2 {
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.an-delete .card-hint {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+}
+
+.an-delete-confirm,
+.an-delete .status {
+  flex-basis: 100%;
+  margin: 0;
+}

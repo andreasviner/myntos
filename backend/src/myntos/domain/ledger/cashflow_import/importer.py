@@ -213,6 +213,7 @@ async def _evaluate_and_book_candidates(
             all_segment_types=all_segment_types,
             active_account_types=active_acct_types,
             segments=segments,
+            organisation_form=company.organisation_form,
         )
 
         def _err(

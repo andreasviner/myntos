@@ -175,7 +175,7 @@ export function renderPayment(ctx: FakturaContext, item: Faktura): void {
     amount.className = 'amount';
     amount.textContent = formatMoney(payment.amount, item.currency_code);
     li.append(amount, paymentEntrySummary(item, payment));
-    if (ctx.state.mayWrite && isReversiblePayment(payment)) {
+    if (ctx.state.mayWriteBooks && isReversiblePayment(payment)) {
       const revBtn = button(t('Reverser', 'Reverse'), () =>
         void undoPayment(ctx, item, payment.voucher_id, ctx.dom.paymentStatus, revBtn),
       );
@@ -194,10 +194,10 @@ export function renderPayment(ctx: FakturaContext, item: Faktura): void {
   );
   show(el('#payment-fx-row'), isForeign);
 
-  const open = ctx.state.mayWrite && owing(item);
+  const open = ctx.state.mayWriteBooks && owing(item);
   show(ctx.dom.paymentForm, open);
   show(el('#payment-closed'), !open);
-  show(ctx.dom.paymentUnpayBtn, !open && canMarkInvoiceUnpaid(item, ctx.state.mayWrite));
+  show(ctx.dom.paymentUnpayBtn, !open && canMarkInvoiceUnpaid(item, ctx.state.mayWriteBooks));
   if (item.payment_state === 'delvis_betalt' || item.payment_state === 'ubetalt') {
     el('#payment-amount-hint').textContent = isForeign
       ? t(
@@ -411,7 +411,7 @@ export async function unpayInvoice(ctx: FakturaContext,
   statusTarget: HTMLParagraphElement,
   trigger?: HTMLButtonElement,
 ): Promise<void> {
-  if (!canMarkInvoiceUnpaid(item, ctx.state.mayWrite)) return;
+  if (!canMarkInvoiceUnpaid(item, ctx.state.mayWriteBooks)) return;
   const num = item.document_number ?? '';
   const prompt =
     item.payments.length === 1

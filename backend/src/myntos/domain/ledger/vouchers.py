@@ -40,6 +40,7 @@ from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from myntos.domain._sql import escape_like, ilike_pattern
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.ledger import service as ledger_service
@@ -181,14 +182,14 @@ def _filtered(
         )
     if search:
         cleaned_search = search.strip()
-        pattern = f"%{cleaned_search}%"
+        pattern = ilike_pattern(cleaned_search)
         search_clauses = [
-            Transaction.description.ilike(pattern),
-            Transaction.transaction_id.ilike(pattern),
+            Transaction.description.ilike(pattern, escape="\\"),
+            Transaction.transaction_id.ilike(pattern, escape="\\"),
             select(TransactionLine.id)
             .where(
                 TransactionLine.transaction_pk == Transaction.id,
-                TransactionLine.description.ilike(pattern),
+                TransactionLine.description.ilike(pattern, escape="\\"),
             )
             .exists(),
         ]
@@ -199,8 +200,10 @@ def _filtered(
         if len(ref_parts) == 2 and ref_parts[0].isalnum():
             search_clauses.append(
                 and_(
-                    Journal.journal_id.ilike(ref_parts[0]),
-                    Transaction.transaction_id.ilike(f"%{ref_parts[1].strip()}%"),
+                    Journal.journal_id.ilike(escape_like(ref_parts[0]), escape="\\"),
+                    Transaction.transaction_id.ilike(
+                        ilike_pattern(ref_parts[1].strip()), escape="\\"
+                    ),
                 )
             )
         query = query.where(or_(*search_clauses))

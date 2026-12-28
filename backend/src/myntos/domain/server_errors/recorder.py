@@ -328,7 +328,7 @@ class ErrorRecorder(logging.Handler):
 
     ``emit`` may run on any thread (work handed to ``asyncio.to_thread`` logs
     too), so the pending counts sit behind a lock of their own, which
-    :meth:`take` and :meth:`put_back` share.
+    :meth:`take` and :meth:`put_back_with_retry_cap` share.
     """
 
     def __init__(self) -> None:
@@ -376,12 +376,6 @@ class ErrorRecorder(logging.Handler):
             self._pending.clear()
             self._client_pending.clear()
         return taken
-
-    def put_back(self, occurrences: list[Occurrence]) -> None:
-        """Return what could not be stored, counted together with anything newer."""
-        with self._pending_lock:
-            for seen in occurrences:
-                self._add(replace(seen))
 
     def mark_stored(self, fingerprints: list[str]) -> None:
         """Clear retry counters for fingerprints that were persisted successfully."""

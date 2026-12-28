@@ -86,6 +86,41 @@ async def approve_claim(
                 f"krav nr. {claim.claim_number} omfattes av attesteringsregel «{matched.name}» "
                 "og må godkjennes via attestering i stedet for direkte godkjenning"
             )
+        if approved_by_user_id is not None:
+            claimant_user_id: int | None = None
+            if claim.employee_id is not None:
+                from myntos.domain.lonn.models import Employee
+
+                claimant_user_id = await db.scalar(
+                    select(Employee.user_id).where(
+                        Employee.id == claim.employee_id,
+                        Employee.company_id == company.id,
+                    )
+                )
+            else:
+                claimant_user_id = claim.created_by_user_id
+            if claimant_user_id == approved_by_user_id:
+                from myntos.domain.identity.access import Permission, has_permission
+                from myntos.domain.identity.errors import PermissionDeniedError
+                from myntos.domain.identity.models import CompanyMembership, User
+
+                other_managers = list(
+                    await db.scalars(
+                        select(CompanyMembership)
+                        .join(User, User.id == CompanyMembership.user_id)
+                        .where(
+                            CompanyMembership.company_id == company.id,
+                            CompanyMembership.user_id != approved_by_user_id,
+                            User.is_active.is_(True),
+                            User.deleted_at.is_(None),
+                        )
+                    )
+                )
+                if any(has_permission(m.role, Permission.LEDGER_CLOSE) for m in other_managers):
+                    raise PermissionDeniedError(
+                        "du kan ikke godkjenne ditt eget reise- eller utleggskrav når "
+                        "selskapet har en annen leder"
+                    )
     if ClaimType(claim.claim_type) is ClaimType.KJOREBOK:
         await _enforce_enk_km_cap(db, company, claim)
 

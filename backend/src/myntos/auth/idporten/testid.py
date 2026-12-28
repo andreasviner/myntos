@@ -110,7 +110,9 @@ async def headless_login(
         login_hint=f"testid:{pid}_{acr}",
     )
 
-    async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as http:
+    async with httpx.AsyncClient(
+        timeout=_HTTP_TIMEOUT, trust_env=False, follow_redirects=False
+    ) as http:
         try:
             # Deliberately not followed: the redirect carries the code, and its
             # target is a loopback address with nothing listening on it.

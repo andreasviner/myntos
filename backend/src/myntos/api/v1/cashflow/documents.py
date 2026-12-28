@@ -15,9 +15,10 @@ from myntos.api.deps import (
     Storage,
     key_post,
 )
-from myntos.api.files import FILE_SECURITY_HEADERS, file_response
+from myntos.api.files import FILE_SECURITY_HEADERS, file_response, read_upload_capped
 from myntos.domain.bilag import derived
 from myntos.domain.bilag import service as bilag_service
+from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import service as ledger_service
 
@@ -76,7 +77,7 @@ async def upload_document(
     transaction = await ledger_service.get_voucher(
         db, company=context.company, voucher_pk=voucher_id
     )
-    content = await file.read()
+    content = await read_upload_capped(file, max_bytes=MAX_ATTACHMENT_BYTES)
     attachment = await bilag_service.attach_document(
         db,
         storage,

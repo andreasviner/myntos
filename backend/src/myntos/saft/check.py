@@ -788,7 +788,3 @@ def check(audit: AuditFile) -> list[Finding]:
             )
 
     return findings
-
-
-def blocking(findings: list[Finding]) -> list[Finding]:
-    return [finding for finding in findings if finding.severity is Severity.FEIL]

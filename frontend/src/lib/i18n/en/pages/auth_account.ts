@@ -7,45 +7,12 @@
  */
 
 import type { PatternRule, TranslationBundle } from '../../types';
-
-const NB_MONTHS: Readonly<Record<string, string>> = {
-  'jan.': 'Jan',
-  'feb.': 'Feb',
-  'mar.': 'Mar',
-  'apr.': 'Apr',
-  mai: 'May',
-  'jun.': 'Jun',
-  'jul.': 'Jul',
-  'aug.': 'Aug',
-  'sep.': 'Sep',
-  'okt.': 'Oct',
-  'nov.': 'Nov',
-  'des.': 'Dec',
-  januar: 'January',
-  februar: 'February',
-  mars: 'March',
-  april: 'April',
-  juni: 'June',
-  juli: 'July',
-  august: 'August',
-  september: 'September',
-  oktober: 'October',
-  november: 'November',
-  desember: 'December',
-};
-
-function nbDateToEn(raw: string): string {
-  return raw
-    .replace(
-      /(^|[\s,(])(\d{1,2})\.\s+(jan\.|feb\.|mar\.|apr\.|mai|jun\.|jul\.|aug\.|sep\.|okt\.|nov\.|des\.|januar|februar|mars|april|juni|juli|august|september|oktober|november|desember)\s+(\d{4})(?=$|[\s,.)])/gi,
-      (_m, lead: string, day: string, mon: string, year: string) =>
-        `${lead}${day} ${NB_MONTHS[mon.toLowerCase()] ?? mon} ${year}`,
-    )
-    .replace(/\s+kl\.\s+/g, ', ');
-}
+import { nbDateToEn } from '../helpers';
 
 const ROLE_ACTION_EN: Readonly<Record<string, string>> = {
   'føre egne timer og bruke ansattportalen': 'log your own hours and use the employee portal',
+  'lage fakturaer og tilbud': 'create invoices and quotes',
+  'lage tilbud og ordrebekreftelser': 'create quotes and order confirmations',
   'se og gjennomgå regnskapet': 'view and review the books',
   'se regnskapet': 'view the books',
   'administrere og føre regnskapet': 'manage and keep the books',
@@ -84,13 +51,13 @@ const PATTERNS: readonly PatternRule[] = [
   // Invitations on /invitasjon/
   {
     pattern:
-      /^Du er invitert til å (føre egne timer og bruke ansattportalen|se og gjennomgå regnskapet|se regnskapet|administrere og føre regnskapet|føre regnskapet) for (.+)$/,
+      /^Du er invitert til å (føre egne timer og bruke ansattportalen|lage fakturaer og tilbud|lage tilbud og ordrebekreftelser|se og gjennomgå regnskapet|se regnskapet|administrere og føre regnskapet|føre regnskapet) for (.+)$/,
     replace: (_m, action, company) =>
       `You are invited to ${ROLE_ACTION_EN[action] ?? action} for ${company}`,
   },
   {
     pattern:
-      /^(.+) har invitert deg til å (føre egne timer og bruke ansattportalen|se og gjennomgå regnskapet|se regnskapet|administrere og føre regnskapet|føre regnskapet) for (.+)$/,
+      /^(.+) har invitert deg til å (føre egne timer og bruke ansattportalen|lage fakturaer og tilbud|lage tilbud og ordrebekreftelser|se og gjennomgå regnskapet|se regnskapet|administrere og føre regnskapet|føre regnskapet) for (.+)$/,
     replace: (_m, who, action, company) =>
       `${who} invited you to ${ROLE_ACTION_EN[action] ?? action} for ${company}`,
   },
@@ -251,7 +218,6 @@ const PATTERNS: readonly PatternRule[] = [
 const bundle: TranslationBundle = {
   exact: {
     // --- /bekreft-epost/ ---
-    'Ugyldig videresendingslenke fra serveren.': 'Invalid redirect URL from the server.',
     'Ugyldig OAuth-klient eller uregistrert tilbakekoblingsadresse.':
       'Invalid OAuth client or unregistered callback URL.',
     'Du logger inn med BankID.': 'You sign in with BankID.',
@@ -356,7 +322,6 @@ const bundle: TranslationBundle = {
     Invitasjon: 'Invitation',
     'Velkommen til Myntos': 'Welcome to Myntos',
     'Rollen din': 'Your role',
-    Til: 'To',
     'Sendt til': 'Sent to',
     'Gjelder til': 'Valid until',
     'Jeg har konto': 'I already have an account',
@@ -386,20 +351,38 @@ const bundle: TranslationBundle = {
       'We could not reach Myntos right now. Please try again in a moment.',
     'Myntos er et norsk regnskapsprogram. Slik får du tilgang til dette regnskapet.':
       'Myntos is a Norwegian accounting platform. Here is how to get access to these books.',
+    'Slik får du tilgang til fakturaer, tilbud, kunder og produkter.':
+      'Here is how to get access to invoices, quotes, customers, and products.',
+    'Slik får du tilgang til tilbud, ordrebekreftelser, kunder og produkter.':
+      'Here is how to get access to quotes, order confirmations, customers, and products.',
     'Gir deg tilgang til Timelister og Ansattportalen …':
       'Granting you access to Timesheets and the Employee Portal …',
+    'Gir deg tilgang til salg og faktura …': 'Granting you access to sales & invoicing …',
+    'Gir deg tilgang til tilbud og ordrebekreftelser …':
+      'Granting you access to quotes and order confirmations …',
     'Gir deg tilgang til regnskapet …': 'Granting you access to the books …',
     'Sender deg til oversikten …': 'Taking you to the overview …',
+    'Sender deg til faktura …': 'Taking you to invoices …',
+    'Sender deg til tilbud og ordrebekreftelser …': 'Taking you to quotes and order confirmations …',
     'Sender deg til timelister.myntos.no …': 'Taking you to timelister.myntos.no …',
     'Til oversikten': 'Go to overview',
+    'Bytt konto': 'Switch account',
     'administrere og føre regnskapet': 'manage and keep the books',
     'føre egne timer og bruke ansattportalen': 'log your own hours and use the employee portal',
+    'lage fakturaer og tilbud': 'create invoices and quotes',
+    'lage tilbud og ordrebekreftelser': 'create quotes and order confirmations',
     'føre regnskapet': 'keep the books',
     'se og gjennomgå regnskapet': 'view and review the books',
     'se regnskapet': 'view the books',
     'så logg ut og inn igjen med den adressen.': 'so sign out and sign back in with that address.',
     'Ansatt: du kan føre egne timer på timelister.myntos.no og bruke ansatt.myntos.no, uten innsyn i selskapets regnskap eller kollegers lønn':
       'Employee: you can log your own hours on timelister.myntos.no and use ansatt.myntos.no, without access to company accounts or colleagues’ payroll',
+    'Tilbud og ordre: du kan lage og sende tilbud og ordrebekreftelser, administrere kunder og se produktregisteret, uten innsyn i regnskap eller faktura':
+      'Quotes & orders: you can create and send quotes and order confirmations, manage customers, and view the product catalogue, without access to accounting or invoicing',
+    'Salg og faktura: du kan lage og sende fakturaer, kreditnotaer, purringer, faste fakturaer, tilbud og ordrebekreftelser, samt administrere kunder og produkter, uten innsyn i regnskapet':
+      'Sales & invoicing: you can create and send invoices, credit notes, reminders, recurring invoices, quotes, and order confirmations, and manage customers and products, without access to the rest of the books',
+    'Regnskapsfører: full regnskapstilgang inkludert kontoplan og årsavslutning, uten å styre selskapsinnstillinger eller medlemmer':
+      'External accountant: full bookkeeping access including the chart of accounts and year-end closing, without managing company settings or members',
     'Revisor: du kan gjennomgå regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og lese hendelsesloggen, men ikke endre noe':
       'Auditor: you can review the books (incl. payroll and sick leave), export SAF-T, and read the event log, without making changes',
     'Leser: du ser regnskapet, inkludert lønn og sykefravær, men kan ikke endre noe':
@@ -460,9 +443,6 @@ const bundle: TranslationBundle = {
     'Jeg forstår at BankID slutter å virke for kontoen når jeg har valgt passord.':
       'I understand that BankID will stop working for this account once I set a password.',
     'Send lenken': 'Send link',
-    'Velg hvilket språk Myntos skal bruke i grensesnittet, e-poster, feilmeldinger og KI-chat. Valget lagres på kontoen din og følger deg på tvers av enheter og portaler.':
-      'Choose which language Myntos uses for the interface, emails, error messages, and AI chat. Your choice is saved to your account and follows you across devices and portals.',
-    'Språk i Myntos': 'Language in Myntos',
     'Språkinnstillingen er lagret.': 'Language preference saved.',
     'Bokføring i Innboks': 'Booking in Inbox',
     'Som standard velger du fra en forenklet kategoriliste når du bokfører under Innboks. Slår du på dette, velger du i stedet kontonummer direkte fra kontoplanen. Valget følger kontoen din på tvers av selskaper og kan også byttes rett i skjemaet under Innboks.':
@@ -770,6 +750,34 @@ const bundle: TranslationBundle = {
     // --- /konto/ dynamic re-authentication prompts ---
     'Skriv inn passordet ditt for å fortsette.': 'Enter your password to continue.',
     'Skriv inn engangskoden din for å fortsette.': 'Enter your one-time code to continue.',
+
+    // --- /konto/ profile name & email change + /bekreft-epostbytte/ ---
+    'Bekreft ny e-postadresse | Myntos': 'Confirm new email address | Myntos',
+    'Bekrefter ny e-postadresse …': 'Confirming new email address …',
+    'E-postadressen er endret': 'Email address updated',
+    'Kontoen din bruker nå': 'Your account now uses',
+    '. Av sikkerhetshensyn er alle aktive innlogginger avsluttet, slik at du kan logge inn på nytt med den nye adressen.':
+      '. For security, all active sessions have been signed out so you can sign in again with your new address.',
+    'E-postadressen er allerede i bruk': 'Email address already in use',
+    'En annen konto tok i bruk denne e-postadressen før lenken ble bekreftet. Din gamle e-postadresse er uendret.':
+      'Another account claimed this email address before the link was confirmed. Your previous email address is unchanged.',
+    'Den kan være brukt allerede, utløpt etter 24 timer, eller erstattet av en nyere forespørsel. Start et nytt e-postbytte under «Din konto» hvis du fortsatt vil endre adressen.':
+      'It may have already been used, expired after 24 hours, or been replaced by a newer request. Start a new email change under "Your account" if you still want to update your address.',
+    'Endre navn': 'Change name',
+    'Navnet ditt vises i medlemslister og som signatur på bilag du fører. Endringen påvirker bare kontoen din og endrer aldri selskapsnavn.':
+      'Your name is shown in member lists and as the author on vouchers you post. This change only affects your account and never renames any company.',
+    'Vi sender en bekreftelseslenke til den nye adressen og et sikkerhetsvarsel til din nåværende adresse':
+      'We will send a confirmation link to the new address and a security notice to your current address',
+    '. E-postadressen endres først når du klikker på lenken, og da logges alle økter ut slik at du logger inn på nytt med den nye adressen.':
+      '. Your email address only changes once you click the link, at which point all sessions are signed out so you can sign in with the new address.',
+    'Skrev du feil adresse ved registrering, kan du endre den her. Vi sender en bekreftelseslenke til den nye adressen. E-postadressen endres først når du klikker på lenken, og da logges alle økter ut slik at du logger inn på nytt med den nye adressen.':
+      'If you entered the wrong address when signing up, you can change it here. We will send a confirmation link to the new address. Your email address only changes once you click the link, at which point all sessions are signed out so you can sign in with the new address.',
+    'Ny e-postadresse': 'New email address',
+    'Nåværende passord': 'Current password',
+    'Skriv inn passordet ditt for å bekrefte at det er du som endrer e-postadressen.':
+      'Enter your password to confirm that you are changing the email address.',
+    'For kontoer uten passord (for eksempel Google, Microsoft eller Apple) kreves en fersk innlogging fra de siste 10 minuttene.':
+      'For accounts without a password (such as Google, Microsoft, or Apple), a recent sign-in within the last 10 minutes is required.',
   },
   patterns: PATTERNS,
 };

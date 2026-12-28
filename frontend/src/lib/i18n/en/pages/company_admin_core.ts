@@ -8,6 +8,7 @@
  */
 
 import type { PatternRule, TranslationBundle } from '../../types';
+import { NB_MONTHS, nbDateToEn, translateScaPrefix } from '../helpers';
 
 const ALTINN_RESOURCE_LABELS_EN: Readonly<Record<string, string>> = {
   'Aksjonærregisteroppgaven (RF-1086)': 'Shareholder register return (RF-1086)',
@@ -35,42 +36,6 @@ function translateAltinnResourceList(raw: string): string {
     .split(', ')
     .map((item) => ALTINN_RESOURCE_LABELS_EN[item.trim()] ?? item)
     .join(', ');
-}
-
-const NB_MONTHS: Readonly<Record<string, string>> = {
-  'jan.': 'Jan',
-  'feb.': 'Feb',
-  'mar.': 'Mar',
-  'apr.': 'Apr',
-  mai: 'May',
-  'jun.': 'Jun',
-  'jul.': 'Jul',
-  'aug.': 'Aug',
-  'sep.': 'Sep',
-  'okt.': 'Oct',
-  'nov.': 'Nov',
-  'des.': 'Dec',
-  januar: 'January',
-  februar: 'February',
-  mars: 'March',
-  april: 'April',
-  juni: 'June',
-  juli: 'July',
-  august: 'August',
-  september: 'September',
-  oktober: 'October',
-  november: 'November',
-  desember: 'December',
-};
-
-function nbDateToEn(raw: string): string {
-  return raw
-    .replace(
-      /(^|[\s,(])(\d{1,2})\.\s+(jan\.|feb\.|mar\.|apr\.|mai|jun\.|jul\.|aug\.|sep\.|okt\.|nov\.|des\.|januar|februar|mars|april|juni|juli|august|september|oktober|november|desember)\s+(\d{4})(?=$|[\s,.)])/gi,
-      (_m, lead: string, day: string, mon: string, year: string) =>
-        `${lead}${day} ${NB_MONTHS[mon.toLowerCase()] ?? mon} ${year}`,
-    )
-    .replace(/\s+kl\.\s+/g, ', ');
 }
 
 const REGISTER_FIELDS_EN: Readonly<Record<string, string>> = {
@@ -287,21 +252,6 @@ const PSD2_STATUS_EN: Readonly<Record<string, string>> = {
   'Feilet ved opprettelse': 'Failed on creation',
 };
 
-function translateScaPrefix(prefix: string): string {
-  switch (prefix.trim()) {
-    case 'Banksamtykke opprettet.':
-      return 'Bank consent created.';
-    case 'QR-kode oppdatert.':
-      return 'QR code updated.';
-    case 'Godkjenning startet.':
-      return 'Approval started.';
-    case 'Banken krever BankID for å bekrefte kanselleringen.':
-      return 'The bank requires BankID to confirm the cancellation.';
-    default:
-      return prefix;
-  }
-}
-
 const PATTERNS: readonly PatternRule[] = [
   // --- /organisasjon/#oppsett ---
   {
@@ -514,15 +464,15 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^KI er på for (.+)\. Fjerner du avkrysningen, gjelder det hele programmet for dette selskapet: ingen dokumenter eller bilagsopplysninger sendes til Løynd, KI-chat, lesing av bilag og «Dyp KI-analyse» stopper \(og det som er lest tidligere brukes ikke\), og skjemaene fylles ut av programmets egen lesing av PDF-en\. Innstillingen gjelder bare dette selskapet\. Bytt selskap i toppen av siden for å endre et annet\.$/,
+      /^KI er på for (.+)\. Fjerner du avkrysningen, gjelder det hele programmet for dette selskapet: ingen dokumenter eller bilagsopplysninger sendes til Løynd, KI-chat, lesing av bilag og «Dyp analyse» stopper \(og det som er lest tidligere brukes ikke\), og skjemaene fylles ut av programmets egen lesing av PDF-en\. Innstillingen gjelder bare dette selskapet\. Bytt selskap i toppen av siden for å endre et annet\.$/,
     replace:
-      'AI is on for $1. Unchecking this applies to the entire program for this company: no documents or voucher data are sent to Løynd, AI chat, receipt reading, and "Deep AI analysis" stop (and previously extracted data is not used), and forms are filled using Myntos’s own PDF parsing. This setting applies only to this company. Switch companies at the top of the page to change another.',
+      'AI is on for $1. Unchecking this applies to the entire program for this company: no documents or voucher data are sent to Løynd, AI chat, receipt reading, and "Deep analysis" stop (and previously extracted data is not used), and forms are filled using Myntos’s own PDF parsing. This setting applies only to this company. Switch companies at the top of the page to change another.',
   },
   {
     pattern:
-      /^KI er av for (.+)\. KI-chat, lesing av bilag og «Dyp KI-analyse» er stoppet, og det som eventuelt ble lest tidligere brukes ikke\. Innstillingen gjelder bare dette selskapet\. Bytt selskap i toppen av siden for å endre et annet\.$/,
+      /^KI er av for (.+)\. KI-chat, lesing av bilag og «Dyp analyse» er stoppet, og det som eventuelt ble lest tidligere brukes ikke\. Innstillingen gjelder bare dette selskapet\. Bytt selskap i toppen av siden for å endre et annet\.$/,
     replace:
-      'AI is off for $1. AI chat, receipt reading, and "Deep AI analysis" are stopped, and anything previously extracted is not used. This setting applies only to this company. Switch companies at the top of the page to change another.',
+      'AI is off for $1. AI chat, receipt reading, and "Deep analysis" are stopped, and anything previously extracted is not used. This setting applies only to this company. Switch companies at the top of the page to change another.',
   },
   {
     pattern: /^(Lagret\. )?(.+) deler ingenting med Myntos\.$/,
@@ -631,6 +581,10 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(\d+) bankkontoer \(PSD2\)$/,
     replace: '$1 bank accounts (PSD2)',
+  },
+  {
+    pattern: /^(\d+) bankkontoer \(direkte tilkobling\)$/,
+    replace: '$1 bank accounts (direct connection)',
   },
   {
     pattern: /^(\d+) betalinger venter på BankID$/,
@@ -963,10 +917,6 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^([\d\s\u00a0]+) siste 7 dager$/,
     replace: '$1 in the last 7 days',
-  },
-  {
-    pattern: /^Uke (\d+)$/,
-    replace: 'Week $1',
   },
   {
     pattern: /^Per (.+)$/,
@@ -2024,12 +1974,10 @@ const EXACT: Record<string, string> = {
   'Andel bekreftet': 'Verified share',
   'Totalt (unike brukere)': 'Total (unique users)',
   'Ingen brukere ennå': 'No users yet',
-  'KI-analyse': 'AI analysis',
   Vindu: 'Window',
   Kjøringer: 'Runs',
   'Feil på serveren': 'Server errors',
   'Feil i drift': 'Runtime errors',
-  Kilde: 'Source',
   'Alle kilder': 'All sources',
   Server: 'Server',
   Nettleser: 'Browser',
@@ -2046,7 +1994,6 @@ const EXACT: Record<string, string> = {
   Tilbakemeldinger: 'Feedback',
   'Ikke lest ennå': 'Unread',
   Lest: 'Read',
-  Ferdig: 'Done',
   'Blir ikke gjort': 'Declined',
   'Avsenderen ser statusen med referansen sin. Tilbakemeldinger publiseres aldri offentlig. Har avsenderen lagt igjen e-postadressen sin, kan du sende en takk herfra. Sletting gjøres på maskinen, for eksempel':
     'The sender sees the status using their reference. Feedback is never published publicly. If the sender left their email address, you can send a thank-you from here. Deleting is done on the server, for example',
@@ -2057,12 +2004,9 @@ const EXACT: Record<string, string> = {
   'Alle flater': 'All surfaces',
   Forside: 'Front page',
   'KI-chat': 'AI chat',
-  Hjelp: 'Help',
   Faktura: 'Invoice',
   Bilag: 'Voucher',
   Timelister: 'Timesheets',
-  Ansatt: 'Employee',
-  Søk: 'Search',
   'Søk i spørsmål …': 'Search questions …',
   'Anonyme og maskerte spørsmål fra alle KI-flater i Myntos, uten kobling til selskap eller bruker. Navn, e-post, orgnr, kontonummer, telefonnummer og beløp fjernes før lagring, og spørsmålene slettes automatisk etter 30 dager.':
     'Anonymous, redacted questions from every AI surface in Myntos, with no link to any company or user. Names, emails, organisation numbers, account numbers, phone numbers, and amounts are removed before storage, and questions are deleted automatically after 30 days.',
@@ -2074,13 +2018,11 @@ const EXACT: Record<string, string> = {
   Navigering: 'Navigation',
   Fakturafyll: 'Invoice prefill',
   Tilbudsfyll: 'Quote prefill',
-  Kontantstrøm: 'Cash flow',
   'Manuelt bilag': 'Manual voucher',
   Besvart: 'Answered',
   Diagram: 'Chart',
   Handlingsforslag: 'Action proposal',
   Fakturautkast: 'Invoice draft',
-  Fakturalinjer: 'Invoice lines',
   Bilagsforklaring: 'Voucher note',
   Oppfølging: 'Follow-up',
   'Uten KI': 'Without AI',
@@ -2276,7 +2218,6 @@ const EXACT: Record<string, string> = {
   'Systembruker klar': 'System user ready',
   'Ingen kommende frister': 'No upcoming deadlines',
   'Over fristen': 'Overdue',
-  'Ingen bilag': 'No vouchers',
   Byrå: 'Practice',
   'Delegert klient': 'Delegated client',
   'Allerede i Myntos': 'Already in Myntos',
@@ -2293,6 +2234,58 @@ const EXACT: Record<string, string> = {
   'Ingen åpne': 'None open',
   'Ansatt (kun timelister & ansattportal)': 'Employee (timesheets & employee portal only)',
   'Lås: Ingen': 'Lock: None',
+  // /klienter/#api-nokler: Collapsed multi-client API keys management
+  'API-nøkler på tvers av klienter': 'API keys across clients',
+  'For regnskapskontorer og utviklere: se OAuth- og API-nøkler samlet, eller opprett og stopp selskapsbundne nøkler for flere klienter samtidig. Hver nøkkel gjelder fortsatt bare ett selskap av sikkerhetshensyn.':
+    'For accounting firms and developers: view OAuth and API keys together, or create and stop company-scoped keys across multiple clients at once. Each key remains locked to one company for security.',
+  'Administrer API-nøkler': 'Manage API keys',
+  'Bygger du en egen app med innlogging? Bruk helst':
+    'Building your own app with sign-in? Preferably use',
+  '(en klient, en token-tabell per': '(one client, one token table per',
+  '). Her ser du både OAuth-nøkler og manuelle nøkler samlet, og kan opprette engangsnøkler for skript og integrasjoner i ett steg.':
+    '). Here you can view both OAuth keys and manual keys together, and create one-time connection keys for scripts and integrations in one step.',
+  'Se API-dokumentasjonen': 'View API documentation',
+  'Kontoen din logger inn med BankID og kan ikke opprette nye API-nøkler ennå. Du kan fortsatt se oversikten over selskaper og eventuelle nøkler her.':
+    'Your account signs in with BankID and cannot create new API keys yet. You can still inspect your companies and any existing keys here.',
+  'Henter API-nøkler …': 'Loading API keys …',
+  'Søk etter selskap, org.nr. eller nøkkelnavn': 'Search by company, org. no., or key name',
+  'Søk på selskap, org.nr. eller nøkkel …': 'Search by company, org. no., or key …',
+  'Opprett nøkler for valgte': 'Create keys for selected',
+  'Filter for API-nøkler': 'API key filter',
+  'Aktive nøkler': 'Active keys',
+  'Nøkler av': 'Keys off',
+  'Stopp samlet etter navn:': 'Stop all by key name:',
+  'Bekreft stopp': 'Confirm stop',
+  'Velg alle synlige valgbare selskaper': 'Select all visible eligible companies',
+  'Selskap og API-tilgang': 'Company and API access',
+  Nøkler: 'Keys',
+  'Opprett API-nøkler for valgte klienter': 'Create API keys for selected clients',
+  'Hver nøkkel gjelder bare sitt ene selskap, og kan lese regnskapet og utføre det du velger under, med din tilgang i selskapet.':
+    'Each key applies strictly to its single company and can read the books and perform what you allow below, within your role in that company.',
+  'Hvis nøkkelen brukes av en ekstern KI-modell (som ChatGPT eller Claude), bestemmer modellen selv hvor data sendes. Valget og personvernansvaret ligger hos selskapet.':
+    'If a key is used by an external AI model (such as ChatGPT or Claude), that model decides where data is sent. That choice and privacy responsibility rest with the company.',
+  'Alt som sendes ut av Myntos (som mva-melding og skattemelding) venter alltid på godkjenning, og ingen nøkkel kan flytte penger, endre kontonummer eller styre tilgang.':
+    'Anything sent outside Myntos (such as VAT and tax filings) always waits for approval, and no key can move money, change bank account numbers, or manage access.',
+  'Jeg har lest dette og vil slå på API-nøkler for de valgte selskapene.':
+    'I have read this and want to enable API keys for the selected companies.',
+  'Navn på nøklene': 'Name for the keys',
+  'F.eks. Byrå-API eller Regnskapskontor-synk': 'e.g. Bureau API or Accounting sync',
+  'Samme navn brukes på hver selskapsbundne nøkkel slik at du lett kjenner den igjen og kan stoppe den samlet senere. Navnet vises ved bilag nøkkelen fører.':
+    'The same name is given to each company-scoped key so you can recognize it easily and stop all of them together later. The name is recorded on vouchers posted with the key.',
+  'Hva skal nøklene få gjøre?': 'What should the keys be allowed to do?',
+  'Ser regnskapet og antall i Innboks. PSD2-bankdetaljer og e-postinnhold i Innboks krever egen godkjenning per selskap.':
+    'Reads the books and Inbox counts. PSD2 bank details and Inbox email contents require separate per-company approval.',
+  'Venter alltid på din godkjenning med ID-porten i det enkelte selskapet.':
+    'Always waits for your approval with ID-porten inside each individual company.',
+  'Opprett nøkler': 'Create keys',
+  'Nøklene vises bare denne ene gangen.': 'The keys are shown only this once.',
+  'Hver nøkkel er låst til sitt selskap, virker en gang og må byttes inn mot tilgangs- og fornyelsestoken innen 24 timer. Slett eventuelle nedlastede JSON-filer etter at nøklene er byttet inn.':
+    'Each key is locked to its single company, works once, and must be exchanged for access and refresh tokens within 24 hours. Delete any downloaded JSON files after exchanging the keys.',
+  'Last ned JSON': 'Download JSON',
+  'Slik bytter du inn hver tilkoblingsnøkkel i skriptet ditt':
+    'How to exchange each connection key in your script',
+  'OAuth 2.1': 'OAuth 2.1',
+  'Manage API keys across multiple clients': 'Manage API keys across multiple clients',
 
   // ============================================================================
   // /nytt-selskap/: New company setup wizard
@@ -2367,6 +2360,12 @@ const EXACT: Record<string, string> = {
     'Invite a colleague or accountant (optional)',
   'Vi sender en e-post med en lenke inn i regnskapet. Invitasjonen gjelder bare adressen du skriver inn, så en videresendt lenke er ikke en billett inn.':
     'We send an email with a link into the books. The invitation only applies to the address you enter, so forwarding the link does not grant access.',
+  'Tilbud og ordre: kan lage og sende tilbud og ordrebekreftelser, kunder og produkter (intet innsyn i regnskap eller faktura)':
+    'Quotes & orders: can create and send quotes and order confirmations, customers, and products (no access to accounting or invoicing)',
+  'Salg og faktura: kan lage og sende fakturaer, kreditnotaer, purringer, faste fakturaer, tilbud, kunder og produkter (intet innsyn i regnskapet)':
+    'Sales & invoicing: can create and send invoices, credit notes, reminders, recurring invoices, quotes, customers, and products (no access to the rest of the books)',
+  'Regnskapsfører: full regnskapstilgang inkl. kontoplan og årsavslutning (kan ikke styre selskap eller medlemmer)':
+    'External accountant: full bookkeeping access incl. chart of accounts and year-end closing (cannot manage company settings or members)',
   'Revisor: kan gjennomgå regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og lese hendelsesloggen, men ikke endre noe':
     'Auditor: can review the books (incl. payroll and sick leave), export SAF-T, and read the event log, but cannot make changes',
   'Leser: ser regnskapet, inkludert lønn og sykefravær, kan ikke endre noe':
@@ -2377,11 +2376,6 @@ const EXACT: Record<string, string> = {
   'Eier: kan alt, også abonnementet': 'Owner: full access, including the subscription',
   'Send invitasjon': 'Send invitation',
   'Åpne regnskapet': 'Open the books',
-  'Selskapet er allerede registrert': 'Company is already registered',
-  'er allerede registrert og bekreftet i et annet regnskap i Myntos. Er du sikker på at du vil fortsette?':
-    'is already registered and verified in another set of books in Myntos. Are you sure you want to continue?',
-  'Da blir også dette regnskapet bekreftet, og begge kan sende mva-meldingen og skattemeldingen for selskapet. Vil du heller føre i det som finnes, ber du en administrator der om tilgang.':
-    'These books will also be marked as verified, and both sets of books will be able to submit VAT and tax returns for the company. If you would rather work in the existing books, ask an administrator there for access.',
   // Dynamic JS strings on /nytt-selskap/
   'Slår opp i Enhetsregisteret …': 'Looking up in Enhetsregisteret …',
   'Vi fikk ikke slått opp nummeret. Du kan skrive navnet selv.':
@@ -2435,6 +2429,10 @@ const EXACT: Record<string, string> = {
     'We send an email with the link here. The invitation only applies to this address, and forwarding the link does not grant access.',
   'Ansatt: kun timelister og ansattportal (intet innsyn i regnskap eller regnskaps-KI)':
     'Employee: timesheets and employee portal only (no access to accounting or accounting AI)',
+  'Tilbud og ordre: kun lage og sende tilbud og ordrebekreftelser, kunder og produkter (intet innsyn i regnskap eller faktura)':
+    'Quotes & orders: only create and send quotes and order confirmations, customers, and products (no access to accounting or invoicing)',
+  'Salg og faktura: lage og sende fakturaer, kreditnotaer, purringer, faste fakturaer, tilbud, kunder og produkter (intet innsyn i regnskapet)':
+    'Sales & invoicing: create and send invoices, credit notes, reminders, recurring invoices, quotes, customers, and products (no access to the rest of the books)',
   'Leser: ser regnskapet, inkludert lønn og sykefravær, kan ikke føre':
     'Viewer: views the books, including payroll and sick leave, cannot post entries',
   'Revisor: kan lese regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og se hendelsesloggen':
@@ -2449,7 +2447,6 @@ const EXACT: Record<string, string> = {
     'Copy the link and send it yourself. It is only shown this once because we only store a hash of it.',
   'Vi kan ikke se om e-posten kommer fram. Kommer den ikke, kopierer du lenken og sender den selv. Den vises bare denne ene gangen, for vi lagrer bare et hash av den.':
     'We cannot see whether the email arrives. If it does not, copy the link and send it yourself. It is only shown this once because we only store a hash of it.',
-  'Kontonummer': 'Bank account number',
   Firmalogo: 'Company logo',
   'Vises øverst til venstre på fakturaer, tilbud og purringer, og i selskapsvelgeren.':
     'Shown at the top left on invoices, quotes, and payment reminders, and in the company selector.',
@@ -2613,14 +2610,13 @@ const EXACT: Record<string, string> = {
     'The note indicates whether the person can access the books. It neither grants nor revokes access. It matches names and indicates how certain the match is.',
   'Ingenting hentet fra registeret ennå.': 'Nothing fetched from the register yet.',
   'Alt registeret har om selskapet': 'Everything the register holds about the company',
-  'KI er på. Fjerner du avkrysningen, gjelder det hele programmet for dette selskapet: ingen dokumenter eller bilagsopplysninger sendes til noen KI-modell, KI-chat, lesing av bilag og «Dyp KI-analyse» stopper (og det som er lest tidligere brukes ikke), og skjemaene fylles ut av programmets egen lesing av PDF-en.':
-    'AI is on. Unchecking this applies to the entire program for this company: no documents or voucher data are sent to any AI model, AI chat, receipt reading, and "Deep AI analysis" stop (and previously extracted data is not used), and forms are filled using Myntos’s own PDF parsing.',
+  'KI er på. Fjerner du avkrysningen, gjelder det hele programmet for dette selskapet: ingen dokumenter eller bilagsopplysninger sendes til noen KI-modell, KI-chat, lesing av bilag og «Dyp analyse» stopper (og det som er lest tidligere brukes ikke), og skjemaene fylles ut av programmets egen lesing av PDF-en.':
+    'AI is on. Unchecking this applies to the entire program for this company: no documents or voucher data are sent to any AI model, AI chat, receipt reading, and "Deep analysis" stop (and previously extracted data is not used), and forms are filled using Myntos’s own PDF parsing.',
   'Bruk KI i Myntos': 'Use AI in Myntos',
   'Bare eiere og administratorer kan slå KI av eller på for selskapet.':
     'Only owners and administrators can turn AI on or off for this company.',
   'Tilkoblet e-post for KI': 'Connected email for AI',
   'Koble til selskapets delte e-postboks (for eksempel': 'Connect the company’s shared email mailbox (for example',
-  'eller': 'or',
   ') via Microsoft 365 / Outlook eller kryptert IMAP, slik at Myntos KI kan søke i e-poster direkte når du spør i KI-chat. Myntos ber bare om lesetilgang, synkroniserer aldri hele innboksen til databasen, og endrer eller sletter aldri e-post.':
     ') via Microsoft 365 / Outlook or encrypted IMAP so Myntos AI can search emails live when you ask in AI chat. Myntos requests read-only access, never syncs your inbox to the database, and never modifies or deletes emails.',
   'Koble bare til en delt selskapse-postboks, ikke en privat innboks: svar i selskapets KI-chat kan leses av andre medlemmer i samme selskap.':
@@ -2652,12 +2648,8 @@ const EXACT: Record<string, string> = {
   'For eksempel Postboks faktura': 'For example Invoices mailbox',
   Mappe: 'Folder',
   'Koble til via IMAP': 'Connect via IMAP',
-  'Test tilkobling': 'Test connection',
   'Tester …': 'Testing …',
-  Pause: 'Pause',
-  Aktiver: 'Enable',
   'Koble fra': 'Disconnect',
-  Aktiv: 'Active',
   'Postboksen er satt på pause.': 'The mailbox has been paused.',
   'Postboksen er aktivert for Myntos KI.': 'The mailbox is active for Myntos AI.',
   'Kryss av for bekreftelsen over før du kobler til en e-postboks.':
@@ -2798,7 +2790,6 @@ const EXACT: Record<string, string> = {
   'Registrert i Enhetsregisteret': 'Registered in Enhetsregisteret',
   'Registrert i Merverdiavgiftsregisteret fra': 'Registered in the VAT Register from',
   'Siste innsendte årsregnskap': 'Latest filed annual accounts',
-  Aksjekapital: 'Share capital',
   Målform: 'Language form',
   'Tidligere navn': 'Former names',
   'Vedtektsfestet formål': 'Statutory purpose',
@@ -2837,7 +2828,6 @@ const EXACT: Record<string, string> = {
   'Trekk tilbake': 'Revoke',
   'Invitasjonen kunne ikke sendes på nytt.': 'The invitation could not be resent.',
   'Invitasjonen kunne ikke trekkes tilbake.': 'The invitation could not be revoked.',
-  'Lenken er kopiert.': 'Link copied.',
   Aldri: 'Never',
   Deg: 'You',
   'Nøkkelen ble ikke stoppet.': 'The key could not be stopped.',
@@ -3137,8 +3127,8 @@ const EXACT: Record<string, string> = {
   'Egen API-nøkkel for Medium (valgfritt)': 'Custom API key for Medium (optional)',
   'Bruker hovednøkkelen hvis tom': 'Uses the main key if blank',
   'Smart-modell': 'Smart model',
-  'Større eller tenkende modell for vanskelige bilag, «Dyp KI-analyse» og «KI-revisor».':
-    'Larger or reasoning model for complex vouchers, "Deep AI analysis", and "AI auditor".',
+  'Større eller tenkende modell for vanskelige bilag, «Dyp analyse» og «KI-revisor».':
+    'Larger or reasoning model for complex vouchers, "Deep analysis", and "AI auditor".',
   'f.eks. high eller qwen3:32b': 'e.g. high or qwen3:32b',
   'Egen URL for Smart (valgfritt)': 'Custom URL for Smart (optional)',
   'Egen API-nøkkel for Smart (valgfritt)': 'Custom API key for Smart (optional)',
@@ -3637,6 +3627,7 @@ const EXACT: Record<string, string> = {
 
   // --- PSD2 status indicators on /klienter/, /organisasjon/, and /drift/ ---
   '1 bankkonto (PSD2)': '1 bank account (PSD2)',
+  '1 bankkonto (direkte tilkobling)': '1 bank account (direct connection)',
   'Banksamtykke utløpt': 'Bank consent expired',
   'Banksamtykke utløper snart': 'Bank consent expiring soon',
   'Banksamtykke venter': 'Bank consent pending',
@@ -3706,14 +3697,12 @@ const EXACT: Record<string, string> = {
     'Company approval is complete. Create a bank consent with BankID to connect your accounts.',
   'Selskapsgodkjenningen er påbegynt. Fullfør signeringen for å koble til banken.':
     'Company approval has been started. Finish signing to connect your bank.',
-  'Administrer bankintegrasjon': 'Manage bank integration',
   'Fullfør bankintegrasjon': 'Finish bank integration',
   'Forny bankintegrasjon': 'Renew bank integration',
   'Koble til bank': 'Connect bank',
   'Sett opp bankintegrasjon': 'Set up bank integration',
 
   // --- /organisasjon/#tilkoblinger & #bankintegrasjon ---
-  Tilkoblinger: 'Connections',
   'Koble selskapets bankkontoer til Myntos for sanntidssaldo og automatisk kontoutskriftssynk. Godkjennes direkte med BankID i banken.':
     'Connect your company bank accounts to Myntos for real-time balances and automatic statement sync. Approved directly with BankID at your bank.',
   'Vil du også sende betalinger direkte fra Myntos? Det aktiverer du i neste steg etter at banken er koblet til.':
@@ -3876,7 +3865,6 @@ const EXACT: Record<string, string> = {
   'Registrer kontoer i selskapet og hent bokførte bevegelser.':
     'Register accounts in the company and fetch booked transactions.',
   'Ingen kontoer': 'No accounts',
-  '1 tilkoblet bankkonto': '1 connected bank account',
   '1 konto': '1 account',
   '1 ikke registrert': '1 not registered',
   'Hent sanntidssaldo (bokført og disponibel) og synkroniser bokførte bevegelser rett inn i':
@@ -3908,7 +3896,6 @@ const EXACT: Record<string, string> = {
   'eks. mva per gjennomført betaling': 'excl. VAT per completed payment',
   'Innenlands lønn': 'Domestic payroll',
   'eks. mva per lønnstransaksjon': 'excl. VAT per salary transaction',
-  Utenlandsbetaling: 'International payment',
   'per gjennomført betaling': 'per completed payment',
   'Påløpt ufakturert: 0,00 kr av 100,00 kr (eks. mva)':
     'Accrued unbilled: NOK 0.00 of NOK 100.00 (excl. VAT)',
@@ -3938,7 +3925,6 @@ const EXACT: Record<string, string> = {
     'Create domestic payments, payment baskets, cross-border FX payments, or payroll directly with your bank. Creation and BankID approval are separate steps so interrupted signing or four-eyes approval can always be resumed here.',
   'Godta gebyravtalen i «Priser og gebyravtale for bankbetalinger» over før du sender utgående betalinger.':
     'Accept the fee agreement under "Pricing and fee agreement for bank payments" above before sending outgoing payments.',
-  'Gå til gebyravtale': 'Go to fee agreement',
   'Betal fra tilkoblet bankkonto': 'Pay from connected bank account',
   'Ingen aktiv konto ennå': 'No active account yet',
   'Betalingstype for bankbetaling': 'Bank payment type',
@@ -3948,7 +3934,6 @@ const EXACT: Record<string, string> = {
   'Send godkjent bunt': 'Send approved batch',
   'F.eks. Leverandør AS': 'E.g. Supplier Ltd',
   'Kontonummer (11 sifre eller IBAN)': 'Account number (11 digits or IBAN)',
-  'Faktura 1042': 'Invoice 1042',
   'Legg til i kurv': 'Add to basket',
   'Opprett betaling i bank': 'Create payment in bank',
   'Internasjonal betalingstjeneste er stengt fredag kl. 23:00 til mandag kl. 08:00. SPOT-betalinger etter fredag kl. 16:00 utføres mandag. Ved valutaveksling inngås bindende valutakursavtale med tidsbegrenset kurs og kanselleringsgebyr ved avbrudd.':
@@ -4020,7 +4005,6 @@ const EXACT: Record<string, string> = {
   'Planlagt i bank': 'Scheduled in bank',
   'Under behandling i bank': 'Processing in bank',
   'Under behandling': 'Processing',
-  'Krever handling': 'Action required',
   'Feilet ved opprettelse': 'Failed on creation',
   Kansellert: 'Cancelled',
   Innenlandsbetaling: 'Domestic payment',
@@ -4184,8 +4168,8 @@ const EXACT: Record<string, string> = {
   'Dager for betalingspåminnelse, formell purring, inkassovarsel og forsinkelsesrente.':
     'Days for payment reminder, formal reminder, debt collection notice, and default interest.',
   'Funksjoner og tillegg': 'Features and add-ons',
-  'Innebygd bilagslesing, KI-chat og Dyp KI-analyse for dette selskapet.':
-    'Built-in receipt reading, AI chat, and Deep AI analysis for this company.',
+  'Innebygd bilagslesing, KI-chat og dyp analyse for dette selskapet.':
+    'Built-in receipt reading, AI chat, and deep analysis for this company.',
   'Inviter en KI →': 'Invite an AI →',
   'Tilkoblet e-post for KI →': 'Connected email for AI →',
   'NIBIO-kontoplan, melke- og slakteoppgjør og gårdens årsoppgjør.':
@@ -4215,7 +4199,6 @@ const EXACT: Record<string, string> = {
   '6 · UX-friksjon': '6 · UX friction',
   '7 · Trenger vurdering': '7 · Needs review',
   '8 · Modell for svak': '8 · Model too weak',
-  'Åpne': 'Open',
   'Behandlet (+20)': 'Handled (+20)',
   '22 · Teknisk feil (behandlet)': '22 · Technical error (done)',
   '23 · Mangler funksjon (behandlet)': '23 · Missing feature (done)',

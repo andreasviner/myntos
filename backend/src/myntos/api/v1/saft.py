@@ -36,23 +36,19 @@ from pydantic import BaseModel
 from myntos import __version__
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, Storage
 from myntos.api.files import FILE_SECURITY_HEADERS, content_disposition, file_response
+from myntos.api.v1._findings import FindingResponse as FindingResponse
+from myntos.api.v1._findings import localize_findings as _findings
 from myntos.core.clock import utc_now
-from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.saft import dump_export, export, repatriation, service, xlsx_export
-from myntos.saft.check import Finding, Severity
+from myntos.saft.check import Severity
 from myntos.saft.errors import UnsupportedSaftVersionError
 
 router = APIRouter(tags=["saft"])
 
 _Year = Annotated[int, Query(ge=2000, le=2100)]
 _Version = Annotated[export.SaftVersion | None, Query()]
-
-
-class FindingResponse(BaseModel):
-    severity: str
-    code: str
-    message: str
 
 
 class CheckResponse(BaseModel):
@@ -82,15 +78,6 @@ def _version(year: int, asked: export.SaftVersion | None) -> export.SaftVersion:
             + " eller ".join(v.value for v in export.allowed_versions(year))
         )
     return version
-
-
-def _findings(findings: list[Finding]) -> list[FindingResponse]:
-    from myntos.core.error_messages_en import localize_text
-
-    return [
-        FindingResponse(severity=f.severity.value, code=f.code, message=localize_text(f.message))
-        for f in findings
-    ]
 
 
 @router.get("/companies/{company_id}/saft/kontroll", openapi_extra=KEY_READ)
@@ -232,7 +219,6 @@ _STREAM_CHUNK_BYTES = 256 * 1024
 @router.get(
     "/companies/{company_id}/eksport/komplett",
     response_model=None,
-    openapi_extra=KEY_READ,
 )
 async def download_complete_export(
     context: CurrentCompany,
@@ -263,15 +249,18 @@ async def download_complete_export(
       invoice and credit note.
     - ``bank/``: every archived bank statement file (camt.053).
     - ``innleveringer/``: archived MVA, skattemelding, RF-1086, and årsregnskap
-      filing XMLs and receipts.
+      filing XMLs and receipts (filings carrying unmasked fødselsnummer, such as
+      A-melding A02, RF-1086 underskjema, and ENK skattemelding XMLs, are
+      included only for callers with ``ledger:write``).
     - ``importerte-dokumenter/``: archived documents kept from a previous
       program's export (such as Fiken's complete export).
     - ``mottatt/``: received incoming EHF XMLs and emailed bilag attachments.
 
     Strictly scoped to ``company_id``; another company's files can never enter
     the ZIP. Contains personal data (names, addresses, receipts) and should be
-    handled accordingly. Needs ``ledger:read`` only (any role, including
-    ``Leser``), and ``read`` scope for agent keys.
+    handled accordingly. Human-only in the browser (403 ``not_for_agent_keys``
+    for API keys); needs ``ledger:read`` (with ``ledger:write`` required for
+    unmasked-fnr statutory filing XMLs).
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     built = await repatriation.build_complete_export(
@@ -280,6 +269,9 @@ async def download_complete_export(
         company=context.company,
         exported_by=user,
         exported_at=utc_now(),
+        include_unmasked_fnr_filings=has_permission(
+            context.membership.role, Permission.LEDGER_WRITE
+        ),
     )
     # Release the database connection back to the pool before streaming a
     # potentially multi-hundred-MB ZIP archive to a slow client.
@@ -312,7 +304,6 @@ async def download_complete_export(
 @router.get(
     "/companies/{company_id}/eksport/dump",
     response_model=None,
-    openapi_extra=KEY_READ,
 )
 async def download_regnskap_dump(
     context: CurrentCompany,
@@ -343,7 +334,8 @@ async def download_regnskap_dump(
     - ``bank/``, ``mottatt/``, ``lonn/``, ``innleveringer/``, ``selskap/``, and
       ``importerte-dokumenter/``: archived bank statements, incoming EHF and
       emailed bilag, payslip PDFs (with masked national IDs only), statutory
-      filing XMLs and receipts, company logo, and previously imported files.
+      filing XMLs and receipts (unmasked-fnr filing XMLs are included only for
+      callers with ``ledger:write``), company logo, and previously imported files.
     - ``data/``: exact-Decimal JSON tables for lossless import back into Myntos
       (auto-detected under «Hent regnskapet fra et annet program») or directly
       into Kronel («Flytt fra Myntos»), binding every bilag PDF and image to
@@ -351,8 +343,9 @@ async def download_regnskap_dump(
 
     Pass optional ``aar`` (2000 to 2100) to limit vouchers, invoices, and reports
     to one financial year; omit it to export the entire company archive.
-    Strictly scoped to ``company_id``; requires ``ledger:read`` (any role,
-    including ``Leser``) and ``read`` scope for agent keys.
+    Strictly scoped to ``company_id``; human-only in the browser (403
+    ``not_for_agent_keys`` for API keys); requires ``ledger:read`` (with
+    ``ledger:write`` required for unmasked-fnr statutory filing XMLs).
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     built = await dump_export.build_regnskap_dump(
@@ -361,6 +354,9 @@ async def download_regnskap_dump(
         company=context.company,
         year=aar,
         exported_at=utc_now(),
+        include_unmasked_fnr_filings=has_permission(
+            context.membership.role, Permission.LEDGER_WRITE
+        ),
     )
     await db.commit()
     await db.close()

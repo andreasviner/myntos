@@ -252,20 +252,8 @@ def test_revaluation_supplier_no_double_count_and_jan1_reversal(
         tb_2026.get("8060", {}).get("period_debit", "0.00")
     )
     assert loss_2026 - gain_2026 == Decimal("0.00")
-
-    residuals: list[Any] = []
-
-    async def _check_residuals(db: AsyncSession) -> None:
-        co = await db.get(Company, cid)
-        assert co is not None
-        residuals.extend(
-            await reval_module.unreversed_revaluation_residuals(
-                db, company=co, as_of_date=date(2026, 12, 31)
-            )
-        )
-
-    in_app(client, _check_residuals)
-    assert residuals == []
+    assert Decimal(tb_2026.get("2400", {}).get("closing_credit", "0.00")) == Decimal("0.00")
+    assert Decimal(tb_2026.get("2400", {}).get("closing_debit", "0.00")) == Decimal("0.00")
 
 
 def test_revaluation_customer_no_double_count_and_unreversed_residual_detection(
@@ -343,29 +331,17 @@ def test_revaluation_customer_no_double_count_and_unreversed_residual_detection(
     )
     assert paid.status_code == 201, paid.text
 
-    residuals_before: list[reval_module.FxRevaluationResidual] = []
-    residuals_after: list[reval_module.FxRevaluationResidual] = []
+    tb_before = _trial_balance_map(client, cid, start=date(2026, 1, 1), end=date(2026, 12, 31))
+    assert Decimal(tb_before.get("1500", {}).get("closing_balance", "0.00")) == Decimal("1000.00")
 
-    async def _detect_and_clear(db: AsyncSession) -> None:
+    async def _reverse_reval(db: AsyncSession) -> None:
         co = await db.get(Company, cid)
         assert co is not None
-        residuals_before.extend(
-            await reval_module.unreversed_revaluation_residuals(
-                db, company=co, as_of_date=date(2026, 12, 31)
-            )
-        )
         await reval_module.reverse_fx_revaluation(db, company=co, voucher_id=reval_voucher_id)
-        residuals_after.extend(
-            await reval_module.unreversed_revaluation_residuals(
-                db, company=co, as_of_date=date(2026, 12, 31)
-            )
-        )
 
-    in_app(client, _detect_and_clear)
-    assert len(residuals_before) == 1
-    assert residuals_before[0].account_number == "1500"
-    assert residuals_before[0].residual_nok == Decimal("1000.00")
-    assert residuals_after == []
+    in_app(client, _reverse_reval)
+    tb_after = _trial_balance_map(client, cid, start=date(2026, 1, 1), end=date(2026, 12, 31))
+    assert Decimal(tb_after.get("1500", {}).get("closing_balance", "0.00")) == Decimal("0.00")
 
 
 # --- #9a & #9c: Provisional 2026 skjermingsrente & 2027 client meals limit ---------

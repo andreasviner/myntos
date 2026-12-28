@@ -218,6 +218,22 @@ async def update_aml_check(
     if next_pep_flagged and not next_pep_screened:
         raise InvalidByraaDataError("PEP-kontroll må være markert som utført når PEP-treff er satt")
 
+    if _is_aml_completed_for_retention(row):
+        next_identity = row.identity_verified if identity_verified is None else identity_verified
+        next_bo = (
+            row.beneficial_owners_verified
+            if beneficial_owners_verified is None
+            else beneficial_owners_verified
+        )
+        next_sanctions = (
+            row.sanctions_screened if sanctions_screened is None else sanctions_screened
+        )
+        if not (next_identity and next_bo and next_pep_screened and next_sanctions):
+            raise InvalidByraaDataError(
+                "fullført hvitvaskingskontroll kan ikke nedgraderes til ufullstendig "
+                "(hvitvaskingsloven § 30). Opprett en ny vurdering ved endrede forhold."
+            )
+
     if cleaned_risk is not None:
         row.risk_level = cleaned_risk
     if identity_verified is not None:

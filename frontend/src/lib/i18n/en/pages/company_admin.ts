@@ -1,10 +1,12 @@
 import type { TranslationBundle } from '../../types';
 import core from './company_admin_core';
+import drift from './company_admin_drift';
 import kontohjelp from './company_admin_kontohjelp';
 
 const bundle: TranslationBundle = {
   exact: {
     ...core.exact,
+    ...drift.exact,
     ...kontohjelp.exact,
     'Become VAT-registered (50 000 kr threshold, etterfakturering, and § 8-6)':
       'Become VAT-registered (50 000 kr threshold, etterfakturering, and § 8-6)',
@@ -56,7 +58,6 @@ const bundle: TranslationBundle = {
       'Real-time balance, automatic bank statement sync, and direct BankID payments from Myntos.',
     'Delt selskapse-postboks (Microsoft 365 / IMAP) med ren lesetilgang for Myntos KI.':
       'Shared company mailbox (Microsoft 365 / IMAP) with read-only access for Myntos AI.',
-    Oppgjør: 'Settlements',
     'Bare eiere og administratorer kan koble til eller endre tredjepartstilkoblinger for selskapet.':
       'Only owners and administrators can connect or edit third-party connections for this company.',
     'Aktive tilkoblinger': 'Active connections',

@@ -15,6 +15,7 @@ from myntos.api.deps import (
     DbSession,
     key_post,
 )
+from myntos.domain.bilag import context as bilag_context
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.identity.access import Permission, require_permission
@@ -104,6 +105,9 @@ async def list_entries(
         voucher_pks=[view.id for view in views],
         include_removed=True,
     )
+    internal_notes = await bilag_context.voucher_internal_notes(
+        db, context.company.id, [view.id for view in views]
+    )
     removed_user_ids = [
         att.removed_by_user_id
         for items in all_attachments.values()
@@ -122,6 +126,7 @@ async def list_entries(
                 active_atts,
                 removed_attachments=removed_atts,
                 removed_by_names=removed_names,
+                internal_note=internal_notes.get(view.id),
             )
         )
     return responses
@@ -218,6 +223,13 @@ async def record_entry(
         # this", which is the one question the field exists to answer.
         created_by_user_id=user.id,
     )
+    saved_ctx = await bilag_context.save_voucher_context(
+        db,
+        company=context.company,
+        transaction=transaction,
+        context_input=payload.booking_context,
+        internal_note=payload.internal_note,
+    )
     view = ledger_service.describe(
         transaction, created_by_name=user.full_name, created_via=_via(context)
     )
@@ -237,7 +249,7 @@ async def record_entry(
         await mva_threshold_notifications.schedule_mva_threshold_push(
             db, request, background, company=context.company
         )
-    return _cash_flow_response(view)
+    return _cash_flow_response(view, internal_note=saved_ctx.human_note if saved_ctx else None)
 
 
 @router.put(
@@ -330,11 +342,18 @@ async def edit_entry(
         account_number=payload.account_number,
         dimension_value_ids=dimension_value_ids,
     )
+    saved_ctx = await bilag_context.save_voucher_context(
+        db,
+        company=context.company,
+        transaction=transaction,
+        context_input=payload.booking_context,
+        internal_note=payload.internal_note,
+    )
     view = ledger_service.describe(
         transaction, created_by_name=user.full_name, created_via=_via(context)
     )
     assert view is not None  # noqa: S101
-    return _cash_flow_response(view)
+    return _cash_flow_response(view, internal_note=saved_ctx.human_note if saved_ctx else None)
 
 
 @router.post(
@@ -402,6 +421,13 @@ async def record_composite(
         party_pk=payload.party_id,
         created_by_user_id=user.id,
     )
+    saved_ctx = await bilag_context.save_voucher_context(
+        db,
+        company=context.company,
+        transaction=transaction,
+        context_input=payload.booking_context,
+        internal_note=payload.internal_note,
+    )
     view = ledger_service.describe(
         transaction, created_by_name=user.full_name, created_via=_via(context)
     )
@@ -419,7 +445,7 @@ async def record_composite(
         await mva_threshold_notifications.schedule_mva_threshold_push(
             db, request, background, company=context.company
         )
-    return _cash_flow_response(view)
+    return _cash_flow_response(view, internal_note=saved_ctx.human_note if saved_ctx else None)
 
 
 @router.put(
@@ -470,11 +496,18 @@ async def edit_composite(
         corrects_pk=voucher_id,
         created_by_user_id=user.id,
     )
+    saved_ctx = await bilag_context.save_voucher_context(
+        db,
+        company=context.company,
+        transaction=transaction,
+        context_input=payload.booking_context,
+        internal_note=payload.internal_note,
+    )
     view = ledger_service.describe(
         transaction, created_by_name=user.full_name, created_via=_via(context)
     )
     assert view is not None  # noqa: S101
-    return _cash_flow_response(view)
+    return _cash_flow_response(view, internal_note=saved_ctx.human_note if saved_ctx else None)
 
 
 @router.get("/companies/{company_id}/cashflow/summary", openapi_extra=KEY_READ)

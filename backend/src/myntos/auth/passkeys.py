@@ -25,18 +25,12 @@ from urllib.parse import urlparse
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
-from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.auth.company_2fa import (
-    PRIVILEGED_2FA_ROLES as PRIVILEGED_2FA_ROLES,
-)
+from myntos.auth.biometric import p1363_ecdsa_to_der
 from myntos.auth.company_2fa import (
     CompanyTwoFactorSummary as CompanyTwoFactorSummary,
-)
-from myntos.auth.company_2fa import (
-    TwoFactorCompliance as TwoFactorCompliance,
 )
 from myntos.auth.company_2fa import (
     assert_company_2fa_satisfied as assert_company_2fa_satisfied,
@@ -46,9 +40,6 @@ from myntos.auth.company_2fa import (
 )
 from myntos.auth.company_2fa import (
     get_company_security_policy as get_company_security_policy,
-)
-from myntos.auth.company_2fa import (
-    has_active_passkey as has_active_passkey,
 )
 from myntos.auth.company_2fa import (
     summarize_company_2fa_compliance as summarize_company_2fa_compliance,
@@ -80,7 +71,6 @@ _MAX_PAYLOAD_BYTES: Final[int] = 64 * 1024
 _FLAG_USER_PRESENT: Final[int] = 0x01
 _FLAG_USER_VERIFIED: Final[int] = 0x04
 _FLAG_ATTESTED_CREDENTIAL_DATA: Final[int] = 0x40
-_P256_RAW_SIG_BYTES: Final[int] = 64
 
 
 # --- Domain errors ------------------------------------------------------------
@@ -371,16 +361,6 @@ def parse_auth_data(auth_data: bytes, *, expect_attested_credential: bool) -> Pa
     )
 
 
-def _p1363_ecdsa_to_der(raw_sig: bytes) -> bytes | None:
-    if len(raw_sig) != _P256_RAW_SIG_BYTES:
-        return None
-    r = int.from_bytes(raw_sig[:32], "big")
-    s = int.from_bytes(raw_sig[32:], "big")
-    if r == 0 or s == 0:
-        return None
-    return encode_dss_signature(r, s)
-
-
 def verify_webauthn_signature(
     *,
     public_key_pem: str,
@@ -408,7 +388,7 @@ def verify_webauthn_signature(
                 key.verify(signature, signed_data, ec.ECDSA(hashes.SHA256()))
                 return True
             except (InvalidSignature, ValueError):
-                p1363_der = _p1363_ecdsa_to_der(signature)
+                p1363_der = p1363_ecdsa_to_der(signature)
                 if p1363_der is None:
                     return False
                 key.verify(p1363_der, signed_data, ec.ECDSA(hashes.SHA256()))
@@ -463,13 +443,12 @@ def resolve_rp_id(origin_header: str | None = None) -> str:
 
 def allowed_webauthn_origins(origin_header: str | None = None) -> frozenset[str]:
     """Allowed ``clientDataJSON.origin`` values derived from deployment settings."""
+    del origin_header
     settings = get_settings()
     origins: set[str] = set()
     for raw in (settings.frontend_base_url, *settings.all_cors_origins):
         if raw and raw != "*":
             origins.add(raw.rstrip("/"))
-    if origin_header and origin_header.rstrip("/") in origins:
-        origins.add(origin_header.rstrip("/"))
     return frozenset(origins)
 
 
@@ -482,7 +461,7 @@ def _parse_client_data(
     raw_bytes = b64url_decode(client_data_b64)
     try:
         parsed = json.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise InvalidPasskeyPayloadError("clientDataJSON er ikke gyldig JSON") from exc
     if not isinstance(parsed, dict):
         raise InvalidPasskeyPayloadError("clientDataJSON må være et JSON-objekt")
@@ -665,6 +644,14 @@ async def finish_registration(
     if dup is not None:
         raise DuplicatePasskeyError("denne passnøkkelen er allerede registrert")
 
+    # Re-check the per-user passkey cap at finish time so parallel
+    # begin_registration calls cannot register past MAX_PASSKEYS_PER_USER.
+    if len(await list_user_passkeys(db, user.id)) >= MAX_PASSKEYS_PER_USER:
+        raise PasskeyLimitError(
+            f"kontoen har allerede maks antall passnøkler ({MAX_PASSKEYS_PER_USER}). "
+            "Fjern en gammel passnøkkel før du legger til en ny."
+        )
+
     # Atomically spend the single-use registration challenge.
     spent = await db.execute(
         update(PasskeyChallenge)
@@ -713,23 +700,12 @@ async def begin_login(
 ) -> LoginOptions:
     """Create a 5-minute WebAuthn authentication challenge.
 
-    Never returns real ``allowCredentials`` for unauthenticated callers so the
-    endpoint cannot be used as an account or credential-id enumeration oracle
-    (SEC-21); browsers use discoverable passkeys instead.
+    Never returns real ``allowCredentials`` and never binds ``user_id`` from an
+    unauthenticated ``email`` hint so neither ``begin_login`` nor
+    ``finish_login`` can be used as an account or credential-id enumeration
+    oracle (SEC-21); browsers use discoverable passkeys instead.
     """
-    target_user_id: int | None = None
-    if email is not None and email.strip():
-        norm = identity_service.normalise_email(email)
-        user = await db.scalar(
-            select(User).where(
-                User.email == norm,
-                User.is_active.is_(True),
-                User.deleted_at.is_(None),
-            )
-        )
-        if user is not None:
-            target_user_id = user.id
-
+    del email
     now = utc_now()
     # Keep unauthenticated login-challenge rows bounded by pruning expired rows.
     await db.execute(
@@ -741,7 +717,7 @@ async def begin_login(
     challenge = b64url_encode(secrets.token_bytes(32))
     db.add(
         PasskeyChallenge(
-            user_id=target_user_id,
+            user_id=None,
             challenge=challenge,
             purpose="login",
             rp_id=rp_id,
@@ -808,13 +784,11 @@ async def finish_login(
     if cred is None:
         await _consume_failed_login_challenge(db, challenge_row.id, now)
         raise PasskeyVerificationError("ukjent eller tilbakekalt passnøkkel")
-    if challenge_row.user_id is not None and cred.user_id != challenge_row.user_id:
-        await _consume_failed_login_challenge(db, challenge_row.id, now)
-        raise PasskeyVerificationError("passnøkkelen tilhører ikke denne kontoen")
 
-    # Verify the cryptographic WebAuthn assertion BEFORE checking account state
-    # so an unauthenticated caller holding only a credential_id cannot probe
-    # whether an account is active or uses BankID (SEC-21).
+    # Verify the cryptographic WebAuthn assertion BEFORE checking any account
+    # binding or account state so an unauthenticated caller holding only a
+    # credential_id cannot probe whether an account exists, is active, or uses
+    # BankID (SEC-21).
     auth_data_bytes = b64url_decode(authenticator_data_b64)
     parsed_auth = parse_auth_data(auth_data_bytes, expect_attested_credential=False)
     expected_rp_hash = hashlib.sha256(challenge_row.rp_id.encode("utf-8")).digest()
@@ -838,6 +812,9 @@ async def finish_login(
         client_data_json=client_data_bytes,
         signature=sig_bytes,
     ):
+        await _consume_failed_login_challenge(db, challenge_row.id, now)
+        raise PasskeyVerificationError("ugyldig WebAuthn-signatur for passnøkkelen")
+    if challenge_row.user_id is not None and cred.user_id != challenge_row.user_id:
         await _consume_failed_login_challenge(db, challenge_row.id, now)
         raise PasskeyVerificationError("ugyldig WebAuthn-signatur for passnøkkelen")
 

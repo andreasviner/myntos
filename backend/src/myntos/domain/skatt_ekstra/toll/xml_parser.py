@@ -5,51 +5,38 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
-from datetime import date, datetime
 from decimal import Decimal
 
 from myntos.domain.bank import camt
 from myntos.domain.bank.errors import InvalidBankStatementError
 from myntos.domain.skatt_ekstra._common import ZERO, parse_decimal_text
 from myntos.domain.skatt_ekstra.errors import InvalidCustomsDeclarationError
+from myntos.domain.skatt_ekstra.toll.basis import ImportCosts, mixed_costs
+from myntos.domain.skatt_ekstra.toll.overview import (
+    OVERVIEW_FIELDS,
+    is_overview,
+    read_overview_declaration,
+)
+from myntos.domain.skatt_ekstra.toll.rows import finish_row
 from myntos.domain.skatt_ekstra.toll.types import (
     _EXPORT_KEYWORDS,
     _EXPORT_PROCEDURE_PREFIXES,
-    _ISO_TIMESTAMP_RE,
     _ITEM_TAGS,
     _MISSING,
-    _ORE,
     _PARTY_SKIP_ORGNR_TAGS,
     CUSTOMS_RATES,
     ParsedCustomsRow,
     _SkippedCustomsRow,
-    compute_customs_vat,
 )
+
+# A complete VAT basis (duty and charges included). Nothing may be added to these.
+_GIVEN_BASIS_TAGS = ("mvagrunnlag", "avgiftsgrunnlag", "beregningsgrunnlag")
+# Does not say whether duty is included, so a duty amount next to it is a question for the person.
+_AMBIGUOUS_VALUE_TAG = "grunnlag"
 
 
 def _normalize_norwegian(text: str) -> str:
     return text.strip().lower().replace("æ", "ae").replace("ø", "o").replace("å", "a")
-
-
-def _parse_date_text(raw: str) -> date | None:
-    cleaned = raw.strip()
-    if not cleaned:
-        return None
-    if len(cleaned) > 10 and _ISO_TIMESTAMP_RE.match(cleaned):
-        iso_candidate = cleaned[:-1] + "+00:00" if cleaned.endswith("Z") else cleaned
-        try:
-            return datetime.fromisoformat(iso_candidate).date()
-        except ValueError:
-            try:
-                return date.fromisoformat(cleaned[:10])
-            except ValueError:
-                return None
-    for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%Y%m%d", "%d/%m/%Y"):
-        try:
-            return datetime.strptime(cleaned, fmt).date()
-        except ValueError:
-            continue
-    return None
 
 
 def _local_tag(tag: str) -> str:
@@ -270,49 +257,58 @@ def _item_elements(node: ET.Element) -> list[ET.Element]:
     return found
 
 
-def _extract_xml_customs_value(node: ET.Element) -> Decimal | None:
-    """Read header MVA/customs basis or sum item-level statistical/customs values."""
-    header_raw = _header_text(
-        node,
-        "mvagrunnlag",
-        "avgiftsgrunnlag",
-        "beregningsgrunnlag",
-        "tollverdi",
-        "tollverdinok",
-        "statistiskverdi",
-        "customsvalue",
-        "grunnlag",
-    )
+def _amount_in_declaration(
+    node: ET.Element, *header_tags: str, item_tags: tuple[str, ...] | None = None
+) -> Decimal | object | None:
+    """Read an amount from the header, or add it up over the goods items.
+
+    Returns ``_MISSING`` when the file does not have it (or has it on some items
+    only, which would give too low a sum), and ``None`` when it cannot be read.
+    """
+    header_raw = _header_text(node, *header_tags)
     if header_raw:
         return parse_decimal_text(header_raw, max_decimals=2)
 
     items = _item_elements(node)
     if not items:
-        return None
-
+        return _MISSING
     total = ZERO
-    matched_any = False
     for item in items:
-        item_raw = _child_text(
-            item,
-            "mvagrunnlag",
-            "avgiftsgrunnlag",
-            "beregningsgrunnlag",
-            "statistiskverdi",
-            "tollverdi",
-            "tollverdinok",
-            "vareverdi",
-            "customsvalue",
-            "grunnlag",
-        )
+        item_raw = _child_text(item, *(item_tags or header_tags))
         if not item_raw:
-            continue
+            return _MISSING
         parsed_item = parse_decimal_text(item_raw, max_decimals=2)
         if parsed_item is None or parsed_item < ZERO:
             return None
         total += parsed_item
-        matched_any = True
-    return total if matched_any else None
+    return total
+
+
+def _extract_xml_amounts(
+    node: ET.Element,
+) -> tuple[Decimal | None, ImportCosts | None, Decimal | None]:
+    """Return (value of the goods, duty and freight, complete VAT basis if the file has one)."""
+    costs = _extract_xml_costs(node)
+    given = _amount_in_declaration(node, *_GIVEN_BASIS_TAGS)
+    value = _amount_in_declaration(
+        node,
+        "tollverdi",
+        "tollverdinok",
+        "statistiskverdi",
+        "customsvalue",
+        item_tags=("statistiskverdi", "tollverdi", "tollverdinok", "vareverdi", "customsvalue"),
+    )
+    if value is _MISSING and given is _MISSING:
+        value = _amount_in_declaration(node, _AMBIGUOUS_VALUE_TAG)
+        if costs is not None and costs.total > ZERO:
+            costs = ImportCosts(total=costs.total, charges=None)
+
+    if isinstance(given, Decimal) and given > ZERO:
+        # The value alone is shown next to the basis, and is the basis when the file has no other.
+        return (value if isinstance(value, Decimal) else given), costs, given
+    if given is not _MISSING:
+        return None, costs, None
+    return (value if isinstance(value, Decimal) else None), costs, None
 
 
 def _sum_decimal_texts(raw_values: list[str]) -> Decimal | None:
@@ -325,80 +321,66 @@ def _sum_decimal_texts(raw_values: list[str]) -> Decimal | None:
     return total
 
 
-def _extract_scope_freight_duty(
+def _extract_scope_costs(
     scope: ET.Element, *, skip_tags: frozenset[str]
-) -> Decimal | object | None:
-    """Extract duty + excise in ``scope`` without double-counting summary vs nested tags.
+) -> ImportCosts | object | None:
+    """Extract duty, excise and freight in ``scope`` without counting a sum and its parts twice.
 
-    Returns ``_MISSING`` when no duty/excise tags exist in ``scope``, ``None``
-    when a tag exists with an invalid/negative amount, or the exact ``Decimal``.
+    Returns ``_MISSING`` when no such tags exist in ``scope`` and ``None`` when a
+    tag exists with an invalid or negative amount.
     """
-    summary_raw = _header_text(
-        scope,
-        "fraktogtoll",
-        "frakt_toll_nok",
-        "freightduty",
-        "sumavgift",
-        skip_tags=skip_tags,
-    )
-    if summary_raw:
-        parsed_summary = parse_decimal_text(summary_raw, max_decimals=2)
-        if parsed_summary is None or parsed_summary < ZERO:
+    charges: Decimal | None = None
+    charges_sum_raw = _header_text(scope, "sumavgift", skip_tags=skip_tags)
+    if charges_sum_raw:
+        charges = _sum_decimal_texts([charges_sum_raw])
+        if charges is None:
             return None
-        return parsed_summary
-
-    found_any = False
-    total = ZERO
-
-    for duty_tag in ("tollavgift", "tollbelop", "tollbeloep", "toll"):
-        duty_texts = _header_all_texts(scope, duty_tag, skip_tags=skip_tags)
-        if duty_texts:
-            duty_sum = _sum_decimal_texts(duty_texts)
-            if duty_sum is None:
-                return None
-            total += duty_sum
-            found_any = True
-            break
-
-    excise_plural = _header_all_texts(scope, "saeravgifter", skip_tags=skip_tags)
-    if excise_plural:
-        excise_sum = _sum_decimal_texts(excise_plural)
-        if excise_sum is None:
-            return None
-        total += excise_sum
-        found_any = True
     else:
-        for excise_tag in ("saeravgift", "saravgift"):
-            excise_texts = _header_all_texts(scope, excise_tag, skip_tags=skip_tags)
-            if excise_texts:
-                excise_sum = _sum_decimal_texts(excise_texts)
-                if excise_sum is None:
+        for tag_group in (
+            ("tollavgift", "tollbelop", "tollbeloep", "toll"),
+            ("saeravgifter", "saeravgift", "saravgift"),
+        ):
+            for tag in tag_group:
+                texts = _header_all_texts(scope, tag, skip_tags=skip_tags)
+                if not texts:
+                    continue
+                amount = _sum_decimal_texts(texts)
+                if amount is None:
                     return None
-                total += excise_sum
-                found_any = True
+                charges = (charges or ZERO) + amount
                 break
 
-    return total if found_any else _MISSING
+    mixed_raw = _header_text(
+        scope, "fraktogtoll", "frakt_toll_nok", "freightduty", skip_tags=skip_tags
+    )
+    if not mixed_raw:
+        return _MISSING if charges is None else ImportCosts(total=charges, charges=charges)
+    total = _sum_decimal_texts([mixed_raw])
+    if total is None:
+        return None
+    return mixed_costs(total, charges)
 
 
-def _extract_xml_freight_duty(node: ET.Element) -> Decimal | None:
-    """Read header duty/excise or sum across goods items without double-counting."""
-    header_result = _extract_scope_freight_duty(node, skip_tags=_ITEM_TAGS)
-    if header_result is None or isinstance(header_result, Decimal):
+def _extract_xml_costs(node: ET.Element) -> ImportCosts | None:
+    """Read header duty/excise/freight, or add it up over the goods items."""
+    header_result = _extract_scope_costs(node, skip_tags=_ITEM_TAGS)
+    if header_result is None or isinstance(header_result, ImportCosts):
         return header_result
 
-    items = _item_elements(node)
-    if not items:
-        return ZERO
-
     total = ZERO
-    for item in items:
-        item_result = _extract_scope_freight_duty(item, skip_tags=frozenset())
+    charges: Decimal | None = ZERO
+    for item in _item_elements(node):
+        item_result = _extract_scope_costs(item, skip_tags=frozenset())
         if item_result is None:
             return None
-        if isinstance(item_result, Decimal):
-            total += item_result
-    return total
+        if isinstance(item_result, ImportCosts):
+            total += item_result.total
+            charges = (
+                None
+                if charges is None or item_result.charges is None
+                else charges + item_result.charges
+            )
+    return ImportCosts(total=total, charges=charges)
 
 
 def _resolve_mva_code_hint(raw_code: str, raw_rate: str, default_code: str) -> str:
@@ -435,6 +417,32 @@ def _extract_xml_declaration_number(node: ET.Element) -> str:
     return eksp or lope
 
 
+def _overview_fields(node: ET.Element) -> dict[str, str]:
+    """The fields of one declaration in Tolletaten's published format, by tag name."""
+    fields: dict[str, str] = {}
+    for child in _iter_header_nodes(node, skip_tags=_ITEM_TAGS):
+        tag = _local_tag(child.tag)
+        if tag in OVERVIEW_FIELDS and tag not in fields:
+            fields[tag] = (child.text or "").strip()
+    return fields
+
+
+def _is_for_company(node: ET.Element, expected_orgnr: str, *, skip_tags: frozenset[str]) -> bool:
+    """Whether the importer named in ``node`` can be the company.
+
+    Tolletaten's overview has both an organisation number and a customer number.
+    They differ when the goods were declared on an underenhet, so either may match.
+    A customer number on its own can be anyone's (a forwarder's), so it says nothing.
+    """
+    named = {_extract_importer_orgnr(node, skip_tags=skip_tags)}
+    overview_orgnr = _header_text(node, "organisasjonsnr", skip_tags=skip_tags)
+    if overview_orgnr:
+        customer = _header_text(node, "kundenummer", skip_tags=skip_tags)
+        named |= {_normalize_orgnr_value(overview_orgnr), _normalize_orgnr_value(customer)}
+    named.discard(None)
+    return not named or expected_orgnr in named
+
+
 def _parse_tolletaten_xml(
     raw_bytes: bytes,
     *,
@@ -451,12 +459,12 @@ def _parse_tolletaten_xml(
         ) from error
 
     decl_tags = frozenset({"deklarasjon", "tolldeklarasjon", "declaration", "customsdeclaration"})
-    if expected_orgnr is not None:
-        doc_orgnr = _extract_importer_orgnr(root, skip_tags=decl_tags | _PARTY_SKIP_ORGNR_TAGS)
-        if doc_orgnr is not None and doc_orgnr != expected_orgnr:
-            raise InvalidCustomsDeclarationError(
-                "tolldeklarasjonsfilen gjelder et annet organisasjonsnummer enn dette selskapet"
-            )
+    if expected_orgnr is not None and not _is_for_company(
+        root, expected_orgnr, skip_tags=decl_tags | _PARTY_SKIP_ORGNR_TAGS
+    ):
+        raise InvalidCustomsDeclarationError(
+            "tolldeklarasjonsfilen gjelder et annet organisasjonsnummer enn dette selskapet"
+        )
 
     nodes = [el for el in root.iter() if _local_tag(el.tag) in decl_tags]
     if not nodes:
@@ -466,13 +474,25 @@ def _parse_tolletaten_xml(
 
     parsed: list[tuple[int, ParsedCustomsRow | _SkippedCustomsRow | str]] = []
     for idx, node in enumerate(nodes, start=1):
-        decl_no = _extract_xml_declaration_number(node)
+        if expected_orgnr is not None and not _is_for_company(
+            node, expected_orgnr, skip_tags=_ITEM_TAGS | _PARTY_SKIP_ORGNR_TAGS
+        ):
+            parsed.append((idx, "deklarasjonen gjelder et annet organisasjonsnummer"))
+            continue
 
-        if expected_orgnr is not None:
-            row_orgnr = _extract_importer_orgnr(node, skip_tags=_ITEM_TAGS | _PARTY_SKIP_ORGNR_TAGS)
-            if row_orgnr is not None and row_orgnr != expected_orgnr:
-                parsed.append((idx, "deklarasjonen gjelder et annet organisasjonsnummer"))
-                continue
+        overview = _overview_fields(node)
+        if is_overview(overview):
+            parsed.append(
+                (
+                    idx,
+                    read_overview_declaration(
+                        overview, row_number=idx, default_mva_code=default_mva_code
+                    ),
+                )
+            )
+            continue
+
+        decl_no = _extract_xml_declaration_number(node)
 
         type_values, proc_values = _direct_or_header_type_values(node)
         if _is_export_declaration(type_values, proc_values):
@@ -512,25 +532,22 @@ def _parse_tolletaten_xml(
             "clearingdate",
             "dato",
         )
-        supplier = (
-            _header_party_name(
-                node,
-                "avsender",
-                "leverandor",
-                "leverandoer",
-                "suppliername",
-                "sender",
-                "eksportor",
-                "eksporter",
-                "speditoer",
-                "speditor",
-                "deklarant",
-                "declarant",
-            )
-            or "Ukjent utenlandsk leverandør"
+        supplier = _header_party_name(
+            node,
+            "avsender",
+            "leverandor",
+            "leverandoer",
+            "suppliername",
+            "sender",
+            "eksportor",
+            "eksporter",
+            "speditoer",
+            "speditor",
+            "deklarant",
+            "declarant",
         )
-        currency = _header_text(node, "valuta", "valutakode", "currency") or (
-            _child_text(node, "valuta", "valutakode", "currency") or "NOK"
+        currency = _header_text(node, "valuta", "valutakode", "currency") or _child_text(
+            node, "valuta", "valutakode", "currency"
         )
         raw_code = _header_text(node, "mvakode", "mva_kode", "taxcode", "mvacode") or _child_text(
             node, "mvakode", "mva_kode", "taxcode", "mvacode"
@@ -539,43 +556,20 @@ def _parse_tolletaten_xml(
             node, "mvasats", "sats", "vatrate"
         )
 
-        parsed_date = _parse_date_text(raw_date)
-        parsed_value = _extract_xml_customs_value(node)
-        parsed_freight = _extract_xml_freight_duty(node)
-        mva_code = _resolve_mva_code_hint(raw_code, raw_rate, default_mva_code)
-
-        if not decl_no:
-            parsed.append((idx, "mangler deklarasjonsnummer"))
-            continue
-        if parsed_date is None:
-            parsed.append((idx, f"ugyldig eller manglende dato for {decl_no}"))
-            continue
-        if parsed_value is None or parsed_value <= ZERO:
-            parsed.append((idx, f"ugyldig tollverdi for {decl_no}"))
-            continue
-        if parsed_freight is None or parsed_freight < ZERO:
-            parsed.append((idx, f"ugyldig frakt/toll-beløp for {decl_no}"))
-            continue
-        if mva_code not in CUSTOMS_RATES:
-            parsed.append((idx, f"ugyldig mva-kode {mva_code!r} for {decl_no}"))
-            continue
-        cur = currency.strip().upper()
-        if len(cur) != 3 or not cur.isalpha():
-            cur = "NOK"
-        vat_nok = compute_customs_vat(parsed_value, mva_code)
+        customs_value, costs, given_basis = _extract_xml_amounts(node)
         parsed.append(
             (
                 idx,
-                ParsedCustomsRow(
+                finish_row(
                     row_number=idx,
-                    declaration_number=decl_no[:64],
-                    declaration_date=parsed_date,
-                    supplier_name=supplier[:255],
-                    currency=cur,
-                    customs_value_nok=parsed_value.quantize(_ORE),
-                    mva_code=mva_code,
-                    vat_amount_nok=vat_nok,
-                    freight_duty_nok=parsed_freight.quantize(_ORE),
+                    declaration_number=decl_no,
+                    raw_date=raw_date,
+                    supplier_name=supplier,
+                    currency=currency,
+                    customs_value=customs_value,
+                    costs=costs,
+                    given_basis=given_basis,
+                    mva_code=_resolve_mva_code_hint(raw_code, raw_rate, default_mva_code),
                 ),
             )
         )

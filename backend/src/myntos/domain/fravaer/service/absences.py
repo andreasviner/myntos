@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import select
+from sqlalchemy import Select, and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -190,8 +190,7 @@ async def get_absence(db: AsyncSession, company: Company, absence_id: int) -> Ab
     return row
 
 
-async def list_absences(
-    db: AsyncSession,
+def _filtered_absence_query(
     company: Company,
     *,
     employee_id: int | None = None,
@@ -200,19 +199,13 @@ async def list_absences(
     year: int | None = None,
     from_date: date | None = None,
     to_date: date | None = None,
-) -> list[AbsenceRecord]:
-    """List absence records for ``company`` with optional filters."""
+) -> Select[tuple[AbsenceRecord]]:
     if kind is not None and kind not in _VALID_ABSENCE_KINDS:
         raise InvalidAbsenceDataError(f"ugyldig fraværstype «{kind}»")
     if status is not None and status not in _VALID_ABSENCE_STATUSES:
         raise InvalidAbsenceDataError(f"ugyldig status «{status}»")
 
-    query = (
-        select(AbsenceRecord)
-        .options(selectinload(AbsenceRecord.employee), selectinload(AbsenceRecord.nav_refund_claim))
-        .where(AbsenceRecord.company_id == company.id)
-        .order_by(AbsenceRecord.start_date.desc(), AbsenceRecord.id.desc())
-    )
+    query = select(AbsenceRecord).where(AbsenceRecord.company_id == company.id)
     if employee_id is not None:
         query = query.where(AbsenceRecord.employee_id == employee_id)
     if kind is not None:
@@ -228,6 +221,89 @@ async def list_absences(
         query = query.where(AbsenceRecord.end_date >= from_date)
     if to_date is not None:
         query = query.where(AbsenceRecord.start_date <= to_date)
+    return query
+
+
+async def count_absence_headlines(
+    db: AsyncSession,
+    company: Company,
+    *,
+    today: date,
+    employee_id: int | None = None,
+    kind: str | None = None,
+    status: str | None = None,
+    year: int | None = None,
+    from_date: date | None = None,
+    to_date: date | None = None,
+) -> tuple[int, int]:
+    """Return ``(pending_count, active_sick_count)`` over the filtered absence set in SQL."""
+    base = _filtered_absence_query(
+        company,
+        employee_id=employee_id,
+        kind=kind,
+        status=status,
+        year=year,
+        from_date=from_date,
+        to_date=to_date,
+    ).subquery()
+    pending_expr = func.coalesce(
+        func.sum(case((base.c.status == AbsenceStatus.SOKT.value, 1), else_=0)),
+        0,
+    )
+    active_sick_expr = func.coalesce(
+        func.sum(
+            case(
+                (
+                    and_(
+                        base.c.kind.in_(
+                            (AbsenceKind.EGENMELDING.value, AbsenceKind.SYKEMELDING.value)
+                        ),
+                        base.c.status.in_((AbsenceStatus.SOKT.value, AbsenceStatus.GODKJENT.value)),
+                        base.c.start_date <= today,
+                        base.c.end_date >= today,
+                    ),
+                    1,
+                ),
+                else_=0,
+            )
+        ),
+        0,
+    )
+    row = (await db.execute(select(pending_expr, active_sick_expr))).one()
+    return int(row[0]), int(row[1])
+
+
+async def list_absences(
+    db: AsyncSession,
+    company: Company,
+    *,
+    employee_id: int | None = None,
+    kind: str | None = None,
+    status: str | None = None,
+    year: int | None = None,
+    from_date: date | None = None,
+    to_date: date | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[AbsenceRecord]:
+    """List absence records for ``company`` with optional filters."""
+    query = (
+        _filtered_absence_query(
+            company,
+            employee_id=employee_id,
+            kind=kind,
+            status=status,
+            year=year,
+            from_date=from_date,
+            to_date=to_date,
+        )
+        .options(selectinload(AbsenceRecord.employee), selectinload(AbsenceRecord.nav_refund_claim))
+        .order_by(AbsenceRecord.start_date.desc(), AbsenceRecord.id.desc())
+    )
+    if offset > 0:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
 
     return list(await db.scalars(query))
 

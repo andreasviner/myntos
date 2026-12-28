@@ -38,8 +38,8 @@ from datetime import date
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.domain.arsoppgjor._years import require_financial_year as _year
 from myntos.domain.arsoppgjor.errors import (
-    FinancialYearNotFoundError,
     InvalidWindingUpDateError,
     WindingUpConflictError,
 )
@@ -58,29 +58,6 @@ class WindingUp:
     year: int | None
     #: Whether that year is closed, which is when it may no longer be undone.
     year_closed: bool
-
-
-async def status(db: AsyncSession, *, company: Company) -> WindingUp:
-    last_day = company.wound_up_on
-    if last_day is None:
-        return WindingUp(last_day=None, year=None, year_closed=False)
-    financial_year = await _year(db, company, last_day.year)
-    return WindingUp(
-        last_day=last_day,
-        year=last_day.year,
-        year_closed=financial_year.closed_at is not None,
-    )
-
-
-async def _year(db: AsyncSession, company: Company, year: int) -> FinancialYear:
-    found = await db.scalar(
-        select(FinancialYear).where(
-            FinancialYear.company_id == company.id, FinancialYear.year == year
-        )
-    )
-    if found is None:
-        raise FinancialYearNotFoundError(f"selskapet har ikke noe regnskapsår {year} i Myntos")
-    return found
 
 
 async def end_books(

@@ -15,7 +15,6 @@ import type {
   PayCodeCategory,
 } from './api_hr';
 
-export const EKOM_ANNUAL_CAP_2026 = 4392;
 export const EKOM_MONTHLY_CAP_2026 = 366;
 export const FIRMABIL_BRACKET_2025 = 362300;
 export const FIRMABIL_BRACKET_2026 = 370300;
@@ -216,9 +215,6 @@ export function estimateFirmabilMonthly(
   const monthly = Math.round((annual / 12) * 100) / 100;
   return monthly.toFixed(2);
 }
-
-/** Backward-compatible alias for `estimateFirmabilMonthly`. */
-export const estimateFirmabilMonthly2026 = estimateFirmabilMonthly;
 
 /** Classify a certificate's expiry date relative to `todayIso` (YYYY-MM-DD). */
 export function certificateExpiryMeta(

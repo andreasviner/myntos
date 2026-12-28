@@ -39,8 +39,9 @@ from myntos.domain.lager.service.types import (
 from myntos.domain.ledger import kontoplan
 from myntos.domain.ledger.errors import InactiveAccountError, PartyNotFoundError
 from myntos.domain.ledger.models import Account, AccountType, Company, Journal, Party, PartyType
-from myntos.domain.produkter.errors import ProductNotFoundError
-from myntos.domain.produkter.models import Product
+from myntos.domain.produkter import service as produkter_service
+
+_get_product = produkter_service.get_product
 
 # --- Internal company-scoped lookups -------------------------------------------------
 
@@ -52,15 +53,6 @@ async def _get_warehouse(db: AsyncSession, *, company: Company, warehouse_id: in
     if wh is None:
         raise WarehouseNotFoundError("finner ikke lagerstedet")
     return wh
-
-
-async def _get_product(db: AsyncSession, *, company: Company, product_id: int) -> Product:
-    product = await db.scalar(
-        select(Product).where(Product.id == product_id, Product.company_id == company.id)
-    )
-    if product is None:
-        raise ProductNotFoundError("finner ikke produktet")
-    return product
 
 
 async def _get_supplier(db: AsyncSession, *, company: Company, supplier_id: int) -> Party:

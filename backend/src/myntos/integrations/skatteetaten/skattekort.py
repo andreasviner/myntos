@@ -27,13 +27,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
-from urllib.parse import quote
 
 import httpx
 
 from myntos.core.config import Settings, get_settings
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.lonn.skattetrekk import SkattekortType
+from myntos.integrations._http_safety import safe_path_segment
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten._common import parse_error_payload
 
@@ -82,7 +82,7 @@ _NON_DELIVERABLE_RESULTS: frozenset[str] = frozenset(
 
 def _client() -> httpx.AsyncClient:
     """Seam for tests to supply an ``httpx.MockTransport``."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 async def _sleep(seconds: float) -> None:
@@ -628,7 +628,10 @@ async def fetch_skattekort_batch(
     settings: Settings | None = None,
 ) -> tuple[FetchedTaxCard, ...]:
     """Poll ``GET /skattekortTilArbeidsgiver/svar/{bestillingsid}`` until HTTP 200."""
-    url = f"{base_url(settings)}{_ANSWER_PATH}/{quote(bestillingsreferanse, safe='')}"
+    safe_ref = safe_path_segment(
+        bestillingsreferanse, label="bestillingsreferanse", error_cls=SkatteetatenSkattekortError
+    )
+    url = f"{base_url(settings)}{_ANSWER_PATH}/{safe_ref}"
     endpoint_template = f"{_ANSWER_PATH}/{{bestillingsid}}"
     headers = {
         "Authorization": f"Bearer {token}",

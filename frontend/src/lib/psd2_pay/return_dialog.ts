@@ -380,7 +380,7 @@ export async function handlePsd2PaymentReturn(
       const sibGroups = groupApprovalBatches(loadedSiblings);
       const nextSibIds =
         sibGroups.payrollIds.length > 0 ? sibGroups.payrollIds : sibGroups.otherIds;
-      if (nextSibIds.length > 0) {
+      if (Boolean(options.canWrite) && nextSibIds.length > 0) {
         const sibBtnLabel = t('Godkjenn gjenstående med BankID', 'Approve remaining with BankID');
         const sibBtn = createEl('button', 'btn btn-primary btn-small', sibBtnLabel);
         sibBtn.type = 'button';
@@ -413,7 +413,7 @@ export async function handlePsd2PaymentReturn(
         i.status !== 'Failed',
     );
 
-    if (hasNonFinal) {
+    if (Boolean(options.canWrite) && hasNonFinal) {
       const refreshBtn = createEl('button', 'btn btn-ghost', t('Oppdater status', 'Refresh status'));
       refreshBtn.type = 'button';
       refreshBtn.addEventListener('click', () => {
@@ -434,7 +434,7 @@ export async function handlePsd2PaymentReturn(
     const retryGroups = groupApprovalBatches(retryable);
     const retryIds =
       retryGroups.payrollIds.length > 0 ? retryGroups.payrollIds : retryGroups.otherIds;
-    const showRetryPrimary = retryIds.length > 0;
+    const showRetryPrimary = Boolean(options.canWrite) && retryIds.length > 0;
 
     if (showRetryPrimary) {
       const retryLabel = t('Prøv BankID på nytt', 'Try BankID again');
@@ -460,7 +460,7 @@ export async function handlePsd2PaymentReturn(
 
   renderLoading();
   try {
-    await loadLatest(true);
+    await loadLatest(Boolean(options.canWrite));
     renderResult();
   } catch (err: unknown) {
     renderResult(formatApiError(err));

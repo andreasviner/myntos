@@ -105,7 +105,10 @@ def _async_job_response(
         job_id=job.job_id,
         status=job.status,
         payload_bytes=len(job.request_xml.encode("utf-8")),
-        poll_url=f"/api/v1/companies/{job.company_id}/skattemelding/{job.year}/validering-jobb/{job.job_id}",
+        poll_url=(
+            f"/api/v1/companies/{job.company_id}/skattemelding/{job.year}"
+            f"/validering-jobb/{job.job_id}/oppdater"
+        ),
         filing=_filing_response(filing, is_enk=is_enk) if filing is not None else None,
         error=localize_text(job.error) if job.error else None,
     )

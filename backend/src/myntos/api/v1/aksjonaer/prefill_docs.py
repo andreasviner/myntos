@@ -28,7 +28,7 @@ from myntos.api.deps import (
     key_send,
     key_write,
 )
-from myntos.api.files import file_response
+from myntos.api.files import file_response, read_upload_capped
 from myntos.api.v1.enhetsregisteret import RegisteredUnitResponse
 from myntos.auth.maskinporten.client import MaskinportenError
 from myntos.core.clock import as_utc
@@ -406,12 +406,20 @@ async def import_aksjonaer_xml(
     company = context.company
     target_year = aar if aar is not None else _default_year(_call_today())
 
+    max_total_bytes = 25 * 1024 * 1024
+    max_files = 200
+    if len(files) > max_files:
+        raise InvalidAksjonaerDataError(f"du kan laste opp høyst {max_files} filer om gangen.")
     raw_uploads: list[tuple[str, bytes]] = []
-    max_single_bytes = 25 * 1024 * 1024
+    total_bytes = 0
     for upload in files:
-        content = await upload.read(max_single_bytes + 1)
-        if len(content) > max_single_bytes:
-            raise InvalidAksjonaerDataError("En opplastet fil er for stor (maks 25 MB).")
+        remaining = max_total_bytes - total_bytes
+        if remaining <= 0:
+            raise InvalidAksjonaerDataError(
+                "Opplastede filer overstiger maksgrensen på 25 MB samlet."
+            )
+        content = await read_upload_capped(upload, max_bytes=remaining)
+        total_bytes += len(content)
         raw_uploads.append((upload.filename or "rf1086.xml", content))
 
     xml_docs = xmlwriter.extract_xml_documents_from_uploads(raw_uploads)

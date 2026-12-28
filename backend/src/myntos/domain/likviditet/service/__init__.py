@@ -43,7 +43,6 @@ from myntos.domain.likviditet.service.timeline import (
 )
 from myntos.domain.likviditet.service.types import (
     _ACTIVE_CONSENT_STATUSES,
-    _AGA_TERM_LABELS,
     _FINAL_PSD2_PAYMENT_STATUSES,
     _MAX_RECURRING_STEPS,
     _MONTH_NAMES_NB,
@@ -76,7 +75,6 @@ __all__ = [
     "MIN_HORIZON_DAYS",
     "OVERDUE_RECEIVABLES_WARNING_THRESHOLD",
     "_ACTIVE_CONSENT_STATUSES",
-    "_AGA_TERM_LABELS",
     "_FINAL_PSD2_PAYMENT_STATUSES",
     "_MAX_RECURRING_STEPS",
     "_MONTH_NAMES_NB",

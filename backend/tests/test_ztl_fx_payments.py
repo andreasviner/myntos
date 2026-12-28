@@ -197,8 +197,10 @@ def test_fx_binding_terms_quote_expiry_refresh_fwd_cancel_and_weekend_rules(
         "status": "Scheduled",
         "statusReason": None,
     }
-    client.get(
-        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{fwd_row['id']}?oppdater=true",
+    write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/betalinger/bankkobling/betalinger/{fwd_row['id']}/oppdater",
         headers=hdr,
     )
     fwd_no_fee = write(
@@ -257,11 +259,23 @@ def test_fx_preflight_validation_route(
         },
     }
 
-    headers = agent_header(client, comp_a["id"], scopes=["read", "write"], psd2_read_allowed=True)
-    ok_res = client.post(
+    # Agent key holds for human approval on /godkjenning/ (key_send + psd2=True).
+    headers = agent_header(
+        client, comp_a["id"], scopes=["read", "write", "post"], psd2_read_allowed=True
+    )
+    held_res = client.post(
         f"/api/v1/companies/{comp_a['id']}/betalinger/bankkobling/valuta/valider",
         json=payload,
         headers=headers,
+    )
+    assert held_res.status_code == 202, held_res.text
+    assert held_res.json()["code"] == "approval_pending"
+
+    ok_res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{comp_a['id']}/betalinger/bankkobling/valuta/valider",
+        json=payload,
     )
     assert ok_res.status_code == 200, ok_res.text
     assert ok_res.json()["valid"] is True

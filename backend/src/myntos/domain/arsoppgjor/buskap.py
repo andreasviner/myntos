@@ -88,6 +88,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.domain.arsoppgjor import takseringsregler as regler
+from myntos.domain.arsoppgjor._years import find_financial_year as _financial_year
 from myntos.domain.arsoppgjor.errors import (
     CountExistsError,
     FarmYearNotOpenError,
@@ -338,15 +339,6 @@ def catalogue(year: int) -> regler.YearRates:
     earlier = [y for y in years if y < year]
     chosen = earlier[-1] if earlier else years[0]
     return regler.RATES[chosen]
-
-
-async def _financial_year(db: AsyncSession, company: Company, year: int) -> FinancialYear | None:
-    found: FinancialYear | None = await db.scalar(
-        select(FinancialYear).where(
-            FinancialYear.company_id == company.id, FinancialYear.year == year
-        )
-    )
-    return found
 
 
 def year_refusal(fiscal: FinancialYear | None, year: int) -> str | None:

@@ -245,9 +245,10 @@ export function listRowShortcuts(
     | 'gross_total'
     | 'remaining_refundable'
   >,
-  options: { mayWrite: boolean; canSendEhf: boolean },
+  options: { mayWrite: boolean; mayWriteBooks?: boolean; canSendEhf: boolean },
 ): RowShortcut[] {
   const { mayWrite, canSendEhf } = options;
+  const mayWriteBooks = options.mayWriteBooks ?? mayWrite;
 
   if (doc.status === 'utkast') {
     if (!mayWrite) return [{ kind: 'pdf', tone: 'muted' }];
@@ -261,7 +262,7 @@ export function listRowShortcuts(
   const shortcuts: RowShortcut[] = [];
 
   if (doc.document_type === 'kreditnota') {
-    if (mayWrite && hasPositiveDecimal(doc.remaining_refundable ?? doc.gross_total)) {
+    if (mayWriteBooks && hasPositiveDecimal(doc.remaining_refundable ?? doc.gross_total)) {
       shortcuts.push({ kind: 'refund', tone: 'primary' });
     }
     if (mayWrite && canSendEhf) {
@@ -273,13 +274,15 @@ export function listRowShortcuts(
 
   const isOwing = doc.payment_state === 'ubetalt' || doc.payment_state === 'delvis_betalt';
   if (isOwing) {
-    if (mayWrite) {
+    if (mayWriteBooks) {
       shortcuts.push({ kind: 'pay', tone: 'primary' });
+    }
+    if (mayWrite) {
       if (doc.overdue) {
-        shortcuts.push({ kind: 'reminder', tone: 'muted' });
+        shortcuts.push({ kind: 'reminder', tone: shortcuts.length === 0 ? 'primary' : 'muted' });
       }
       if (canSendEhf) {
-        shortcuts.push({ kind: 'send-ehf', tone: 'muted' });
+        shortcuts.push({ kind: 'send-ehf', tone: shortcuts.length === 0 ? 'primary' : 'muted' });
       }
     }
     shortcuts.push({ kind: 'pdf', tone: 'muted' });

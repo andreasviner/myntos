@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
-import weakref
 from typing import Final
 
 from sqlalchemy import select
@@ -23,6 +22,7 @@ from myntos.core.media_subprocess import (
     safe_media_subprocess_env,
 )
 from myntos.db.session import release_db_before_io
+from myntos.domain._concurrency import make_loop_semaphore
 from myntos.domain.feedback.errors import FeedbackNotFoundError, InvalidFeedbackError
 from myntos.domain.feedback.models import Feedback, FeedbackStatus
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError, StorageError
@@ -32,18 +32,7 @@ logger = logging.getLogger(__name__)
 MAX_SCREENSHOT_BYTES: Final = 5 * 1024 * 1024  # 5 MiB raw upload cap
 _CHILD_TIMEOUT_SECONDS: Final = 20.0
 _CHILD_CONCURRENCY: Final = 2
-_CHILD_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
-    weakref.WeakKeyDictionary()
-)
-
-
-def _child_semaphore() -> asyncio.Semaphore:
-    loop = asyncio.get_running_loop()
-    sem = _CHILD_SEMAPHORES.get(loop)
-    if sem is None:
-        sem = asyncio.Semaphore(_CHILD_CONCURRENCY)
-        _CHILD_SEMAPHORES[loop] = sem
-    return sem
+_CHILD_SEMAPHORES, _child_semaphore = make_loop_semaphore(_CHILD_CONCURRENCY)
 
 
 _PNG_MAGIC: Final = b"\x89PNG\r\n\x1a\n"

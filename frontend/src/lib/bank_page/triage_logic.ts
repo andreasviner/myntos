@@ -1,3 +1,4 @@
+import { formatOreNumber, parseDecimalToOreNumber } from '../amount';
 import type { BankAccount, BankLine, InternalTransferSuggestion } from '../api';
 
 export type BankTriageFilter = 'alle' | 'klar' | 'overforinger' | 'gebyr' | 'bilag';
@@ -77,20 +78,11 @@ export function isNeedsReviewLine(line: BankLine): boolean {
 }
 
 function toOre(amount: string): number {
-  const cleaned = amount.trim().replace(/\s+/g, '').replace(',', '.');
-  const [wholeRaw, fracRaw = ''] = cleaned.split('.');
-  const sign = wholeRaw.startsWith('-') ? -1 : 1;
-  const whole = Number.parseInt(wholeRaw.replace(/^-/, '') || '0', 10);
-  const frac = Number.parseInt(fracRaw.padEnd(2, '0').slice(0, 2), 10);
-  if (Number.isNaN(whole) || Number.isNaN(frac)) return 0;
-  return sign * (whole * 100 + frac);
+  return parseDecimalToOreNumber(amount) ?? 0;
 }
 
 export function formatOreAsDecimal(ore: number): string {
-  const abs = Math.abs(Math.round(ore));
-  const whole = Math.floor(abs / 100);
-  const cents = String(abs % 100).padStart(2, '0');
-  return `${ore < 0 ? '-' : ''}${whole}.${cents}`;
+  return formatOreNumber(ore);
 }
 
 /**

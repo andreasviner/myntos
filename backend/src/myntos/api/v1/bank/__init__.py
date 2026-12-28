@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from myntos.api.v1.bank import booking, reconciliation, rules, statements, triage
+from myntos.api.v1.bank import booking, pdf_statements, reconciliation, rules, statements, triage
 from myntos.api.v1.bank.booking import (
     book_incoming_ehf_from_line,
     book_incoming_mail_from_line,
@@ -28,19 +28,14 @@ from myntos.api.v1.bank.booking import (
     settle_multiple_invoices_from_line,
     settle_supplier_invoice_from_line,
 )
-from myntos.api.v1.bank.helpers import (
-    _ehf_suggestion_response,
-    _line_response,
-    _mail_suggestion_response,
-    _mapping_response,
-    _parse_csv_mapping_json,
-    _parse_dimension_ids_form,
-    _psd2_payment_response,
-    _rule_response,
-    _rule_suggestion_response,
-    _statement_response,
-    _suggestion_response,
-    _supplier_suggestion_response,
+from myntos.api.v1.bank.helpers import _line_response
+from myntos.api.v1.bank.pdf_statements import (
+    PdfPeriodResponse,
+    PdfPreviewResponse,
+    PdfPreviewTransactionResponse,
+    PdfTransactionOverridePayload,
+    import_pdf_statement,
+    preview_pdf_statement,
 )
 from myntos.api.v1.bank.reconciliation import (
     confirm_match,
@@ -119,6 +114,7 @@ from myntos.api.v1.bank.triage import (
 
 router = APIRouter()
 router.include_router(statements.router)
+router.include_router(pdf_statements.router)
 router.include_router(reconciliation.router)
 router.include_router(booking.router)
 router.include_router(rules.router)
@@ -155,6 +151,10 @@ __all__ = [
     "MatchMultipleVouchersRequest",
     "MatchedVoucherResponse",
     "MultiMatchInvoicesRequest",
+    "PdfPeriodResponse",
+    "PdfPreviewResponse",
+    "PdfPreviewTransactionResponse",
+    "PdfTransactionOverridePayload",
     "ReconcileInternalTransferRequest",
     "ReconcileInternalTransferResponse",
     "ReconciledTransferResponse",
@@ -168,18 +168,7 @@ __all__ = [
     "SupplierInvoiceSuggestionResponse",
     "UnmatchedBankVoucherResponse",
     "UpdateBankRuleRequest",
-    "_ehf_suggestion_response",
     "_line_response",
-    "_mail_suggestion_response",
-    "_mapping_response",
-    "_parse_csv_mapping_json",
-    "_parse_dimension_ids_form",
-    "_psd2_payment_response",
-    "_rule_response",
-    "_rule_suggestion_response",
-    "_statement_response",
-    "_suggestion_response",
-    "_supplier_suggestion_response",
     "apply_rule_to_line",
     "batch_apply_rule_proposals",
     "book_incoming_ehf_from_line",
@@ -193,6 +182,7 @@ __all__ = [
     "delete_rule",
     "download_statement",
     "import_csv_statement",
+    "import_pdf_statement",
     "import_statement",
     "install_starter_rules",
     "list_lines",
@@ -202,6 +192,7 @@ __all__ = [
     "list_unmatched_bank_vouchers",
     "match_multiple_vouchers",
     "preview_csv_statement",
+    "preview_pdf_statement",
     "reconcile_internal_transfer",
     "reconcile_internal_transfers_batch",
     "remove_match",

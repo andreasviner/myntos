@@ -107,7 +107,7 @@ def canonical_challenge_message(*, device_key_id: str, nonce: str) -> bytes:
     return f"{CHALLENGE_DOMAIN}\n{device_key_id}\n{nonce}".encode()
 
 
-def _p1363_to_der(raw_sig: bytes) -> bytes | None:
+def p1363_ecdsa_to_der(raw_sig: bytes) -> bytes | None:
     """Convert a 64-byte IEEE P1363 (r || s) P-256 signature to ASN.1 DER."""
     if len(raw_sig) != _P256_RAW_SIGNATURE_BYTES:
         return None
@@ -151,7 +151,7 @@ def verify_p256_signature(
     except (InvalidSignature, ValueError):
         pass
 
-    p1363_der = _p1363_to_der(raw_sig)
+    p1363_der = p1363_ecdsa_to_der(raw_sig)
     if p1363_der is None:
         return False
     try:

@@ -1,6 +1,5 @@
-import { activeCompanyId } from '../tenant';
 import type { Company, DataSharingLevel, IdPortenPurpose } from './companies';
-import { API_BASE_URL, json, request, VIEWABLE_FILE_TYPES, WrongCompanyError } from './core';
+import { fetchCompanyBlob, json, request, VIEWABLE_FILE_TYPES } from './core';
 
 export * from './kontohjelp';
 
@@ -321,34 +320,23 @@ export const declineRequest = (
  * Fetched rather than linked, for the reason `fetchThumbnail` gives: a link is
  * a request the company wall never sees.
  */
-export const fetchApprovalFile = async (
+export const fetchApprovalFile = (
   companyId: number,
   approvalId: number,
   fileId: number,
-): Promise<Blob | null> => {
-  const path = `/api/v1/companies/${companyId}/godkjenninger/${approvalId}/fil?id=${fileId}`;
-  const active = activeCompanyId();
-  if (active !== null && companyId !== active) {
-    throw new WrongCompanyError(
-      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
-      active,
-      companyId,
-    );
-  }
-  try {
-    const response = await fetch(`${API_BASE_URL}${path}`, { credentials: 'include' });
-    if (!response.ok) return null;
-    // The page opens this blob in a new tab, and a blob URL is our origin: an
-    // HTML file opened there runs as myntos.no in the person's session. The
-    // file came from a key, so only a type that cannot carry a script is kept;
-    // anything else becomes bytes the browser downloads instead of showing.
-    const type = (response.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
-    const shown = VIEWABLE_FILE_TYPES.has(type) ? type : 'application/octet-stream';
-    return new Blob([await response.blob()], { type: shown });
-  } catch {
-    return null;
-  }
-};
+): Promise<Blob | null> =>
+  // The page opens this blob in a new tab, and a blob URL is our origin: an
+  // HTML file opened there runs as myntos.no in the person's session. The
+  // file came from a key, so only a type that cannot carry a script is kept;
+  // anything else becomes bytes the browser downloads instead of showing.
+  fetchCompanyBlob(
+    companyId,
+    `/api/v1/companies/${companyId}/godkjenninger/${approvalId}/fil?id=${fileId}`,
+    {
+      allowedTypes: VIEWABLE_FILE_TYPES,
+      fallbackType: 'application/octet-stream',
+    },
+  );
 
 // --- Outbound webhooks -------------------------------------------------------------
 

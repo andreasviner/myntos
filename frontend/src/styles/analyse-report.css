@@ -1,0 +1,796 @@
+/* --------------------------------------------------------------------------
+ * Rapportene på «Analyse»: dyp analyse og KI-revisor.
+ * Resten av siden er i `analyse.css` (globale regler med `an-`-prefiks).
+ * ----------------------------------------------------------------------- */
+
+#an-reports {
+  margin-top: 2rem;
+}
+
+.an-page #an-reports h3 {
+  font-size: 1.12rem;
+}
+
+.an-report-list {
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.an-report-list li {
+  border-top: 1px solid var(--border);
+}
+
+.an-report-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 1rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.75rem 0.6rem;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.an-report-row:hover {
+  background: var(--surface-2);
+}
+
+.an-report-name {
+  font-weight: 650;
+}
+
+.an-report-row[aria-expanded='true'] .an-report-name {
+  color: var(--accent);
+}
+
+.an-report-meta {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+
+.an-page .an-report {
+  margin-top: 1.35rem;
+  scroll-margin-top: 5.5rem;
+}
+
+.an-report:focus {
+  outline: none;
+}
+
+.an-report-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.an-report-head h3 {
+  font-size: 1.4rem;
+  font-weight: 720;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.an-report-head p {
+  margin-top: 0.3rem;
+}
+
+.an-report p,
+.an-report ul {
+  max-width: 65ch;
+}
+
+.an-report p,
+.an-tasks li {
+  text-wrap: pretty;
+}
+
+.an-stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin: 0 0 0.9rem;
+}
+
+.an-page .an-report-title {
+  margin-top: 0;
+  font-size: 1.18rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.an-page .an-report-lead {
+  margin: 1rem 0 0;
+  font-size: 1.04rem;
+  line-height: 1.62;
+  color: var(--fg);
+}
+
+.an-page .an-subhead {
+  margin: 1.5rem 0 0.65rem;
+  font-size: 0.98rem;
+  font-weight: 680;
+  color: var(--fg-strong);
+}
+
+.an-inline-ico {
+  flex: none;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+/* --- 1. Forbehold, fakta-linje og ikke-kontrollerte områder -------------- */
+
+.an-report .an-auditor-note {
+  max-width: none;
+  margin: 0;
+  padding: 0.65rem 0.9rem;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+
+.an-rev-unchecked {
+  margin-top: 0.9rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius-small);
+  background: var(--teal-soft);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--fg);
+}
+
+.an-rev-unchecked p {
+  margin: 0;
+  max-width: 72ch;
+}
+
+.an-rev-unchecked p + p {
+  margin-top: 0.35rem;
+}
+
+.an-rev-unchecked a {
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--teal-ink);
+}
+
+.an-rev-clean-note {
+  margin: 0;
+  font-size: 0.96rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+/* Kort statuslinje under sammendraget (både dyp analyse og KI-revisor) */
+
+.an-deep-facts {
+  margin: 0.65rem 0 0;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* --- 2. Punkt-for-punkt og samlet liste ---------------------------------- */
+
+.an-stepper {
+  margin-top: 1.65rem;
+  padding-top: 1.45rem;
+  border-top: 1px solid var(--border);
+  scroll-margin-top: 5.5rem;
+}
+
+.an-stepper-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.an-stepper-count {
+  font-family: var(--font-numeric);
+  font-size: 0.88rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.an-stepper-filters {
+  margin-top: 0.85rem;
+}
+
+.an-stepper-rail-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-top: 0.95rem;
+}
+
+.an-stepper-rail-row > .an-stepper-rail {
+  flex: 1 1 12rem;
+  margin-top: 0;
+}
+
+.an-stepper-rail {
+  margin-top: 0.9rem;
+}
+
+.an-step-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.an-step-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  font-family: var(--font-numeric);
+  font-size: 0.88rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.an-step-pill[data-severity='viktig']:not([aria-current='step']) {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+}
+
+.an-step-pill:hover:not([aria-current='step']) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.an-step-pill[aria-current='step'] {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--accent-fill-fg);
+}
+
+@media (pointer: coarse), (max-width: 46rem) {
+  .an-step-pill {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  .an-voucher-chip,
+  .an-stepper-head .an-segment {
+    min-height: 2.75rem;
+  }
+}
+
+.an-step-track {
+  width: 100%;
+  height: 0.45rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.an-step-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-fill);
+  transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.an-stepper-toast {
+  margin: 0.75rem 0 0;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+  background: var(--accent-soft);
+  font-size: 0.9rem;
+  font-weight: 550;
+  color: var(--accent);
+}
+
+.an-step-stage {
+  margin-top: 1rem;
+}
+
+.an-step-card {
+  padding: 1.3rem 1.45rem;
+  border-radius: calc(var(--radius) - 4px);
+  background: var(--surface-2);
+}
+
+.an-step-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+}
+
+.an-step-area {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.an-page .an-step-title {
+  margin-top: 0.55rem;
+  font-size: 1.2rem;
+  font-weight: 720;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.an-step-title:focus {
+  outline: none;
+}
+
+.an-step-explain {
+  margin: 0.6rem 0 0;
+  font-size: 1rem;
+  line-height: 1.62;
+  color: var(--fg);
+}
+
+.an-voucher-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.85rem;
+}
+
+.an-voucher-label {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.an-voucher-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.62rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  font-family: var(--font-numeric);
+  font-size: 0.84rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  color: var(--fg);
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.an-voucher-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.an-step-fix {
+  margin-top: 1.05rem;
+  padding-top: 0.95rem;
+  border-top: 1px solid var(--border);
+}
+
+.an-step-fix-text {
+  margin: 0;
+  font-size: 0.96rem;
+  line-height: 1.58;
+  color: var(--fg);
+}
+
+.an-step-actions {
+  margin-top: 0.9rem;
+}
+
+.an-step-fix-text + .an-step-actions {
+  margin-top: 0.9rem;
+}
+
+.an-step-fix > .an-step-actions:first-child {
+  margin-top: 0;
+}
+
+.an-fix-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  text-decoration: none;
+}
+
+.an-step-dismiss-slot {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 100%;
+}
+
+.an-step-dismiss-slot:has(.an-dismiss) {
+  flex-basis: 100%;
+}
+
+.an-deep-chart {
+  margin-top: 1.25rem;
+}
+
+.an-deep-chart .chart {
+  max-width: 46rem;
+}
+
+.an-stepper-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  margin-top: 0.95rem;
+}
+
+.an-step-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+@media (max-width: 36rem) {
+  .an-step-card {
+    padding: 1.15rem 1.1rem;
+  }
+
+  .an-stepper-nav > .btn-link {
+    order: 3;
+    flex-basis: 100%;
+    text-align: center;
+  }
+}
+
+/* --- 3. Full oversikt nederst -------------------------------------------- */
+
+.an-full-list {
+  margin-top: 2.15rem;
+  padding-top: 1.65rem;
+  border-top: 1px solid var(--border);
+  scroll-margin-top: 5.5rem;
+}
+
+.an-full-head .card-hint {
+  margin: 0.25rem 0 0;
+}
+
+.an-index-wrap {
+  margin-top: 1rem;
+}
+
+.an-index-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.an-index-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.9rem;
+  padding: 0.4rem 0.45rem;
+  border-bottom: 1px solid var(--border);
+  transition: background-color 140ms ease;
+}
+
+.an-index-row[data-active='true'] {
+  background: var(--accent-soft);
+}
+
+.an-index-open {
+  flex: 1 1 16rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
+  min-height: 2.6rem;
+  padding: 0.25rem 0.15rem;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.an-index-open:hover .an-index-title {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.an-index-num {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 50%;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  font-family: var(--font-numeric);
+  font-size: 0.8rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.an-index-row[data-active='true'] .an-index-num {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--accent-fill-fg);
+}
+
+.an-index-copy {
+  flex: 1 1 12rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.an-index-title {
+  font-size: 0.95rem;
+  font-weight: 620;
+  color: var(--fg-strong);
+  overflow-wrap: anywhere;
+}
+
+.an-full-list > .an-fold,
+.an-rev-more > .an-fold {
+  margin-top: 0.85rem;
+}
+
+/* Samlet listevisning i KI-revisor (erstatter stegviseren på plass, ingen doble kort). */
+
+.an-rev-list {
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.an-rev-list-item {
+  padding: 1.25rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.an-rev-list-card .an-step-fix {
+  margin-top: 0.85rem;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.an-rev-list-num {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.55rem;
+  height: 1.55rem;
+  padding: 0 0.35rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+  font-family: var(--font-numeric);
+  font-size: 0.8rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.an-rev-list-num[data-severity='viktig'] {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+}
+
+/* Underseksjoner nederst i KI-revisor (trolig greit, avviste, områder, neste steg). */
+
+.an-rev-more {
+  margin-top: 1.85rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.an-rev-more > .an-fold:first-child {
+  margin-top: 0;
+}
+
+.an-page .an-rev-more > .an-subhead:first-child {
+  margin-top: 0;
+}
+
+.an-fold > .an-areas {
+  margin-top: 0.85rem;
+}
+
+.an-tasks a {
+  white-space: nowrap;
+}
+
+.an-areas {
+  display: grid;
+  gap: 0.85rem;
+  margin-top: 0.5rem;
+}
+
+.an-areas :is(h6, summary) {
+  font-family: var(--font);
+  font-size: 0.96rem;
+  font-weight: 650;
+}
+
+.an-areas summary {
+  padding-block: 0.4rem;
+}
+
+.an-areas ul {
+  max-width: none;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  columns: 21rem 2;
+  column-gap: 2.5rem;
+  list-style: none;
+}
+
+.an-areas li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.1rem 1rem;
+  padding: 0.48rem 0;
+  border-top: 1px solid var(--border);
+  break-inside: avoid;
+}
+
+.an-area-basis {
+  margin: 0.2rem 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.an-area-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.an-areas section .an-area-count {
+  font-weight: 650;
+  color: var(--fg);
+}
+
+.an-area-note {
+  flex-basis: 100%;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.an-finding {
+  padding: 0.95rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.an-finding p {
+  margin: 0.35rem 0 0;
+}
+
+.an-finding .an-choices {
+  margin-top: 0.7rem;
+}
+
+.an-dismiss {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  width: 100%;
+  max-width: 46rem;
+}
+
+.an-dismiss input {
+  flex: 1 1 16rem;
+}
+
+.an-deep-suggestions {
+  margin-top: 1.4rem;
+}
+
+.an-tasks {
+  margin: 0.5rem 0 1.25rem;
+  padding-left: 1.2rem;
+}
+
+.an-tasks li + li {
+  margin-top: 0.5rem;
+}
+
+.an-tasks li p {
+  margin: 0.15rem 0 0;
+}
+
+.an-report-part {
+  margin-top: 1.5rem;
+}
+
+.an-report-part h4 {
+  font-size: 1.08rem;
+}
+
+.an-report-part p {
+  margin: 0.4rem 0 0.85rem;
+  line-height: 1.6;
+}
+
+.an-print-only {
+  display: none;
+}
+
+.an-report-foot {
+  margin: 1.75rem 0 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .an-step-track span,
+  .an-step-pill,
+  .an-voucher-chip,
+  .an-index-row {
+    transition: none;
+  }
+}
+
+@media print {
+  .an-stepper,
+  .an-index-wrap,
+  .an-report-foot {
+    display: none;
+  }
+
+  .an-print-only {
+    display: block;
+  }
+
+  .an-print-findings {
+    margin-top: 1.5rem;
+  }
+
+  /* På papir kan ingen åpne det som er brettet sammen. */
+  .an-report details::details-content {
+    content-visibility: visible;
+    height: auto;
+  }
+}

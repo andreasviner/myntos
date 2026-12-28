@@ -143,6 +143,8 @@ class StocktakeResult:
     voucher_id: int | None
     voucher_no: str | None
     journal_id: str | None
+    #: The saved count list (:class:`~myntos.domain.lager.models.StockCount`).
+    count_id: int
 
 
 @dataclass(frozen=True)

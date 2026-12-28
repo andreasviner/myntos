@@ -53,6 +53,8 @@ class ClientOverviewRowResponse(BaseModel):
     psd2_consent_expires_at: datetime | None = None
     psd2_last_synced_at: datetime | None = None
     psd2_pending_payments_count: int = 0
+    direct_bank_accounts: int = 0
+    direct_bank_last_synced_at: datetime | None = None
 
 
 class ClientOverviewSummaryResponse(BaseModel):
@@ -158,6 +160,8 @@ async def list_clients(
                     as_utc(row.psd2_last_synced_at) if row.psd2_last_synced_at is not None else None
                 ),
                 psd2_pending_payments_count=row.psd2_pending_payments_count,
+                direct_bank_accounts=row.direct_bank_accounts,
+                direct_bank_last_synced_at=row.direct_bank_last_synced_at,
             )
             for row in overview.clients
         ],

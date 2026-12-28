@@ -74,14 +74,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="card-hint period-meta" id="period-meta"></p>
     </section>
 
-    {/* Sanntidsstatus fra tilkoblet bank (PSD2), kun synlig når bankkobling er aktiv. */}
+    {/* Saldo fra tilkoblet bank, over PSD2 eller en direkte tilkobling. Skjult uten tilkobling. */}
     <section class="card psd2-live-panel" id="psd2-live-panel" aria-labelledby="psd2-live-title" hidden>
       <div class="psd2-live-head">
         <div>
-          <h2 class="card-title" id="psd2-live-title">Sanntidssaldo i banken (PSD2)</h2>
+          <h2 class="card-title" id="psd2-live-title">Saldo fra banken</h2>
           <p class="card-hint" id="psd2-live-sub"></p>
         </div>
-        <a class="psd2-live-link" href="/organisasjon/#bankintegrasjon">Bankintegrasjon →</a>
+        <a class="psd2-live-link" id="psd2-live-link" href="/organisasjon/#bankintegrasjon">Bankintegrasjon →</a>
       </div>
       <dl class="psd2-live-metrics">
         <div class="psd2-metric">
@@ -96,7 +96,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <dt>Avvik mot hovedbok</dt>
           <dd id="psd2-diff">–</dd>
         </div>
-        <div class="psd2-metric">
+        <div class="psd2-metric" id="psd2-pending-metric">
           <dt>Ventende PSD2-betalinger</dt>
           <dd id="psd2-pending">Ingen</dd>
         </div>
@@ -104,7 +104,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <div class="psd2-live-footer">
         <label class="toggle-check">
           <input type="checkbox" id="toggle-live-bank" />
-          <span>Start fra sanntidssaldo i banken (PSD2)</span>
+          <span>Start fra saldoen i banken</span>
         </label>
         <a class="psd2-reconcile-link" id="psd2-reconcile-link" href="/bank/" hidden>
           Kontroller i bankavstemming →
@@ -639,6 +639,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type ForecastGranularity,
     type HorizonOption,
   } from '../lib/likviditet';
+  import { renderKpis, renderLiveBankPanel, renderWarnings } from '../lib/likviditet_page';
   import { loadSession, redirectToLogin, safeNext, setActiveCompany } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -667,149 +668,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     };
   }
 
-  function renderLiveBankPanel(forecast: CashForecast): void {
-    const panel = el<HTMLElement>('#psd2-live-panel');
-    const liveAccounts = forecast.live_bank_accounts ?? [];
-    if (liveAccounts.length === 0) {
-      show(panel, false);
-      return;
-    }
-
-    const syncedDates = liveAccounts
-      .map((a) => a.last_synced_at ?? a.balance_fetched_at)
-      .filter((ts): ts is string => ts !== null && ts !== '')
-      .sort();
-    const latestTs = syncedDates.length > 0 ? syncedDates[syncedDates.length - 1] : null;
-    const countLabel =
-      liveAccounts.length === 1
-        ? '1 tilkoblet bankkonto'
-        : `${liveAccounts.length} tilkoblede bankkontoer`;
-    el('#psd2-live-sub').textContent =
-      latestTs !== null ? `${countLabel} · Oppdatert ${isoDate(latestTs)}` : countLabel;
-
-    el('#psd2-booked').textContent =
-      forecast.live_booked_total !== null && forecast.live_booked_total !== undefined
-        ? kroner(forecast.live_booked_total)
-        : '–';
-    el('#psd2-available').textContent =
-      forecast.live_available_total !== null && forecast.live_available_total !== undefined
-        ? kroner(forecast.live_available_total)
-        : '–';
-
-    const diffEl = el('#psd2-diff');
-    const diff = forecast.gl_vs_live_bank_diff ?? null;
-    const hasNotableDiff = diff !== null && parseOre(diff) !== 0n;
-    diffEl.textContent = diff !== null ? formatSignedKroner(diff) : '–';
-    diffEl.classList.toggle('is-warn', hasNotableDiff);
-    show(el('#psd2-reconcile-link'), hasNotableDiff);
-
-    const pendingCount = forecast.pending_psd2_payments_count ?? 0;
-    const pendingTotal = forecast.pending_psd2_payments_total ?? '0.00';
-    el('#psd2-pending').textContent =
-      pendingCount > 0
-        ? `${pendingCount} (${kroner(pendingTotal)})`
-        : 'Ingen';
-
-    show(panel, true);
-  }
-
   function syncCsvLink(): void {
     exportCsv.href = cashForecastCsvUrl(company.id, currentOptions());
-  }
-
-  function renderWarnings(forecast: CashForecast): void {
-    const card = el<HTMLElement>('#warnings-card');
-    const list = el<HTMLUListElement>('#warnings-list');
-    const title = el<HTMLHeadingElement>('#warnings-title');
-    if (forecast.warnings.length === 0) {
-      show(card, false);
-      return;
-    }
-    card.dataset.tone = forecast.goes_negative ? 'danger' : 'warn';
-    title.textContent = forecast.goes_negative
-      ? 'Varsel: forventet banksaldo går i minus'
-      : 'Merknader til likviditeten';
-    list.replaceChildren(
-      ...forecast.warnings.map((msg) => {
-        const li = document.createElement('li');
-        li.textContent = msg;
-        return li;
-      }),
-    );
-    show(card, true);
-  }
-
-  function buildKpiTile(
-    title: string,
-    mainText: string,
-    subText: string,
-    options: { mainClass?: string; tone?: 'danger' } = {},
-  ): HTMLElement {
-    const tile = document.createElement('div');
-    tile.className = 'kpi-tile';
-    if (options.tone !== undefined) tile.dataset.tone = options.tone;
-
-    const h2 = document.createElement('h2');
-    h2.textContent = title;
-
-    const main = document.createElement('p');
-    main.className = options.mainClass ? `kpi-main ${options.mainClass}` : 'kpi-main';
-    main.textContent = mainText;
-
-    const sub = document.createElement('p');
-    sub.className = 'kpi-sub';
-    sub.textContent = subText;
-
-    tile.append(h2, main, sub);
-    return tile;
-  }
-
-  function renderKpis(forecast: CashForecast): void {
-    const grid = el('#kpi-grid');
-    const glAccountsNote =
-      forecast.cash_accounts.length > 0
-        ? forecast.cash_accounts
-            .map((a) => `${a.account_number}: ${kroner(a.balance)}`)
-            .join(' · ')
-        : `Per ${isoDate(forecast.as_of)}`;
-    const accountsNote =
-      forecast.opening_balance_source === 'live_bank'
-        ? `Sanntidssaldo i banken (PSD2) · Hovedbok: ${kroner(forecast.gl_opening_balance ?? forecast.opening_balance)}`
-        : glAccountsNote;
-
-    const endingClass = isNegativeAmount(forecast.ending_balance)
-      ? 'is-negative'
-      : isPositiveAmount(forecast.ending_balance)
-        ? 'is-positive'
-        : '';
-
-    const lowestClass = forecast.goes_negative ? 'is-negative' : '';
-
-    grid.replaceChildren(
-      buildKpiTile('Nåværende banksaldo', kroner(forecast.opening_balance), accountsNote, {
-        mainClass: isNegativeAmount(forecast.opening_balance) ? 'is-negative' : undefined,
-      }),
-      buildKpiTile(
-        'Forventet sluttsaldo',
-        kroner(forecast.ending_balance),
-        `Per ${isoDate(forecast.horizon_end)} (netto ${formatSignedKroner(forecast.net_change)})`,
-        { mainClass: endingClass || undefined },
-      ),
-      buildKpiTile(
-        'Laveste saldo',
-        kroner(forecast.lowest_balance),
-        `Forventet ${isoDate(forecast.lowest_balance_date)}`,
-        {
-          mainClass: lowestClass || undefined,
-          tone: forecast.goes_negative ? 'danger' : undefined,
-        },
-      ),
-      buildKpiTile(
-        'Inn / ut i perioden',
-        `${formatSignedKroner(forecast.total_inflows)}`,
-        `Ut: ${kroner(forecast.total_outflows)} · ${forecast.events.length} ${forecast.events.length === 1 ? 'bevegelse' : 'bevegelser'}`,
-      ),
-    );
   }
 
   function renderCharts(forecast: CashForecast): void {

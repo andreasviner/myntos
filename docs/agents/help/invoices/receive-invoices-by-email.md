@@ -167,7 +167,11 @@ only.
    administrators also see **Godkjenn og betal nå**, which checks the PSD2 fee
    agreement (linking to `/organisasjon/#bankgebyr` if not yet accepted), asks
    to confirm the amount plus transaction fee (with an **Ikke vis denne igjen**
-   option), books the bill, and opens the BankID payment dialog. The voucher
+   option), books the bill, and opens the BankID payment dialog. If the same
+   supplier and invoice number are already registered as an active supplier
+   invoice, a dialog (**Fakturanummeret er allerede registrert**) asks you to
+   verify that it is not a duplicate before choosing **Avbryt** or **Bokfør
+   likevel**. The voucher
    is posted (irreversible) and the PDF/image is filed in the bilag archive.
 
 To clear spam, duplicates or non-invoices without deleting the audit record,

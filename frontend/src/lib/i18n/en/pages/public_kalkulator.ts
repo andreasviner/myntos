@@ -32,8 +32,8 @@ const EXACT: Record<string, string> = {
   'Kontohjelp (NS 4102)': 'Account helper (NS 4102)',
   'MVA-kalkulator': 'VAT calculator',
   'MVA-kalkulator (25 %, 15 %, 12 %)': 'VAT calculator (25%, 15%, 12%)',
-  'MVA-kalkulator 2026–2027: legg til eller trekk ut mva | Myntos':
-    'Norwegian VAT calculator 2026–2027: add or extract VAT | Myntos',
+  'MVA-kalkulator (25 %, 15 %, 12 %): regn ut mva | Myntos':
+    'Norwegian VAT calculator (25%, 15%, 12%): calculate VAT | Myntos',
   'Regn raskt ut merverdiavgift begge veier med norske 2026- og 2027-satser: 25 % alminnelig sats, 15 % næringsmidler og 12 % persontransport, overnatting og kultur.':
     'Quickly calculate Norwegian VAT both ways with 2026 and 2027 rates: 25% standard rate, 15% food and drink, and 12% passenger transport, accommodation, and culture.',
   'Legg til eller trekk ut norsk mva (25 %, 15 % eller 12 %) på et sekund.':
@@ -55,7 +55,6 @@ const EXACT: Record<string, string> = {
   Beregningsretning: 'Calculation direction',
   'Legg til mva (eks. → inkl.)': 'Add VAT (excl. → incl.)',
   'Trekk ut mva (inkl. → eks.)': 'Extract VAT (incl. → excl.)',
-  'Mva-sats': 'VAT rate',
   '25 % – Alminnelig sats': '25% – Standard rate',
   '15 % – Mat og drikke': '15% – Food and drink',
   '12 % – Persontransport, overnatting og kino': '12% – Passenger transport, lodging, and cinema',
@@ -63,11 +62,9 @@ const EXACT: Record<string, string> = {
   Resultat: 'Result',
   '1 250,00 kr': 'NOK 1,250.00',
   'Beløp inkl. 25 % mva': 'Amount incl. 25% VAT',
-  'Beløp eks. mva': 'Amount excl. VAT',
   '1 000,00 kr': 'NOK 1,000.00',
   'Merverdiavgift (mva)': 'Value added tax (VAT)',
   '250,00 kr': 'NOK 250.00',
-  'Beløp inkl. mva': 'Amount incl. VAT',
 
   'Arbeidsgiveravgift- og lønnskostnadskalkulator': 'Employer’s national insurance & payroll cost calculator',
   'Arbeidsgiveravgift og lønnskostnad (2026–2027)': 'Employer’s AGA & payroll cost (2026–2027)',
@@ -110,9 +107,7 @@ const EXACT: Record<string, string> = {
   '70 457 kr/mnd (+30,1 % over bruttolønn)': 'NOK 70,457/mo (+30.1% above gross salary)',
   'Brutto årslønn': 'Gross annual salary',
   '650 000 kr': 'NOK 650,000',
-  Feriepenger: 'Holiday pay',
   '78 000 kr': 'NOK 78,000',
-  'Obligatorisk tjenestepensjon (OTP)': 'Mandatory occupational pension (OTP)',
   '13 000 kr': 'NOK 13,000',
   'Arbeidsgiveravgift (lønn, feriepenger og OTP)': 'Employer’s AGA (salary, holiday pay, and OTP)',
   '104 481 kr': 'NOK 104,481',
@@ -140,7 +135,6 @@ const EXACT: Record<string, string> = {
   'I et ENK kan du bruke standardsatsen på 3,50 kr/km så lenge yrkeskjøringen med privatbilen er under 6 000 km i året. Kjører du 6 000 km eller mer, regnes bilen skattemessig som yrkesbil.':
     'In an ENK you can use the flat NOK 3.50/km deduction as long as business driving with your private car stays below 6,000 km per year. At 6,000 km or more, the car is treated as a business vehicle for tax purposes.',
   'Kjørte kilometer (km)': 'Distance driven (km)',
-  Sats: 'Rate',
   'Skatteetatens trekkfrie sats (3,50 kr/km)': 'Skatteetaten tax-free rate (NOK 3.50/km)',
   'Statens reiseregulativ (5,30 kr/km i 2026 / 5,71 kr/km i 2027)':
     'State travel scale (NOK 5.30/km in 2026 / NOK 5.71/km in 2027)',

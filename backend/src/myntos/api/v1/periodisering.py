@@ -13,7 +13,9 @@
 ``POST /companies/{id}/periodisering/{schedule_id}/bokfor``
     Post due (or selected) unposted installments into the ``PERIOD`` journal.
 ``POST /companies/{id}/periodisering/{schedule_id}/avbryt``
-    Cancel remaining unposted installments without changing posted vouchers.
+    Cancel remaining unposted installments and post a deferral-settlement
+    (restoppgjør) clearing voucher for the remaining balance without changing
+    already-posted monthly vouchers (requires ``post`` scope).
 ``POST /companies/{id}/periodisering/{schedule_id}/reverser``
     Reverse posted accrual vouchers via ``posting.build_reversal`` with a reason.
 
@@ -37,7 +39,6 @@ from myntos.api.deps import (
     CurrentUser,
     DbSession,
     key_post,
-    key_write,
 )
 from myntos.core.clock import oslo_today as _today
 from myntos.core.error_messages_en import localize_text
@@ -96,7 +97,7 @@ class PostInstallmentsRequest(BaseModel):
     """Parameters for posting unposted installments on an existing schedule."""
 
     up_to_date: date | None = None
-    installment_ids: list[int] | None = None
+    installment_ids: list[int] | None = Field(default=None, max_length=120)
 
 
 class CancelAccrualRequest(BaseModel):
@@ -109,7 +110,7 @@ class ReverseAccrualRequest(BaseModel):
     """Written reason (bokføringsforskriften § 5-12) and optional target installments."""
 
     explanation: str = Field(min_length=1, max_length=service.MAX_EXPLANATION)
-    installment_ids: list[int] | None = None
+    installment_ids: list[int] | None = Field(default=None, max_length=120)
     include_reclassification: bool | None = None
 
 
@@ -572,24 +573,27 @@ async def post_accrual_installments(
 
 @router.post(
     "/companies/{company_id}/periodisering/{schedule_id}/avbryt",
-    openapi_extra=key_write("avbryte gjenværende periodisering"),
+    openapi_extra=key_post("avbryte periodisering og bokføre restoppgjør"),
 )
 async def cancel_accrual(
     schedule_id: int,
+    user: CurrentUser,
     context: CurrentCompany,
     db: DbSession,
     payload: CancelAccrualRequest | None = None,
 ) -> AccrualScheduleResponse:
-    """Cancel remaining unposted installments on an accrual schedule.
+    """Cancel remaining unposted installments on an accrual schedule and settle remaining deferral.
 
-    Marks every remaining ``planlagt`` installment as ``avbrutt`` and records
-    the optional ``reason``. Already-posted vouchers are never edited or
-    deleted; to undo posted vouchers use
+    Marks every remaining ``planlagt`` installment as ``avbrutt``, posts an
+    immutable clearing voucher in ``PERIOD`` to release any remaining deferral
+    balance off ``1700``/``2970`` back to the result account, and records the
+    optional ``reason``. Already-posted vouchers are never edited or deleted;
+    to undo posted vouchers use
     ``POST /api/v1/companies/{company_id}/periodisering/{schedule_id}/reverser``.
 
     Refusals: 404 ``accrual_schedule_not_found``, 409
     ``accrual_not_cancellable`` (no unposted installments left), 422
-    ``invalid_accrual``. Requires role Medlem or above and scope ``write``.
+    ``invalid_accrual``. Requires role Medlem or above and scope ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     body = payload or CancelAccrualRequest()
@@ -599,6 +603,7 @@ async def cancel_accrual(
         company=context.company,
         schedule_id=schedule_id,
         reason=body.reason,
+        created_by_user_id=user.id,
     )
     view = await service.get_schedule(
         db, company=context.company, schedule_id=schedule.id, today=today

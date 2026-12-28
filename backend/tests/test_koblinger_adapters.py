@@ -45,7 +45,7 @@ def _mock_client(handler: Any) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
-def test_registry_exposes_all_eight_wave1_providers() -> None:
+def test_registry_exposes_all_registered_providers() -> None:
     slugs = [adapter.manifest.slug for adapter in list_adapters()]
     assert slugs == [
         "shopify",
@@ -55,6 +55,7 @@ def test_registry_exposes_all_eight_wave1_providers() -> None:
         "klarna",
         "zettle",
         "sumup",
+        "folio",
         "generic_webhook",
     ]
     with pytest.raises(UnknownConnectorProviderError):

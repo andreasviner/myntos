@@ -17,6 +17,7 @@ from myntos.api.deps import (
     set_session_cookie,
     started_here,
 )
+from myntos.api.deps_cookies import clear_flow
 from myntos.api.errors import error_code
 from myntos.auth import agent_keys, idempotency
 from myntos.auth.oidc import OidcClient, OidcError, OidcProfile
@@ -121,6 +122,7 @@ async def _finish_link(
         # A BankID account holds no keys until BankID says its terms allow it
         # (docs/integrations/bankid.md), so the ones it made before go too.
         await agent_keys.stop_keys(db, reason=AgentKeyStop.BANKID, user_id=signed_in.id)
+        await idempotency.purge_for_user(db, user_id=signed_in.id)
         if post.configured:
             background.add_task(
                 _send_quietly,
@@ -207,10 +209,17 @@ async def _complete_provider_callback(
     page = _FAILURE_PAGE[attempt.intent] if attempt is not None else "/logg-inn/"
     mobile_challenge = _extract_mobile_challenge(attempt)
 
-    def _fail(marker: str) -> RedirectResponse:
-        if mobile_challenge is not None:
-            return _mobile_failed(marker)
-        return _failed(marker, page)
+    is_apple = identity_provider is IdentityProvider.APPLE
+    has_flow_cookie = state is not None and started_here(request, state)
+
+    def _finish(resp: RedirectResponse) -> RedirectResponse:
+        if state is not None and has_flow_cookie:
+            clear_flow(resp, state, cross_site_post=is_apple)
+        return resp
+
+    def _fail(marker: str, *, clear_cookie: bool = False) -> RedirectResponse:
+        resp = _mobile_failed(marker) if mobile_challenge is not None else _failed(marker, page)
+        return _finish(resp) if clear_cookie else resp
 
     is_mobile_pkce_login = (
         attempt is not None and mobile_challenge is not None and attempt.intent is OAuthIntent.LOGIN
@@ -263,7 +272,7 @@ async def _complete_provider_callback(
                 identity_provider.value,
                 safe_error or "<invalid>",
             )
-        return _fail("innlogging_avbrutt")
+        return _fail("innlogging_avbrutt", clear_cookie=verified_flow)
     if code is None or state is None:
         return _fail("innlogging_avbrutt")
 
@@ -325,7 +334,7 @@ async def _complete_provider_callback(
         )
     except OidcError:
         logger.exception("a %s sign-in failed at the token exchange", identity_provider.value)
-        return _fail("innlogging_feilet")
+        return _fail("innlogging_feilet", clear_cookie=True)
 
     if full_name_override and not profile.full_name:
         profile = replace(profile, full_name=full_name_override)
@@ -334,8 +343,10 @@ async def _complete_provider_callback(
     created = False
     try:
         if attempt.intent is OAuthIntent.LINK:
-            return await _finish_link(
-                db, attempt, identity_provider, profile, signed_in, current, post, background
+            return _finish(
+                await _finish_link(
+                    db, attempt, identity_provider, profile, signed_in, current, post, background
+                )
             )
         if client.asserts_email:
             # Mobile companion OAuth flows only sign into existing accounts and
@@ -358,13 +369,13 @@ async def _complete_provider_callback(
                 db, identity_provider, profile.subject
             )
             if linked is None:
-                return await _unlinked(db, attempt, identity_provider, profile)
+                return _finish(await _unlinked(db, attempt, identity_provider, profile))
             user = linked
     except ValueError:
         logger.exception(
             "a %s sign-in failed while processing the profile", identity_provider.value
         )
-        return _fail("innlogging_feilet")
+        return _fail("innlogging_feilet", clear_cookie=True)
     except IdentityError as rejected:
         # A refusal the user needs to understand: an unverified provider email
         # on an address that already has an account, a Google login whose
@@ -376,7 +387,7 @@ async def _complete_provider_callback(
             identity_provider.value,
             error_code(type(rejected)),
         )
-        return _fail(error_code(type(rejected)))
+        return _fail(error_code(type(rejected)), clear_cookie=True)
 
     # Signing in via Google/Microsoft/Apple must never silently bypass confirmed
     # Myntos TOTP two-factor authentication (SEC-19).
@@ -390,13 +401,17 @@ async def _complete_provider_callback(
         )
         await db.commit()
         if mobile_challenge is not None:
-            return RedirectResponse(
-                f"{core_brand.mobile_callback_uri()}#totp_challenge={challenge.token}",
+            return _finish(
+                RedirectResponse(
+                    f"{core_brand.mobile_callback_uri()}#totp_challenge={challenge.token}",
+                    status_code=status.HTTP_303_SEE_OTHER,
+                )
+            )
+        return _finish(
+            RedirectResponse(
+                _frontend_url(f"/logg-inn/#totp_challenge={challenge.token}"),
                 status_code=status.HTTP_303_SEE_OTHER,
             )
-        return RedirectResponse(
-            _frontend_url(f"/logg-inn/#totp_challenge={challenge.token}"),
-            status_code=status.HTTP_303_SEE_OTHER,
         )
 
     if mobile_challenge is not None:
@@ -418,9 +433,11 @@ async def _complete_provider_callback(
             )
         )
         await db.commit()
-        return RedirectResponse(
-            f"{core_brand.mobile_callback_uri()}#code={exchange_code}",
-            status_code=status.HTTP_303_SEE_OTHER,
+        return _finish(
+            RedirectResponse(
+                f"{core_brand.mobile_callback_uri()}#code={exchange_code}",
+                status_code=status.HTTP_303_SEE_OTHER,
+            )
         )
 
     issued = await issue_session(
@@ -440,7 +457,7 @@ async def _complete_provider_callback(
     response = RedirectResponse(_frontend_url(target), status_code=status.HTTP_303_SEE_OTHER)
     set_session_cookie(response, issued.token)
     await db.commit()
-    return response
+    return _finish(response)
 
 
 @router.post("/apple/callback")

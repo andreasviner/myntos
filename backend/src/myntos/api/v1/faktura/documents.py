@@ -16,13 +16,15 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
+from myntos.domain.bilag import context as bilag_context
 from myntos.domain.faktura import logo as logo_service
+from myntos.domain.faktura import merged_pdf as merged_pdf_service
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura import pdf as faktura_pdf
 from myntos.domain.faktura import portal as portal_service
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.errors import EhfNotAvailableError
-from myntos.domain.faktura.models import DocumentType, InvoiceStatus
+from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.test_company import require_non_test_company
@@ -42,6 +44,41 @@ from .schemas import (
 )
 
 router = APIRouter(tags=["faktura"])
+
+# Upper bound on rows scanned when filtering sales documents by derived
+# payment/credit state so a single request can never hydrate an unbounded table.
+_MAX_DERIVED_FILTER_SCAN = 2000
+
+
+def _matches_derived_invoice_filters(
+    document: SalesDocument,
+    *,
+    credit_summary: faktura_service.CreditSummary | None,
+    settlement: faktura_payments.Settlement | None,
+    payment_state: str | None,
+    overdue_only: bool,
+    exclude_credited: bool,
+    today: date,
+) -> bool:
+    doc_state = None if settlement is None else settlement.state.value
+    if payment_state is not None and doc_state != payment_state:
+        return False
+    if overdue_only:
+        owing = settlement is not None and settlement.state in {
+            faktura_payments.PaymentState.UBETALT,
+            faktura_payments.PaymentState.DELVIS_BETALT,
+        }
+        if not (owing and document.due_date is not None and document.due_date < today):
+            return False
+    if exclude_credited:
+        has_credit = bool(credit_summary and credit_summary.document_ids)
+        if document.status == InvoiceStatus.UTSTEDT and (
+            document.document_type == DocumentType.KREDITNOTA
+            or doc_state == "kreditert"
+            or (doc_state is None and has_credit)
+        ):
+            return False
+    return True
 
 
 @router.get("/companies/{company_id}/faktura", openapi_extra=KEY_READ | FAKTURA_INTEGRATION)
@@ -92,43 +129,115 @@ async def list_faktura(
     Any role that may read the books may call it. Only this company's documents
     are ever listed.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     needs_issued_only = payment_state is not None or overdue_only
     needs_derived_filter = needs_issued_only or exclude_credited
     effective_status = (
         InvoiceStatus.UTSTEDT if needs_issued_only and status_filter is None else status_filter
     )
-    documents = await faktura_service.list_documents(
-        db,
-        company=context.company,
-        status=effective_status,
-        document_type=document_type,
-        party_pk=party_id,
-        from_date=fra,
-        to_date=til,
-        search=sok,
-        limit=None if needs_derived_filter else limit,
-        offset=0 if needs_derived_filter else offset,
-    )
-    summaries = await faktura_service.credit_summaries(db, [d.id for d in documents])
+    if needs_derived_filter:
+        today = _call_oslo_today()
+        target_count = offset + limit
+        batch_size = min(max(limit * 2, 100), 500)
+        cursor = 0
+        scanned = 0
+        matched: list[
+            tuple[
+                SalesDocument,
+                faktura_service.CreditSummary | None,
+                faktura_payments.Settlement | None,
+            ]
+        ] = []
+        while scanned < _MAX_DERIVED_FILTER_SCAN and len(matched) < target_count:
+            chunk_limit = min(batch_size, _MAX_DERIVED_FILTER_SCAN - scanned)
+            chunk_docs = await faktura_service.list_documents(
+                db,
+                company=context.company,
+                status=effective_status,
+                document_type=document_type,
+                party_pk=party_id,
+                from_date=fra,
+                to_date=til,
+                search=sok,
+                limit=chunk_limit,
+                offset=cursor,
+            )
+            if not chunk_docs:
+                break
+            chunk_ids = [d.id for d in chunk_docs]
+            chunk_summaries = await faktura_service.credit_summaries(db, chunk_ids)
+            chunk_settled = await faktura_payments.settlements(
+                db,
+                company=context.company,
+                documents=chunk_docs,
+                credited_amounts={
+                    doc_id: s.credited_amount for doc_id, s in chunk_summaries.items()
+                },
+                credited_nok_amounts={
+                    doc_id: s.credited_amount_nok for doc_id, s in chunk_summaries.items()
+                },
+            )
+            for doc in chunk_docs:
+                summary = chunk_summaries.get(doc.id)
+                settlement = chunk_settled.get(doc.id)
+                if _matches_derived_invoice_filters(
+                    doc,
+                    credit_summary=summary,
+                    settlement=settlement,
+                    payment_state=payment_state,
+                    overdue_only=overdue_only,
+                    exclude_credited=exclude_credited,
+                    today=today,
+                ):
+                    matched.append((doc, summary, settlement))
+                    if len(matched) >= target_count:
+                        break
+            scanned += len(chunk_docs)
+            cursor += len(chunk_docs)
+            if len(chunk_docs) < chunk_limit:
+                break
+        page_entries = matched[offset : offset + limit]
+        documents = [doc for doc, _, _ in page_entries]
+        summaries = {doc.id: summary for doc, summary, _ in page_entries if summary is not None}
+        settled = {
+            doc.id: settlement for doc, _, settlement in page_entries if settlement is not None
+        }
+    else:
+        documents = await faktura_service.list_documents(
+            db,
+            company=context.company,
+            status=effective_status,
+            document_type=document_type,
+            party_pk=party_id,
+            from_date=fra,
+            to_date=til,
+            search=sok,
+            limit=limit,
+            offset=offset,
+        )
+        summaries = await faktura_service.credit_summaries(db, [d.id for d in documents])
+        settled = await faktura_payments.settlements(
+            db,
+            company=context.company,
+            documents=documents,
+            credited_amounts={doc_id: s.credited_amount for doc_id, s in summaries.items()},
+            credited_nok_amounts={doc_id: s.credited_amount_nok for doc_id, s in summaries.items()},
+        )
+    doc_ids = [d.id for d in documents]
     sent = await peppol_service.latest_transmissions(
-        db, company=context.company, document_pks=[d.id for d in documents]
-    )
-    settled = await faktura_payments.settlements(
-        db,
-        company=context.company,
-        documents=documents,
-        credited_amounts={doc_id: s.credited_amount for doc_id, s in summaries.items()},
-        credited_nok_amounts={doc_id: s.credited_amount_nok for doc_id, s in summaries.items()},
+        db, company=context.company, document_pks=doc_ids
     )
     refunded = await faktura_payments.refund_settlements(
         db, company=context.company, documents=documents
     )
     attachments_by_doc = await portal_service.list_extra_attachments_for_documents(
-        db, company=context.company, document_pks=[d.id for d in documents]
+        db, company=context.company, document_pks=doc_ids
+    )
+    internal_notes = await bilag_context.sales_document_internal_notes(
+        db, context.company.id, doc_ids
     )
     setup_required = await _peppol_setup_required(db, context.company)
-    items = [
+    return [
         _faktura_response(
             document,
             credit_summary=summaries.get(document.id),
@@ -143,29 +252,10 @@ async def list_faktura(
             seller_bank_account_kid_config=faktura_service.chosen_bank_account_kid_config(
                 document, context.company
             ),
+            internal_note=internal_notes.get(document.id),
         )
         for document in documents
     ]
-    if payment_state is not None:
-        items = [item for item in items if item.payment_state == payment_state]
-    if overdue_only:
-        items = [item for item in items if item.overdue]
-    if exclude_credited:
-        items = [
-            item
-            for item in items
-            if not (
-                item.status == InvoiceStatus.UTSTEDT
-                and (
-                    item.document_type == DocumentType.KREDITNOTA
-                    or item.payment_state == "kreditert"
-                    or (item.payment_state is None and item.credited_by_document_id is not None)
-                )
-            )
-        ]
-    if needs_derived_filter:
-        items = items[offset : offset + limit]
-    return items
 
 
 @router.post(
@@ -202,7 +292,7 @@ async def create_faktura(
     ``invalid_line``, ``invalid_discount``, ``unsupported_currency``,
     ``unsupported_sales_tax_code``, or ``not_a_customer``. Needs ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     document = await faktura_service.create_draft(
         db,
         company=context.company,
@@ -243,6 +333,14 @@ async def create_faktura(
             {"buyer_reference", "order_reference"} & payload.model_fields_set
         ),
     )
+    saved_ctx = await bilag_context.upsert_sales_document_context(
+        db,
+        company=context.company,
+        document=document,
+        context_input=payload.booking_context,
+        internal_note=payload.internal_note,
+        internal_note_sent="internal_note" in payload.model_fields_set,
+    )
     setup_required = await _peppol_setup_required(db, context.company)
     violations = await faktura_service.check_with_books(
         db,
@@ -252,7 +350,10 @@ async def create_faktura(
         peppol_setup_required=setup_required,
     )
     return _faktura_response(
-        document, peppol_setup_required=setup_required, violations_override=violations
+        document,
+        peppol_setup_required=setup_required,
+        violations_override=violations,
+        internal_note=saved_ctx.human_note if saved_ctx else None,
     )
 
 
@@ -290,7 +391,7 @@ async def get_faktura(document_id: int, context: CurrentCompany, db: DbSession) 
     404 ``invoice_not_found`` when the id is not one of this company's
     documents: list them with ``GET …/faktura`` to find the right one.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     document = await faktura_service.get_document(
         db, company=context.company, document_pk=document_id
     )
@@ -310,6 +411,9 @@ async def get_faktura(document_id: int, context: CurrentCompany, db: DbSession) 
     )
     attachments = await portal_service.list_extra_attachments(
         db, company=context.company, document_pk=document.id
+    )
+    internal_notes = await bilag_context.sales_document_internal_notes(
+        db, context.company.id, [document.id]
     )
     setup_required = await _peppol_setup_required(db, context.company)
     violations_override = (
@@ -333,6 +437,7 @@ async def get_faktura(document_id: int, context: CurrentCompany, db: DbSession) 
         attachments=attachments,
         peppol_setup_required=setup_required,
         violations_override=violations_override,
+        internal_note=internal_notes.get(document.id),
     )
 
 
@@ -358,7 +463,7 @@ async def update_faktura(
     ``invoice_not_found``, or 422 on invalid lines, discounts, or currency.
     Needs ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     clear_issue_date = "issue_date" in payload.model_fields_set and payload.issue_date is None
     clear_delivery_date = (
         "delivery_date" in payload.model_fields_set and payload.delivery_date is None
@@ -425,6 +530,14 @@ async def update_faktura(
         clear_exchange_rate_date=clear_exchange_rate_date,
         lines=None if payload.lines is None else [line.to_input() for line in payload.lines],
     )
+    saved_ctx = await bilag_context.upsert_sales_document_context(
+        db,
+        company=context.company,
+        document=document,
+        context_input=payload.booking_context,
+        internal_note=payload.internal_note,
+        internal_note_sent="internal_note" in payload.model_fields_set,
+    )
     attachments = await portal_service.list_extra_attachments(
         db, company=context.company, document_pk=document.id
     )
@@ -442,6 +555,7 @@ async def update_faktura(
         attachments=attachments,
         peppol_setup_required=setup_required,
         violations_override=violations,
+        internal_note=saved_ctx.human_note if saved_ctx else None,
     )
 
 
@@ -461,7 +575,7 @@ async def delete_faktura(
     Only a draft. It has no number, so discarding it leaves no gap in the series,
     which is the whole reason numbering waits until issue.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     await faktura_service.delete_draft(
         db, company=context.company, document_pk=document_id, storage=storage
     )
@@ -489,7 +603,7 @@ async def copy_faktura(document_id: int, context: CurrentCompany, db: DbSession)
     Refusals: 404 ``invoice_not_found`` when ``document_id`` does not belong to
     this company. Requires ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     document = await faktura_service.copy_as_draft(
         db,
         company=context.company,
@@ -518,7 +632,7 @@ async def check_faktura(
     Safe to call as often as the form likes: it reads, it does not write, and it
     runs exactly the checks issuing will run.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     document = await faktura_service.get_document(
         db, company=context.company, document_pk=document_id
     )
@@ -548,7 +662,7 @@ async def download_ehf(document_id: int, context: CurrentCompany, db: DbSession)
     the sales document for a business customer, and a document rebuilt on every
     request is one that can quietly differ from what was sent.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     require_non_test_company(context.company, feature="EHF-nedlasting")
     document = await faktura_service.get_document(
         db, company=context.company, document_pk=document_id, include_ehf=True
@@ -588,7 +702,7 @@ async def download_pdf(
     uploaded logo when one is configured. Pass ``?inline=1`` to render inline
     in a browser preview frame instead of triggering a file download.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     document = await faktura_service.get_document(
         db, company=context.company, document_pk=document_id
     )
@@ -607,4 +721,64 @@ async def download_pdf(
         filename=faktura_pdf.filename_for(document),
         disposition="inline" if inline else "attachment",
         fallback="faktura.pdf",
+    )
+
+
+@router.get(
+    "/companies/{company_id}/faktura/{document_id}/pdf-med-vedlegg",
+    openapi_extra=KEY_READ,
+)
+async def download_merged_pdf(
+    document_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+    storage: Storage,
+    inline: Annotated[bool, Query()] = False,
+) -> Response:
+    """Download the invoice PDF merged on demand with its visual extra attachments (vedlegg).
+
+    Combines the readable invoice or credit note copy (faktura / kreditnota,
+    identical to ``GET …/faktura/{document_id}/pdf``) with every visual
+    supplementary attachment uploaded via
+    ``POST …/utsendelse/faktura/{document_id}/vedlegg``, ordered
+    deterministically by upload time and attachment id:
+
+    - ``application/pdf`` attachments have their pages appended directly.
+    - ``image/jpeg``, ``image/png``, and ``image/webp`` attachments are
+      EXIF-oriented, flattened onto a clean white background, and fitted
+      within A4 margins as one PDF page each.
+    - Non-visual formats (``text/csv``, ``.xlsx``, ``.ods``), encrypted or
+      corrupt PDFs, unreadable images, and files exceeding page/pixel safety
+      limits are skipped gracefully without failing the download.
+
+    Built strictly on demand in memory: the immutable invoice PDF archived in
+    the bilag archive at issue (bokføringsloven § 13) is never modified. Works
+    for both drafts (carrying the ``UTKAST`` / ``DRAFT`` watermark) and issued
+    documents. Pass ``?inline=1`` to render inline in a browser preview frame.
+
+    Response headers include non-PII counters ``X-Merged-Attachments-Count``
+    and ``X-Skipped-Attachments-Count``. Refusals: 404 ``invoice_not_found``
+    when ``document_id`` does not belong to this company; 403 when the caller
+    lacks ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.INVOICES_READ)
+    document = await faktura_service.get_document(
+        db, company=context.company, document_pk=document_id
+    )
+    result = await merged_pdf_service.build_merged_invoice_pdf(
+        db,
+        storage,
+        company=context.company,
+        document=document,
+    )
+    return file_response(
+        result.pdf_bytes,
+        media_type="application/pdf",
+        filename=merged_pdf_service.merged_filename_for(document),
+        disposition="inline" if inline else "attachment",
+        fallback="faktura-med-vedlegg.pdf",
+        extra_headers={
+            "X-Merged-Attachments-Count": str(result.included_count),
+            "X-Skipped-Attachments-Count": str(len(result.skipped_filenames)),
+        },
     )

@@ -625,8 +625,11 @@ async def book_incoming_mail(
     Irreversible once posted (needs ``post`` scope for keys; may answer 202
     ``approval_pending``). Refuses 409 ``mail_document_already_booked``, 409
     ``mail_document_dismissed``, 409 ``mail_document_in_spam`` (move out of
-    Søppelpost with ``POST …/gjenapne`` first), 404 ``mail_document_not_found``,
-    404 ``account_not_found``, 409 ``inactive_account``, 422
+    Søppelpost with ``POST …/gjenapne`` first), 409
+    ``duplicate_supplier_invoice`` when booking onto 2400 with an invoice number
+    already active for the same supplier unless ``allow_duplicate=true`` is
+    passed explicitly, 404 ``mail_document_not_found``, 404
+    ``account_not_found``, 409 ``inactive_account``, 422
     ``invalid_account_number``, 422 ``mail_document_invalid``, or any
     ledger/VAT refusal from booking.
     """
@@ -671,6 +674,7 @@ async def book_incoming_mail(
         payment_reference=payload.payment_reference,
         supplier_bank_account=payload.supplier_bank_account,
         is_credit_note=payload.is_credit_note,
+        allow_duplicate=payload.allow_duplicate,
         extra_mail_ids=payload.extra_mail_ids,
         created_by_user_id=user.id,
         created_via_agent_key_id=context.agent_key.id if context.agent_key is not None else None,

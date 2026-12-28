@@ -24,15 +24,18 @@ vouchers is seconds of parsing that must not hold the event loop.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import date
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, Form, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy import select
 
+from myntos import ext
 from myntos.api.deps import (
     KEY_PREVIEW,
     KEY_READ,
@@ -41,15 +44,23 @@ from myntos.api.deps import (
     DbSession,
     key_post,
 )
+from myntos.api.v1._findings import FindingResponse
+from myntos.api.v1._findings import localize_findings as _findings
 from myntos.api.v1.arsoppgjor import (
     AccountToAddResponse,
-    FindingResponse,
+    OpeningLineResponse,
     PartyToAddResponse,
-    _findings,
+    SaldobalanseResponse,
     _refused,
+    _review,
 )
+from myntos.core.error_messages_en import localize_text
+from myntos.domain.arsoppgjor import opening
+from myntos.domain.arsoppgjor.errors import InvalidSaldobalanseError
+from myntos.domain.arsoppgjor.findings import Finding, merknad
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.ledger.models import PartyType
+from myntos.domain.ledger import opening_pdf
+from myntos.domain.ledger.models import Account, PartyType
 from myntos.saft import compare as comparison
 from myntos.saft import reader, voucher_import
 from myntos.saft.errors import InvalidSaftFileError, InvalidVoucherImportError
@@ -161,6 +172,16 @@ class ComparisonResponse(BaseModel):
     parties: list[PartyDifferenceResponse]
     vat: list[VatDifferenceResponse]
     findings: list[FindingResponse]
+
+
+class OpeningPdfPreviewResponse(SaldobalanseResponse):
+    """Preview of an opening balance extracted from a saldobalanse or årsregnskap PDF."""
+
+    balanced: bool
+    income_statement_lines: list[OpeningLineResponse]
+    warnings: list[str]
+    extraction_method: Literal["deterministic", "ki_fallback"]
+    page_count: int
 
 
 async def _read(file: UploadFile) -> SaftEntries:
@@ -442,4 +463,173 @@ async def compare_with_file(
             for v in result.vat
         ],
         findings=_findings(result.findings),
+    )
+
+
+@router.post(
+    "/companies/{company_id}/inngaende-balanse/pdf/forhandsvis",
+    openapi_extra=KEY_PREVIEW,
+)
+async def preview_opening_balance_pdf(
+    context: CurrentCompany,
+    db: DbSession,
+    file: _File,
+) -> OpeningPdfPreviewResponse:
+    """Preview a prior-year saldobalanse or årsregnskap PDF as opening lines. Stores nothing.
+
+    Reads a digital PDF trial balance (``saldobalanse``) or annual accounts
+    (``årsregnskap``) from a previous accounting program (such as DNB Regnskap,
+    SpareBank 1 Regnskap / Unimicro, Fiken, Tripletex, PowerOffice Go, or Visma)
+    into structured lines compatible with the ``/inngaende-balanse/`` form
+    prefill. Upload the PDF as ``multipart/form-data`` in the field ``file``
+    (valid ``%PDF-`` file, at most 15 MB, up to 40 pages).
+
+    Extraction runs deterministically first, preserving table columns to read
+    4-digit NS 4102 accounts (``1000``-``8999``), account names, and closing
+    balances across single signed balance columns (``Utgående saldo``, ``UB``,
+    ``Saldo``), separate ``Debet``/``Kredit`` columns, multi-column
+    ``IB``/``Bevegelse``/``UB`` reports, and Norwegian number formatting
+    (``123 456,78``, ``-12 345,00``, ``(12 345,00)``).
+
+    Balance-sheet accounts (``1000``-``2999``) are returned in ``lines`` and
+    checked against the company's chart of accounts via the same review rules as
+    ``POST /inngaende-balanse/kontroll``. Income-statement accounts
+    (``3000``-``8999``) are separated into ``income_statement_lines`` and
+    flagged in ``warnings`` and ``findings`` (``resultatkontoer_utelatt``)
+    because an opening balance only carries balance-sheet accounts.
+
+    When deterministic parsing finds zero balance-sheet rows or an unbalanced
+    balance sheet and the company has KI enabled (``company.ki_enabled``),
+    Myntos optionally invokes its structured-extraction KI plugin as a fallback.
+    All amounts are validated strictly into two-decimal strings (never floats),
+    and ``total_debit``, ``total_credit``, ``difference``, and ``balanced`` are
+    always computed in Python.
+
+    Review the returned ``lines``, ``findings``, and ``warnings`` with the user,
+    then send the confirmed lines to ``POST /inngaende-balanse/kontroll`` and
+    ``POST /inngaende-balanse`` (passing ``source_kind: "saldobalanse"``,
+    ``source_filename``, and ``source_sha256`` to archive a PDF bilag on the
+    posted ``IB`` voucher).
+
+    Refusals: 422 ``invalid_saldobalanse`` when the upload is empty, larger
+    than 15 MB, not a valid ``%PDF-`` file, password-protected, damaged, a
+    scanned image PDF without a text layer, or contains no NS 4102 account
+    rows; 403 ``permission_denied`` if the caller lacks ``ledger:write``; 404
+    ``company_not_found`` for another company. For an API key this is a preview
+    (``KEY_PREVIEW``): it stores nothing and runs immediately even when the
+    key's writes wait for approval.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    content = await file.read(opening_pdf.MAX_PDF_BYTES + 1)
+    source_sha256 = hashlib.sha256(content).hexdigest()
+
+    ai_extract_fn: opening_pdf.AiExtractFn | None = None
+    if context.company.ki_enabled:
+
+        async def _extract_with_ki(system: str, prompt: str) -> str | None:
+            return await ext.complete_structured_extraction(
+                db,
+                context.company.id,
+                system=system,
+                prompt=prompt,
+                max_tokens=2400,
+            )
+
+        ai_extract_fn = _extract_with_ki
+
+    try:
+        parsed = await opening_pdf.preview_opening_pdf(content, ai_extract_fn=ai_extract_fn)
+    except opening_pdf.InvalidOpeningPdfError as error:
+        raise InvalidSaldobalanseError(str(error)) from error
+
+    balance_inputs = [
+        opening.OpeningLineInput(
+            account_number=row.account_number,
+            debit=row.debit,
+            credit=row.credit,
+            description=row.account_name,
+        )
+        for row in parsed.balance_rows
+    ]
+    checked = await opening.review(db, company=context.company, lines=balance_inputs)
+
+    income_numbers = {row.account_number for row in parsed.income_statement_rows}
+    income_accounts: dict[str, str] = {}
+    if income_numbers:
+        rows_db = await db.scalars(
+            select(Account).where(
+                Account.company_id == context.company.id,
+                Account.account_number.in_(income_numbers),
+            )
+        )
+        income_accounts = {acc.account_number: acc.description for acc in rows_db}
+
+    income_lines = [
+        OpeningLineResponse(
+            account_number=row.account_number,
+            account_description=income_accounts.get(row.account_number),
+            debit=row.debit,
+            credit=row.credit,
+            party_id=None,
+            party_name=None,
+            description=row.account_name,
+        )
+        for row in parsed.income_statement_rows
+    ]
+
+    pdf_findings: list[Finding] = []
+    if parsed.page_count > opening_pdf.MAX_PDF_PAGES:
+        pdf_findings.append(
+            merknad(
+                "pdf_sider_avkortet",
+                f"PDF-filen har {parsed.page_count} sider; bare de første "
+                f"{opening_pdf.MAX_PDF_PAGES} sidene ble lest.",
+            )
+        )
+    if parsed.income_statement_rows:
+        if parsed.balance_rows:
+            pdf_findings.append(
+                merknad(
+                    "resultatkontoer_utelatt",
+                    f"{len(parsed.income_statement_rows)} resultatkontoer (klasse 3-8) ble "
+                    "hoppet over fordi inngående balanse bare omfatter balansekontoer "
+                    "(1000-2999). Kontroller at PDF-en er saldobalansen etter årsoppgjøret.",
+                )
+            )
+        else:
+            pdf_findings.append(
+                merknad(
+                    "resultatkontoer_utelatt",
+                    "PDF-filen inneholder bare resultatkontoer (klasse 3-8) og ingen "
+                    "balansekontoer (1000-2999). Last opp saldobalansen etter årsoppgjøret "
+                    "eller balansen fra årsregnskapet.",
+                )
+            )
+    if parsed.extraction_method == "ki_fallback":
+        pdf_findings.append(
+            merknad(
+                "ki_tolkning_brukt",
+                "Linjene ble tolket med KI-støtte fordi tabelloppsettet i PDF-en ikke lot "
+                "seg lese helt ut deterministisk. Kontroller alle beløp nøye før føring.",
+            )
+        )
+
+    review_response = _review(context.company.id, checked)
+    combined_findings = [*review_response.findings, *_findings(pdf_findings)]
+    return OpeningPdfPreviewResponse(
+        company_id=review_response.company_id,
+        year=review_response.year,
+        lines=review_response.lines,
+        total_debit=review_response.total_debit,
+        total_credit=review_response.total_credit,
+        difference=review_response.difference,
+        balanced=parsed.balanced,
+        postable=review_response.postable,
+        findings=combined_findings,
+        income_statement_lines=income_lines,
+        warnings=[localize_text(w) for w in parsed.warnings],
+        extraction_method=parsed.extraction_method,
+        page_count=parsed.page_count,
+        source_filename=file.filename,
+        source_sha256=source_sha256,
     )

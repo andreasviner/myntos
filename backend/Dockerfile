@@ -21,6 +21,7 @@ RUN uv sync --frozen
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/backend/.venv/bin:$PATH" \
     # Override in .env or compose when port 8000 is reachable from untrusted RFC 1918 peers.
     FORWARDED_ALLOW_IPS="127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
@@ -40,9 +41,11 @@ COPY backend/alembic.ini /app/backend/alembic.ini
 COPY backend/docker-entrypoint.sh /usr/local/bin/myntos-entrypoint
 COPY docs/agents /app/docs/agents
 
-RUN chmod +x /usr/local/bin/myntos-entrypoint \
+# Keep application code, virtualenv, migrations, and docs owned by root
+# (read-only for the runtime user) and grant write ownership only to /app/data.
+RUN chmod 0755 /usr/local/bin/myntos-entrypoint \
     && mkdir -p /app/data/bilag /app/data/working /app/secrets \
-    && chown -R myntos:myntos /app
+    && chown -R myntos:myntos /app/data
 
 USER myntos
 

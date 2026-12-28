@@ -12,6 +12,7 @@ from myntos.api.v1 import open_banking_ztl as ztl_api
 from myntos.domain.bank import ocr as ocr_service
 from myntos.domain.bank import service as bank_service
 from myntos.domain.ledger.cashflow import CashFlowDirection
+from myntos.integrations import open_banking
 
 # --- Schemas: Multi-account GL mapping & reconciliation (#73) -------------------
 
@@ -230,6 +231,12 @@ class CreatePaymentBatchRequest(BaseModel):
     manual_items: list[ManualPaymentItemRequest] = Field(default_factory=list, max_length=500)
 
 
+class ExportPain001Request(BaseModel):
+    """Optional confirmation body for ``POST .../remittering/{batch_id}/eksporter-pain001``."""
+
+    confirm_channel_switch: bool = False
+
+
 class PaymentBatchItemResponse(BaseModel):
     """One credit transfer instruction inside a payment batch."""
 
@@ -353,7 +360,11 @@ class OpenBankingStatusResponse(BaseModel):
 class InitiateConsentRequest(BaseModel):
     """Request to start a PSD2 Open Banking consent session."""
 
-    provider: Literal["ztl", "aritma", "neonomics"] = "ztl"
+    provider: str = Field(
+        default_factory=open_banking.default_provider_code,
+        min_length=1,
+        max_length=32,
+    )
     bank_account_id: int | None = Field(default=None, ge=1)
     redirect_uri: str = Field(min_length=8, max_length=1024)
     valid_days: Literal[90, 180] = 180

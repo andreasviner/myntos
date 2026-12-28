@@ -16,10 +16,12 @@ Neither transport logs device tokens or message bodies.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import jwt
@@ -34,6 +36,8 @@ EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
 APNS_PRODUCTION_HOST = "https://api.push.apple.com"
 APNS_SANDBOX_HOST = "https://api.sandbox.push.apple.com"
 _REQUEST_TIMEOUT_SECONDS = 10.0
+# Apple APNs device tokens are hexadecimal strings (never path separators or dots).
+_APNS_DEVICE_TOKEN_RE = re.compile(r"^[0-9A-Fa-f]{32,256}$")
 # Apple accepts a provider JWT for up to 60 minutes; refresh at 50 minutes to
 # avoid clock-skew rejections (HTTP 403 ExpiredProviderToken).
 _APNS_JWT_TTL_SECONDS = 50 * 60
@@ -142,6 +146,11 @@ async def _send_apns(
     token = (device.native_push_token or "").strip()
     if not token:
         return DeliveryOutcome(sent=False, provider="apns", error="missing_native_token")
+    if not _APNS_DEVICE_TOKEN_RE.match(token):
+        logger.warning("Refused malformed APNs device token for device %d", device.id)
+        return DeliveryOutcome(
+            sent=False, invalid_token=True, provider="apns", error="invalid_apns_token"
+        )
 
     use_sandbox = settings.apns_use_sandbox or (
         device.apns_environment == ApnsEnvironment.SANDBOX.value
@@ -162,9 +171,14 @@ async def _send_apns(
         "apns-priority": "10",
     }
     try:
-        async with httpx.AsyncClient(http2=True, timeout=_REQUEST_TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(
+            http2=True,
+            timeout=_REQUEST_TIMEOUT_SECONDS,
+            follow_redirects=False,
+            trust_env=False,
+        ) as client:
             response = await client.post(
-                f"{base_url}/3/device/{token}",
+                f"{base_url}/3/device/{quote(token, safe='')}",
                 headers=headers,
                 json=build_apns_body(payload),
             )
@@ -222,7 +236,11 @@ async def _send_expo(
             headers["Authorization"] = f"Bearer {secret}"
 
     try:
-        async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(
+            timeout=_REQUEST_TIMEOUT_SECONDS,
+            follow_redirects=False,
+            trust_env=False,
+        ) as client:
             response = await client.post(
                 EXPO_PUSH_URL,
                 headers=headers,

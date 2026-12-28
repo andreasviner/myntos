@@ -3,12 +3,12 @@
 // `wrangler.jsonc` stays dedicated to `@astrojs/cloudflare` during `astro build`
 // / `astro dev` (which emits a static build into `dist/client/`). On deploy
 // (`pnpm run deploy`), Wrangler publishes `dist/client/` together with
-// `src/worker.ts` using asset-first routing (`not_found_handling: "none"`):
-// - Existing files (including `/_astro/*` 200 OK chunks) are served directly by
-//   Cloudflare Static Assets with `_headers` and zero Worker invocations.
-// - Missing paths fall through to `src/worker.ts`, which returns `404` with
-//   `Cache-Control: no-store` so browsers and edge caches never store a
-//   transient `/_astro/*` 404 under `_headers`'s 1-year `immutable` rule.
+// `src/worker.ts` using worker-first routing (`not_found_handling: "none"`):
+// - Rejects protocol-relative (`//`), backslash, and control-char paths before
+//   Cloudflare Static Assets can emit unsafe trailing-slash 3xx redirects, and
+//   validates every 3xx `Location` header stays strictly same-origin.
+// - Attaches `Cache-Control: immutable` ONLY to non-HTML 2xx/304 `/_astro/*`
+//   chunks, while every 4xx/5xx carries `Cache-Control: no-store` and no `ETag`.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "myntos-ansatt",
@@ -18,7 +18,14 @@
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",
-    "not_found_handling": "none"
+    "not_found_handling": "none",
+    "run_worker_first": [
+      "/*",
+      "!/favicon*",
+      "!/manifest.webmanifest",
+      "!/robots.txt",
+      "!/fonts/*"
+    ]
   },
   "observability": {
     "enabled": true

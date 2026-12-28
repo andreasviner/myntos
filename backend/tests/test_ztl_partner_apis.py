@@ -33,6 +33,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from myntos.api.v1.open_banking_ztl import reset_entry_details_cooldown
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
@@ -826,49 +827,37 @@ def test_register_connected_bank_account_gl_mapping_idempotency_and_boundaries(
 def test_connected_account_entry_details_route(
     client: TestClient, partner_ztl: PartnerFakeZtlServer
 ) -> None:
+    reset_entry_details_cooldown()
     session = register(client, "entrydet@example.no")
     comp_a, _ = _create_company(client, orgnr=ORGNR_A, name="Detalj A AS", session=session)
     comp_b, _ = _create_company(client, orgnr=ORGNR_B, name="Detalj B AS", session=session)
     _, acct_id = _setup_ready_account(client, partner_ztl, company_id=comp_a["id"])
-
-    resp = client.get(
-        f"/api/v1/companies/{comp_a['id']}/betalinger/bankkobling/kontoer/{acct_id}/transaksjoner/tx-104/detaljer"
-    )
+    suffix = f"/betalinger/bankkobling/kontoer/{acct_id}/transaksjoner/tx-104/detaljer/oppdater"
+    refresh_url = f"/api/v1/companies/{comp_a['id']}{suffix}"
+    resp = write(client, "POST", refresh_url)
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["transaction_id"] == "tx-104"
-    assert body["amount"] == "4500.00"
+    assert body["transaction_id"] == "tx-104" and body["amount"] == "4500.00"
     assert body["remittance_reference"] == "2026112512"
     assert body["remittance_unstructured"] == ["Innbetaling kunde AS"]
     assert body["details"]["endToEndId"] == "E2E-TX-104"
 
     # Cross-company 404
-    r_other = client.get(
-        f"/api/v1/companies/{comp_b['id']}/betalinger/bankkobling/kontoer/{acct_id}/transaksjoner/tx-104/detaljer"
-    )
-    assert r_other.status_code == 404
+    assert write(client, "POST", f"/api/v1/companies/{comp_b['id']}{suffix}").status_code == 404
 
-    # Agent key with read scope holds for PSD2 approval by default, then succeeds once allowed
-    headers = agent_header(client, comp_a["id"], scopes=["read"])
-    detail_url = (
-        f"/api/v1/companies/{comp_a['id']}/betalinger/bankkobling/kontoer/"
-        f"{acct_id}/transaksjoner/tx-104/detaljer"
-    )
-    r_agent_held = client.get(detail_url, headers=headers)
+    # Agent key with write scope holds for PSD2 approval by default, then succeeds once allowed
+    headers = agent_header(client, comp_a["id"], scopes=["read", "write"])
+    r_agent_held = client.post(refresh_url, headers=headers)
     assert r_agent_held.status_code == 202, r_agent_held.text
     assert r_agent_held.json()["code"] == "approval_pending"
     approval_id = r_agent_held.json()["approval_id"]
-    r_approve = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{comp_a['id']}/godkjenninger/{approval_id}/godkjenn",
-        json={"files": [], "allow_psd2_future": True},
-    )
+    approve_url = f"/api/v1/companies/{comp_a['id']}/godkjenninger/{approval_id}/godkjenn"
+    r_approve = write(client, "POST", approve_url, json={"files": [], "allow_psd2_future": True})
     assert r_approve.status_code == 200, r_approve.text
     assert r_approve.json()["status"] == "done"
     assert r_approve.json()["result"]["details"]["endToEndId"] == "E2E-TX-104"
 
-    r_agent = client.get(detail_url, headers=headers)
+    r_agent = client.post(refresh_url, headers=headers)
     assert r_agent.status_code == 200, r_agent.text
 
 
@@ -1075,7 +1064,7 @@ def test_company_closure_cancels_ztl_subscription_best_effort(
     assert ob_b.json()["status"] == "Accepted"
 
     partner_ztl.cancel_subscription_status = 502
-    with caplog.at_level(logging.WARNING, logger="myntos.domain.identity.closure"):
+    with caplog.at_level(logging.WARNING, logger="myntos.integrations.open_banking"):
         close_b = write(
             client,
             "POST",
@@ -1086,7 +1075,7 @@ def test_company_closure_cancels_ztl_subscription_best_effort(
     assert ("NO", ORGNR_B) in partner_ztl.cancelled_subscriptions
     # Ensure warning logged safely without orgnr or secret
     warning_text = "\n".join(r.getMessage() for r in caplog.records)
-    assert "Could not cancel ZTL subscription" in warning_text
+    assert "Could not cancel Open Banking subscription" in warning_text
     assert ORGNR_B not in warning_text
     assert "super-secret-value-never-logged" not in warning_text
 
@@ -1129,12 +1118,10 @@ def test_ais_only_onboarding_blocks_pis_and_upgrades_cleanly(
 
     # 3. Refreshing onboarding status handles 404 from /onboarding/status cleanly
     partner_ztl.onboarding_status_not_found = True
-    refreshed = client.get(
-        f"/api/v1/companies/{company_id}/betalinger/bankkobling/onboarding?oppdater=true"
-    )
+    ob_url = f"/api/v1/companies/{company_id}/betalinger/bankkobling/onboarding/oppdater"
+    refreshed = write(client, "POST", ob_url)
     assert refreshed.status_code == 200, refreshed.text
-    assert refreshed.json()["status"] == "Accepted"
-    assert refreshed.json()["ais_only"] is True
+    assert (refreshed.json()["status"], refreshed.json()["ais_only"]) == ("Accepted", True)
     partner_ztl.onboarding_status_not_found = False
 
     # 4. International payments enablement is refused while AIS-only (both nb and en)

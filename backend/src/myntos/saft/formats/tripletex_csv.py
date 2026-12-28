@@ -90,8 +90,13 @@ _SALDO_REQUIRED = frozenset({"kontonummer", "inngaende_saldo", "utgaende_saldo"}
 # Accounts that hold VAT postings themselves never carry TaxInformation.
 _VAT_ACCOUNT_PREFIXES = ("270", "271", "272", "273", "274")
 
+MAX_ZIP_MEMBERS = 200
+MAX_CSV_ROWS = 200_000
 
-def _parse_dict_rows(raw: bytes) -> tuple[set[str], list[dict[str, str]]]:
+
+def _parse_dict_rows(
+    raw: bytes, *, max_rows: int = MAX_CSV_ROWS
+) -> tuple[set[str], list[dict[str, str]]]:
     if b"\x00" in raw:
         raise InvalidSaftFileError(
             "CSV-filen inneholder ugyldige binærdata (NUL-tegn) og kan ikke leses"
@@ -113,6 +118,11 @@ def _parse_dict_rows(raw: bytes) -> tuple[set[str], list[dict[str, str]]]:
                 normalize_header(k): (v or "").strip() for k, v in raw_row.items() if k is not None
             }
             if any(norm.values()):
+                if len(rows) >= max_rows:
+                    raise InvalidSaftFileError(
+                        f"Tripletex CSV-eksporten inneholder mer enn {MAX_CSV_ROWS} rader "
+                        "og ble stoppet"
+                    )
                 rows.append(norm)
     except csv.Error as error:
         raise InvalidSaftFileError(
@@ -150,9 +160,12 @@ def is_tripletex_ledger_csv(raw: bytes) -> bool:
 
 def is_tripletex_dump_zip(archive: zipfile.ZipFile) -> bool:
     """Whether ``archive`` is a Tripletex ``Årsregnskap`` / report CSV dump ZIP."""
+    infos = archive.infolist()
+    if len(infos) > MAX_ZIP_MEMBERS:
+        return False
     csv_names = [
         info.filename
-        for info in archive.infolist()
+        for info in infos
         if not info.is_dir()
         and info.filename.lower().endswith(".csv")
         and "__MACOSX/" not in info.filename
@@ -164,7 +177,7 @@ def is_tripletex_dump_zip(archive: zipfile.ZipFile) -> bool:
     if has_named:
         return True
     # Fall back to sniffing non-subledger CSV members in case the user renamed files.
-    for info in archive.infolist():
+    for info in infos:
         if info.is_dir() or not info.filename.lower().endswith(".csv"):
             continue
         if "__MACOSX/" in info.filename or info.flag_bits & 0x1:
@@ -208,11 +221,18 @@ def parse_tripletex_dump(
     konto_rows: list[tuple[str, dict[str, str]]] = []
     bilag_rows: list[tuple[str, dict[str, str]]] = []
     saldo_files: list[tuple[tuple[int, int] | None, str, list[dict[str, str]]]] = []
+    total_rows = 0
 
     for name, raw in files:
         if not raw.strip():
             continue
-        headers, rows = _parse_dict_rows(raw)
+        remaining_rows = MAX_CSV_ROWS - total_rows
+        if remaining_rows <= 0:
+            raise InvalidSaftFileError(
+                f"Tripletex CSV-eksporten inneholder mer enn {MAX_CSV_ROWS} rader og ble stoppet"
+            )
+        headers, rows = _parse_dict_rows(raw, max_rows=remaining_rows)
+        total_rows += len(rows)
         if not headers:
             continue
         base = name.rsplit("/", 1)[-1].lower()
@@ -616,7 +636,12 @@ def parse_tripletex_zip(
     total_read = 0
     max_total = 200 * 1024 * 1024
     with archive:
-        for info in sorted(archive.infolist(), key=lambda i: i.filename):
+        infos = archive.infolist()
+        if len(infos) > MAX_ZIP_MEMBERS:
+            raise InvalidSaftFileError(
+                f"Tripletex-arkivet inneholder mer enn {MAX_ZIP_MEMBERS} filer og ble stoppet"
+            )
+        for info in sorted(infos, key=lambda i: i.filename):
             if info.is_dir() or "__MACOSX/" in info.filename:
                 continue
             if not info.filename.lower().endswith(".csv"):

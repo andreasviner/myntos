@@ -33,14 +33,30 @@ export function forgetFragment(): void {
   }
 }
 
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+const ENCODED_SLASH_PREFIX_RE = /^\/(?:%2f|%5c)/i;
+// Fallback origin when running without `window.location.origin` (e.g. Vitest).
+const FALLBACK_RELATIVE_ORIGIN = 'https://myntos.invalid';
+
+function relativeBaseOrigin(): string {
+  return typeof window !== 'undefined' &&
+    window.location !== undefined &&
+    typeof window.location.origin === 'string' &&
+    /^https?:\/\//i.test(window.location.origin)
+    ? window.location.origin
+    : FALLBACK_RELATIVE_ORIGIN;
+}
+
 /**
- * Validate that an external link from the API uses ``https:`` with a host and
- * no embedded credentials, returning the normalised URL or ``null``.
+ * Validate that an external link from the API uses `https://` with a host,
+ * no backslashes, no control characters, and no embedded credentials,
+ * returning the normalised URL or `null`.
  */
 export function safeExternalHttpsUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
-  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (!trimmed || CONTROL_CHARS_RE.test(trimmed) || trimmed.includes('\\')) return null;
+  if (!/^https:\/\//i.test(trimmed)) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:' || !parsed.hostname) return null;
@@ -52,44 +68,76 @@ export function safeExternalHttpsUrl(raw: string | null | undefined): string | n
 }
 
 /**
- * Validate a backend-returned site-relative internal path (`/…`), rejecting
- * protocol-relative URLs (`//…`), backslashes (`/\…`), ASCII control characters
- * (`/\t/…`), and external schemes (`javascript:`, `https:`). Returns the
- * normalized path+query+hash, or `null` when invalid.
+ * Validate a site-relative internal path (`/…`), rejecting empty/non-string
+ * values, leading/trailing whitespace, ASCII control characters, backslashes,
+ * protocol-relative prefixes (`//`), encoded slash prefixes (`/%2f`, `/%5c`),
+ * external schemes (`javascript:`, `https:`), and dot-segment tricks (like
+ * `/a/..//evil.com` or `/.//evil.com`) that resolve to `//evil.com` on the same
+ * origin before the browser navigates.
+ *
+ * Returns the normalized path+query+hash, or `null` when invalid.
  */
-export function safeInternalPath(raw: string | null | undefined): string | null {
-  if (typeof raw !== 'string' || !raw.startsWith('/')) return null;
-  if (/[\u0000-\u001f\u007f\\]/.test(raw)) return null;
-  const base = 'https://myntos.invalid';
+export function safeInternalPath(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length === 0) return null;
+  if (
+    raw !== raw.trim() ||
+    CONTROL_CHARS_RE.test(raw) ||
+    raw.includes('\\') ||
+    !raw.startsWith('/') ||
+    raw.startsWith('//') ||
+    ENCODED_SLASH_PREFIX_RE.test(raw)
+  ) {
+    return null;
+  }
+
+  let base: URL;
+  let parsed: URL;
   try {
-    const parsed = new URL(raw, base);
-    if (parsed.origin !== base) return null;
-    return parsed.pathname + parsed.search + parsed.hash;
+    base = new URL(relativeBaseOrigin());
+    parsed = new URL(raw, base);
   } catch {
     return null;
   }
+  if (
+    parsed.origin !== base.origin ||
+    !parsed.pathname.startsWith('/') ||
+    parsed.pathname.startsWith('//') ||
+    parsed.pathname.includes('\\') ||
+    ENCODED_SLASH_PREFIX_RE.test(parsed.pathname)
+  ) {
+    return null;
+  }
+  const resolved = parsed.pathname + parsed.search + parsed.hash;
+  if (!resolved.startsWith('/') || resolved.startsWith('//') || resolved.includes('\\')) {
+    return null;
+  }
+  return resolved;
 }
 
 /**
- * Validate a backend-returned link that may be `https:`, `http:` (local dev),
- * or a safe site-relative `/...` path, rejecting `javascript:`, `data:`,
- * embedded credentials, control chars, and protocol-relative origins.
+ * Validate a relative redirect path (`?neste=`, internal links) so a crafted
+ * link can never turn login or signup into an open redirect.
+ *
+ * Returns `fallback` when rejected.
+ */
+export function safeRedirectPath(raw: unknown, fallback = '/'): string {
+  return safeInternalPath(raw) ?? fallback;
+}
+
+/**
+ * Validate a backend-returned link that may be `https://`, `http://` (local
+ * dev), or a safe site-relative `/...` path, rejecting `javascript:`, `data:`,
+ * embedded credentials, control chars, backslashes, and protocol-relative or
+ * dot-segment-collapsed origins.
  */
 export function safePortalLinkUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
-  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (!trimmed || CONTROL_CHARS_RE.test(trimmed) || trimmed.includes('\\')) return null;
   if (trimmed.startsWith('/')) {
-    if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return null;
-    try {
-      const base = 'https://myntos.invalid';
-      const parsed = new URL(trimmed, base);
-      if (parsed.origin !== base) return null;
-      return parsed.pathname + parsed.search + parsed.hash;
-    } catch {
-      return null;
-    }
+    return safeInternalPath(trimmed);
   }
+  if (!/^https?:\/\//i.test(trimmed)) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
@@ -98,4 +146,20 @@ export function safePortalLinkUrl(raw: string | null | undefined): string | null
   } catch {
     return null;
   }
+}
+
+/**
+ * Serialize a value as JSON safe for embedding inside an inline HTML
+ * `<script type="application/json">` or `<script type="application/ld+json">`
+ * element. Escapes `<`, `>`, `&`, and Unicode line/paragraph separators so
+ * embedded strings can never break out of `</script>`, `<!--`, `-->`, or
+ * JavaScript parsers.
+ */
+export function safeJsonForScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }

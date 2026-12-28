@@ -115,14 +115,6 @@ export function senderPolicyLabel(policy: SenderPolicy): string {
   return policy === 'kun_godkjente' ? 'Kun godkjente avsendere' : 'Alle med avsendervarsel';
 }
 
-export function formatSenderDisplay(mail: Pick<IncomingMailSummary, 'sender_name' | 'sender_email'>): string {
-  const name = mail.sender_name?.trim();
-  if (name && name.toLowerCase() !== mail.sender_email.toLowerCase()) {
-    return `${name} <${mail.sender_email}>`;
-  }
-  return mail.sender_email;
-}
-
 export function extractSenderDomainRule(email: string): string | null {
   const idx = email.lastIndexOf('@');
   if (idx < 0 || idx === email.length - 1) return null;
@@ -179,17 +171,6 @@ export function spamDaysRemaining(
   if (Number.isNaN(parsed)) return null;
   const diffMs = parsed - now.getTime();
   return Math.max(0, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
-}
-
-/** Short retention countdown label for a row or detail banner in Søppelpost. */
-export function spamExpiryShortLabel(
-  spamExpiresAt: string | null | undefined,
-  now: Date = new Date(),
-): string {
-  const days = spamDaysRemaining(spamExpiresAt, now);
-  if (days === null) return 'Slettes automatisk etter 30 dager';
-  if (days <= 1) return 'Slettes innen 1 dag';
-  return `Slettes om ${days} dager`;
 }
 
 /** Human-readable Bokmål explanation for why an item in Innboks was flagged as a possible duplicate. */

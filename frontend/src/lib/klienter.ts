@@ -11,9 +11,12 @@ import type { AltinnDelegatedClient, ClientOverviewRow } from './api';
 export const ROLE_LABELS: Readonly<Record<string, string>> = {
   owner: 'Eier',
   admin: 'Administrator',
+  regnskapsforer: 'Regnskapsfører',
   member: 'Medlem',
   viewer: 'Leser',
   revisor: 'Revisor',
+  faktura: 'Salg og faktura',
+  tilbud: 'Tilbud og ordre',
   ansatt: 'Ansatt (kun timelister & ansattportal)',
 };
 
@@ -21,10 +24,16 @@ export const ROLE_LABELS: Readonly<Record<string, string>> = {
 export const ROLE_DESCRIPTIONS: Readonly<Record<string, string>> = {
   ansatt:
     'Ansatt: du kan føre egne timer på timelister.myntos.no og bruke ansatt.myntos.no, uten innsyn i selskapets regnskap eller kollegers lønn',
+  tilbud:
+    'Tilbud og ordre: du kan lage og sende tilbud og ordrebekreftelser, administrere kunder og se produktregisteret, uten innsyn i regnskap eller faktura',
+  faktura:
+    'Salg og faktura: du kan lage og sende fakturaer, kreditnotaer, purringer, faste fakturaer, tilbud og ordrebekreftelser, samt administrere kunder og produkter, uten innsyn i regnskapet',
   revisor:
     'Revisor: du kan gjennomgå regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og lese hendelsesloggen, men ikke endre noe',
   viewer: 'Leser: du ser regnskapet, inkludert lønn og sykefravær, men kan ikke endre noe',
   member: 'Medlem: du kan føre bilag og lage fakturaer',
+  regnskapsforer:
+    'Regnskapsfører: full regnskapstilgang inkludert kontoplan og årsavslutning, uten å styre selskapsinnstillinger eller medlemmer',
   admin: 'Administrator: du kan også styre selskaper og medlemmer',
   owner: 'Eier: du kan alt, også abonnementet',
 };
@@ -209,30 +218,41 @@ export function formatDelegatedAccess(
   return parts.join(' · ');
 }
 
-export interface ClientPsd2Badge {
+export interface ClientBankBadge {
   label: string;
   tone: 'ok' | 'varsel' | 'fare';
   title?: string;
 }
 
-/** Build calm, compact PSD2 status badges for one client row on /klienter/. */
-export function clientPsd2Badges(
+/** Build calm, compact bank connection badges for one client row on /klienter/. */
+export function clientBankBadges(
   row: Pick<
     ClientOverviewRow,
     | 'psd2_connected_accounts'
     | 'psd2_consent_status'
     | 'psd2_consent_expires_at'
     | 'psd2_pending_payments_count'
+    | 'direct_bank_accounts'
   >,
-): ClientPsd2Badge[] {
-  const badges: ClientPsd2Badge[] = [];
+): ClientBankBadge[] {
+  const badges: ClientBankBadge[] = [];
   const connected = row.psd2_connected_accounts ?? 0;
   const consentStatus = row.psd2_consent_status ?? null;
   const pendingPayments = row.psd2_pending_payments_count ?? 0;
+  const direct = row.direct_bank_accounts ?? 0;
 
   if (connected > 0) {
     badges.push({
       label: connected === 1 ? '1 bankkonto (PSD2)' : `${connected} bankkontoer (PSD2)`,
+      tone: 'ok',
+    });
+  }
+  if (direct > 0) {
+    badges.push({
+      label:
+        direct === 1
+          ? '1 bankkonto (direkte tilkobling)'
+          : `${direct} bankkontoer (direkte tilkobling)`,
       tone: 'ok',
     });
   }

@@ -24,6 +24,7 @@ from tests.conftest import (
     TEST_ORIGIN,
     agent_header,
     join_company,
+    login_with_password,
     register,
     write,
 )
@@ -48,7 +49,7 @@ def portal_client(client: TestClient) -> TestClient:
 
 
 def _login(client: TestClient, email: str) -> None:
-    resp = write(client, "POST", "/api/v1/auth/login", json={"email": email, "password": PASSWORD})
+    resp = login_with_password(client, email, PASSWORD)
     assert resp.status_code == 200, resp.text
 
 

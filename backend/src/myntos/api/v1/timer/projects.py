@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Query, Request, Response, status
 
 from myntos.api.deps import (
     KEY_READ,
@@ -15,6 +16,7 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
+from myntos.core.security import is_portal_origin
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.timer import prosjekt as prosjekt_service
 from myntos.domain.timer import self_service as timer_self_service
@@ -32,6 +34,7 @@ from .schemas import (
     ProjectMemberResponse,
     ProjectProfitabilityResponse,
     ProjectResponse,
+    ProjectSummaryResponse,
     SetProjectAccessRequest,
     UpdateProjectRequest,
 )
@@ -39,8 +42,48 @@ from .schemas import (
 router = APIRouter(tags=["timer"])
 
 
+def _portal_project_response(item: ProjectResponse) -> ProjectResponse:
+    """Minimal non-financial project projection for separated portal origins (SEC-31)."""
+    zero = Decimal("0.00")
+    return ProjectResponse(
+        id=item.id,
+        company_id=item.company_id,
+        code=item.code,
+        name=item.name,
+        party_id=None,
+        party_name=None,
+        dimension_value_id=None,
+        dimension_label=None,
+        default_hourly_rate=zero,
+        default_tax_code="",
+        budget_hours=None,
+        billing_type="",
+        fixed_price_amount=None,
+        budget_amount_nok=None,
+        parent_project_id=None,
+        parent_project_code=None,
+        progress_percent=zero,
+        active=item.active,
+        restrict_members=item.restrict_members,
+        created_at=item.created_at,
+        summary=ProjectSummaryResponse(
+            total_hours=zero,
+            billable_hours=zero,
+            unbilled_hours=zero,
+            billed_hours=zero,
+            unbilled_hours_amount=zero,
+            unbilled_expenses_total=zero,
+            unbilled_amount=zero,
+            budget_hours_remaining=None,
+            unbilled_entry_count=0,
+            unbilled_expense_count=0,
+        ),
+    )
+
+
 @router.get("/companies/{company_id}/timer/prosjekter", openapi_extra=KEY_READ)
 async def list_prosjekter(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     active_only: Annotated[bool, Query()] = False,
@@ -57,8 +100,16 @@ async def list_prosjekter(
     hours, and unbilled rebill outlays.
 
     Pass ``active_only=true`` to hide deactivated projects. Requires
-    ``ledger:read``.
+    ``ledger:read``. From separated portal origins (``timelister.myntos.no``),
+    requires ``ledger:close`` and strips customer, rate, budget, and unbilled
+    NOK figures (SEC-31).
     """
+    if is_portal_origin(request):
+        require_permission(context.membership.role, Permission.LEDGER_CLOSE)
+        items = await timer_service.list_projects(
+            db, company=context.company, active_only=active_only
+        )
+        return [_portal_project_response(_project_response(item)) for item in items]
     require_permission(context.membership.role, Permission.LEDGER_READ)
     items = await timer_service.list_projects(db, company=context.company, active_only=active_only)
     return [_project_response(item) for item in items]
@@ -494,9 +545,9 @@ async def get_prosjekt_medlemmer(
     When ``restrict_members`` is false (default), every active member and
     ``ansatt`` user in the company can log hours on the project. When true,
     only users in ``members`` (plus admins and owners) see the project on
-    ``timelister.myntos.no``. Requires ``ledger:read``.
+    ``timelister.myntos.no``. Requires ``ledger:close`` (manager-only).
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.LEDGER_CLOSE)
     view = await timer_self_service.get_project_access(
         db, company=context.company, project_id=project_id
     )
@@ -532,9 +583,9 @@ async def set_prosjekt_medlemmer(
 
     Every supplied ``user_id`` must hold a membership in this company (422
     ``invalid_timer_data`` otherwise). Refusals: 404 ``project_not_found``;
-    422 ``invalid_timer_data``. Requires ``ledger:write``.
+    422 ``invalid_timer_data``. Requires ``ledger:close`` (manager-only).
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.LEDGER_CLOSE)
     view = await timer_self_service.set_project_access(
         db,
         company=context.company,

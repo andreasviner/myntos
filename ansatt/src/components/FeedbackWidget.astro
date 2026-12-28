@@ -4,14 +4,17 @@ import { MYNTOS_BASE_URL } from '../lib/api';
 interface Props {
   /** Vertsnavn som settes foran stien, f.eks. «ansatt.myntos.no», så drift ser hvilken portal det gjelder. */
   portalHost: string;
+  /** Skjuler den flytende knappen på skjermer med fast tekstfelt nederst (f.eks. KI-chat); lenken i bunnteksten åpner fortsatt samme dialog. */
+  hideFab?: boolean;
 }
 
-const { portalHost } = Astro.props;
+const { portalHost, hideFab = false } = Astro.props;
 const feedbackPageUrl = `${MYNTOS_BASE_URL}/tilbakemelding/`;
 ---
 
 {/* Flytende tilbakemeldingsknapp nederst til høyre og hurtigdialog på samme side,
     slik at ansatte kan melde feil eller ønsker uten å forlate det de jobber med. */}
+{!hideFab && (
 <button
   type="button"
   class="feedback-fab"
@@ -36,8 +39,9 @@ const feedbackPageUrl = `${MYNTOS_BASE_URL}/tilbakemelding/`;
       stroke-linecap="round"
     />
   </svg>
-  <span>Tilbakemelding</span>
+  <span class="feedback-fab-label">Tilbakemelding</span>
 </button>
+)}
 
 <dialog
   id="tilbakemelding-dialog"
@@ -47,12 +51,9 @@ const feedbackPageUrl = `${MYNTOS_BASE_URL}/tilbakemelding/`;
   data-feedback-url={feedbackPageUrl}
 >
   <div class="feedback-dialog-head">
-    <div>
-      <p class="feedback-dialog-eyebrow">Tilbakemelding</p>
-      <h2 id="tilbakemelding-dialog-tittel" class="feedback-dialog-title">
-        Hva kan vi gjøre bedre?
-      </h2>
-    </div>
+    <h2 id="tilbakemelding-dialog-tittel" class="feedback-dialog-title">
+      Hva kan vi gjøre bedre?
+    </h2>
     <button
       type="button"
       class="btn btn-ghost btn-sm"
@@ -209,9 +210,11 @@ const feedbackPageUrl = `${MYNTOS_BASE_URL}/tilbakemelding/`;
         const trimmed = raw.trim();
         if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return defaultUrl;
         try {
-          const parsed = new URL(trimmed, defaultUrl);
+          const base = new URL(defaultUrl);
+          const parsed = new URL(trimmed, base);
           if (
             (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+            parsed.origin !== base.origin ||
             parsed.username !== '' ||
             parsed.password !== ''
           ) {
@@ -374,6 +377,33 @@ const feedbackPageUrl = `${MYNTOS_BASE_URL}/tilbakemelding/`;
     flex-shrink: 0;
   }
 
+  /* På smale mobilskjermer gjøres den flytende knappen om til en kompakt 44×44 px
+     ikonknapp slik at den ikke dekker handlingsknapper eller skjemaer nederst til
+     høyre, samtidig som skjermlesere fortsatt leser «Tilbakemelding». */
+  @media (max-width: 48rem) {
+    .feedback-fab {
+      right: 0.85rem;
+      bottom: 0.85rem;
+      width: 2.75rem;
+      height: 2.75rem;
+      padding: 0;
+      justify-content: center;
+      gap: 0;
+    }
+
+    .feedback-fab-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+  }
+
   dialog.feedback-dialog {
     margin: auto;
     padding: 0;
@@ -384,13 +414,17 @@ const feedbackPageUrl = `${MYNTOS_BASE_URL}/tilbakemelding/`;
     border-radius: var(--radius);
     background: var(--surface);
     color: var(--fg);
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow-lifted);
     overflow: hidden;
   }
 
   dialog.feedback-dialog::backdrop {
-    background: rgb(6 19 16 / 42%);
+    background: rgb(6 19 16 / 45%);
     backdrop-filter: blur(3px);
+  }
+
+  :global(:root[data-theme='dark']) dialog.feedback-dialog::backdrop {
+    background: rgb(0 0 0 / 62%);
   }
 
   dialog.feedback-dialog[open] {
@@ -400,26 +434,18 @@ const feedbackPageUrl = `${MYNTOS_BASE_URL}/tilbakemelding/`;
 
   .feedback-dialog-head {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    padding: 0.95rem 1.2rem 0.8rem;
+    padding: 0.95rem 1.25rem;
     border-bottom: 1px solid var(--border);
-    background: var(--surface-2);
-  }
-
-  .feedback-dialog-eyebrow {
-    margin: 0 0 0.12rem;
-    font-size: 0.74rem;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--accent);
+    background: var(--bg-tint);
   }
 
   .feedback-dialog-title {
     margin: 0;
-    font-size: 1.12rem;
+    font-size: 1.15rem;
+    font-weight: 740;
     color: var(--fg-strong);
   }
 
@@ -539,13 +565,6 @@ const feedbackPageUrl = `${MYNTOS_BASE_URL}/tilbakemelding/`;
   }
 
   @media (max-width: 34rem) {
-    .feedback-fab {
-      right: 0.8rem;
-      bottom: 0.8rem;
-      padding: 0.46rem 0.78rem 0.46rem 0.68rem;
-      font-size: 0.82rem;
-    }
-
     .feedback-modal-kinds,
     .feedback-modal-row {
       grid-template-columns: 1fr;

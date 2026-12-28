@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BankAccountBalanceComparison, BankConsent } from './api_bank_payments';
+import type { BankAccountBalanceComparison } from './api_bank_payments';
 import {
   SUPPORTED_PAYMENT_CURRENCIES,
   bankAccountDisplayName,
@@ -9,7 +9,6 @@ import {
   canExportPain001,
   canUploadPain002,
   consentStatusBadge,
-  countRenewableConsents,
   evaluateBatchApproval,
   formatAutoSettledSentence,
   formatCountdownMmSs,
@@ -132,42 +131,6 @@ describe('labels and Open Banking renewal reminders', () => {
     expect(itemKindLabel('forskuddstrekk')).toBe('Forskuddstrekk (Skatteetaten)');
     expect(ocrFormatLabel('camt054')).toBe('ISO 20022 camt.054');
     expect(ocrFormatLabel('nets_ocr')).toBe('Nets OCR Giro');
-  });
-
-  it('counts consents needing renewal reminders', () => {
-    const base: BankConsent = {
-      id: 1,
-      company_id: 1,
-      provider: 'ztl',
-      bank_account_id: 1,
-      bank_account: '15062033158',
-      bic: 'DNBANOKK',
-      bank_name: 'DNB',
-      bank_branch: null,
-      usage: 'BUSINESS',
-      provider_status: 'VALID',
-      sca_type: 'redirect',
-      external_consent_id: 'c1',
-      status: 'aktiv',
-      effective_status: 'aktiv',
-      consent_url: null,
-      sca: null,
-      valid_days: 180,
-      granted_at: null,
-      expires_at: null,
-      revoked_at: null,
-      last_synced_at: null,
-      days_until_expiry: 120,
-      needs_renewal_reminder: false,
-      renewal_message: null,
-      created_at: '2026-01-01T00:00:00Z',
-    };
-    expect(
-      countRenewableConsents([
-        base,
-        { ...base, id: 2, needs_renewal_reminder: true, effective_status: 'utlop_snart' },
-      ]),
-    ).toBe(1);
   });
 });
 

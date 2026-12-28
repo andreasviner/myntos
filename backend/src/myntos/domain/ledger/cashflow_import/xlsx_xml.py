@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from myntos.domain.ledger.posting import ORE
+from myntos.saft.xlsx_export import col_letters as _col_letters
 from myntos.saft.xlsx_export import sanitize_cell_text
 
 from .constants import (
@@ -34,15 +35,6 @@ class _DataValidation:
     formula1: str
     prompt_title: str
     prompt: str
-
-
-def _col_letters(index: int) -> str:
-    chars: list[str] = []
-    n = index
-    while n > 0:
-        n, rem = divmod(n - 1, 26)
-        chars.append(chr(ord("A") + rem))
-    return "".join(reversed(chars))
 
 
 def _format_decimal(value: Decimal) -> str:

@@ -10,7 +10,6 @@ import {
   reconciliationStatusBadge,
   registerStatusBadge,
   settlementDirectionLabel,
-  warningSeverityTone,
 } from './avstemming';
 
 function makeRegisterResult(overrides: Partial<RegisterCheckItem> = {}): RegisterCheckItem {
@@ -111,9 +110,6 @@ describe('registerStatusBadge', () => {
       label: 'OK i Brreg',
       tone: 'ok',
     });
-    expect(warningSeverityTone('kritisk')).toBe('error');
-    expect(warningSeverityTone('hoy')).toBe('warn');
-    expect(warningSeverityTone('info')).toBe('muted');
   });
 });
 

@@ -13,12 +13,20 @@
  * itself lives in an httpOnly cookie no script can touch.
  */
 
-import { ApiError, getSession, type Company, type Session, type User } from './api';
+import {
+  ApiError,
+  clearPendingIdempotencyKeys,
+  getSession,
+  type Company,
+  type Session,
+  type User,
+} from './api';
 import { hydrateSignedInChrome } from './chrome';
 import { reportUnexpectedError, setClientErrorReportingEnabled } from './clienterrors';
 import { clearCompanyLogoCache, renderCompanyAvatar } from './companylogo';
 import { applyFeatures, loadFeatures } from './features';
 import { syncLanguageFromSession, t } from './i18n';
+import { safeRedirectPath } from './links';
 import { runLogoutFlow } from './logout';
 import {
   activeCompany,
@@ -433,9 +441,11 @@ function clearAnalyseCache(): void {
   }
 }
 
-function clearSessionStorageKeys(): void {
+function clearSessionStorageKeys(options: { keepPendingInvite?: boolean } = {}): void {
   try {
-    window.sessionStorage.removeItem('myntos.pending-invite');
+    if (!options.keepPendingInvite) {
+      window.sessionStorage.removeItem('myntos.pending-invite');
+    }
     window.sessionStorage.removeItem('myntos.ki.handoff');
     window.sessionStorage.removeItem('myntos.etter-id-porten');
     window.sessionStorage.removeItem('myntos.ehf-oppsett');
@@ -459,9 +469,13 @@ function clearSessionStorageKeys(): void {
  * Scrub all client-side session hints and caches when sessions end (sign-out,
  * password reset, account erasure, or switching login method).
  */
-export function clearClientSessionState(options: { keepCompanyId?: boolean } = {}): void {
+export function clearClientSessionState(
+  options: { keepCompanyId?: boolean; keepPendingInvite?: boolean } = {},
+): void {
   pending = null;
+  lastSession = null;
   lastStatus = 'unauthenticated';
+  clearPendingIdempotencyKeys();
   hideSessionUnreachableNotice();
   rememberAuth('ut');
   if (typeof document !== 'undefined') {
@@ -500,7 +514,7 @@ export function clearClientSessionState(options: { keepCompanyId?: boolean } = {
     // Ignore locked-down storage errors.
   }
   clearCompanyLogoCache();
-  clearSessionStorageKeys();
+  clearSessionStorageKeys({ keepPendingInvite: options.keepPendingInvite });
   setClientErrorReportingEnabled(false);
 }
 
@@ -553,63 +567,7 @@ export function redirectToLogin(options: { force?: boolean } = {}): void {
   window.location.href = `/logg-inn/?neste=${encodeURIComponent(target)}`;
 }
 
-const REDIRECT_CONTROL_RE = /[\u0000-\u001f\u007f]/;
-const ENCODED_SLASH_PREFIX_RE = /^\/(?:%2f|%5c)/i;
-
-/**
- * Validate a relative redirect path (`?neste=`, internal links) so a crafted
- * link can never turn login or signup into an open redirect.
- *
- * Rejects empty/non-string values, leading/trailing whitespace, ASCII control
- * characters, backslashes, protocol-relative prefixes (`//`), encoded slash
- * prefixes (`/%2f`, `/%5c`), and dot-segment tricks (like `/a/..//evil.com` or
- * `/.//evil.com`) that resolve to `//evil.com` on the same origin before the
- * browser navigates. Returns `fallback` when rejected.
- */
-export function safeRedirectPath(raw: unknown, fallback = '/'): string {
-  if (typeof raw !== 'string' || raw.length === 0) return fallback;
-  if (
-    raw !== raw.trim() ||
-    REDIRECT_CONTROL_RE.test(raw) ||
-    raw.includes('\\') ||
-    !raw.startsWith('/') ||
-    raw.startsWith('//') ||
-    ENCODED_SLASH_PREFIX_RE.test(raw)
-  ) {
-    return fallback;
-  }
-
-  const baseOrigin =
-    typeof window !== 'undefined' &&
-    window.location !== undefined &&
-    typeof window.location.origin === 'string' &&
-    /^https?:\/\//i.test(window.location.origin)
-      ? window.location.origin
-      : NEXT_BASE;
-
-  let base: URL;
-  let parsed: URL;
-  try {
-    base = new URL(baseOrigin);
-    parsed = new URL(raw, base);
-  } catch {
-    return fallback;
-  }
-  if (
-    parsed.origin !== base.origin ||
-    !parsed.pathname.startsWith('/') ||
-    parsed.pathname.startsWith('//') ||
-    parsed.pathname.includes('\\') ||
-    ENCODED_SLASH_PREFIX_RE.test(parsed.pathname)
-  ) {
-    return fallback;
-  }
-  const resolved = parsed.pathname + parsed.search + parsed.hash;
-  if (!resolved.startsWith('/') || resolved.startsWith('//') || resolved.includes('\\')) {
-    return fallback;
-  }
-  return resolved;
-}
+export { safeRedirectPath };
 
 /**
  * Where `?neste=` may send someone: our own pages, and nowhere else.
@@ -620,8 +578,14 @@ export function safeNext(value: string | null | undefined, fallback = '/'): stri
   return safeRedirectPath(value, fallback);
 }
 
-// Fallback origin when running without `window.location.origin` (e.g. Vitest).
-const NEXT_BASE = 'https://myntos.invalid';
+/**
+ * Validate a post-login `?neste=` target and prevent redirecting back onto
+ * `/logg-inn` or `/registrer` (self-redirect loop).
+ */
+export function safeLoginContinuePath(value: unknown, fallback = '/'): string {
+  const resolved = safeRedirectPath(value, fallback);
+  return /^\/(?:logg-inn|registrer)(?:\/|$|\?|#)/i.test(resolved) ? fallback : resolved;
+}
 
 // --- Which company the user is looking at ---------------------------------------
 //

@@ -20,21 +20,21 @@ program or before registration is how a list like this stops being read.
 
 **Skatteetaten Frister API (opt-in per request).** When requested with
 ``hent_fra_skatteetaten=True`` and the company holds an approved Altinn 3
-systembruker covering ``ske-frister``, Myntos fetches Skatteetaten's official
-deadlines for the company and merges them in: Skatteetaten's date always wins
-over the statutory date computed from Norwegian law (for example when the
-company was granted an extension / utsatt frist), and every row records
-``kilde`` (``"skatteetaten"`` vs ``"beregnet"``). Failures fall back gracefully
-to the computed list so the page never breaks.
+systembruker covering ``ske-frister``, Myntos fetches Skatteetaten's own
+deadlines for the company and lays them over the computed list
+(:mod:`myntos.domain.frister.skatteetaten_overlay`): a later date than the
+statutory one wins (utsatt frist), and every row records ``kilde``
+(``"skatteetaten"`` vs ``"beregnet"``). When Skatteetaten answers with only
+some of its sources, the status is ``delvis_hentet`` and names what is missing.
+Failures fall back to the computed list so the page never breaks.
 """
 
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -46,8 +46,14 @@ from myntos.amelding import service as amelding_service
 from myntos.amelding.models import AmeldingReconciliation, AmeldingStatus, AmeldingSubmission
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
 from myntos.core.config import Settings, get_settings
+from myntos.db.session import release_db_before_io
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.frister import rules
+from myntos.domain.frister.forskuddsskatt import (
+    ForskuddsskattPaymentRow,
+    apply_paid_forskuddsskatt,
+    load_paid_forskuddsskatt_payments,
+)
 from myntos.domain.frister.mva_deadlines import (
     _ZERO,
     _collect_mva_line_window,
@@ -58,9 +64,12 @@ from myntos.domain.frister.mva_deadlines import (
     _ReportableLine,
     _term_has_vat_activity,
     effective_period_types_from_loaded,
-    filter_delivered_zero_mva_terms,
 )
 from myntos.domain.frister.rules import Kind, Recipient
+from myntos.domain.frister.skatteetaten_overlay import (
+    incomplete_message,
+    merge_skatteetaten_frister,
+)
 from myntos.domain.frister.types import (
     WINDOW,
     DoneBy,
@@ -96,7 +105,6 @@ from myntos.domain.mva.models import (
 )
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten import frister as ske_frister
-from myntos.integrations.skatteetaten.frister import SkatteetatenFrist
 from myntos.skattemelding.models import SkattemeldingFiling, SkattemeldingStatus
 
 logger = logging.getLogger(__name__)
@@ -104,7 +112,6 @@ logger = logging.getLogger(__name__)
 _FILED_SKATTEMELDING = [s.value for s in SkattemeldingStatus if s.is_filed]
 _FILED_AKSJONAER = [s.value for s in AksjonaerFilingStatus if s.is_filed]
 _FILED_AARSREGNSKAP = [s.value for s in AarsregnskapFilingStatus if s.is_filed]
-_FORSKUDD_TERMIN_RE = re.compile(r"(\d+)\.\s*termin", re.IGNORECASE)
 
 __all__ = [
     "WINDOW",
@@ -156,245 +163,6 @@ _MONTH_NAMES: dict[int, str] = {
 }
 
 
-def _map_skatteetaten_kind(fristtype: str) -> Kind:
-    low = fristtype.strip().lower().replace("-", "").replace("_", "").replace(" ", "")
-    if "mva" in low or "merverdiavgift" in low:
-        return Kind.MVA_MELDING
-    if "amelding" in low:
-        return Kind.A_MELDING
-    if "skattemelding" in low:
-        return Kind.SKATTEMELDING
-    if "aksjonaer" in low or "aksjonær" in low or "1086" in low:
-        return Kind.AKSJONAERREGISTEROPPGAVE
-    if "forskudd" in low:
-        return Kind.FORSKUDDSSKATT
-    return Kind.ANNEN_SKATTEFRIST
-
-
-def _forskudd_termin_from_label(label: str) -> int | None:
-    match = _FORSKUDD_TERMIN_RE.search(label)
-    if match is None:
-        return None
-    return int(match.group(1))
-
-
-def _is_remote_delivered(status: str | None) -> bool:
-    if not status:
-        return False
-    low = status.strip().lower()
-    return low in {"levert", "mottatt", "innlevert", "fullfort", "fullført", "oppfylt"}
-
-
-def _match_computed_index(
-    computed: Sequence[Frist],
-    matched_indices: set[int],
-    remote: SkatteetatenFrist,
-    kind: Kind,
-) -> int | None:
-    """Find the best computed row matching ``remote``, or ``None`` if extra."""
-    candidates: list[int] = []
-    for idx, row in enumerate(computed):
-        if idx in matched_indices or row.kind is not kind:
-            continue
-        if kind is Kind.MVA_MELDING:
-            if remote.aar is not None and row.year != remote.aar:
-                continue
-            if remote.termin is not None and row.termin != remote.termin:
-                continue
-            if (
-                remote.naering is not None
-                and row.naering is not None
-                and row.naering != remote.naering
-            ):
-                continue
-            if (
-                remote.aar is None
-                and remote.termin is None
-                and abs((row.deadline - remote.fristdato).days) > 45
-            ):
-                continue
-            candidates.append(idx)
-        elif kind is Kind.A_MELDING:
-            if remote.aar is not None and row.year != remote.aar:
-                continue
-            if remote.termin is not None and row.termin != remote.termin:
-                continue
-            if (
-                remote.aar is None
-                and remote.termin is None
-                and abs((row.deadline - remote.fristdato).days) > 20
-            ):
-                continue
-            candidates.append(idx)
-        elif kind in (Kind.SKATTEMELDING, Kind.AKSJONAERREGISTEROPPGAVE):
-            if remote.aar is not None:
-                if row.year == remote.aar:
-                    candidates.append(idx)
-            elif row.deadline.year == remote.fristdato.year:
-                candidates.append(idx)
-        elif kind is Kind.FORSKUDDSSKATT:
-            if remote.aar is not None and row.year != remote.aar:
-                continue
-            row_termin = _forskudd_termin_from_label(row.label)
-            if remote.termin is not None and row_termin is not None and row_termin != remote.termin:
-                continue
-            if remote.termin is None and abs((row.deadline - remote.fristdato).days) > 45:
-                continue
-            candidates.append(idx)
-
-    if len(candidates) == 1:
-        return candidates[0]
-    if len(candidates) > 1:
-        # Tie-break by closest statutory date when e.g. split MVA has no naering tag.
-        return min(candidates, key=lambda i: abs((computed[i].deadline - remote.fristdato).days))
-    return None
-
-
-def merge_skatteetaten_frister(
-    computed: Sequence[Frist],
-    remote: Sequence[SkatteetatenFrist],
-    today: date,
-) -> list[Frist]:
-    """Merge Skatteetaten's official deadlines onto Myntos's computed list.
-
-    Skatteetaten's date always wins when a computed row matches, recording
-    ``kilde="skatteetaten"`` and preserving the statutory date in
-    ``opprinnelig_frist`` when Skatteetaten moved or extended it. Deadlines
-    Skatteetaten reports that Myntos has no rule for (such as a response
-    deadline for skjønnsfastsetting) are appended cleanly.
-    """
-    merged = list(computed)
-    matched: set[int] = set()
-    extras: list[Frist] = []
-    is_split_mva = any(r.kind is Kind.MVA_MELDING and r.naering is not None for r in merged)
-    latest_delivered_mva: dict[str | None, tuple[int, int]] = {}
-    latest_delivered_amelding: tuple[int, int] | None = None
-
-    def _record_delivered_mva(frist: Frist) -> None:
-        nonlocal latest_delivered_amelding
-        if frist.kind is Kind.MVA_MELDING and frist.done is True and frist.termin is not None:
-            bucket = frist.naering if is_split_mva else None
-            key = (frist.year, frist.termin)
-            prev = latest_delivered_mva.get(bucket)
-            if prev is None or key > prev:
-                latest_delivered_mva[bucket] = key
-        elif frist.kind is Kind.A_MELDING and frist.done is True and frist.termin is not None:
-            key = (frist.year, frist.termin)
-            if latest_delivered_amelding is None or key > latest_delivered_amelding:
-                latest_delivered_amelding = key
-
-    for item in remote:
-        kind = _map_skatteetaten_kind(item.fristtype)
-        idx = _match_computed_index(merged, matched, item, kind)
-        remote_done = _is_remote_delivered(item.status)
-
-        if idx is not None:
-            matched.add(idx)
-            existing = merged[idx]
-            # If Skatteetaten confirms the same weekend/holiday-shifted date we
-            # already computed, preserve the shift metadata instead of calling
-            # it a company-specific extension.
-            confirmed_calendar_shift = (
-                item.fristdato == existing.deadline
-                and existing.flyttet_grunn is not None
-                and (
-                    item.opprinnelig_fristdato is None
-                    or item.opprinnelig_fristdato == existing.opprinnelig_frist
-                )
-            )
-            if confirmed_calendar_shift:
-                original = existing.opprinnelig_frist
-                flyttet_grunn: str | None = existing.flyttet_grunn
-                note = existing.note
-            else:
-                original = None
-                if (
-                    item.opprinnelig_fristdato is not None
-                    and item.opprinnelig_fristdato != item.fristdato
-                ):
-                    original = item.opprinnelig_fristdato
-                elif existing.deadline != item.fristdato:
-                    original = existing.deadline
-                flyttet_grunn = None
-                note = existing.note
-                if original is not None and item.fristdato > original:
-                    orig_str = original.strftime("%d.%m.%Y")
-                    extension_note = (
-                        f"Utsatt frist bekreftet av Skatteetaten (opprinnelig {orig_str})."
-                    )
-                    note = f"{note} {extension_note}".strip() if note else extension_note
-
-            done = existing.done
-            done_by = existing.done_by
-            if done is not True and remote_done:
-                done = True
-                done_by = DoneBy.SKATTEETATEN
-
-            merged[idx] = replace(
-                existing,
-                deadline=item.fristdato,
-                kilde=FristKilde.SKATTEETATEN,
-                opprinnelig_frist=original,
-                flyttet_grunn=flyttet_grunn,
-                done=done,
-                done_by=done_by,
-                note=note,
-            )
-            continue
-
-        # Extra Skatteetaten deadline that Myntos has no computed rule for.
-        label = item.tittel or f"Frist fra Skatteetaten ({item.fristtype})"
-        original = (
-            item.opprinnelig_fristdato
-            if (
-                item.opprinnelig_fristdato is not None
-                and item.opprinnelig_fristdato != item.fristdato
-            )
-            else None
-        )
-        extra = Frist(
-            kind=kind,
-            deadline=item.fristdato,
-            label=label,
-            year=item.aar or item.fristdato.year,
-            recipient=Recipient.SKATTEETATEN,
-            files_from_myntos=False,
-            done=True if remote_done else None,
-            done_by=DoneBy.SKATTEETATEN if remote_done else None,
-            note=None,
-            termin=item.termin if kind in (Kind.MVA_MELDING, Kind.A_MELDING) else None,
-            naering=item.naering if kind is Kind.MVA_MELDING else None,
-            kilde=FristKilde.SKATTEETATEN,
-            opprinnelig_frist=original,
-        )
-        _record_delivered_mva(extra)
-        if _shown(extra, today):
-            extras.append(extra)
-
-    for row in merged:
-        _record_delivered_mva(row)
-
-    def _superseded_past_mva(row: Frist) -> bool:
-        if row.termin is None or row.done is not False or row.deadline >= today:
-            return False
-        if row.kind is Kind.MVA_MELDING:
-            bucket = row.naering if is_split_mva else None
-            latest = latest_delivered_mva.get(bucket)
-            return latest is not None and (row.year, row.termin) < latest
-        if row.kind is Kind.A_MELDING:
-            return (
-                latest_delivered_amelding is not None
-                and (row.year, row.termin) < latest_delivered_amelding
-            )
-        return False
-
-    combined = [
-        row for row in merged if not _superseded_past_mva(row) and _shown(row, today)
-    ] + extras
-    combined.sort(key=lambda f: (f.deadline, f.label))
-    return combined
-
-
 async def for_company(
     db: AsyncSession,
     company: Company,
@@ -417,6 +185,7 @@ async def for_company(
 
     skatteetaten_status = "ikke_hentet"
     skatteetaten_melding: str | None = None
+    skatteetaten_mangler: tuple[str, ...] = ()
 
     if hent_fra_skatteetaten:
         if not company.has_orgnr or company.orgnr is None:
@@ -438,6 +207,8 @@ async def for_company(
                 "«Frister hos Skatteetaten». Viser beregnede lovpålagte frister."
             )
         else:
+            # The lookup is several requests to other hosts. No connection waits for them.
+            await release_db_before_io(db)
             try:
                 token = await get_token_provider().get_access_token(
                     [ske_frister.SCOPE],
@@ -447,28 +218,15 @@ async def for_company(
                 remote = await ske_frister.fetch_frister(
                     token,
                     orgnr=company.orgnr,
-                    from_date=today - timedelta(days=90),
+                    from_date=today,
                     to_date=today + WINDOW,
                     settings=cfg,
                 )
-                found = merge_skatteetaten_frister(found, remote, today)
-                delivered_mva = [
-                    (int(item.aar), int(item.termin), item.naering)
-                    for item in remote
-                    if _map_skatteetaten_kind(item.fristtype) is Kind.MVA_MELDING
-                    and _is_remote_delivered(item.status)
-                    and item.aar is not None
-                    and item.termin is not None
-                ]
-                if base.unmarked_zero_mva_terms and delivered_mva:
-                    base = replace(
-                        base,
-                        unmarked_zero_mva_terms=filter_delivered_zero_mva_terms(
-                            base.unmarked_zero_mva_terms, delivered_mva
-                        ),
-                    )
-                skatteetaten_status = "hentet"
-                if not remote:
+                found = merge_skatteetaten_frister(found, remote.frister, today)
+                skatteetaten_mangler = remote.mangler
+                skatteetaten_status = "delvis_hentet" if remote.mangler else "hentet"
+                skatteetaten_melding = incomplete_message(remote.mangler)
+                if not remote.frister and not remote.mangler:
                     skatteetaten_melding = (
                         "Skatteetaten returnerte ingen egne frister for perioden. "
                         "Viser beregnede lovpålagte frister."
@@ -505,6 +263,7 @@ async def for_company(
         frister=found,
         skatteetaten_status=skatteetaten_status,
         skatteetaten_melding=skatteetaten_melding,
+        skatteetaten_mangler=skatteetaten_mangler,
         skatteetaten_systembruker_klar=systembruker_klar,
     )
 
@@ -661,7 +420,9 @@ async def for_companies(
     filed_skatt: dict[int, set[int]] = {}
     filed_aksjonaer: dict[int, set[int]] = {}
     filed_aarsregnskap: dict[int, set[int]] = {}
+    forskudd_payments: dict[int, list[ForskuddsskattPaymentRow]] = {}
     if yearly_ids:
+        forskudd_payments = await load_paid_forskuddsskatt_payments(db, yearly_ids, years)
         for cid, yr in (
             await db.execute(
                 select(SkattemeldingFiling.company_id, SkattemeldingFiling.year).where(
@@ -847,15 +608,16 @@ async def for_companies(
                     sent_amelding=sent_amelding_by_company.get(company.id, set()),
                 )
             )
+        yearly_rows = _yearly_from_loaded(
+            company,
+            today,
+            snapshot,
+            filed_skatt.get(company.id, set()),
+            filed_aksjonaer.get(company.id, set()),
+            filed_aarsregnskap.get(company.id, set()),
+        )
         found.extend(
-            _yearly_from_loaded(
-                company,
-                today,
-                snapshot,
-                filed_skatt.get(company.id, set()),
-                filed_aksjonaer.get(company.id, set()),
-                filed_aarsregnskap.get(company.id, set()),
-            )
+            apply_paid_forskuddsskatt(company, yearly_rows, forskudd_payments.get(company.id, ()))
         )
         found.sort(key=lambda f: (f.deadline, f.label))
         result[company.id] = Frister(

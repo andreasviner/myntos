@@ -67,6 +67,7 @@ from myntos.api.v1.peppol_schemas import (
 )
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.config import get_settings
+from myntos.core.security import read_bounded_body
 from myntos.domain.faktura.models import DocumentType
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.orgnr import require_company_orgnr
@@ -240,7 +241,7 @@ async def peppol_standing(context: CurrentCompany, db: DbSession) -> PeppolStand
     them. ``can_receive`` is true when an admin has also switched on receiving
     supplier EHF invoices in ELMA/Peppol for this company.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     registration = await peppol_service.get_registration(db, company=context.company)
     available = (
         not getattr(context.company, "is_test", False)
@@ -399,7 +400,7 @@ async def peppol_recipient(
     Myntos has no access point, 502 ``access_point_unavailable`` when the
     public lookup could not be reached.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
     _require_access_point()
     try:
         receives = await peppol_smp.can_receive(orgnr, credit_note=kreditnota)
@@ -440,7 +441,7 @@ async def send_faktura(
     ``already_sent``, 409 ``recipient_not_on_peppol``, 502 ``send_uncertain``,
     502 ``access_point_refused`` or ``access_point_unavailable``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     require_company_orgnr(context.company, feature="Sending av e-faktura over Peppol (EHF)")
     _require_access_point()
     company_id = context.company.id
@@ -556,20 +557,41 @@ async def send_faktura(
 async def faktura_transmission(
     document_id: int, context: CurrentCompany, db: DbSession
 ) -> TransmissionResponse:
-    """Whether the invoice sent as EHF has reached the customer.
+    """Stored EHF delivery status for an invoice sent over Peppol (read-only).
 
-    The latest send of the document. While it is ``pending`` each call asks
-    Ademico again and stores the answer; ``status_checked_at`` says when that
-    last succeeded, and an access point that cannot be reached leaves the
-    stored answer. ``delivered`` means the customer's access point acknowledged
-    it. ``failed`` comes with ``failure_category`` and ``failure_message``, and
-    a failed send may be tried again with ``POST …/send``.
+    Reads the latest transmission strictly from the database without calling
+    Ademico live. Use ``POST .../forsendelse/oppdater`` to poll the access
+    point while status is ``pending``. ``delivered`` means the customer's
+    access point acknowledged it; ``failed`` comes with ``failure_category``
+    and ``failure_message``, and a failed send may be retried with
+    ``POST …/send``.
 
-    404 ``transmission_not_found`` when the document has never been sent;
-    404 ``invoice_not_found`` when the id is not one of this company's
-    documents.
+    404 ``transmission_not_found`` when never sent; 404 ``invoice_not_found``
+    when the id is not one of this company's documents. Needs ``invoices:read``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.INVOICES_READ)
+    latest = await peppol_service.latest_transmission(
+        db, company=context.company, document_pk=document_id
+    )
+    return transmission_response(latest)
+
+
+@router.post(
+    "/companies/{company_id}/faktura/{document_id}/forsendelse/oppdater",
+    openapi_extra=key_write("oppdatere leveringsstatus for sendt EHF-faktura")
+    | FAKTURA_INTEGRATION,
+)
+async def refresh_faktura_transmission(
+    document_id: int, context: CurrentCompany, db: DbSession
+) -> TransmissionResponse:
+    """Poll Ademico live for the latest EHF delivery status of a pending send.
+
+    When the latest send is ``pending`` (and not uncertain) and Ademico is
+    configured, asks the access point for updated delivery state and stores
+    the answer. If the access point cannot be reached, returns the stored row.
+    Needs ``invoices:write``.
+    """
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     latest = await peppol_service.latest_transmission(
         db, company=context.company, document_pk=document_id
     )
@@ -581,19 +603,13 @@ async def faktura_transmission(
         try:
             delivery = await ademico.delivery(latest.remote_document_id)
         except ademico.AdemicoError as error:
-            if getattr(error, "logged", False):
-                logger.warning(
-                    "Could not refresh Peppol delivery status for transmission %s (%s)",
-                    latest.id,
-                    type(error).__name__,
-                )
-            else:
-                logger.error(
-                    "Could not refresh Peppol delivery status for transmission %s (%s)",
-                    latest.id,
-                    type(error).__name__,
-                    exc_info=error,
-                )
+            log = logger.warning if getattr(error, "logged", False) else logger.error
+            log(
+                "Could not refresh Peppol delivery status for transmission %s (%s)",
+                latest.id,
+                type(error).__name__,
+                exc_info=None if getattr(error, "logged", False) else error,
+            )
             return transmission_response(latest)
         await peppol_service.record_delivery(
             db,
@@ -637,7 +653,7 @@ async def settle_peppol_transmission(
     409 ``transmission_not_uncertain`` when the transmission is already settled
     or is not an uncertain pending send.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_permission(context.membership.role, Permission.INVOICES_WRITE)
     settled = await peppol_service.settle_uncertain_transmission(
         db,
         company=context.company,
@@ -705,9 +721,12 @@ async def ademico_webhook(request: Request, sessions: SyncSessions) -> Response:
         logger.warning("Refused a call to the Ademico webhook without its credentials")
         return Response(status_code=status.HTTP_401_UNAUTHORIZED)
 
+    raw_body = await read_bounded_body(request, max_bytes=1024 * 1024)
+    if raw_body is None:
+        return Response(status_code=status.HTTP_413_CONTENT_TOO_LARGE)
     try:
-        body: object = json.loads(await request.body())
-    except ValueError:
+        body: object = json.loads(raw_body)
+    except (ValueError, RecursionError):
         body = None
     if ademico.is_webhook_verification(body):
         # V2 settings updates with active=true and payloadVersion=V2 send a

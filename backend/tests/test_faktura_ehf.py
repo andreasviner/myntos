@@ -499,11 +499,17 @@ def test_embedded_attachments_appear_in_ubl_order_and_round_trip_through_ubl_rea
     assert bin2.attrib["mimeCode"] == "image/png"
     assert base64.b64decode(bin2.text or "") == png_bytes
 
-    # Our own incoming EHF reader parses the generated XML and recovers the embedded PDF.
+    # Our own incoming EHF reader parses the generated XML and recovers all embedded attachments.
     parsed = ubl_reader.parse_ehf(xml.encode("utf-8"))
     assert parsed.has_embedded_pdf is True
-    extracted = ubl_reader.extract_embedded_pdf(xml)
-    assert extracted == (pdf_bytes, "timeliste.pdf")
+    attachments = ubl_reader.extract_embedded_attachments(xml)
+    assert len(attachments) == 3
+    assert attachments[0].content == pdf_bytes
+    assert attachments[0].filename == "timeliste.pdf"
+    assert attachments[1].content == pdf_bytes + b"%copy2"
+    assert attachments[1].filename == "timeliste-2.pdf"
+    assert attachments[2].content == png_bytes
+    assert attachments[2].filename == "kvittering.png"
 
 
 def test_ehf_generator_refuses_disallowed_mime_type_and_empty_attachment() -> None:

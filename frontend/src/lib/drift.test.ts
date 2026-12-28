@@ -286,22 +286,22 @@ describe('deployment statistics formatting', () => {
   it('formats KI analysis rolling windows, tokens, dropped paragraphs and failure codes', () => {
     const emptyWindow = {
       total: 0,
-      by_kind: { merking: 0, dyp: 0, revisor: 0, rydding: 0 },
+      by_kind: { merking: 0, dyp: 0, revisor: 0, rydding: 0, lesing: 0 },
       by_status: { done: 0, failed: 0, cancelled: 0, running: 0, queued: 0 },
       tokens_total: 0,
       tokens_charged: 0,
     };
     const activeWindow = {
-      total: 5,
-      by_kind: { merking: 2, dyp: 1, revisor: 1, rydding: 1 },
-      by_status: { done: 3, failed: 1, cancelled: 1, running: 0, queued: 0 },
+      total: 8,
+      by_kind: { merking: 2, dyp: 1, revisor: 1, rydding: 1, lesing: 3 },
+      by_status: { done: 6, failed: 1, cancelled: 1, running: 0, queued: 0 },
       tokens_total: 4200,
       tokens_charged: 1500,
     };
     expect(kiWindowKinds(emptyWindow)).toBe('Ingen');
     expect(kiWindowStatuses(emptyWindow)).toBe('Ingen');
-    expect(kiWindowKinds(activeWindow)).toBe('2 Merking · 1 Dyp · 1 KI-revisor · 1 Rydding');
-    expect(kiWindowStatuses(activeWindow)).toBe('3 ferdig · 1 feilet · 1 avbrutt');
+    expect(kiWindowKinds(activeWindow)).toBe('2 Merking · 1 Dyp · 1 KI-revisor · 1 Rydding · 3 Lesing');
+    expect(kiWindowStatuses(activeWindow)).toBe('6 ferdig · 1 feilet · 1 avbrutt');
 
     expect(kiFailuresSummary({})).toBe('Ingen feil');
     expect(kiFailuresSummary({ ki_unavailable: 2, internal_error: 1 })).toBe(
@@ -322,7 +322,7 @@ describe('deployment statistics formatting', () => {
     const windows = kiWindowRows(kiStats);
     expect(windows).toHaveLength(3);
     expect(windows[0]?.period).toBe('Siste 24 timer');
-    expect(windows[0]?.total).toBe('5');
+    expect(windows[0]?.total).toBe('8');
 
     const facts = kiAnalysisRows(kiStats);
     expect(facts).toHaveLength(5);
@@ -530,6 +530,9 @@ describe('anonymous AI question log formatting', () => {
     expect(kiOutcomeLabel('inline_answer')).toBe('Direktesvar');
     expect(kiOutcomeLabel('answered')).toBe('Besvart');
     expect(kiOutcomeLabel(null)).toBeNull();
+    expect(kiSurfaceLabel('analyse')).toBe('Analyse');
+    expect(kiOutcomeLabel('not_understood')).toBe('Ikke forstått');
+    expect(kiOutcomeLabel('nothing_found')).toBe('Ingen treff');
   });
 
   it('summarises 7d/30d counts and surface breakdown', () => {

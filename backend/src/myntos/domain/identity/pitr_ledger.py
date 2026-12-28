@@ -61,7 +61,6 @@ from myntos.storage.sigv4 import EMPTY_PAYLOAD_HASH, canonical_query, payload_ha
 logger = logging.getLogger(__name__)
 
 LEDGER_PREFIX = "_erasure_ledger/"
-DEFAULT_RETENTION_DAYS = 35
 
 # Strictly bounded key grammar so ledger paths can never traverse or collide
 # with bilag archive keys (``yyyy/<32hex>.<ext>``) or thumbnails (``derived/``).
@@ -294,7 +293,9 @@ class R2ErasureLedgerStore:
         self._secret_access_key = secret_access_key
         self._bucket = bucket
         self._endpoint = httpx.URL(endpoint_url.rstrip("/"))
-        self._client = client or httpx.AsyncClient(timeout=TIMEOUT)
+        self._client = client or httpx.AsyncClient(
+            timeout=TIMEOUT, follow_redirects=False, trust_env=False
+        )
         self._owns_client = (client is None) if owns_client is None else owns_client
         self._cipher = cipher
 
@@ -600,6 +601,40 @@ def schedule_user_erasure(
         await record_user_erasure(
             user_id=user_id,
             keeps_name=keeps_name,
+            storage=storage,
+            ledger_store=ledger_store,
+            settings=settings,
+        )
+
+    pending.append(_write)
+    if not sync_session.info.get(_HOOKED_INFO_KEY):
+        sync_session.info[_HOOKED_INFO_KEY] = True
+        event.listen(sync_session, "after_commit", _run_after_commit)
+        event.listen(sync_session, "after_rollback", _clear_on_rollback)
+
+
+def schedule_company_purge(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    storage: DocumentStorage | None = None,
+    ledger_store: ErasureLedgerStore | None = None,
+    settings: Settings | None = None,
+) -> None:
+    """Queue a post-commit ``company_purge`` ledger write on ``db``.
+
+    Runs strictly after ``db.commit()`` succeeds and is discarded automatically
+    on ``db.rollback()`` so an aborted transaction never creates a false purge
+    marker in the external ledger.
+    """
+    sync_session = db.sync_session
+    pending: list[Callable[[], Awaitable[None]]] = sync_session.info.setdefault(
+        _PENDING_INFO_KEY, []
+    )
+
+    async def _write() -> None:
+        await record_company_purge(
+            company_id=company_id,
             storage=storage,
             ledger_store=ledger_store,
             settings=settings,

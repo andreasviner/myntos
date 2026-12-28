@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -35,6 +35,7 @@ from myntos.domain.ledger.bankkonto import (
     validate_bic,
     validate_iban,
 )
+from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
     BANK_ACCOUNT,
     CASH_ACCOUNT,
@@ -721,6 +722,166 @@ async def _resolve_truncated_entry_reference(
     return resolved
 
 
+def _format_entry_details_payload(
+    *,
+    acct: BankConnectedAccount,
+    raw: dict[str, Any],
+    fallback_tx_id: str,
+) -> dict[str, Any]:
+    """Normalise an ASPSP / archived ZTL entry dict into the entry-details response shape."""
+    posted_raw = raw.get("postedAmount")
+    posted: dict[str, Any] = posted_raw if isinstance(posted_raw, dict) else {}
+    remit_raw = raw.get("remittanceInformation")
+    remit: dict[str, Any] = remit_raw if isinstance(remit_raw, dict) else {}
+    amount_val = ztl._parse_decimal(posted.get("amount"))
+    unstructured_raw = remit.get("unstructured")
+    if isinstance(unstructured_raw, list):
+        unstructured: list[str] = [str(item) for item in unstructured_raw if item is not None]
+    elif isinstance(unstructured_raw, str) and unstructured_raw.strip():
+        unstructured = [unstructured_raw.strip()]
+    else:
+        unstructured = []
+
+    return {
+        "connected_account_id": acct.id,
+        "transaction_id": str(raw.get("transactionId") or fallback_tx_id),
+        "status": str(raw.get("status") or "").strip() or None,
+        "type": str(raw.get("type") or "").strip() or None,
+        "amount": str(amount_val) if amount_val is not None else None,
+        "currency": str(posted.get("currency") or acct.currency or "NOK").strip().upper(),
+        "booking_date": str(raw.get("bookingDateTime") or "").strip() or None,
+        "value_date": str(raw.get("valueDateTime") or "").strip() or None,
+        "purpose_text": str(raw.get("purposeText") or "").strip() or None,
+        "remittance_reference": str(remit.get("reference") or "").strip() or None,
+        "remittance_unstructured": unstructured,
+        "creditor": raw.get("creditor") if isinstance(raw.get("creditor"), dict) else None,
+        "debtor": raw.get("debtor") if isinstance(raw.get("debtor"), dict) else None,
+        "end_to_end_id": str(raw.get("endToEndId") or "").strip() or None,
+        "details": raw,
+    }
+
+
+async def get_stored_connected_account_entry_details(
+    db: AsyncSession,
+    *,
+    company: Company,
+    connected_account_id: int,
+    transaction_id: str,
+    storage: DocumentStorage | None = None,
+) -> dict[str, Any]:
+    """Read stored bank transaction details from DB / archived sync snapshot (strictly read-only).
+
+    Never calls the live PSD2/ZTL API and never writes to the database.
+    """
+    await require_plan_access(db, company=company)
+    tx_id = transaction_id.strip()
+    if not tx_id:
+        raise InvalidOpenBankingRequestError("Transaksjons-ID mangler.")
+    acct = await get_connected_account(
+        db, company=company, connected_account_id=connected_account_id
+    )
+    if acct.company_bank_account_id is None:
+        raise OpenBankingNotFoundError("Fant ikke banktransaksjonen i lagrede kontoutskrifter.")
+
+    line = await db.scalar(
+        select(BankStatementLine)
+        .where(
+            BankStatementLine.company_id == company.id,
+            BankStatementLine.bank_account_id == acct.company_bank_account_id,
+            or_(
+                BankStatementLine.bank_reference == tx_id,
+                BankStatementLine.dedup_key == f"ref:{tx_id}"[:160],
+                BankStatementLine.end_to_end_id == tx_id,
+            ),
+        )
+        .options(selectinload(BankStatementLine.statement).selectinload(BankStatement.file))
+        .order_by(BankStatementLine.id.desc())
+        .limit(1)
+    )
+    if line is None:
+        raise OpenBankingNotFoundError("Fant ikke banktransaksjonen i lagrede kontoutskrifter.")
+
+    stmt_file = line.statement.file if line.statement is not None else None
+    if (
+        storage is not None
+        and stmt_file is not None
+        and open_banking.is_psd2_statement_format(stmt_file.camt_version)
+    ):
+        try:
+            raw_bytes = await storage.load(stmt_file.storage_key)
+            payload = json.loads(raw_bytes.decode("utf-8"))
+        except Exception:
+            payload = None
+        entries = payload.get("entries") if isinstance(payload, dict) else None
+        if isinstance(entries, list):
+            exact = next(
+                (
+                    entry
+                    for entry in entries
+                    if isinstance(entry, dict)
+                    and isinstance(raw_id := entry.get("transactionId"), str)
+                    and raw_id.strip() == tx_id
+                ),
+                None,
+            )
+            if exact is None and len(tx_id) == LEGACY_BANK_REFERENCE_LENGTH:
+                prefix_matches = [
+                    entry
+                    for entry in entries
+                    if isinstance(entry, dict)
+                    and isinstance(raw_id := entry.get("transactionId"), str)
+                    and raw_id.strip().startswith(tx_id)
+                ]
+                if len(prefix_matches) > 1:
+                    prefix_matches = [
+                        entry
+                        for entry in prefix_matches
+                        if f"ref:{str(entry.get('transactionId', '')).strip()}"[:160]
+                        == line.dedup_key
+                    ]
+                if len(prefix_matches) == 1:
+                    exact = prefix_matches[0]
+            if exact is not None:
+                return _format_entry_details_payload(
+                    acct=acct,
+                    raw=exact,
+                    fallback_tx_id=tx_id,
+                )
+
+    is_credit = line.direction is CashFlowDirection.INN
+    counterparty_obj = {"name": line.counterparty_name} if line.counterparty_name else None
+    stored_raw: dict[str, Any] = {
+        "source": "stored",
+        "bank_statement_line_id": line.id,
+        "transactionId": line.bank_reference or tx_id,
+        "status": "Booked",
+        "type": "Credit" if is_credit else "Debit",
+        "bookingDateTime": line.booking_date.isoformat(),
+        "valueDateTime": line.value_date.isoformat() if line.value_date is not None else None,
+        "postedAmount": {
+            "amount": str(line.amount),
+            "currency": (line.currency or acct.currency or "NOK").strip().upper(),
+        },
+    }
+    return {
+        "connected_account_id": acct.id,
+        "transaction_id": line.bank_reference or tx_id,
+        "status": "Booked",
+        "type": "Credit" if is_credit else "Debit",
+        "amount": str(line.amount),
+        "currency": (line.currency or acct.currency or "NOK").strip().upper(),
+        "booking_date": line.booking_date.isoformat(),
+        "value_date": line.value_date.isoformat() if line.value_date is not None else None,
+        "purpose_text": line.additional_info,
+        "remittance_reference": line.kid,
+        "remittance_unstructured": [line.remittance] if line.remittance else [],
+        "creditor": counterparty_obj if not is_credit else None,
+        "debtor": counterparty_obj if is_credit else None,
+        "end_to_end_id": line.end_to_end_id,
+        "details": stored_raw,
+    }
+
+
 async def fetch_connected_account_entry_details(
     db: AsyncSession,
     *,
@@ -762,33 +923,8 @@ async def fetch_connected_account_entry_details(
         transaction_id=resolved_tx_id,
         psu=psu,
     )
-    posted_raw = raw.get("postedAmount")
-    posted: dict[str, Any] = posted_raw if isinstance(posted_raw, dict) else {}
-    remit_raw = raw.get("remittanceInformation")
-    remit: dict[str, Any] = remit_raw if isinstance(remit_raw, dict) else {}
-    amount_val = ztl._parse_decimal(posted.get("amount"))
-    unstructured_raw = remit.get("unstructured")
-    if isinstance(unstructured_raw, list):
-        unstructured: list[str] = [str(item) for item in unstructured_raw if item is not None]
-    elif isinstance(unstructured_raw, str) and unstructured_raw.strip():
-        unstructured = [unstructured_raw.strip()]
-    else:
-        unstructured = []
-
-    return {
-        "connected_account_id": acct.id,
-        "transaction_id": str(raw.get("transactionId") or resolved_tx_id),
-        "status": str(raw.get("status") or "").strip() or None,
-        "type": str(raw.get("type") or "").strip() or None,
-        "amount": str(amount_val) if amount_val is not None else None,
-        "currency": str(posted.get("currency") or acct.currency or "NOK").strip().upper(),
-        "booking_date": str(raw.get("bookingDateTime") or "").strip() or None,
-        "value_date": str(raw.get("valueDateTime") or "").strip() or None,
-        "purpose_text": str(raw.get("purposeText") or "").strip() or None,
-        "remittance_reference": str(remit.get("reference") or "").strip() or None,
-        "remittance_unstructured": unstructured,
-        "creditor": raw.get("creditor") if isinstance(raw.get("creditor"), dict) else None,
-        "debtor": raw.get("debtor") if isinstance(raw.get("debtor"), dict) else None,
-        "end_to_end_id": str(raw.get("endToEndId") or "").strip() or None,
-        "details": raw,
-    }
+    return _format_entry_details_payload(
+        acct=acct,
+        raw=raw,
+        fallback_tx_id=resolved_tx_id,
+    )

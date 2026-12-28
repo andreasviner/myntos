@@ -9,13 +9,14 @@ import httpx
 from fastapi import APIRouter, Query, Request, status
 
 from myntos.api.deps import (
-    KEY_PREVIEW,
     KEY_READ,
     CurrentCompany,
     CurrentUser,
     DbSession,
     can_see_psd2,
     key_psd2_read,
+    key_send,
+    key_write,
 )
 from myntos.core.error_messages_en import localize_list, localize_text
 from myntos.core.i18n import current_language
@@ -281,7 +282,10 @@ async def list_supported_company_types(
 @router.post(
     "/companies/{company_id}/betalinger/bankkobling/valuta/valider",
     summary="Validate a cross-border FX payment against cutoff rules and ZTL before initiation",
-    openapi_extra=KEY_PREVIEW,
+    openapi_extra=key_send(
+        "validere utenlandsbetaling mot bankkobling (ZTL)",
+        psd2=True,
+    ),
 )
 async def validate_cross_border_payment(
     payload: ValidateFxPaymentRequest,
@@ -289,18 +293,19 @@ async def validate_cross_border_payment(
     context: CurrentCompany,
     db: DbSession,
 ) -> ValidateFxPaymentResponse:
-    """Run a side-effect-free pre-flight validation of a cross-border/FX payment against
-    Myntos cutoff rules and ZTL's ``POST /api/fx/payments/validate`` endpoint before initiating
-    a live payment.
+    """Run a pre-flight validation of a cross-border/FX payment against Myntos cutoff rules
+    and ZTL's ``POST /api/fx/payments/validate`` endpoint before initiating a live payment.
 
-    Returns ``valid=true`` with any FX forward/cutoff warnings, or ``valid=false`` with
-    Norwegian (or English when requested) field-level error explanations. Returns 404
+    Sends the company's orgnr and payment fields to ZTL, so agent keys always hold for
+    human approval on ``/godkjenning/`` (``key_send``, ``psd2=True``). Returns
+    ``valid=true`` with any FX forward/cutoff warnings, or ``valid=false`` with Norwegian
+    (or English when requested) field-level error explanations. Returns 404
     ``open_banking_not_found`` if ``connected_account_id`` or ``consent_id`` belongs to
     another company. Refusals: 404 ``open_banking_not_found``; 422
     ``invalid_open_banking_request``; 503 ``open_banking_not_configured``. Needs
-    ``ledger:read``.
+    ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
     allow_psd2 = can_see_psd2(request, context)
     if not allow_psd2 and (
         payload.connected_account_id is not None or payload.consent_id is not None
@@ -348,27 +353,44 @@ async def validate_cross_border_payment(
 
 @router.get(
     "/companies/{company_id}/betalinger/bankkobling/onboarding",
-    summary="Read or refresh company PSD2 onboarding status and signer progress",
+    summary="Read stored company PSD2 onboarding status and signer progress",
     openapi_extra=key_psd2_read("se status for bankkobling (PSD2-onboarding)"),
 )
 async def get_open_banking_onboarding(
     context: CurrentCompany,
     db: DbSession,
-    oppdater: Annotated[bool, Query()] = False,
 ) -> BankOnboardingResponse | None:
-    """Return the company's latest ZTL onboarding record (KYC and agreement signing status,
-    plus non-sensitive signer progress). Pass ``oppdater=true`` to poll ZTL live for updated
-    status (``Created``, ``AwaitingCustomerAction``, ``Processing``, ``ManualHandling``,
-    ``Accepted``, or ``Rejected``).
+    """Return the company's latest stored ZTL onboarding record (KYC and agreement signing
+    status, plus non-sensitive signer progress) directly from the database without calling
+    ZTL live. Use ``POST .../onboarding/oppdater`` to refresh status from ZTL.
 
     Returns ``null`` when onboarding has not been started yet. Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    row = (
-        await ztl_service.refresh_onboarding_status(db, company=context.company)
-        if oppdater
-        else await ztl_service.get_latest_onboarding(db, company=context.company)
-    )
+    row = await ztl_service.get_latest_onboarding(db, company=context.company)
+    return onboarding_response(row) if row is not None else None
+
+
+@router.post(
+    "/companies/{company_id}/betalinger/bankkobling/onboarding/oppdater",
+    summary="Refresh company PSD2 onboarding status live from ZTL",
+    openapi_extra=key_write(
+        "oppdatere status for bankkobling (PSD2-onboarding)",
+        psd2=True,
+    ),
+)
+async def refresh_open_banking_onboarding(
+    context: CurrentCompany,
+    db: DbSession,
+) -> BankOnboardingResponse | None:
+    """Poll ZTL live for updated onboarding status (``Created``, ``AwaitingCustomerAction``,
+    ``Processing``, ``ManualHandling``, ``Accepted``, or ``Rejected``) and persist the
+    latest state.
+
+    Returns ``null`` when onboarding has not been started yet. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    row = await ztl_service.refresh_onboarding_status(db, company=context.company)
     return onboarding_response(row) if row is not None else None
 
 

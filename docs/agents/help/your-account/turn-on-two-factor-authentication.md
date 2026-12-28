@@ -6,13 +6,18 @@ pages: /konto/ /logg-inn/
 
 # Turn on or manage two-factor authentication (2FA)
 
-Password accounts in Myntos can require a 6-digit code from an authenticator
-app (such as Google Authenticator, 1Password, Bitwarden or Apple Passord) in
-addition to the password on every sign-in. Turning it on generates **eight
-one-time recovery codes** that are shown once, in case the person loses their
-phone. Accounts that sign in with **BankID** sign in with BankID alone and do
-not use this TOTP setup; accounts without a password (Google or Microsoft only)
-use two-factor authentication at Google or Microsoft.
+Verified e-mail and password accounts in Myntos are protected by default with
+a 6-digit one-time code sent by e-mail on sign-in (valid for 10 minutes).
+Signing in with Google, Microsoft, Apple, or a passkey does not require an
+e-mail code. For stronger app-based 2FA (and for companies that require
+app/passkey 2FA), password accounts can turn on a 6-digit authenticator app
+(such as Google Authenticator, 1Password, Bitwarden or Apple Passord) under
+«Din konto». Turning it on replaces the e-mail code with the authenticator app
+and generates **eight one-time recovery codes** that are shown once, in case
+the person loses their phone. Accounts that sign in with **BankID** sign in
+with BankID alone and do not use this TOTP setup; accounts without a password
+(Google, Microsoft or Apple only) use two-factor authentication at their
+provider.
 
 ## They might ask
 

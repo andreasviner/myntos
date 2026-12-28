@@ -343,11 +343,15 @@ export interface Frister {
   skatteetaten_status:
     | 'ikke_hentet'
     | 'hentet'
+    /** Skatteetaten answered without some of its deadlines; those shown are computed. */
+    | 'delvis_hentet'
     | 'ikke_konfigurert'
     | 'mangler_systembruker'
     | 'utilgjengelig';
   skatteetaten_melding: string | null;
   skatteetaten_systembruker_klar: boolean;
+  /** What the answer lacked: `skatt`, `merverdiavgift`, `forfalte` or `ukjent`. */
+  skatteetaten_mangler?: string[];
   frister: Frist[];
   unmarked_zero_mva_terms?: UnmarkedZeroMvaTerm[];
 }

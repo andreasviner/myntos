@@ -1,6 +1,6 @@
 ---
 title: Manage owned securities, brokerage accounts (1960), and tax formue values
-description: How to add brokerage and foreign bank sub-accounts under 1960 (e.g. Nordnet), transfer funds between 1920 and 1960, book share/fund purchases (with brokerage fees), FIFO or average-cost sales, dividends, and year-end valuation adjustments directly into journal VERD, reconcile against the general ledger, and enter annual tax-wealth (formue) valuations on Verdipapirer og formue in Myntos.
+description: How to add brokerage and foreign bank sub-accounts under 1960 (e.g. Nordnet), transfer funds between 1920 and 1960, import Nordnet or generic broker trade history CSVs («Importer CSV fra megler» / «Forhåndsvis CSV» / «Importer valgte transaksjoner»), book share/fund purchases (with brokerage fees), FIFO or average-cost sales, dividends, and year-end valuation adjustments directly into journal VERD, reconcile against the general ledger, and enter annual tax-wealth (formue) valuations on Verdipapirer og formue in Myntos.
 pages: /verdipapirer/ /skattemelding/ /organisasjon/
 skill: myntos-verdipapirer
 ---
@@ -18,6 +18,7 @@ annual tax-wealth values (**skattemessige formuesverdier**) for
 
 - «Hvordan fører jeg en konto med saldo hos Nordnet i Myntos?»
 - «Støtter Myntos utenlandske bankkontoer eller meglerkontoer som underkontoer av 1960?»
+- «Kan jeg importere handelshistorikk (CSV) fra Nordnet inn i Myntos?»
 - «Hvordan bokfører jeg kjøp, salg, kurtasje og utbytte på aksjer og fond?»
 - «Hvordan får jeg med fritaksmetoden for utbytte i skattemeldingen?»
 - «Hvor registrerer jeg skattemessig formuesverdi på eiendom og aksjer?»
@@ -87,6 +88,31 @@ annual tax-wealth values (**skattemessige formuesverdier**) for
    - **Historikk**: inspect every posted `VERD` voucher (with links to
      `/bilag/`) and reverse an entry with **Reverser bilag** and a written
      reason (at least 10 characters) if something was booked in error.
+
+### Import trade history from broker CSV (Nordnet / generic CSV)
+
+1. Export your trade history (`Transaksjoner og sluttsedler` /
+   `handelshistorikk`) from Nordnet (UTF-16 or UTF-8 CSV/TSV) or another
+   Norwegian broker.
+2. Under **Eide verdipapirer** on `https://myntos.no/verdipapirer/`, open
+   **«Importer CSV fra megler»**, select the CSV/TSV file, and press
+   **«Forhåndsvis CSV»**. Nothing is saved or posted yet.
+3. Review the preview table:
+   - Buys (`kjop`), sales (`salg`), and dividends (`utbytte`) are parsed with
+     exact decimals. Separate `UTBYTTE` and `UTENLANDSK KILDESKATT` rows on the
+     same date and security are automatically paired into one dividend row.
+   - Bank deposits and withdrawals (`INNSKUDD` / `UTTAK`) are skipped so you
+     post `1920 <-> 1960` transfers separately under «Overfør mellom bank- og
+     meglerkonto» without double-booking.
+   - Already-imported rows are flagged as duplicates and skipped safely.
+   - Any securities not yet in your register are listed for explicit review
+     with safe statutory defaults (missing securities are never created
+     silently without your opt-in).
+4. Choose the cash/broker account (`1960`), cost method (`FIFO` or
+   `Gjennomsnittskostpris`), tick the CSV rows to include (and confirm whether
+   to create any missing securities), and press **«Importer valgte transaksjoner»**
+   to post all selected Nordnet/broker CSV trades (buys, sales, and dividends
+   with withholding tax) atomically into journal `VERD` in chronological order.
 
 ### Check general ledger reconciliation
 

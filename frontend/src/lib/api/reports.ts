@@ -432,7 +432,8 @@ export interface CashAccountBalance {
 }
 
 export interface LiveBankAccountSnapshot {
-  connected_account_id: number;
+  /** Null for an account that comes from a direct bank connection, not over PSD2. */
+  connected_account_id: number | null;
   name: string | null;
   account: string | null;
   currency: string;
@@ -440,7 +441,9 @@ export interface LiveBankAccountSnapshot {
   available_balance: string | null;
   balance_fetched_at: string | null;
   last_synced_at: string | null;
-  consent_status: string;
+  consent_status: string | null;
+  /** The day the balance is true for. */
+  balance_date: string | null;
 }
 
 export interface CashForecastEvent {

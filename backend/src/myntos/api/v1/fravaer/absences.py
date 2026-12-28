@@ -128,6 +128,8 @@ async def list_absence_records(
     year: Annotated[int | None, Query(ge=2000, le=2150)] = None,
     from_date: Annotated[date | None, Query()] = None,
     to_date: Annotated[date | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> AbsenceListResponse:
     """List vacation requests, sick leaves, parental leave, and other absences for the company.
 
@@ -135,8 +137,10 @@ async def list_absence_records(
     ``sykemelding``, ``omsorgsdager``, ``foreldrepermisjon``, ``ulonnet_permisjon``,
     ``avspasering``), ``status`` (``utkast``, ``sokt``, ``godkjent``, ``avslatt``,
     ``kansellert``), ``year``, and date window (``from_date`` / ``to_date``).
-    Also reports company-wide ``pending_count`` (requests awaiting approval) and
-    ``active_sick_count`` as of today. Needs ``ledger:read``; keys need ``read``.
+    Paginate with ``limit`` (1 to 500, default 100) and ``offset``.
+    Also reports ``pending_count`` (requests awaiting approval) and
+    ``active_sick_count`` as of today over the full filtered set. Needs
+    ``ledger:read``; keys need ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     rows = await service.list_absences(
@@ -148,15 +152,19 @@ async def list_absence_records(
         year=year,
         from_date=from_date,
         to_date=to_date,
+        limit=limit,
+        offset=offset,
     )
-    today = oslo_today()
-    pending_count = sum(1 for r in rows if r.status == "sokt")
-    active_sick_count = sum(
-        1
-        for r in rows
-        if r.kind in ("egenmelding", "sykemelding")
-        and r.status in ("sokt", "godkjent")
-        and r.start_date <= today <= r.end_date
+    pending_count, active_sick_count = await service.count_absence_headlines(
+        db,
+        context.company,
+        today=oslo_today(),
+        employee_id=employee_id,
+        kind=kind,
+        status=status_filter,
+        year=year,
+        from_date=from_date,
+        to_date=to_date,
     )
     return AbsenceListResponse(
         company_id=context.company.id,
@@ -307,7 +315,7 @@ async def approve_absence_record(
     Stamps ``approved_by_user_id`` and ``approved_at``, moves vacation days from
     ``planned_days`` to ``used_days``, and enables 1-click NAV refund creation
     for eligible sick/parental leaves. Refusals: 404 ``absence_not_found``,
-    409 ``absence_state``. Needs ``ledger:write``; keys need ``post``.
+    409 ``absence_state``. Needs ``ledger:close``; keys need ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_CLOSE)
     row = await service.approve_absence(

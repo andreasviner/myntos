@@ -11,6 +11,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.formatting import format_kroner
 from myntos.domain.bilag.models import VoucherExplanation
 from myntos.domain.lager.errors import (
     InvalidLagerDataError,
@@ -23,6 +24,7 @@ from myntos.domain.lager.models import (
     ValuationMethod,
     Warehouse,
 )
+from myntos.domain.lager.service.counts import VALUED_BY_PERSON, save_count
 from myntos.domain.lager.service.types import (
     INVENTORY_ASSET_ACCOUNT,
     INVENTORY_ASSET_DESCRIPTION,
@@ -216,6 +218,9 @@ async def perform_stocktake(
 ) -> StocktakeResult:
     """Count stock against book balance, record ``telling`` rows, and optionally post 1460/4300.
 
+    The count list is always saved (:func:`~myntos.domain.lager.service.counts.save_count`),
+    also when nothing differed: it is the documentation of the stock.
+
     Computes ``current_1460_balance``, ``target_1460_balance``, ``ledger_delta``,
     and ``ledger_reconciliation_diff = ledger_delta - total_variance_value_nok``
     before mutating stock movements or the ledger. When ``post_to_ledger=True``
@@ -227,6 +232,9 @@ async def perform_stocktake(
     """
     if not items:
         raise InvalidLagerDataError("varetellingen må inneholde minst ett produkt")
+    # Serialize concurrent stocktakes and stock movements per company so live
+    # on-hand balances and GL 1460 reconciliation cannot double-post variances.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     warehouse = await _get_warehouse(db, company=company, warehouse_id=warehouse_id)
 
     seen_products: set[int] = set()
@@ -259,6 +267,7 @@ async def perform_stocktake(
 
     planned_lines: list[_PlannedLine] = []
     value_overrides: dict[tuple[int, int], Decimal] = {}
+    valuations: dict[int, str] = {}
     total_book_value = ZERO
     total_counted_value = ZERO
     total_variance_value = ZERO
@@ -386,6 +395,7 @@ async def perform_stocktake(
             counted_value_nok = book_value_nok
 
         value_overrides[(warehouse.id, product.id)] = counted_value_nok
+        valuations[product.id] = method if unit_cost == book_val.unit_cost else VALUED_BY_PERSON
         variance_value_nok = quantize_money(counted_value_nok - book_value_nok)
 
         total_book_value = quantize_money(total_book_value + book_value_nok)
@@ -427,13 +437,13 @@ async def perform_stocktake(
 
     if post_to_ledger and ledger_reconciliation_diff != ZERO and not confirm_ledger_reconciliation:
         raise StocktakeReconciliationConfirmationRequiredError(
-            f"Telleavviket for de talte varene er {total_variance_value:.2f} kr, men bokføring "
-            f"vil justere hovedbokskonto 1460 fra {current_1460:.2f} kr til {target_1460:.2f} kr "
-            f"(bokført beholdningsendring {ledger_delta:.2f} kr, avvik "
-            f"{ledger_reconciliation_diff:.2f} kr). Dette skjer når konto 1460 inneholder "
-            "varelager som ikke samsvarer med lagermodulen. Bekreft med "
-            "confirm_ledger_reconciliation=true hvis konto 1460 faktisk skal justeres til "
-            "lagermodulens totale verdi."
+            f"Telleavviket for de talte varene er {format_kroner(total_variance_value)} kr, "
+            f"men bokføring vil justere hovedbokskonto 1460 fra {format_kroner(current_1460)} kr "
+            f"til {format_kroner(target_1460)} kr (bokført beholdningsendring "
+            f"{format_kroner(ledger_delta)} kr, avvik "
+            f"{format_kroner(ledger_reconciliation_diff)} kr). Dette skjer når konto 1460 "
+            "inneholder varelager som ikke samsvarer med lagermodulen. Bekreft bare hvis konto "
+            "1460 faktisk skal justeres til lagermodulens totale verdi."
         )
 
     voucher_id: int | None = None
@@ -572,6 +582,19 @@ async def perform_stocktake(
             )
         )
 
+    count = await save_count(
+        db,
+        company=company,
+        warehouse=warehouse,
+        counted_on=counted_on,
+        reference=ref_text,
+        lines=line_results,
+        valuations=valuations,
+        book_value_nok=total_book_value,
+        counted_value_nok=total_counted_value,
+        voucher_id=voucher_id,
+        created_by_user_id=created_by_user_id,
+    )
     return StocktakeResult(
         company_id=company.id,
         warehouse_id=warehouse.id,
@@ -590,6 +613,7 @@ async def perform_stocktake(
         voucher_id=voucher_id,
         voucher_no=voucher_no,
         journal_id=journal_id,
+        count_id=count.id,
     )
 
 
@@ -656,6 +680,9 @@ async def reverse_stocktake_voucher(
     if len(cleaned_reason) > _MAX_REVERSAL_REASON:
         raise InvalidLagerDataError(f"begrunnelsen kan være høyst {_MAX_REVERSAL_REASON} tegn")
 
+    # Serialize inventory writers per company (Company -> Journal) so stocktake
+    # reversal cannot race with concurrent stocktakes, movements, or transfers.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_id)
     journal_code = await db.scalar(
         select(Journal.journal_id).where(

@@ -20,7 +20,9 @@ any authenticated ``POST``, ``PUT`` or ``PATCH`` activates this mechanism:
 2. :class:`IdempotencyMiddleware` captures the response after the route's own
    database session commits:
    - ``200 <= status_code < 300`` and body <= 2 MiB -> stores the exact status,
-     content-type, optional ``Location``, and bytes, marking ``completed``.
+     content-type, optional ``Location``, and bytes, marking ``completed``, and
+     then sends the answer. Background tasks run after that, so they never hold
+     the answer back, and one that fails leaves the stored answer in place.
    - Any error (``status_code >= 400`` or exception) -> deletes the in-progress
      claim so the caller can fix the issue and retry with the same key.
 
@@ -35,6 +37,7 @@ import asyncio
 import hashlib
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -97,8 +100,11 @@ _FORBIDDEN_PREFIXES = (
     "/api/v1/account/devices",
     "/api/v1/account/notifications",
     "/api/v1/account/passkeys",
+    "/api/v1/account/email-change",
+    "/api/v1/account/erasure",
     "/api/v1/account/switch-to-email",
     "/api/v1/account/password",
+    "/api/v1/klienter/api-nokler/",
     "/api/v1/drift/",
     "/api/v1/klientfeil",
     "/api/v1/webhooks/",
@@ -116,8 +122,12 @@ _FORBIDDEN_SUFFIXES = (
     "/invitations",
     "/send-again",
     "/ki/backend",
+    "/sletting",
+    "/bankkobling/onboarding",
+    "/bankkobling/samtykke",
+    "/bankkobling/betalinger/godkjenn",
 )
-_FORBIDDEN_SEGMENTS = ("/koblinger/oauth/",)
+_FORBIDDEN_SEGMENTS = ("/koblinger/oauth/", "/bankkobling/onboarding/", "/godkjenninger/")
 
 
 @dataclass(frozen=True)
@@ -209,9 +219,6 @@ def is_forbidden_path(path: str) -> bool:
     )
 
 
-_is_forbidden_path = is_forbidden_path
-
-
 def _validate_header(raw: str) -> str:
     cleaned = raw.strip()
     if not cleaned or not _VALID_KEY.match(cleaned):
@@ -238,6 +245,7 @@ async def claim_or_replay(
     *,
     actor_key: str,
     company_scope: int,
+    require_approval_replay: bool = False,
 ) -> None:
     """Check ``Idempotency-Key`` on an authenticated write: replay, refuse, or claim.
 
@@ -287,6 +295,17 @@ async def claim_or_replay(
                     and now - as_utc(existing.created_at) >= STALE_LOCK_AFTER
                 )
                 if expired or stale_lock:
+                    await store.delete(existing)
+                    await store.commit()
+                    continue
+                if (
+                    require_approval_replay
+                    and existing.state == "completed"
+                    and existing.status_code != 202
+                ):
+                    # A previously direct-executed 200/201 response (for example
+                    # before PSD2 or Mottatt-mail read access was revoked) must
+                    # never replay once this route requires human approval.
                     await store.delete(existing)
                     await store.commit()
                     continue
@@ -401,8 +420,7 @@ class IdempotencyMiddleware:
 
         buffering = False
         passthrough = False
-        too_large = False
-        body_complete = False
+        answered = False
         start_message: Message | None = None
         status_code = 0
         content_type: str | None = None
@@ -411,8 +429,7 @@ class IdempotencyMiddleware:
         total = 0
 
         async def _flush_buffered() -> None:
-            nonlocal buffering, passthrough, too_large
-            too_large = True
+            nonlocal buffering, passthrough
             buffering = False
             passthrough = True
             if start_message is not None:
@@ -421,8 +438,31 @@ class IdempotencyMiddleware:
                 await send({"type": "http.response.body", "body": buffered, "more_body": True})
             chunks.clear()
 
+        async def _store_and_answer(start: Message) -> None:
+            nonlocal buffering, passthrough, answered
+            buffering = False
+            passthrough = True
+            raw_body = b"".join(chunks)
+            chunks.clear()
+            # The route's session has committed by now. From here the claim is
+            # never deleted: a retry must replay, not run the write again.
+            answered = True
+            pending = _pending_from_scope(scope)
+            if pending is not None:
+                await asyncio.shield(
+                    _complete_claim(
+                        pending,
+                        status_code=status_code,
+                        content_type=content_type,
+                        location=location,
+                        body=raw_body,
+                    )
+                )
+            await send(start)
+            await send({"type": "http.response.body", "body": raw_body, "more_body": False})
+
         async def wrapped_send(message: Message) -> None:
-            nonlocal buffering, passthrough, body_complete
+            nonlocal buffering, passthrough
             nonlocal start_message, status_code, content_type, location, total
 
             msg_type = message["type"]
@@ -462,8 +502,8 @@ class IdempotencyMiddleware:
                 total += len(piece)
                 if piece:
                     chunks.append(piece)
-                if not more_body:
-                    body_complete = True
+                if not more_body and start_message is not None:
+                    await _store_and_answer(start_message)
                 return
 
             if buffering:
@@ -474,29 +514,13 @@ class IdempotencyMiddleware:
             await self.app(scope, receive, wrapped_send)
         except BaseException:
             pending = _pending_from_scope(scope)
-            if pending is not None:
+            if pending is not None and not answered:
                 await asyncio.shield(_delete_claim(pending))
             raise
 
         pending = _pending_from_scope(scope)
-        if pending is None:
-            return
-
-        if not body_complete or too_large or start_message is None:
+        if pending is not None and not answered:
             await _delete_claim(pending)
-            return
-
-        raw_body = b"".join(chunks)
-        chunks.clear()
-        await _complete_claim(
-            pending,
-            status_code=status_code,
-            content_type=content_type,
-            location=location,
-            body=raw_body,
-        )
-        await send(start_message)
-        await send({"type": "http.response.body", "body": raw_body, "more_body": False})
 
 
 async def purge_for_user(
@@ -515,6 +539,24 @@ async def purge_for_user(
         stmt = stmt.where(IdempotencyRecord.company_scope == company_scope)
     result = await db.execute(stmt.execution_options(synchronize_session=False))
     return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def purge_for_keys(db: AsyncSession, *, key_ids: Sequence[int]) -> int:
+    """Drop cached idempotency responses for specific agent/integration keys."""
+    actors = [f"key:{kid}" for kid in key_ids]
+    if not actors:
+        return 0
+    result = await db.execute(
+        delete(IdempotencyRecord)
+        .where(IdempotencyRecord.actor_key.in_(actors))
+        .execution_options(synchronize_session=False)
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def purge_for_key(db: AsyncSession, *, key_id: int) -> int:
+    """Drop cached idempotency responses for one agent/integration key."""
+    return await purge_for_keys(db, key_ids=(key_id,))
 
 
 async def purge_for_company(db: AsyncSession, company_id: int) -> int:

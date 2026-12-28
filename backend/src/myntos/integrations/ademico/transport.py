@@ -7,6 +7,8 @@ from typing import Any
 
 import httpx
 
+from myntos.integrations._http_safety import strip_content_encoding_headers
+
 from .auth import (
     _auth_config,
     _get_oauth2_token,
@@ -153,6 +155,9 @@ def _safe_response_hint(response: httpx.Response, body: object, problems: list[s
     return f"content_type={content_type} bytes={len(response.content)}"
 
 
+_MAX_ERROR_BODY_BYTES = 1024 * 1024
+
+
 async def _raw_request(
     method: str,
     path: str,
@@ -163,6 +168,7 @@ async def _raw_request(
     accept: str = "application/json",
     timeout: httpx.Timeout = _HTTP_TIMEOUT,
     allow_not_found: bool = True,
+    max_bytes: int | None = None,
 ) -> httpx.Response:
     auth_cfg = _auth_config()
     if auth_cfg is None:
@@ -194,15 +200,50 @@ async def _raw_request(
 
         try:
             async with _pkg_client(timeout) as client:
-                response = await client.request(
-                    method,
-                    url,
-                    json=json,
-                    params=query,
-                    files=files,
-                    headers=headers,
-                    auth=request_auth,
-                )
+                if max_bytes is not None:
+                    async with client.stream(
+                        method,
+                        url,
+                        json=json,
+                        params=query,
+                        files=files,
+                        headers=headers,
+                        auth=request_auth,
+                    ) as stream_resp:
+                        limit = (
+                            max_bytes
+                            if 200 <= stream_resp.status_code < 300
+                            else _MAX_ERROR_BODY_BYTES
+                        )
+                        buf = bytearray()
+                        async for chunk in stream_resp.aiter_bytes():
+                            buf.extend(chunk)
+                            if len(buf) > limit:
+                                logger.error(
+                                    "Ademico %s %s returned oversized response body (>%d bytes)",
+                                    method,
+                                    path,
+                                    limit,
+                                )
+                                raise AdemicoUnavailableError(
+                                    "EHF-filen fra tilgangspunktet er for stor", logged=True
+                                )
+                        response = httpx.Response(
+                            stream_resp.status_code,
+                            headers=strip_content_encoding_headers(stream_resp.headers.raw),
+                            content=bytes(buf),
+                            request=stream_resp.request,
+                        )
+                else:
+                    response = await client.request(
+                        method,
+                        url,
+                        json=json,
+                        params=query,
+                        files=files,
+                        headers=headers,
+                        auth=request_auth,
+                    )
         except (httpx.ConnectTimeout, httpx.ConnectError) as error:
             attempt += 1
             if attempt < max_attempts:

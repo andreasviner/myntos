@@ -254,8 +254,10 @@ choosing a route (nothing is stored or posted):
      farm `landbruk_dimensjon` codes) stay on their statutory targets; existing
      targets must be active; and `is_bank_account: true` is allowed only on
      non-reserved accounts in classes 1–2.
-   - Needs `write` (a preview: nothing is posted to the books until step 5).
-     Answers **202** with `status: reading`; poll
+   - Needs `write`; may answer **202 `approval_pending`** when the key asks
+     before writing (`myntos-godkjenning`). Once approved/executed, the route
+     answers **202** with `status: reading` (mutates staged mappings only;
+     nothing is posted to the books until step 5). Poll
      `GET /api/v1/companies/{company_id}/saft/innlesing/{import_id}` until
      `status` is `ready`, then show the updated review and wait for a yes.
 5. `POST /api/v1/companies/{company_id}/saft/innlesing/{import_id}/foring`.

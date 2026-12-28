@@ -28,7 +28,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from myntos.api.v1 import mva as mva_api
-from myntos.domain.frister import rules as frister_rules
 from myntos.domain.mva import melding as m
 from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.mva.periods import PeriodType, Termin, termin_for, terminer
@@ -75,15 +74,6 @@ def test_quarterly_periods_and_norwegian_holiday_due_dates() -> None:
     assert termin_for(PeriodType.TRE_MAANEDER, date(2026, 5, 20)) == terms[1]
     assert terms[0].name == "januar-mars"
     assert terms[3].name == "oktober-desember"
-
-    deadlines = frister_rules.mva_omvendt_avgiftsplikt_deadlines(2026)
-    assert len(deadlines) == 4
-    assert [due for _, due in deadlines] == [
-        date(2026, 5, 11),
-        date(2026, 8, 10),
-        date(2026, 11, 10),
-        date(2027, 2, 10),
-    ]
 
 
 def test_omvendt_avgiftsplikt_reports_output_vat_without_input_deduction() -> None:

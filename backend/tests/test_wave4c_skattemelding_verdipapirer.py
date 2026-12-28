@@ -753,16 +753,20 @@ def test_async_validation_job_above_threshold_and_attachment_upload_on_submit(
         assert job_body["filing"] is None
 
         # Step 2: First poll -> still running.
-        poll1 = client.get(
-            f"/api/v1/companies/{cid}/skattemelding/2025/validering-jobb/async-job-999"
+        poll1 = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/skattemelding/2025/validering-jobb/async-job-999/oppdater",
         )
         assert poll1.status_code == 200, poll1.text
         assert poll1.json()["status"] == "running"
         assert poll1.json()["filing"] is None
 
         # Step 3: Second poll -> completed with validert SkattemeldingFiling.
-        poll2 = client.get(
-            f"/api/v1/companies/{cid}/skattemelding/2025/validering-jobb/async-job-999"
+        poll2 = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/skattemelding/2025/validering-jobb/async-job-999/oppdater",
         )
         assert poll2.status_code == 200, poll2.text
         p2 = poll2.json()

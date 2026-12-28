@@ -289,11 +289,15 @@ async def sweep_once(
     now: datetime | None = None,
     settings: Settings | None = None,
 ) -> SweepSummary:
-    """Run one deadline, PSD2 unpaid-invoice, and unplanned-bill notification sweep."""
+    """Run one deadline (push + EEA email), PSD2 unpaid-invoice, and bill notification sweep."""
+    from myntos.domain.notifications import (
+        email_reminders,
+        psd2_planned_payments,
+        psd2_unpaid,
+    )
     from myntos.domain.notifications import (
         mva_threshold as mva_threshold_notifications,
     )
-    from myntos.domain.notifications import psd2_planned_payments, psd2_unpaid
 
     current = now or utc_now()
     sweep_deadlines_fn = _pkg_attr("sweep_deadlines", sweep_deadlines)
@@ -301,6 +305,12 @@ async def sweep_once(
         # Commit each sweep independently so a failure in a later sweep can
         # never roll back delivery deduplication logs already sent earlier.
         deadline_summary = await sweep_deadlines_fn(db, now=current, settings=settings)
+        await db.commit()
+        email_summary = await email_reminders.sweep_deadline_emails(
+            db,
+            now=current,
+            settings=settings,
+        )
         await db.commit()
         unpaid_summary = await psd2_unpaid.sweep_unpaid_invoices(
             db,
@@ -323,6 +333,7 @@ async def sweep_once(
         return SweepSummary(
             companies_checked=max(
                 deadline_summary.companies_checked,
+                email_summary.companies_checked,
                 unpaid_summary.companies_checked,
                 bill_summary.supplier_due_companies_checked,
             ),
@@ -342,6 +353,10 @@ async def sweep_once(
             unpaid_notifications_sent=unpaid_summary.notifications_sent,
             supplier_due_companies_checked=bill_summary.supplier_due_companies_checked,
             supplier_due_notifications_sent=bill_summary.supplier_due_notifications_sent,
+            deadline_email_companies_checked=email_summary.companies_checked,
+            deadline_emails_sent=email_summary.emails_sent,
+            deadline_emails_skipped=email_summary.emails_skipped,
+            deadline_emails_failed=email_summary.emails_failed,
         )
 
 
@@ -375,12 +390,20 @@ async def sweep_regularly(
                 )
                 sweep_once_fn = _pkg_attr("sweep_once", sweep_once)
                 summary = await sweep_once_fn(sessions)
-                if summary.notifications_sent or summary.notifications_failed:
+                if (
+                    summary.notifications_sent
+                    or summary.notifications_failed
+                    or summary.deadline_emails_sent
+                    or summary.deadline_emails_failed
+                ):
                     logger.info(
-                        "Notification sweep checked %d companies: sent=%d failed=%d",
+                        "Notification sweep checked %d companies: push_sent=%d push_failed=%d "
+                        "email_sent=%d email_failed=%d",
                         summary.companies_checked,
                         summary.notifications_sent,
                         summary.notifications_failed,
+                        summary.deadline_emails_sent,
+                        summary.deadline_emails_failed,
                     )
         except asyncio.CancelledError:
             raise

@@ -27,7 +27,8 @@ from myntos.api.deps import (
 from myntos.core.clock import utc_now
 from myntos.domain.faktura.errors import InvalidRecurringInvoiceError
 from myntos.domain.faktura.models import RecurringAutomationMode, RecurringInvoice
-from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.access import Permission, has_permission, require_permission
+from myntos.domain.identity.errors import PermissionDeniedError
 from myntos.domain.identity.models import AgentApproval, AgentApprovalStatus
 from myntos.domain.ledger import parties
 from myntos.domain.ledger.errors import InvalidOrgnrError
@@ -142,7 +143,7 @@ async def list_parties(
     party_type: PartyType | None = None,
     sok: Annotated[str | None, Query(max_length=120)] = None,
     orgnr: Annotated[str | None, Query(max_length=16)] = None,
-    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[PartyResponse]:
     """The company's customers and suppliers, by type and then by name.
@@ -162,14 +163,21 @@ async def list_parties(
     ``…/faktura/neste-nummer``. ``party_id`` here is the number the person knows
     the party by, generated from 10000 for customers and 20000 for suppliers.
 
-    A party carries no bank account number. Any role that may read the books
-    may call it.
+    A party carries no bank account number. Roles with ``ledger:read`` see both
+    customers and suppliers; roles with only ``customers:read`` (such as
+    ``tilbud``) see customers (``kunde``) only.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    effective_type = party_type
+    is_integration_key = context.agent_key is not None and context.agent_key.is_integration
+    if is_integration_key or not has_permission(context.membership.role, Permission.LEDGER_READ):
+        require_permission(context.membership.role, Permission.CUSTOMERS_READ)
+        if party_type is PartyType.LEVERANDOR:
+            raise PermissionDeniedError("role lacks permission to read suppliers")
+        effective_type = PartyType.KUNDE
     found = await parties.list_parties(
         db,
         company=context.company,
-        party_type=party_type,
+        party_type=effective_type,
         search=sok,
         orgnr=orgnr,
         limit=limit,
@@ -193,10 +201,14 @@ async def get_party(
     and whether its invoices must carry one
     (``reference_required``), and ledger balance account id. Refusals: 404
     ``party_not_found`` when unknown or belonging to another company. Needs
-    ``ledger:read``.
+    ``ledger:read`` (or ``customers:read`` for customers).
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    can_read_books = has_permission(context.membership.role, Permission.LEDGER_READ)
+    if not can_read_books:
+        require_permission(context.membership.role, Permission.CUSTOMERS_READ)
     party = await parties.get_party(db, company=context.company, party_pk=party_pk)
+    if not can_read_books and party.party_type is not PartyType.KUNDE:
+        raise PermissionDeniedError("role lacks permission to read suppliers")
     return _party_response(party)
 
 
@@ -244,7 +256,11 @@ async def create_party(
     422 ``invalid_language`` when ``invoice_language`` is neither ``"nb"`` nor
     ``"en"``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    is_integration_key = context.agent_key is not None and context.agent_key.is_integration
+    if is_integration_key or not has_permission(context.membership.role, Permission.LEDGER_WRITE):
+        require_permission(context.membership.role, Permission.CUSTOMERS_WRITE)
+        if payload.party_type is not PartyType.KUNDE:
+            raise PermissionDeniedError("role lacks permission to create suppliers")
     party = await parties.create_party(
         db,
         company=context.company,
@@ -299,7 +315,12 @@ async def update_party(
     an AI agent key tries to edit a customer linked to an active ``auto_send``
     recurring invoice or pending send approval.
     """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    can_write_books = has_permission(context.membership.role, Permission.LEDGER_WRITE)
+    if not can_write_books:
+        require_permission(context.membership.role, Permission.CUSTOMERS_WRITE)
+        existing_customer = await parties.get_party(db, company=context.company, party_pk=party_pk)
+        if existing_customer.party_type is not PartyType.KUNDE:
+            raise PermissionDeniedError("role lacks permission to update suppliers")
     if context.agent_key is not None:
         existing = await parties.get_party(db, company=context.company, party_pk=party_pk)
         if existing.party_type is PartyType.KUNDE:
@@ -312,11 +333,12 @@ async def update_party(
                         RecurringInvoice.company_id == context.company.id,
                         RecurringInvoice.party_id == existing.id,
                     )
+                    .order_by(RecurringInvoice.id.asc())
                     .with_for_update()
                 )
             )
             if any(
-                tpl.active and tpl.automation_mode == RecurringAutomationMode.AUTO_SEND.value
+                tpl.automation_mode == RecurringAutomationMode.AUTO_SEND.value
                 for tpl in linked_templates
             ):
                 raise InvalidRecurringInvoiceError(_AGENT_AUTO_SEND_PARTY_GUARD_MSG)

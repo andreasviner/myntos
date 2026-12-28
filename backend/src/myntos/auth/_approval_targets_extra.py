@@ -7,16 +7,23 @@ description read strictly from the company's own database rows.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Awaitable, Callable
 from datetime import date
 from decimal import Decimal
-from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.auth._approval_targets_body import (
+    describe_body_targets as describe_body_targets,
+)
+from myntos.auth._approval_targets_body import (
+    describe_non_numeric_param as describe_non_numeric_param,
+)
+from myntos.auth._approval_targets_body import (
+    describe_skattemelding_validation_job as describe_skattemelding_validation_job,
+)
 from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.avtaler.models import (
     CompanyContract,
@@ -225,9 +232,14 @@ async def _customs_declaration(db: AsyncSession, company: Company, _path: str, p
     if row is None:
         raise TargetRecordMissingError("finner ikke tolldeklarasjonen")
     supplier = f" fra {row.supplier_name}" if row.supplier_name else ""
+    vat = (
+        "mva-grunnlaget er ikke avklart"
+        if row.vat_basis_nok is None
+        else f"mva {_kroner(row.vat_amount_nok)} kr av {_kroner(row.vat_basis_nok)} kr"
+    )
     return (
         f"Tolldeklarasjonen {row.declaration_number}{supplier} "
-        f"({_dato(row.declaration_date)}, mva {_kroner(row.vat_amount_nok)} kr)"
+        f"({_dato(row.declaration_date)}, {vat})"
     )
 
 
@@ -706,138 +718,6 @@ async def describe_reminder_with_invoice(db: AsyncSession, company: Company, pk:
     )
 
 
-async def describe_body_targets(
-    db: AsyncSession,
-    company: Company,
-    path: str,
-    body: bytes | None,
-    *,
-    describe_sales_document: Describe,
-    describe_quote: Describe,
-    is_handled_error: Callable[[Exception], bool],
-) -> list[str]:
-    """Describe target record(s) named in a JSON request body (e.g. ``/utsendelse/epost/send``)."""
-    if not body:
-        return []
-    try:
-        parsed: Any = json.loads(body)
-    except ValueError:
-        return []
-    if not isinstance(parsed, dict):
-        return []
-
-    normalized = path.rstrip("/")
-    if normalized.endswith("/utsendelse/epost/send"):
-        kind = str(parsed.get("document_kind") or "").strip().lower()
-        ref_id = parsed.get("document_ref_id")
-        recipient = str(parsed.get("recipient_email") or "").strip()
-        if not isinstance(ref_id, int) or isinstance(ref_id, bool) or ref_id <= 0:
-            return []
-        gone_names = {
-            "faktura": "Fakturaen",
-            "tilbud": "Tilbudet",
-            "purring": "Purringen",
-            "lonnsslipp": "Lønnsslippen",
-        }
-        try:
-            if kind == "faktura":
-                desc = await describe_sales_document(db, company, "/faktura/", ref_id)
-            elif kind == "tilbud":
-                desc = await describe_quote(db, company, "/tilbud/", ref_id)
-            elif kind == "purring":
-                desc = await describe_reminder_with_invoice(db, company, ref_id)
-            elif kind == "lonnsslipp":
-                desc = await describe_payslip_line(db, company, ref_id)
-            else:
-                return []
-        except Exception as exc:
-            if not (isinstance(exc, TargetRecordMissingError) or is_handled_error(exc)):
-                raise
-            gone = gone_names.get(kind, "Dokumentet")
-            return [f"{gone} finnes ikke i regnskapet"]
-        if recipient:
-            return [f"{desc} (sendes til {recipient})"]
-        return [desc]
-
-    if normalized.endswith("/utsendelse/purreplan/kjor"):
-        doc_ids = parsed.get("document_ids")
-        if isinstance(doc_ids, list) and doc_ids:
-            lines: list[str] = []
-            for raw_id in doc_ids[:10]:
-                if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id > 0:
-                    try:
-                        lines.append(
-                            await describe_sales_document(db, company, "/faktura/", raw_id)
-                        )
-                    except Exception as exc:
-                        if not is_handled_error(exc):
-                            raise
-                        lines.append("Fakturaen finnes ikke i regnskapet")
-            if len(doc_ids) > 10:
-                lines.append(f"og {len(doc_ids) - 10} flere fakturaer")
-            return lines
-        return []
-
-    if normalized.endswith(("/mva/termin/send", "/mva/termin/kontroll")):
-        aar = parsed.get("aar")
-        termin = parsed.get("termin")
-        naering = parsed.get("naering")
-        if isinstance(aar, int) and not isinstance(aar, bool):
-            cat = " (primærnæring)" if naering == "primaernaering" else ""
-            if isinstance(termin, int) and not isinstance(termin, bool):
-                return [f"MVA-meldingen for termin {termin} i {aar}{cat}"]
-            return [f"MVA-meldingen for {aar}{cat}"]
-        return []
-
-    if normalized.endswith("/amelding/send"):
-        year = parsed.get("year")
-        month = parsed.get("month")
-        if isinstance(year, int) and isinstance(month, int):
-            return [f"A-meldingen for {year}-{month:02d}"]
-        return []
-
-    if normalized.endswith(("/aarsregnskap/send", "/aarsregnskap/klargjor")):
-        aar = parsed.get("aar")
-        if isinstance(aar, int) and not isinstance(aar, bool):
-            return [f"Årsregnskapet for {aar}"]
-        return []
-
-    if normalized.endswith("/skattemelding/kontroll"):
-        aar = parsed.get("aar")
-        if isinstance(aar, int) and not isinstance(aar, bool):
-            return [f"Skattemeldingen for {aar}"]
-        return []
-
-    if normalized.endswith("/aksjonaer/send"):
-        aar = parsed.get("aar")
-        if isinstance(aar, int) and not isinstance(aar, bool):
-            return [f"Aksjonærregisteroppgaven for {aar}"]
-        return []
-
-    return []
-
-
-_SCHEDULE_KIND_LABELS: dict[str, str] = {
-    "konsernbidrag": "konsernbidrag",
-    "fritaksmetoden": "fritaksmetoden",
-    "rentebegrensning": "rentebegrensning",
-    "gevinst_tap": "gevinst- og tapskonto",
-}
-
-
-def describe_non_numeric_param(name: str, raw: str, path: str) -> str | None:
-    """Human-readable Norwegian label for known non-numeric path parameters."""
-    cleaned = raw.strip()
-    if not cleaned:
-        return None
-    if name == "schedule_kind":
-        label = _SCHEDULE_KIND_LABELS.get(cleaned.lower(), cleaned)
-        return f"Skatteberegningen ({label})"
-    if name == "job_id" and "/skattemelding/" in path:
-        return f"Valideringsjobben for skattemeldingen ({cleaned})"
-    return None
-
-
 def gone_label_for(name: str, path: str, fallbacks: dict[str, str], named: dict[str, str]) -> str:
     """Path-aware Norwegian subject noun when a target record no longer exists."""
     if name == "document_id" and "/dokumentarkiv/" in path:
@@ -868,6 +748,8 @@ def gone_label_for(name: str, path: str, fallbacks: dict[str, str], named: dict[
         return "Kundegruppen"
     if name == "member_id" and "/forening/medlemmer/" in path:
         return "Foreningsmedlemmet"
+    if name == "application_id" and "/leverandorfakturaer/avregninger/" in path:
+        return "Kreditnotaavregningen"
     return fallbacks.get(name, named.get(name, name))
 
 

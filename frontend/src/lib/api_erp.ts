@@ -221,6 +221,7 @@ export interface StocktakePayload {
   items: Array<{ product_id: number; counted_qty: string; unit_cost_override?: string | null }>;
   reference?: string | null;
   post_to_ledger: boolean;
+  confirm_ledger_reconciliation?: boolean;
 }
 
 export interface StocktakeLineResult {
@@ -252,6 +253,37 @@ export interface StocktakeResponse {
   voucher_id: number | null;
   voucher_no: string | null;
   journal_id: string | null;
+  count_id: number;
+}
+
+export interface StockCountLine {
+  product_id: number;
+  product_number: string;
+  product_name: string;
+  unit: string;
+  book_qty: string;
+  counted_qty: string;
+  unit_cost: string;
+  counted_value_nok: string;
+  valuation: 'vektet_snitt' | 'fifo' | 'oppgitt';
+}
+
+/** The list from one stocktake, as it was on the day. */
+export interface StockCount {
+  id: number;
+  company_id: number;
+  warehouse_id: number | null;
+  warehouse_name: string;
+  counted_on: string;
+  reference: string;
+  counted_by: string | null;
+  created_at: string;
+  lines: StockCountLine[];
+  book_value_nok: string;
+  counted_value_nok: string;
+  voucher_id: number | null;
+  voucher_no: string | null;
+  reversed: boolean;
 }
 
 export const getLagerOverview = (
@@ -313,6 +345,9 @@ export const runStocktake = (
   payload: StocktakePayload,
 ): Promise<StocktakeResponse> =>
   json<StocktakeResponse>(`/api/v1/companies/${companyId}/lager/varetelling`, 'POST', payload);
+
+export const listStockCounts = (companyId: number): Promise<StockCount[]> =>
+  request<StockCount[]>(`/api/v1/companies/${companyId}/lager/varetelling`);
 
 export const listPurchaseOrders = (
   companyId: number,

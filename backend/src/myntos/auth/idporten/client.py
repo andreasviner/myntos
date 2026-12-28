@@ -48,6 +48,7 @@ import hashlib
 import hmac
 import logging
 import secrets
+import time
 import uuid
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
@@ -71,6 +72,7 @@ logger = logging.getLogger(__name__)
 
 _METADATA_TTL = timedelta(hours=1)
 _JWKS_TTL = timedelta(hours=1)
+_JWKS_REFRESH_COOLDOWN_SECONDS = 60.0
 _HTTP_TIMEOUT = httpx.Timeout(10.0)
 
 # The client assertion's lifetime. ID-porten is less strict than Maskinporten
@@ -83,6 +85,7 @@ _CLIENT_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer
 # ID-porten always needs openid; the interesting scopes are configured, because
 # they are ordered from Skatteetaten one at a time and inert until granted.
 _BASE_SCOPE = "openid"
+_DEFAULT_ACR_VALUES = "idporten-loa-high"
 
 IdPortenPurpose = Literal[
     "identitet",
@@ -148,7 +151,7 @@ def _client() -> httpx.AsyncClient:
     Its own function so tests have a seam to replace with a stub transport, and
     so the timeout is decided in exactly one place.
     """
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, trust_env=False, follow_redirects=False)
 
 
 class IdPortenError(Exception):
@@ -245,13 +248,14 @@ class IdPortenClient:
         self._redirect_uri = redirect_uri
         self._well_known_url = well_known_url
         self._scope = scope
-        self._acr_values = acr_values
+        self._acr_values = acr_values.strip() or _DEFAULT_ACR_VALUES
         self._signing_key = signing_key
         self._client_secret = client_secret
         self._metadata: dict[str, Any] | None = None
         self._metadata_fetched_at = utc_now() - _METADATA_TTL
         self._jwks: dict[str, Any] | None = None
         self._jwks_fetched_at = utc_now() - _JWKS_TTL
+        self._last_forced_jwks_refresh: float | None = None
 
     @property
     def scope(self) -> str:
@@ -451,12 +455,21 @@ class IdPortenClient:
         except jwt.PyJWTError as error:
             raise IdPortenError(f"id_token failed verification: {error}") from error
 
+        aud = claims.get("aud")
+        azp = claims.get("azp")
+        if isinstance(aud, list) and len(aud) > 1 and azp != self._client_id:
+            raise IdPortenError("id_token azp does not match this client")
+        if azp is not None and azp != self._client_id:
+            raise IdPortenError("id_token azp does not match this client")
+
         token_nonce = claims.get("nonce")
-        if not isinstance(token_nonce, str) or not hmac.compare_digest(token_nonce, nonce):
+        if not isinstance(token_nonce, str) or not hmac.compare_digest(
+            token_nonce.encode("utf-8"), nonce.encode("utf-8")
+        ):
             raise IdPortenError("id_token nonce does not match the login attempt")
         # The requested level of assurance is a requirement, not a preference.
         # Accepting a lower one would mean a MinID login signing a tax return.
-        if self._acr_values and claims.get("acr") != self._acr_values:
+        if claims.get("acr") != self._acr_values:
             raise IdPortenError(
                 f"ID-porten authenticated at '{claims.get('acr')}', "
                 f"but '{self._acr_values}' was required"
@@ -498,6 +511,14 @@ class IdPortenClient:
     async def _get_jwks(self, *, refresh: bool = False) -> dict[str, Any]:
         if self._jwks is not None and not refresh and utc_now() - self._jwks_fetched_at < _JWKS_TTL:
             return self._jwks
+        if refresh and self._jwks is not None:
+            mono_now = time.monotonic()
+            if (
+                self._last_forced_jwks_refresh is not None
+                and (mono_now - self._last_forced_jwks_refresh) < _JWKS_REFRESH_COOLDOWN_SECONDS
+            ):
+                return self._jwks
+            self._last_forced_jwks_refresh = mono_now
         metadata = await self._get_metadata()
         async with _client() as http:
             try:
@@ -744,7 +765,7 @@ def build_client(settings: Settings) -> IdPortenClient:
         redirect_uri=redirect_uri,
         well_known_url=settings.idporten_well_known_url,
         scope=configured_scope(settings),
-        acr_values=settings.idporten_acr_values,
+        acr_values=settings.idporten_acr_values.strip() or _DEFAULT_ACR_VALUES,
         signing_key=signing_key,
         client_secret=client_secret or None,
     )

@@ -44,6 +44,11 @@ from sqlalchemy.engine import Dialect
 from myntos.core.config import Settings, get_settings
 
 FIELD_ENC_PREFIX = "myntos:enc:v1:"
+# Sentinel used exclusively when field encryption is unconfigured so a literal
+# plaintext value starting with ``FIELD_ENC_PREFIX`` (or this escape prefix)
+# round-trips losslessly without poisoning subsequent reads into permanent
+# ``FieldDecryptionError`` 500s, and still re-encrypts cleanly once a key is set.
+FIELD_PLAIN_PREFIX = "myntos:plain:v1:"
 _KID_LEN = 8
 _NONCE_LEN = 12
 _TAG_LEN = 16
@@ -114,6 +119,8 @@ class FieldCipher:
         return FIELD_ENC_PREFIX + token
 
     def decrypt(self, stored: str, *, aad: str) -> str:
+        if stored.startswith(FIELD_PLAIN_PREFIX):
+            return stored[len(FIELD_PLAIN_PREFIX) :]
         if not stored.startswith(FIELD_ENC_PREFIX):
             return stored
         payload_b64 = stored[len(FIELD_ENC_PREFIX) :]
@@ -234,6 +241,8 @@ class EncryptedText(TypeDecorator[str]):
             return None
         cipher = resolve_field_cipher()
         if cipher is None:
+            if value.startswith((FIELD_ENC_PREFIX, FIELD_PLAIN_PREFIX)):
+                return FIELD_PLAIN_PREFIX + value
             return value
         return cipher.encrypt(value, aad=self._aad)
 
@@ -241,6 +250,8 @@ class EncryptedText(TypeDecorator[str]):
         del dialect
         if value is None:
             return None
+        if value.startswith(FIELD_PLAIN_PREFIX):
+            return value[len(FIELD_PLAIN_PREFIX) :]
         if not value.startswith(FIELD_ENC_PREFIX):
             return value
         cipher = resolve_field_cipher()

@@ -28,13 +28,12 @@ from __future__ import annotations
 
 from myntos.core.clock import OSLO as _OSLO
 from myntos.domain.avstemming.service.balances import _cumulative_balances, _year_balances
-from myntos.domain.avstemming.service.bank import _check_bank, _load_psd2_bank_snapshot
+from myntos.domain.avstemming.service.bank import _check_bank
 from myntos.domain.avstemming.service.payroll_tax import _check_payroll, _check_tax
 from myntos.domain.avstemming.service.report import build_reconciliation
 from myntos.domain.avstemming.service.subledger_mva import (
     _check_mva,
     _check_subledger,
-    _year_vat_coding_diff,
 )
 from myntos.domain.avstemming.service.types import (
     _ACTIVE_CONSENT_STATUSES,
@@ -82,9 +81,7 @@ __all__ = [
     "_dr_minus_cr",
     "_fmt_nok",
     "_fmt_oslo_dt",
-    "_load_psd2_bank_snapshot",
     "_resolve_cutoff",
     "_year_balances",
-    "_year_vat_coding_diff",
     "build_reconciliation",
 ]

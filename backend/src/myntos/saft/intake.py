@@ -72,10 +72,11 @@ _STEP = 4 * 1024 * 1024
 
 _ZIP = b"PK\x03\x04"
 
-#: Prefix written ahead of a non-SAF-T ledger payload in the working store when
-#: the caller passed an explicit format or software hint, so ``jobs.read`` and
-#: ``jobs.post`` (including after a restart) parse with the same hints without a
-#: schema column. Pure SAF-T XML never carries this prefix.
+#: Prefix written ahead of every non-SAF-T ledger payload in the working store
+#: so ``jobs.read`` and ``jobs.post`` (including after a restart) parse with
+#: the caller's hints without a schema column, and user bytes starting with
+#: ``META_PREFIX`` can never be mistaken for an internal header. Pure SAF-T XML
+#: never carries this prefix.
 META_PREFIX = b"\x1eMYNTOS_META:"
 
 _NON_SAFT_LEDGER_EXTS = (".se", ".si", ".gbat", ".txt", ".csv", ".xlsx")
@@ -268,8 +269,9 @@ def _check_count(purpose: ImportPurpose, count: int) -> None:
 
 
 def _meta_header(format_override: str, software_hint: str | None) -> bytes:
-    if format_override == "auto" and not software_hint:
-        return b""
+    # Always emit a header for non-SAF-T payloads (even when auto/None) so raw
+    # user bytes beginning with META_PREFIX can never spoof format/software hints
+    # or trigger unbounded header scanning in ledger_worker.
     payload = json.dumps(
         {"format": format_override, "software": software_hint}, ensure_ascii=True
     ).encode("utf-8")
@@ -507,7 +509,13 @@ async def _keep_saft(
                 _check_size(upload, reader.MAX_UPLOAD_BYTES, InvalidSaftFileError)
                 _check_count(purpose, _read(kept) + 1)
                 prefix = _meta_header(format_override, software_hint)
-                stored, size = await _gzipped_into(store, upload.file, name, prefix=prefix)
+                stored, size = await _gzipped_into(
+                    store,
+                    upload.file,
+                    name,
+                    prefix=prefix,
+                    max_bytes=reader.MAX_UPLOAD_BYTES,
+                )
                 kept.append(KeptFile(filename=name, key=stored.key, size=size))
                 return
         # Not XML and not a recognised non-SAF-T ledger export: keep exact refusal.
@@ -550,7 +558,13 @@ async def _keep_saft(
                 bundle = await asyncio.to_thread(formats.extract_ledger_bundle, archive)
                 eff_fmt = "kronel_dump" if dump_meta.source_program == "kronel" else "myntos_dump"
                 prefix = _meta_header(eff_fmt, dump_meta.source_program_name)
-                stored, size = await _gzipped_into(store, io.BytesIO(bundle), name, prefix=prefix)
+                stored, size = await _gzipped_into(
+                    store,
+                    io.BytesIO(bundle),
+                    name,
+                    prefix=prefix,
+                    max_bytes=reader.MAX_UPLOAD_BYTES,
+                )
                 kept.append(KeptFile(filename=name, key=stored.key, size=size))
                 if purpose is ImportPurpose.IMPORT:
                     await asyncio.to_thread(upload.file.seek, 0)
@@ -696,7 +710,11 @@ async def _keep_saft(
                         _check_count(purpose, _read(kept) + 1)
                         prefix = _meta_header(format_override, software_hint)
                         stored, size = await _gzipped_into(
-                            store, io.BytesIO(raw_xlsx), name, prefix=prefix
+                            store,
+                            io.BytesIO(raw_xlsx),
+                            name,
+                            prefix=prefix,
+                            max_bytes=reader.MAX_UPLOAD_BYTES,
                         )
                         kept.append(KeptFile(filename=name, key=stored.key, size=size))
                         return
@@ -707,7 +725,13 @@ async def _keep_saft(
                 _check_count(purpose, _read(kept) + 1)
                 await asyncio.to_thread(upload.file.seek, 0)
                 prefix = _meta_header(format_override, software_hint)
-                stored, size = await _gzipped_into(store, upload.file, name, prefix=prefix)
+                stored, size = await _gzipped_into(
+                    store,
+                    upload.file,
+                    name,
+                    prefix=prefix,
+                    max_bytes=reader.MAX_UPLOAD_BYTES,
+                )
                 kept.append(KeptFile(filename=name, key=stored.key, size=size))
                 if purpose is ImportPurpose.IMPORT and await asyncio.to_thread(
                     _has_binary_documents, archive
@@ -741,7 +765,11 @@ async def _keep_saft(
                             member = await asyncio.to_thread(archive.open, info)
                             with member:
                                 stored, size = await _gzipped_into(
-                                    store, member, member_name, prefix=prefix
+                                    store,
+                                    member,
+                                    member_name,
+                                    prefix=prefix,
+                                    max_bytes=reader.MAX_UPLOAD_BYTES,
                                 )
                         except (
                             zipfile.BadZipFile,
@@ -854,7 +882,12 @@ def _refuse_unless_pdf(source: IO[bytes], name: str) -> None:
 
 
 async def _gzipped_into(
-    store: WorkingStore, source: reader.Readable, name: str, *, prefix: bytes = b""
+    store: WorkingStore,
+    source: reader.Readable,
+    name: str,
+    *,
+    prefix: bytes = b"",
+    max_bytes: int = reader.MAX_DOCUMENT_BYTES,
 ) -> tuple[Stored, int]:
     """Copy ``source`` into the store gzip-compressed: stored copy and uncompressed size."""
     read = 0
@@ -866,18 +899,23 @@ async def _gzipped_into(
             yield head_piece
         while raw := await asyncio.to_thread(source.read, _STEP):
             read += len(raw)
-            if read > reader.MAX_DOCUMENT_BYTES:
+            if read > max_bytes:
                 # The reader would stop here too, after the copy; a ZIP's
                 # member can unpack to far more than its upload.
                 logger.error(
-                    "SAF-T upload rejected: XML exceeded MAX_DOCUMENT_BYTES during intake "
+                    "SAF-T upload rejected: payload exceeded max_bytes during intake "
                     "(bytes=%d, limit=%d)",
                     read,
-                    reader.MAX_DOCUMENT_BYTES,
+                    max_bytes,
                 )
+                if max_bytes == reader.MAX_DOCUMENT_BYTES:
+                    raise InvalidSaftFileError(
+                        f"«{name}» er mer enn 1 GB XML, og så mye leser ikke Myntos fra en "
+                        "SAF-T-fil. Ta ut SAF-T-filen for en kortere periode"
+                    )
                 raise InvalidSaftFileError(
-                    f"«{name}» er mer enn 1 GB XML, og så mye leser ikke Myntos fra en "
-                    "SAF-T-fil. Ta ut SAF-T-filen for en kortere periode"
+                    f"«{name}» er større enn {_size(max_bytes)}, det største Myntos tar imot "
+                    "for dette filformatet"
                 )
             if piece := await asyncio.to_thread(compressor.compress, raw):
                 yield piece

@@ -1882,10 +1882,10 @@ def test_an_issued_invoice_goes_once_and_its_delivery_is_followed(
     assert again.json()["code"] == "already_sent"
 
     stand_in.set_document_status("tx-1", "SENT")
-    followed = client.get(f"/api/v1/companies/{company['id']}/faktura/{invoice['id']}/forsendelse")
-    assert followed.json()["status"] == "delivered"
-    assert followed.json()["status_checked_at"] is not None
-    shown = client.get(f"/api/v1/companies/{company['id']}/faktura/{invoice['id']}").json()
+    cid, did = company["id"], invoice["id"]
+    res = write(client, "POST", f"/api/v1/companies/{cid}/faktura/{did}/forsendelse/oppdater")
+    assert res.json()["status"] == "delivered" and res.json()["status_checked_at"] is not None
+    shown = client.get(f"/api/v1/companies/{cid}/faktura/{did}").json()
     assert shown["ehf_sending"]["status"] == "delivered"
 
 
@@ -1893,15 +1893,12 @@ def test_a_failed_send_may_be_tried_again(
     client: TestClient, database: sa.Engine, stand_in: AdemicoStandIn
 ) -> None:
     company = ready_to_send(client, database, stand_in)
-    invoice = issued_invoice(client, company["id"])
-    assert send(client, company["id"], invoice["id"]).status_code == 201
-
+    cid, did = company["id"], issued_invoice(client, company["id"])["id"]
+    assert send(client, cid, did).status_code == 201
     stand_in.set_document_status("tx-1", "SEND_FAILED")
-    followed = client.get(f"/api/v1/companies/{company['id']}/faktura/{invoice['id']}/forsendelse")
-    assert followed.json()["status"] == "failed"
-    assert followed.json()["failure_category"] == "transport"
-
-    assert send(client, company["id"], invoice["id"]).status_code == 201
+    res = write(client, "POST", f"/api/v1/companies/{cid}/faktura/{did}/forsendelse/oppdater")
+    assert res.json()["status"] == "failed" and res.json()["failure_category"] == "transport"
+    assert send(client, cid, did).status_code == 201
 
 
 def test_a_customer_not_on_peppol_is_told_and_nothing_is_kept(

@@ -157,16 +157,6 @@ def parse_optional_decimal(
     return parse_strict_decimal(raw, max_exponent=max_exponent)
 
 
-def parse_strict_int(
-    raw: Any,
-    *,
-    max_exponent: int = _DEFAULT_MAX_EXPONENT,
-) -> int:
-    """Parse ``raw`` strictly and round half-up to a whole krone integer."""
-    dec = parse_strict_decimal(raw, max_exponent=max_exponent)
-    return int(dec.quantize(_ONE, rounding=ROUND_HALF_UP))
-
-
 def parse_optional_int(
     raw: Any,
     *,

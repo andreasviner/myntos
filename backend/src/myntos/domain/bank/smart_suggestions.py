@@ -149,7 +149,6 @@ _NORWEGIAN_BANK_TOKENS: tuple[str, ...] = (
     "handelsbanken",
     "danske bank",
     "sbanken",
-    "folio",
     "bulder",
     "eika",
     "storebrand bank",
@@ -227,11 +226,20 @@ class SmartBookingResult:
     vouchers: tuple[Transaction, ...]
 
 
+def _direct_bank_tokens() -> tuple[str, ...]:
+    """The banks that can be connected directly, so a new one is recognised here at once."""
+    # Imported here because the connector package imports this one for its bank sync.
+    from myntos.domain.koblinger.adapters import connector_names
+    from myntos.domain.koblinger.canonical import ConnectorCategory
+
+    return tuple(name.casefold() for name in connector_names(ConnectorCategory.BANK))
+
+
 def _is_norwegian_bank(counterparty: str | None) -> bool:
     if not counterparty:
         return False
     lowered = counterparty.strip().casefold()
-    return any(token in lowered for token in _NORWEGIAN_BANK_TOKENS)
+    return any(token in lowered for token in (*_NORWEGIAN_BANK_TOKENS, *_direct_bank_tokens()))
 
 
 def _clean_bank_label(counterparty: str | None) -> str | None:

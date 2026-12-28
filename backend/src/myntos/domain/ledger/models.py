@@ -55,9 +55,6 @@ from myntos.core.clock import utc_now
 from myntos.db.base import Base
 from myntos.domain.identity.models import EMAIL_LENGTH, Organization
 from myntos.domain.ledger.company_submodels import (
-    BankAccountKind as BankAccountKind,
-)
-from myntos.domain.ledger.company_submodels import (
     CompanyBankAccount as CompanyBankAccount,
 )
 from myntos.domain.ledger.company_submodels import (
@@ -162,6 +159,10 @@ class Company(Base):
             "orgnr IS NULL OR length(orgnr) = 9",
             name="orgnr_is_nine_digits",
         ),
+        CheckConstraint(
+            "external_prior_turnover_amount IS NULL OR external_prior_turnover_amount >= 0",
+            name="external_prior_turnover_non_negative",
+        ),
         # One set of open books per orgnr in an account. Open and non-NULL only:
         # books an owner deleted are kept locked for five years (migration
         # f4a9d2c63b18), and private-person profiles without an orgnr
@@ -260,6 +261,16 @@ class Company(Base):
     vat_threshold_charitable: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false()
     )
+    # Self-attested taxable turnover from a previous accounting system prior to
+    # migrating into Myntos (for mid-year movers carrying only opening balances).
+    # Used exclusively for rolling 12-month MVA threshold tracking (mval § 2-1)
+    # while ``external_prior_turnover_as_of`` falls inside the 12-month window;
+    # never included in statutory MVA-melding, GL reports, or Skattemelding.
+    external_prior_turnover_amount: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 2), nullable=True
+    )
+    external_prior_turnover_as_of: Mapped[date | None] = mapped_column(Date, nullable=True)
+    external_prior_turnover_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Decides the "Foretaksregisteret" marking and the head-office address that
     # must accompany it (§ 5-1-2 second paragraph). Aksjeselskap,
     # allmennaksjeselskap and NUF are always registered there.

@@ -17,15 +17,6 @@ import type {
 import { t } from './i18n';
 import { parseNorwegianAmount } from './number_parse';
 
-export const SECURITY_TYPE_LABELS: Record<SecurityType, string> = {
-  aksje_norsk: 'Norsk aksje',
-  aksje_utenlandsk: 'Utenlandsk aksje',
-  aksjefond: 'Aksjefond',
-  rentefond: 'Rentefond',
-  obligasjon: 'Obligasjon',
-  annet: 'Annet verdipapir',
-};
-
 export function securityTypeLabel(kind: SecurityType): string {
   switch (kind) {
     case 'aksje_norsk':
@@ -42,13 +33,6 @@ export function securityTypeLabel(kind: SecurityType): string {
       return t('Annet verdipapir', 'Other security');
   }
 }
-
-export const SECURITY_EVENT_TYPE_LABELS: Record<SecurityEventType, string> = {
-  kjop: 'Kjøp',
-  salg: 'Salg',
-  utbytte: 'Utbytte',
-  verdiendring: 'Verdiendring',
-};
 
 export function securityEventTypeLabel(kind: SecurityEventType): string {
   switch (kind) {

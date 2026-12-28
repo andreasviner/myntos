@@ -31,7 +31,6 @@ from myntos.domain.bilag.errors import (
 from myntos.domain.bilag.models import (
     ACCEPTED_EXTENSIONS,
     MAX_ATTACHMENT_BYTES,
-    PDF_CONTENT_TYPE,
     Attachment,
     sniff_content_type,
 )
@@ -91,17 +90,6 @@ def validate_document(content: bytes) -> str:
     if content_type is None:
         raise UnsupportedDocumentError("vi tar imot " + ", ".join(ACCEPTED_EXTENSIONS))
     return content_type
-
-
-def validate_pdf(content: bytes) -> None:
-    """A PDF, and only a PDF.
-
-    Kept for the places where the format is not the user's choice (an EHF
-    attachment, a generated salgsdokument) and where widening it would mean
-    accepting a JPEG as something that has to be a PDF by law.
-    """
-    if validate_document(content) != PDF_CONTENT_TYPE:
-        raise UnsupportedDocumentError("bare PDF-filer kan lastes opp")
 
 
 async def attach_document(

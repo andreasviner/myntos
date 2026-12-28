@@ -65,6 +65,10 @@ from myntos.domain.identity.models import OrganizationRole
 ROLE_WORDS: dict[OrganizationRole, tuple[str, str]] = {
     OrganizationRole.OWNER: ("eier", "kan alt: regnskap, selskaper, medlemmer og abonnement"),
     OrganizationRole.ADMIN: ("administrator", "kan føre regnskap og styre selskaper og medlemmer"),
+    OrganizationRole.REGNSKAPSFORER: (
+        "regnskapsfører",
+        "har full regnskapstilgang inkludert kontoplan og årsavslutning",
+    ),
     OrganizationRole.MEMBER: ("medlem", "kan føre bilag og lage fakturaer"),
     OrganizationRole.VIEWER: ("leser", "kan se regnskapet, men ikke endre noe"),
     OrganizationRole.REVISOR: (
@@ -75,6 +79,16 @@ ROLE_WORDS: dict[OrganizationRole, tuple[str, str]] = {
         "ansatt",
         "kan føre egne timer i timelister og bruke ansattportalen (egne lønnsslipper, vakter, "
         "ferie og utlegg), uten innsyn i regnskapet eller andre ansatte",
+    ),
+    OrganizationRole.FAKTURA: (
+        "salg og faktura",
+        "kan lage og sende fakturaer, kreditnotaer, purringer, faste fakturaer, tilbud og "
+        "ordrebekreftelser, samt administrere kunder og produkter, uten innsyn i regnskapet",
+    ),
+    OrganizationRole.TILBUD: (
+        "tilbud og ordre",
+        "kan lage og sende tilbud og ordrebekreftelser, legge til kunder og se produkter, "
+        "uten innsyn i regnskapet eller fakturering",
     ),
 }
 
@@ -87,6 +101,10 @@ ROLE_WORDS_EN: dict[OrganizationRole, tuple[str, str]] = {
         "administrator",
         "can keep the books and manage company settings and members",
     ),
+    OrganizationRole.REGNSKAPSFORER: (
+        "external accountant",
+        "has full bookkeeping access including the chart of accounts and year-end closing",
+    ),
     OrganizationRole.MEMBER: ("member", "can record vouchers and issue invoices"),
     OrganizationRole.VIEWER: ("viewer", "can view the books, but cannot make changes"),
     OrganizationRole.REVISOR: (
@@ -97,6 +115,17 @@ ROLE_WORDS_EN: dict[OrganizationRole, tuple[str, str]] = {
         "employee",
         "can log your own hours in Timesheets and use the Employee Portal (your own payslips, "
         "shifts, leave, and expenses), with no access to the company books or other employees",
+    ),
+    OrganizationRole.FAKTURA: (
+        "sales & invoicing",
+        "can create and send invoices, credit notes, reminders, recurring invoices, quotes, "
+        "and order confirmations, and manage customers and products, with no access to the rest "
+        "of the books",
+    ),
+    OrganizationRole.TILBUD: (
+        "quotes & orders",
+        "can create and send quotes and order confirmations, manage customers, and view products, "
+        "with no access to invoices or the rest of the books",
     ),
 }
 
@@ -214,6 +243,26 @@ def _inviter_clause(
                 f"{inviter.strip()} has invited you to log hours and use the Employee Portal "
                 f"for {company} on {product}."
             )
+        if role is OrganizationRole.FAKTURA:
+            if inviter is None or inviter.strip() == "":
+                return (
+                    f"You have been invited to create invoices and quotes "
+                    f"for {company} on {product}."
+                )
+            return (
+                f"{inviter.strip()} has invited you to create invoices and quotes "
+                f"for {company} on {product}."
+            )
+        if role is OrganizationRole.TILBUD:
+            if inviter is None or inviter.strip() == "":
+                return (
+                    f"You have been invited to create quotes and order confirmations "
+                    f"for {company} on {product}."
+                )
+            return (
+                f"{inviter.strip()} has invited you to create quotes and order confirmations "
+                f"for {company} on {product}."
+            )
         if inviter is None or inviter.strip() == "":
             return f"You have been invited to keep the books for {company} on {product}."
         return f"{inviter.strip()} has invited you to keep the books for {company} on {product}."
@@ -225,6 +274,22 @@ def _inviter_clause(
             )
         return (
             f"{inviter.strip()} har invitert deg til å føre timer og bruke ansattportalen for "
+            f"{company} på {product}."
+        )
+    if role is OrganizationRole.FAKTURA:
+        if inviter is None or inviter.strip() == "":
+            return f"Du er invitert til å lage fakturaer og tilbud for {company} på {product}."
+        return (
+            f"{inviter.strip()} har invitert deg til å lage fakturaer og tilbud for "
+            f"{company} på {product}."
+        )
+    if role is OrganizationRole.TILBUD:
+        if inviter is None or inviter.strip() == "":
+            return (
+                f"Du er invitert til å lage tilbud og ordrebekreftelser for {company} på {product}."
+            )
+        return (
+            f"{inviter.strip()} har invitert deg til å lage tilbud og ordrebekreftelser for "
             f"{company} på {product}."
         )
     if inviter is None or inviter.strip() == "":
@@ -259,17 +324,22 @@ def invitation_mail(
     role_word, role_blurb = (ROLE_WORDS_EN if en else ROLE_WORDS)[role]
     opening = _inviter_clause(inviter_name, company, role=role, language=language)
     if en:
-        cta_label = (
-            f"Open Timesheets for {company}"
-            if role is OrganizationRole.EMPLOYEE
-            else f"Open the books for {company}"
-        )
+        if role is OrganizationRole.EMPLOYEE:
+            cta_label = f"Open Timesheets for {company}"
+        elif role is OrganizationRole.FAKTURA:
+            cta_label = f"Open invoices for {company}"
+        elif role is OrganizationRole.TILBUD:
+            cta_label = f"Open quotes for {company}"
+        else:
+            cta_label = f"Open the books for {company}"
+    elif role is OrganizationRole.EMPLOYEE:
+        cta_label = f"Åpne timelister for {company}"
+    elif role is OrganizationRole.FAKTURA:
+        cta_label = f"Åpne faktura for {company}"
+    elif role is OrganizationRole.TILBUD:
+        cta_label = f"Åpne tilbud for {company}"
     else:
-        cta_label = (
-            f"Åpne timelister for {company}"
-            if role is OrganizationRole.EMPLOYEE
-            else f"Åpne regnskapet for {company}"
-        )
+        cta_label = f"Åpne regnskapet for {company}"
     deadline = _format_date(expires_at, language=language)
     greeting = _first_name(recipient_name)
     ask = (

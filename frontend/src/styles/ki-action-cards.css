@@ -139,6 +139,42 @@
   color: var(--muted);
 }
 
+.chat-action-attach-box {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.chat-action-attach-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.48rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+  cursor: pointer;
+}
+
+.chat-action-attach-files {
+  margin: 0;
+  padding-left: 1.45rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.chat-action-attach-warnings {
+  margin: 0;
+  padding: 0.45rem 0.65rem 0.45rem 1.35rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--fg);
+  font-size: 0.82rem;
+}
+
 .chat-action-err {
   margin: 0;
   padding: 0.45rem 0.65rem;

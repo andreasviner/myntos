@@ -73,7 +73,9 @@ class R2DocumentStorage:
         self._bucket = bucket
         self._endpoint = httpx.URL(endpoint_url.rstrip("/"))
         # Injectable so the tests can drive a transport instead of the network.
-        self._client = client or httpx.AsyncClient(timeout=TIMEOUT)
+        self._client = client or httpx.AsyncClient(
+            timeout=TIMEOUT, trust_env=False, follow_redirects=False
+        )
         self._cipher = cipher
 
     @property

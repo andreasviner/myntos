@@ -1,74 +1,69 @@
 ---
-title: Dismiss a finding from KI-revisor
-description: How a person marks a finding from «KI-revisor» on the «Analyse» page as «Dette er riktig» (with an optional note), sees dismissed findings under «Avvist (…)», and brings one back with «Angre». Use when someone asks how to silence a false positive from KI-revisor, add an explanation note to a finding, or undo a dismissal.
+title: Dismiss a finding
+description: How a person marks something the checks found on the «Analyse» page in Myntos as «Dette er riktig», under «Verdt en titt» or in a «KI-revisor» report, sees what has been dismissed under «Dere har sagt at dette er riktig (…)», and brings it back with «Angre». Use when someone asks how to remove a finding that is actually right, leave a note on why, or undo it.
 pages: /analyse/
 skill: myntos-analyse
 ---
 
-# Dismiss a finding from KI-revisor
+# Dismiss a finding
 
-When **«KI-revisor»** flags something that is actually right in the books (for
-example a small cash purchase whose paper receipt is filed in a binder, or a
-legitimate business purchase that looks private), anyone with write access can
-mark it as **«Dette er riktig»**. Dismissing a finding moves it to the
-collapsed **«Avvist (…)»** list and excludes it from future KI-revisor runs so
-it is not raised or paid for again. Nothing in the books is changed.
+The checks may point at something that is right, for example a small cash
+purchase whose receipt is in a binder. Anyone who may write in the books can
+say so with «Dette er riktig». It is then left out of «Verdt en titt» and of
+later KI-revisor reviews. Nothing in the books is changed.
 
 ## They might ask
 
-- «Hvordan fjerner jeg et funn fra KI-revisor som egentlig er riktig?»
-- «Hva gjør knappen «Dette er riktig» på KI-revisor?»
-- «Hvor finner jeg avviste funn?»
-- «Kan jeg angre at jeg avviste et funn?»
+- «Hvordan fjerner jeg et funn som egentlig er riktig?»
+- «Hva gjør knappen «Dette er riktig»?»
+- «Hvor finner jeg funnene vi har avvist?»
+- «Kan jeg angre?»
 
 ## Before they start
 
-- A finished **«KI-revisor»** report is open under «Tidligere analyser» on
-  «Analyse» (`https://myntos.no/analyse/`).
-- To dismiss or undo a dismissal: a role that may write in the books («Eier»,
-  «Administrator» or «Medlem»). A person with «Leser» can view «Avvist (…)»
-  but does not see the «Dette er riktig» or «Angre» buttons.
+A role that may write in the books («Eier», «Administrator» or «Medlem»).
+«Leser» sees the findings but not the buttons. They should be sure it is
+right: a dismissed finding does not come back by itself.
 
 ## Steps
 
-### Mark a finding as right
+### Under «Verdt en titt»
 
-1. Open the «KI-revisor» report under **«Tidligere analyser»** on «Analyse»
-   (`https://myntos.no/analyse/`).
-2. Find the item under «Viktig», «Se på» or «Trolig i orden (…)».
-3. Press **«Dette er riktig»** on that finding.
-4. Optionally type a short note in the text field (for example «Kvittering i
-   perm»), up to 400 characters.
-5. Press **«Bekreft»** (or **«Avbryt»** to leave the finding open).
-6. The finding moves immediately into the collapsed **«Avvist (…)»** section at
-   the bottom of the report.
+1. Open «Analyse» (`https://myntos.no/analyse/`) and choose the period.
+2. Press «Dette er riktig» on the item. It says «Markert som riktig.», with
+   «Angre» beside it. There is no note here.
 
-### See or undo a dismissal
+A document KI is not sure of has other buttons
+([Correct what KI read from a document](https://myntos.no/llms/help/analysis/correct-what-ki-read-from-a-document.md)).
 
-1. At the bottom of any open «KI-revisor» report, expand **«Avvist (…)»**.
-2. Each dismissed item shows its title, any note saved with it («Merknad: …»)
-   and clickable voucher links under «Bilag:».
-3. To bring the finding back, press **«Angre»** beside it.
-   - On the report that originally found it, the item immediately returns to
-     its severity group.
-   - The next time «KI-revisor» runs for that period, the check includes the
-     item again.
+### In a KI-revisor report
+
+1. Open the report under «Ferdige rapporter» on «Analyse».
+2. Press «Dette er riktig» on the finding.
+3. Write why if they like, for example «kvittering i perm», up to 400
+   characters. Press «Lagre», or «Avbryt» to leave it open.
+4. The finding moves to «Dere har sagt at dette er riktig (…)» at the bottom
+   of the findings.
+
+### Bring it back
+
+Open a KI-revisor report, unfold «Dere har sagt at dette er riktig (…)» and
+press «Angre». The finding returns to its place, and the checks look for it
+again.
 
 ## Good to know
 
-- Dismissing a finding stores only the finding key, your optional note, who
-  dismissed it and when, per company in Myntos's EEA database. It never edits,
-  reverses or deletes any voucher.
-- Future «KI-revisor» runs skip dismissed findings before calling the model, so
-  dismissing a finding also changes the review input and lets a new run
-  reflect your decision (without spending model tokens on the dismissed item).
-- If a colleague looks at the same report, they see the dismissal and the note
-  under «Avvist (…)» as well.
+- The two lists share it: what is dismissed one place is dismissed in the
+  other.
+- Colleagues with access to the company see what was dismissed, and the note.
+- A new review after a dismissal is a new review, not the stored one, since
+  the findings it starts from have changed.
+- «Slett KI-analysene» also deletes what has been marked as right, so those
+  findings can come back.
 
 ## Related
 
 - [Run the KI-revisor review of a period](https://myntos.no/llms/help/analysis/run-the-ki-revisor.md)
-- [Run a deep KI analysis of a period](https://myntos.no/llms/help/analysis/run-a-deep-ki-analysis.md)
-- [See how the business is going, month by month](https://myntos.no/llms/help/analysis/see-income-and-costs.md)
-- An agent with a key can dismiss and undo findings through the API:
+- [See income and costs, and ask what you spent](https://myntos.no/llms/help/analysis/see-income-and-costs.md)
+- An agent with a key can dismiss and undo through the API:
   [myntos-analyse](https://myntos.no/llms/skills/myntos-analyse.md)

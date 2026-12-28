@@ -9,6 +9,7 @@ import { createCompositeAndVoucherDialogs } from './composite_and_voucher_dialog
 import { createLinesController } from './lines';
 import { createMottakController } from './mottak';
 import { createMultiMatchDialog } from './multi_match_dialog';
+import { createPdfImportController } from './pdf_import';
 import { createPsd2SyncController } from './psd2_sync';
 import { createRulesController } from './rules';
 import {
@@ -28,7 +29,10 @@ export function initBankPage(): void {
   const rules = createRulesController(ctx);
   const multiMatch = createMultiMatchDialog(ctx);
   const compositeAndVoucher = createCompositeAndVoucherDialogs(ctx);
-  const statementsImport = createStatementsImportController(ctx);
+  const pdfImport = createPdfImportController(ctx);
+  const statementsImport = createStatementsImportController(ctx, {
+    onPdfFileSelected: (file) => pdfImport.loadPdfFile(file),
+  });
   const psd2Sync = createPsd2SyncController(ctx);
 
   async function refreshSubledgers(): Promise<void> {
@@ -74,6 +78,7 @@ export function initBankPage(): void {
     lines.updateLinesPager();
     statementsImport.updateStatementsPager();
     statementsImport.syncCsvOnLangChange();
+    pdfImport.syncOnLangChange();
     rules.updateRulesSummary();
   });
 

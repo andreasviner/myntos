@@ -166,7 +166,7 @@ export async function handlePollPayment(
   btn: HTMLButtonElement,
 ): Promise<void> {
   const company = ctx.currentCompany();
-  if (company === null) return;
+  if (company === null || !ctx.mayWrite()) return;
   const statusNode = el<HTMLElement>('#bank-payments-status');
   clearStatus(statusNode);
   btn.disabled = true;
@@ -508,7 +508,7 @@ export function renderPayments(
       }
     }
 
-    if (p.external_payment_id && planAllowed) {
+    if (p.external_payment_id && planAllowed && ctx.mayWrite()) {
       const pollBtn = document.createElement('button');
       pollBtn.type = 'button';
       pollBtn.className = 'btn btn-ghost btn-small';

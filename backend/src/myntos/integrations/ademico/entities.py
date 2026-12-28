@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import quote
+
+from myntos.integrations._http_safety import safe_path_segment
 
 from .transport import _json_request
 from .types import (
@@ -129,7 +130,9 @@ def _registration_details(*, orgnr: str, receiving: bool) -> dict[str, Any]:
 
 
 async def _find_registration_id(legal_entity_id: str, orgnr: str) -> str | None:
-    safe_entity = quote(legal_entity_id, safe="")
+    safe_entity = safe_path_segment(
+        legal_entity_id, label="legal_entity_id", error_cls=AdemicoUnavailableError
+    )
     body = await _json_request(
         "GET", f"/api/peppol/v2/legal-entities/{safe_entity}/peppol-registrations"
     )
@@ -201,8 +204,12 @@ async def set_receiving(
     touching the directory flag, then keeps ``publishInPeppolDirectory`` in
     step with ``enabled``.
     """
-    safe_entity = quote(legal_entity_id, safe="")
-    safe_reg = quote(registration_id, safe="")
+    safe_entity = safe_path_segment(
+        legal_entity_id, label="legal_entity_id", error_cls=AdemicoUnavailableError
+    )
+    safe_reg = safe_path_segment(
+        registration_id, label="registration_id", error_cls=AdemicoUnavailableError
+    )
     if update_registration:
         await _json_request(
             "PUT",

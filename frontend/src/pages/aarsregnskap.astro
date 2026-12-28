@@ -1516,13 +1516,13 @@ import '../styles/aarsregnskap.css';
       }
 
       for (const doc of filing.documents) {
+        if (doc.document_type === 'signatur_json' && !mayWrite()) continue;
         const docLink = document.createElement('a');
         docLink.className = 'btn btn-ghost btn-small';
         docLink.href = aarsregnskapDocumentUrl(company.id, filing.id, doc.document_type);
         docLink.textContent = localizedDocumentTypeLabel(doc.document_type);
         actions.append(docLink);
       }
-
       card.append(actions);
       container.append(card);
     }

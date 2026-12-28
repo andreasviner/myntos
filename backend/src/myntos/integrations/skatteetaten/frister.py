@@ -1,11 +1,24 @@
 """Skatteetaten Frister API HTTP client (rettighetspakke ``regnskapssystem``).
 
-Fetches a company's official tax and VAT deadlines from Skatteetaten using
+Fetches a company's own tax and VAT deadlines from Skatteetaten using
 Maskinporten + Altinn 3 systembruker (:data:`SCOPE`, Altinn resource
-``ske-frister``).
+``ske-frister``). Follows version 1.0.0 of the published spec:
+``skatteetaten.github.io/api-dokumentasjon/api/frister``.
 
-Official documentation: ``skatteetaten.github.io/api-dokumentasjon/api/frister``
-(SwaggerHub ``skatteetaten/frister-api``).
+The API has its own host and two endpoints under
+``/{rettighetspakke}/{virksomhet}/``: ``kommende`` (deadlines in a period) and
+``forfalte`` (deadlines that have passed, without dates to ask for). Both
+answer with one list per source, ``skatt`` and ``merverdiavgift``, and each
+source has its own status. A source that failed is not a source without
+deadlines, so it is named in :attr:`FristerSvar.mangler`.
+
+An answer is only empty when Skatteetaten says so: a readable HTTP 200 without
+deadlines, or HTTP 404 with the code :data:`NOTHING_FOUND_CODE`. Any other 404
+is an error (an unknown address, for one).
+
+A deadline holds a title, a description, a type and a date, and nothing else:
+no year, no term, no delivered status and no earlier date. What Myntos makes
+of the four is decided in :mod:`myntos.domain.frister.skatteetaten_overlay`.
 
 Conditions stated by Skatteetaten for the ``regnskapssystem`` package:
 - The vendor must be integrated with at least one reporting API (Myntos has
@@ -13,23 +26,30 @@ Conditions stated by Skatteetaten for the ``regnskapssystem`` package:
 - The company must have filed at least once through Myntos.
 - The returned data is shown solely to that company.
 
-Neither raw upstream payloads nor personal identifiers are logged.
+Neither upstream bodies nor upstream error texts are logged.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
 from myntos.core.config import Settings, get_settings
 from myntos.integrations.altinn import systemregister
+from myntos.integrations.skatteetaten._common import (
+    ParsedErrorPayload,
+    parse_error_payload,
+    resolve_dedicated_base_url,
+    safe_correlation_id,
+    safe_error_code,
+)
 from myntos.integrations.skatteetaten._common import clean_text as _clean_text
-from myntos.integrations.skatteetaten._common import parse_error_payload
 from myntos.integrations.skatteetaten._common import parse_iso_date as _parse_date
 
 logger = logging.getLogger(__name__)
@@ -37,16 +57,37 @@ logger = logging.getLogger(__name__)
 SCOPE = "skatteetaten:frister"
 RESOURCE = systemregister.FRISTER_RESOURCE
 RETTIGHETSPAKKE = "regnskapssystem"
-_BASE_PATH = "/api/frister/v1"
+PROD_BASE_URL = "https://frister.api.skatteetaten.no/v1"
+TEST_BASE_URL = "https://frister.api.skatteetaten-test.no/v1"
+_HOST_MARKER = "frister."
 _HTTP_TIMEOUT = httpx.Timeout(20.0, connect=8.0)
 
-_TERMIN_RE = re.compile(r"(?:^|[^0-9])(?:t|termin\s*)?([1-6])(?:$|[^0-9])", re.IGNORECASE)
-_YEAR_RE = re.compile(r"\b(20\d{2})\b")
+# The only 404 that means «no deadlines registered for this company».
+NOTHING_FOUND_CODE = "FRI-007"
+
+# The spec sets no upper limit. Myntos never asks for more than its own window.
+MAX_RANGE_DAYS = 366
+
+_ORGNR_RE = re.compile(r"^\d{9}$")
+
+Aktivitetstype = Literal[
+    "betalingskrav", "rapporteringskrav", "dokumentasjonskrav", "registreringskrav", "ukjent"
+]
+FristOmraade = Literal["skatt", "merverdiavgift", "ukjent"]
+#: What is missing from an answer: one source, or the whole list of passed deadlines.
+FristMangel = Literal["skatt", "merverdiavgift", "ukjent", "forfalte"]
+
+_AKTIVITETSTYPER: dict[str, Aktivitetstype] = {
+    "betalingskrav": "betalingskrav",
+    "rapporteringskrav": "rapporteringskrav",
+    "dokumentasjonskrav": "dokumentasjonskrav",
+    "registreringskrav": "registreringskrav",
+}
 
 
 def _client() -> httpx.AsyncClient:
     """HTTP client seam so tests can supply an ``httpx.MockTransport``."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False, trust_env=False)
 
 
 class SkatteetatenFristerError(Exception):
@@ -73,19 +114,23 @@ class SkatteetatenFristerNotConfiguredError(SkatteetatenFristerError):
 
 @dataclass(frozen=True)
 class SkatteetatenFrist:
-    """One company-specific deadline returned by Skatteetaten's Frister API."""
+    """One deadline as Skatteetaten states it."""
 
-    fristtype: str
+    omraade: FristOmraade
+    aktivitetstype: Aktivitetstype
     fristdato: date
-    opprinnelig_fristdato: date | None = None
     tittel: str | None = None
-    aar: int | None = None
-    termin: int | None = None
-    periode_kode: str | None = None
-    naering: str | None = None
-    utsatt: bool = False
-    status: str | None = None
-    referanse: str | None = None
+    beskrivelse: str | None = None
+    #: From the list of passed deadlines, which says nothing about whether it was met.
+    forfalt: bool = False
+
+
+@dataclass(frozen=True)
+class FristerSvar:
+    """The deadlines, and what is missing from them."""
+
+    frister: tuple[SkatteetatenFrist, ...] = ()
+    mangler: tuple[FristMangel, ...] = ()
 
 
 def is_configured(settings: Settings | None = None) -> bool:
@@ -98,202 +143,195 @@ def is_configured(settings: Settings | None = None) -> bool:
 
 
 def base_url(settings: Settings | None = None) -> str:
-    """Resolve Skatteetaten's Frister API base URL."""
+    """Resolve Skatteetaten's Frister API base URL (production or test)."""
     cfg = settings or get_settings()
-    override = (cfg.skatteetaten_frister_api_base_url or "").strip().rstrip("/")
-    if override:
-        return override
-    raw = (cfg.skatteetaten_api_base_url or "").strip().rstrip("/")
-    if not raw:
+    resolved = resolve_dedicated_base_url(
+        explicit_override=cfg.skatteetaten_frister_api_base_url,
+        general_api_url=cfg.skatteetaten_api_base_url,
+        host_marker=_HOST_MARKER,
+        prod_url=PROD_BASE_URL,
+        test_url=TEST_BASE_URL,
+    )
+    if resolved is None:
         raise SkatteetatenFristerNotConfiguredError(
             "Skatteetaten Frister API er ikke konfigurert på denne installasjonen."
         )
-    return f"{raw}{_BASE_PATH}"
+    return resolved
 
 
-def _parse_int(value: Any) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str):
-        stripped = value.strip()
-        if stripped.isdigit():
-            return int(stripped)
-    return None
+# --- Reading answers ----------------------------------------------------------------
 
 
-def _extract_year(raw: dict[str, Any], period: dict[str, Any]) -> int | None:
-    for candidate in (
-        raw.get("inntektsaar"),
-        raw.get("skattleggingsaar"),
-        raw.get("aar"),
-        period.get("aar"),
-        period.get("inntektsaar"),
-        period.get("skattleggingsaar"),
-    ):
-        year = _parse_int(candidate)
-        if year is not None and 2000 <= year <= 2100:
-            return year
-    for text_candidate in (
-        raw.get("periode"),
-        period.get("periode"),
-        period.get("fom"),
-        raw.get("periodeFom"),
-        raw.get("tittel"),
-        raw.get("beskrivelse"),
-    ):
-        if isinstance(text_candidate, str):
-            match = _YEAR_RE.search(text_candidate)
-            if match is not None:
-                return int(match.group(1))
-    return None
+def _unreadable() -> SkatteetatenFristerError:
+    return SkatteetatenFristerError("Uventet svar fra Skatteetatens Frister API.")
 
 
-def _extract_termin(raw: dict[str, Any], period: dict[str, Any]) -> tuple[int | None, str | None]:
-    periode_kode: str | None = None
-    for candidate in (
-        raw.get("termin"),
-        period.get("termin"),
-        period.get("skattleggingsperiode"),
-        period.get("kode"),
-        raw.get("periodeKode"),
-        raw.get("skattleggingsperiode"),
-    ):
-        if isinstance(candidate, str) and candidate.strip():
-            periode_kode = periode_kode or candidate.strip()
-        num = _parse_int(candidate)
-        if num is not None and 1 <= num <= 6:
-            return num, periode_kode or str(num)
-
-    if periode_kode is not None:
-        upper = periode_kode.upper()
-        if "AAR" in upper or "ÅR" in upper:
-            return 1, periode_kode
-        # Strip leading 4-digit year (e.g. "2026-T5") so we match the termin digit.
-        tail = _YEAR_RE.sub("", periode_kode)
-        match = _TERMIN_RE.search(tail)
-        if match is not None:
-            return int(match.group(1)), periode_kode
-    return None, periode_kode
+def _omraade(value: Any) -> FristOmraade:
+    name = value.strip().lower() if isinstance(value, str) else ""
+    if name == "skatt":
+        return "skatt"
+    return "merverdiavgift" if name == "merverdiavgift" else "ukjent"
 
 
-def _extract_naering(raw: dict[str, Any], period: dict[str, Any]) -> str | None:
-    for candidate in (
-        raw.get("naering"),
-        raw.get("meldingskategori"),
-        raw.get("kategori"),
-        period.get("naering"),
-    ):
-        if not isinstance(candidate, str):
-            continue
-        low = candidate.strip().lower()
-        if "prim" in low or "jordbruk" in low or "skogbruk" in low or "fiske" in low:
-            return "primaernaering"
-        if "alminnelig" in low or "ordin" in low:
-            return "alminnelig"
-    return None
-
-
-def _parse_error(response: httpx.Response) -> SkatteetatenFristerError:
-    default = f"Skatteetaten Frister API svarte HTTP {response.status_code}."
-    parsed = parse_error_payload(response, default_message=default)
-    return SkatteetatenFristerError(
-        default,
-        status_code=response.status_code,
-        code=parsed.code,
-        correlation_id=parsed.correlation_id,
-    )
-
-
-def _parse_item(raw: Any) -> SkatteetatenFrist | None:
+def _read_frist(raw: Any, *, omraade: FristOmraade, forfalt: bool) -> SkatteetatenFrist | None:
     if not isinstance(raw, dict):
         return None
-    fristdato = (
-        _parse_date(raw.get("fristdato"))
-        or _parse_date(raw.get("gjeldendeFristdato"))
-        or _parse_date(raw.get("frist"))
-        or _parse_date(raw.get("dato"))
-    )
+    fristdato = _parse_date(raw.get("frist"))
     if fristdato is None:
         return None
-
-    opprinnelig = _parse_date(raw.get("opprinneligFristdato")) or _parse_date(
-        raw.get("ordinaerFristdato")
-    )
-    raw_type = (
-        raw.get("fristtype")
-        or raw.get("oppgavetype")
-        or raw.get("type")
-        or raw.get("ordning")
-        or "ukjent"
-    )
-    fristtype = str(raw_type).strip() or "ukjent"
-
-    period_obj = raw.get("skattleggingsperiode")
-    period = period_obj if isinstance(period_obj, dict) else {}
-    if not period and isinstance(raw.get("periode"), dict):
-        period = raw["periode"]
-
-    aar = _extract_year(raw, period)
-    termin, periode_kode = _extract_termin(raw, period)
-    naering = _extract_naering(raw, period)
-
-    tittel = (
-        _clean_text(raw.get("tittel"))
-        or _clean_text(raw.get("navn"))
-        or _clean_text(raw.get("beskrivelse"))
-    )
-    status_text = _clean_text(raw.get("status"), max_len=64)
-    referanse = _clean_text(raw.get("referanse") or raw.get("id"), max_len=128)
-    utsatt = bool(
-        raw.get("utsatt")
-        or raw.get("erUtsatt")
-        or raw.get("utsettelse")
-        or (opprinnelig is not None and opprinnelig != fristdato)
-    )
+    raw_type = raw.get("aktivitetstype")
     return SkatteetatenFrist(
-        fristtype=fristtype,
+        omraade=omraade,
+        aktivitetstype=_AKTIVITETSTYPER.get(raw_type, "ukjent")
+        if isinstance(raw_type, str)
+        else "ukjent",
         fristdato=fristdato,
-        opprinnelig_fristdato=opprinnelig,
-        tittel=tittel,
-        aar=aar,
-        termin=termin,
-        periode_kode=periode_kode,
-        naering=naering,
-        utsatt=utsatt,
-        status=status_text,
-        referanse=referanse,
+        tittel=_clean_text(raw.get("tittel")),
+        beskrivelse=_clean_text(raw.get("aktivitetsbeskrivelse"), max_len=400),
+        forfalt=forfalt,
     )
 
 
-def parse_frister_response(payload: Any) -> tuple[SkatteetatenFrist, ...]:
-    """Parse a Frister API JSON body into :class:`SkatteetatenFrist` items."""
-    raw_items: Any
-    if isinstance(payload, list):
-        raw_items = payload
-    elif isinstance(payload, dict):
-        raw_items = (
-            payload.get("frister")
-            or payload.get("frist")
-            or payload.get("items")
-            or payload.get("data")
-            or []
+def _unique(items: Iterable[FristMangel]) -> tuple[FristMangel, ...]:
+    return tuple(dict.fromkeys(items))
+
+
+def parse_frister_response(payload: Any, *, orgnr: str, forfalt: bool = False) -> FristerSvar:
+    """Read a ``Frister`` body from either endpoint.
+
+    ``kilder`` is required by the spec. JSON without it is not an answer about
+    deadlines, and must not be read as «no deadlines».
+    """
+    sources = payload.get("kilder") if isinstance(payload, dict) else None
+    if not isinstance(sources, list):
+        logger.error("Skatteetaten Frister API returned an unexpected JSON shape")
+        raise _unreadable()
+    company = payload.get("virksomhet")
+    if company is not None and str(company).strip() != orgnr:
+        logger.error("Skatteetaten Frister API answered for another organisation")
+        raise _unreadable()
+
+    frister: list[SkatteetatenFrist] = []
+    missing: list[FristMangel] = []
+    for source in sources:
+        if not isinstance(source, dict):
+            missing.append("ukjent")
+            continue
+        omraade = _omraade(source.get("kilde"))
+        status = source.get("status")
+        rows = source.get("frister")
+        # The status is OK or Feilet. Only OK is taken as a complete list.
+        if not isinstance(status, str) or status.strip().upper() != "OK":
+            missing.append(omraade)
+        if not isinstance(rows, list):
+            missing.append(omraade)
+            continue
+        for raw in rows:
+            frist = _read_frist(raw, omraade=omraade, forfalt=forfalt)
+            if frist is None:
+                missing.append(omraade)
+            else:
+                frister.append(frist)
+    return FristerSvar(frister=tuple(frister), mangler=_unique(missing))
+
+
+# --- HTTP ---------------------------------------------------------------------------
+
+
+def _error_from(
+    response: httpx.Response,
+    *,
+    endpoint: str,
+    parsed: ParsedErrorPayload | None = None,
+    code: str | None = None,
+) -> SkatteetatenFristerError:
+    message = f"Skatteetaten Frister API svarte HTTP {response.status_code}."
+    err_payload = parsed or parse_error_payload(response, default_message=message)
+    err_code = code if parsed is not None else safe_error_code(err_payload.code)
+    corr_id = safe_correlation_id(err_payload.correlation_id)
+    detail_keys = ",".join(err_payload.detail_keys) if err_payload.detail_keys else "-"
+    logger.log(
+        logging.WARNING if response.status_code in (401, 403) else logging.ERROR,
+        "Skatteetaten Frister API (%s) answered HTTP %d, code %s "
+        "(correlation_id=%s, detail_keys=%s)",
+        endpoint,
+        response.status_code,
+        err_code,
+        corr_id or "-",
+        detail_keys,
+    )
+    return SkatteetatenFristerError(
+        message,
+        status_code=response.status_code,
+        code=err_code,
+        correlation_id=err_payload.correlation_id,
+    )
+
+
+async def _get(
+    token: str,
+    *,
+    orgnr: str,
+    endpoint: str,
+    params: dict[str, str] | None = None,
+    settings: Settings | None = None,
+) -> FristerSvar:
+    if not _ORGNR_RE.match(orgnr):
+        raise SkatteetatenFristerError("Frister krever 9-sifret organisasjonsnummer.")
+    url = f"{base_url(settings)}/{RETTIGHETSPAKKE}/{orgnr}/{endpoint}"
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    try:
+        async with _client() as client:
+            response = await client.get(url, params=params, headers=headers)
+    except httpx.HTTPError as err:
+        logger.error(
+            "Skatteetaten Frister API (%s) request failed: %s", endpoint, type(err).__name__
         )
-    else:
-        logger.error("Skatteetaten Frister API returned unexpected JSON shape")
-        raise SkatteetatenFristerError("Uventet svar fra Skatteetatens Frister API.")
+        raise SkatteetatenFristerError("Klarte ikke å nå Skatteetatens Frister API.") from err
 
-    if not isinstance(raw_items, list):
-        logger.error("Skatteetaten Frister API returned non-list items")
-        raise SkatteetatenFristerError("Uventet svar fra Skatteetatens Frister API.")
+    if response.status_code != httpx.codes.OK:
+        parsed = parse_error_payload(
+            response,
+            default_message=f"Skatteetaten Frister API svarte HTTP {response.status_code}.",
+        )
+        code = safe_error_code(parsed.code)
+        # HTTP 404 FRI-007 is Skatteetaten's normal "no deadlines" answer, not an error.
+        if response.status_code == httpx.codes.NOT_FOUND and code == NOTHING_FOUND_CODE:
+            return FristerSvar()
+        raise _error_from(response, endpoint=endpoint, parsed=parsed, code=code)
+    try:
+        body: Any = response.json()
+    except (UnicodeDecodeError, ValueError, RecursionError) as err:
+        logger.error("Skatteetaten Frister API (%s) returned unreadable JSON", endpoint)
+        raise _unreadable() from err
+    return parse_frister_response(body, orgnr=orgnr, forfalt=endpoint == "forfalte")
 
-    parsed: list[SkatteetatenFrist] = []
-    for entry in raw_items:
-        item = _parse_item(entry)
-        if item is not None:
-            parsed.append(item)
-    return tuple(parsed)
+
+async def fetch_kommende(
+    token: str,
+    *,
+    orgnr: str,
+    from_date: date,
+    to_date: date,
+    settings: Settings | None = None,
+) -> FristerSvar:
+    """GET ``/regnskapssystem/{orgnr}/kommende``: deadlines from ``from_date`` to ``to_date``."""
+    if from_date > to_date or (to_date - from_date).days > MAX_RANGE_DAYS:
+        raise ValueError("deadlines are fetched for at most one year per lookup")
+    return await _get(
+        token,
+        orgnr=orgnr,
+        endpoint="kommende",
+        params={"fraOgMed": from_date.isoformat(), "tilOgMed": to_date.isoformat()},
+        settings=settings,
+    )
+
+
+async def fetch_forfalte(
+    token: str, *, orgnr: str, settings: Settings | None = None
+) -> FristerSvar:
+    """GET ``/regnskapssystem/{orgnr}/forfalte``: deadlines that have passed."""
+    return await _get(token, orgnr=orgnr, endpoint="forfalte", settings=settings)
 
 
 async def fetch_frister(
@@ -303,47 +341,23 @@ async def fetch_frister(
     from_date: date,
     to_date: date,
     settings: Settings | None = None,
-) -> tuple[SkatteetatenFrist, ...]:
-    """GET ``/regnskapssystem/{orgnr}?fraDato=...&tilDato=...``.
+) -> FristerSvar:
+    """Coming and passed deadlines together.
 
-    Returns an empty tuple on HTTP 404 (no registered deadlines for this
-    company in the window). Raises :class:`SkatteetatenFristerError` on 403,
-    other 4xx/5xx, malformed JSON, or network failure.
+    The coming ones are what the page is for, so a failure there raises
+    :class:`SkatteetatenFristerError`. When only the passed ones fail, the
+    answer says that ``forfalte`` is missing.
     """
-    url = f"{base_url(settings)}/{RETTIGHETSPAKKE}/{orgnr}"
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/json",
-    }
-    params = {
-        "fraDato": from_date.isoformat(),
-        "tilDato": to_date.isoformat(),
-    }
+    kommende = await fetch_kommende(
+        token, orgnr=orgnr, from_date=from_date, to_date=to_date, settings=settings
+    )
     try:
-        async with _client() as client:
-            response = await client.get(url, params=params, headers=headers)
-    except httpx.HTTPError as err:
-        logger.error(
-            "Skatteetaten Frister API request failed: %s", type(err).__name__, exc_info=err
+        forfalte = await fetch_forfalte(token, orgnr=orgnr, settings=settings)
+    except SkatteetatenFristerError:
+        return FristerSvar(
+            frister=kommende.frister, mangler=_unique((*kommende.mangler, "forfalte"))
         )
-        raise SkatteetatenFristerError("Klarte ikke å nå Skatteetatens Frister API.") from err
-
-    if response.status_code == httpx.codes.NOT_FOUND:
-        return ()
-    if response.status_code >= 400:
-        if response.status_code in (401, 403):
-            logger.warning("Skatteetaten Frister API answered HTTP %d", response.status_code)
-        else:
-            logger.error("Skatteetaten Frister API answered HTTP %d", response.status_code)
-        raise _parse_error(response)
-
-    try:
-        body: Any = response.json()
-    except ValueError as err:
-        logger.error("Skatteetaten Frister API returned unreadable JSON", exc_info=err)
-        raise SkatteetatenFristerError(
-            "Uventet svar fra Skatteetatens Frister API.",
-            status_code=response.status_code,
-        ) from err
-
-    return parse_frister_response(body)
+    return FristerSvar(
+        frister=(*kommende.frister, *forfalte.frister),
+        mangler=_unique((*kommende.mangler, *forfalte.mangler)),
+    )

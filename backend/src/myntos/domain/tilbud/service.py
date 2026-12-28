@@ -18,14 +18,14 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Final
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import Select, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
+from myntos.domain._sql import ilike_pattern
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura import totals as faktura_totals
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE
@@ -37,6 +37,9 @@ from myntos.domain.faktura.models import (
     SalesDocumentLine,
 )
 from myntos.domain.faktura.service import LineInput as FakturaLineInput
+from myntos.domain.faktura.service.validation import (
+    _check_decimal as _check_faktura_decimal,
+)
 from myntos.domain.faktura.totals import DocumentTotals
 from myntos.domain.faktura.vat import clean_decimal
 from myntos.domain.ledger import kontoplan, posting, vatstatus
@@ -57,7 +60,7 @@ from myntos.domain.tilbud.errors import (
 )
 from myntos.domain.tilbud.models import Quote, QuoteKind, QuoteLine, QuoteStatus
 
-_OSLO: Final = ZoneInfo("Europe/Oslo")
+today_in_norway = oslo_today
 
 _QUANTITY_EXPONENT: Final = -6
 _PRICE_EXPONENT: Final = -4
@@ -98,11 +101,6 @@ class QuoteLineInput:
     discount_percent: Decimal = ZERO
     income_account_number: str | None = None
     product_id: int | None = None
-
-
-def today_in_norway() -> date:
-    """Current calendar date in Norway (Europe/Oslo)."""
-    return utc_now().astimezone(_OSLO).date()
 
 
 def is_expired(quote: Quote, *, today: date | None = None) -> bool:
@@ -222,14 +220,9 @@ def _clean_orgnr(value: str | None) -> str | None:
 
 
 def _check_decimal(value: Decimal, *, field: str, min_exponent: int) -> Decimal:
-    if not isinstance(value, Decimal):  # pragma: no cover - pydantic coerces first
-        raise InvalidQuoteError(f"{field} må være et tall")
-    exponent = value.as_tuple().exponent
-    if not isinstance(exponent, int):
-        raise InvalidQuoteError(f"{field} er ikke et gyldig tall")
-    if exponent < min_exponent:
-        raise InvalidQuoteError(f"{field} har for mange desimaler")
-    return value
+    return _check_faktura_decimal(
+        value, field=field, min_exponent=min_exponent, error_cls=InvalidQuoteError
+    )
 
 
 def _validate_language(language: str) -> str:
@@ -275,6 +268,7 @@ def _validate_document_discount(
 
 async def _next_quote_number(db: AsyncSession, company: Company) -> str:
     """Return the next sequential ``T-<n>`` quote number for ``company``."""
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     existing = await db.scalars(select(Quote.quote_number).where(Quote.company_id == company.id))
     highest = 0
     for number in existing:
@@ -492,14 +486,14 @@ async def list_quotes(
         query = query.where(Quote.status == status)
     term = _clean_text(search)
     if term is not None:
-        pattern = f"%{term}%"
+        pattern = ilike_pattern(term)
         query = query.where(
             or_(
-                Quote.quote_number.ilike(pattern),
-                Quote.buyer_name.ilike(pattern),
-                Quote.buyer_orgnr.ilike(pattern),
-                Quote.buyer_reference.ilike(pattern),
-                Quote.intro_text.ilike(pattern),
+                Quote.quote_number.ilike(pattern, escape="\\"),
+                Quote.buyer_name.ilike(pattern, escape="\\"),
+                Quote.buyer_orgnr.ilike(pattern, escape="\\"),
+                Quote.buyer_reference.ilike(pattern, escape="\\"),
+                Quote.intro_text.ilike(pattern, escape="\\"),
             )
         )
     result = await db.scalars(query.order_by(Quote.id.desc()))
@@ -810,7 +804,7 @@ async def transition_status(
             )
         current_fp = quote_content_fingerprint(quote)
         if expected_fingerprint is not None and not hmac.compare_digest(
-            expected_fingerprint.strip().lower(), current_fp
+            expected_fingerprint.strip().lower().encode("utf-8"), current_fp.encode("utf-8")
         ):
             raise InvalidQuoteTransitionError(
                 "tilbudet ble endret etter at innholdet ble hentet. Last inn på nytt og kontroller "

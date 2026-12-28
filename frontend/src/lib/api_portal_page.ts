@@ -8,6 +8,7 @@ import {
   buildRequestUrl,
   describeSchemaType,
   filterOperations,
+  isSameOriginApiUrl,
   parseOpenApiDocument,
   scopeBadges,
   synthesizeExample,
@@ -408,9 +409,28 @@ export function initApiPortalPage(): void {
     runBtn.type = 'button';
     runBtn.className = 'btn btn-primary btn-small';
     runBtn.textContent = `Send ${op.method}`;
+    const confirmWrap = document.createElement('div');
+    confirmWrap.className = 'det-head';
+    confirmWrap.hidden = true;
+    const confirmPrompt = document.createElement('span');
+    confirmPrompt.className = 'exp-count';
+    confirmPrompt.textContent = t(
+      `Sende et ekte ${op.method}-kall til ${op.path}?`,
+      `Send a live ${op.method} request to ${op.path}?`,
+    );
+    const confirmSendBtn = document.createElement('button');
+    confirmSendBtn.type = 'button';
+    confirmSendBtn.className = 'btn btn-primary btn-small';
+    confirmSendBtn.textContent = t('Bekreft og send', 'Confirm and send');
+    const confirmCancelBtn = document.createElement('button');
+    confirmCancelBtn.type = 'button';
+    confirmCancelBtn.className = 'btn btn-ghost btn-small';
+    confirmCancelBtn.textContent = t('Avbryt', 'Cancel');
+    confirmWrap.append(confirmPrompt, confirmSendBtn, confirmCancelBtn);
+
     const tryStatus = document.createElement('span');
     tryStatus.className = 'exp-count';
-    runRow.append(runBtn, tryStatus);
+    runRow.append(runBtn, confirmWrap, tryStatus);
 
     const headersBar = document.createElement('div');
     headersBar.className = 'try-headers';
@@ -419,18 +439,7 @@ export function initApiPortalPage(): void {
     const respPre = document.createElement('pre');
     respPre.hidden = true;
 
-    runBtn.addEventListener('click', async () => {
-      if (
-        op.method !== 'GET' &&
-        !window.confirm(
-          t(
-            `Sende et ekte ${op.method}-kall til ${op.path}?`,
-            `Send a live ${op.method} request to ${op.path}?`,
-          ),
-        )
-      ) {
-        return;
-      }
+    const executeRequest = async (): Promise<void> => {
       const pVals: Record<string, string> = {};
       pathInputs.forEach((inp, k) => {
         pVals[k] = inp.value;
@@ -440,6 +449,12 @@ export function initApiPortalPage(): void {
         qVals[k] = inp.value;
       });
       const targetUrl = buildRequestUrl(config.apiBase, op.path, pVals, qVals);
+      if (!isSameOriginApiUrl(targetUrl, config.apiBase)) {
+        tryStatus.textContent = t('Ugyldig mål-URL for API-kall.', 'Invalid target URL for API request.');
+        show(respPre, false);
+        show(headersBar, false);
+        return;
+      }
       const reqHeaders: Record<string, string> = {};
       if (memoryBearerToken) {
         reqHeaders.Authorization = `Bearer ${memoryBearerToken}`;
@@ -451,7 +466,9 @@ export function initApiPortalPage(): void {
       }
 
       runBtn.disabled = true;
-      tryStatus.textContent = 'Sender …';
+      confirmSendBtn.disabled = true;
+      confirmCancelBtn.disabled = true;
+      tryStatus.textContent = t('Sender …', 'Sending …');
       const started = performance.now();
       try {
         // Explicit `credentials: 'omit'` guarantees self-hosted same-origin
@@ -488,17 +505,43 @@ export function initApiPortalPage(): void {
         try {
           respPre.textContent = JSON.stringify(JSON.parse(rawText), null, 2);
         } catch {
-          respPre.textContent = rawText || '(tomt svar)';
+          respPre.textContent = rawText || t('(tomt svar)', '(empty response)');
         }
         show(respPre, true);
       } catch (err: unknown) {
         tryStatus.textContent =
-          err instanceof Error ? `Nettverksfeil: ${err.message}` : 'Kunne ikke nå API-et.';
+          err instanceof Error
+            ? t(`Nettverksfeil: ${err.message}`, `Network error: ${err.message}`)
+            : t('Kunne ikke nå API-et.', 'Could not reach the API.');
         show(respPre, false);
         show(headersBar, false);
       } finally {
         runBtn.disabled = false;
+        confirmSendBtn.disabled = false;
+        confirmCancelBtn.disabled = false;
+        show(confirmWrap, false);
+        show(runBtn, true);
       }
+    };
+
+    runBtn.addEventListener('click', () => {
+      if (op.method !== 'GET') {
+        show(runBtn, false);
+        show(confirmWrap, true);
+        confirmCancelBtn.focus();
+        return;
+      }
+      void executeRequest();
+    });
+
+    confirmCancelBtn.addEventListener('click', () => {
+      show(confirmWrap, false);
+      show(runBtn, true);
+      runBtn.focus();
+    });
+
+    confirmSendBtn.addEventListener('click', () => {
+      void executeRequest();
     });
 
     tryBox.append(runRow, headersBar, respPre);

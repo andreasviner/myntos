@@ -426,6 +426,12 @@ import Mascot from '../components/Mascot.astro';
               <label class="field">
                 <span>Rolle</span>
                 <select name="role">
+                  <option value="tilbud">
+                    Tilbud og ordre: kan lage og sende tilbud og ordrebekreftelser, kunder og produkter (intet innsyn i regnskap eller faktura)
+                  </option>
+                  <option value="faktura">
+                    Salg og faktura: kan lage og sende fakturaer, kreditnotaer, purringer, faste fakturaer, tilbud, kunder og produkter (intet innsyn i regnskapet)
+                  </option>
                   <option value="revisor">
                     Revisor: kan gjennomgå regnskapet (inkl. lønn og sykefravær), eksportere SAF-T og lese hendelsesloggen, men ikke endre noe
                   </option>
@@ -433,6 +439,9 @@ import Mascot from '../components/Mascot.astro';
                     Leser: ser regnskapet, inkludert lønn og sykefravær, kan ikke endre noe
                   </option>
                   <option value="member" selected>Medlem: kan føre bilag og lage fakturaer</option>
+                  <option value="regnskapsforer">
+                    Regnskapsfører: full regnskapstilgang inkl. kontoplan og årsavslutning (kan ikke styre selskap eller medlemmer)
+                  </option>
                   <option value="admin">Administrator: kan også styre selskaper og medlemmer</option>
                   <option value="owner">Eier: kan alt, også abonnementet</option>
                 </select>

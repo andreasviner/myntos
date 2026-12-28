@@ -35,6 +35,7 @@ from tests.conftest import (
     TEST_ORIGIN,
     RecordingMailer,
     agent_header,
+    login_with_password,
     register,
     write,
 )
@@ -236,14 +237,18 @@ def test_setup_encrypts_secret_and_unconfirmed_setup_does_not_block_login(
     assert status_before["enabled"] is False
     assert status_before["pending"] is True
 
-    # Unconfirmed setup must NOT block ordinary password login.
+    # Unconfirmed TOTP setup must NOT require authenticator-app TOTP (falls back
+    # to default email OTP for verified password accounts, with totp_enabled=False).
     other = TestClient(cast(Any, client.app), base_url=TEST_ORIGIN)
-    direct_login = write(
+    step1_login = write(
         other, "POST", "/api/v1/auth/login", json={"email": KARI, "password": PASSWORD}
     )
-    assert direct_login.status_code == 200
-    assert "user" in direct_login.json()
-    assert direct_login.json()["user"]["totp_enabled"] is False
+    assert step1_login.status_code == 200
+    assert step1_login.json()["totp_required"] is True
+    assert step1_login.json()["method"] == "email"
+    completed_login = login_with_password(other, KARI, PASSWORD)
+    assert completed_login.status_code == 200
+    assert completed_login.json()["user"]["totp_enabled"] is False
 
     # Wrong confirmation code returns 422 (never 401 while signed in) and counts toward lockout.
     bad_confirm = write(client, "POST", "/api/v1/account/totp/confirm", json={"code": "000000"})
@@ -654,12 +659,19 @@ def test_disable_totp_requires_password_and_clears_tables(
     assert scalar(database, "SELECT count(*) FROM user_recovery_code") == 0
     assert scalar(database, "SELECT count(*) FROM totp_login_challenge") == 0
 
-    # Password login is back to single-step.
+    # Authenticator-app TOTP is off; verified password login reverts to default email OTP.
     write(client, "POST", "/api/v1/auth/logout")
     client.cookies.clear()
-    direct = write(client, "POST", "/api/v1/auth/login", json={"email": KARI, "password": PASSWORD})
-    assert direct.status_code == 200
-    assert "user" in direct.json()
+    step1_after_disable = write(
+        client, "POST", "/api/v1/auth/login", json={"email": KARI, "password": PASSWORD}
+    )
+    assert step1_after_disable.status_code == 200
+    assert step1_after_disable.json()["totp_required"] is True
+    assert step1_after_disable.json()["method"] == "email"
+    completed = login_with_password(client, KARI, PASSWORD)
+    assert completed.status_code == 200
+    assert "user" in completed.json()
+    assert completed.json()["user"]["totp_enabled"] is False
 
 
 # --- Passwordless provider accounts, BankID rules, and password reset -----------

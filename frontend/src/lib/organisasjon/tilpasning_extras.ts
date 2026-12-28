@@ -5,9 +5,17 @@
 import { ApiError, type Company, getInvoiceNumberSeries, getLandbruk, type InvoiceNumberFormat, type InvoiceYearSeparator, type Landbruk, setLandbruk, updateInvoiceNumberSeries } from '../api';
 import { getAutoPurringPlan, updateAutoPurringPlan } from '../api_portal';
 import { clearStatus, el, setStatus, show } from '../dom';
-import { formatInvoicePreview, modeBounds, SEQUENTIAL_DIGIT_OPTIONS, validateSeriesInput, YEAR_DIGIT_OPTIONS } from '../faktura-series';
+import {
+  formatInvoicePreview,
+  modeBounds,
+  normalizeDocumentPrefix,
+  SEQUENTIAL_DIGIT_OPTIONS,
+  validateSeriesInput,
+  validateSeriesPrefix,
+  YEAR_DIGIT_OPTIONS,
+} from '../faktura-series';
 import { t } from '../i18n';
-import { normalizeKidFormat } from '../kid';
+import { buildKidPreview, normalizeKidFormat } from '../kid';
 import { validateAutoPurringDays } from '../portal';
 import { canInCompany } from '../session';
 import { type OrgContext } from './state';
@@ -24,6 +32,8 @@ export function createTilpasningExtras(ctx: OrgContext) {
   const orgSeriesFmtSeq = el<HTMLInputElement>('#org-series-fmt-seq');
   const orgSeriesExampleYear = el<HTMLElement>('#org-series-example-year');
   const orgSeriesExampleSeq = el<HTMLElement>('#org-series-example-seq');
+  const orgSeriesPrefixInput = el<HTMLInputElement>('#org-series-prefix-input');
+  const orgSeriesPrefixHint = el<HTMLSpanElement>('#org-series-prefix-hint');
   const orgSeriesDigitsSelect = el<HTMLSelectElement>('#org-series-digits-select');
   const orgSeriesSeparatorField = el<HTMLElement>('#org-series-separator-field');
   const orgSeriesSeparatorSelect = el<HTMLSelectElement>('#org-series-separator-select');
@@ -47,6 +57,7 @@ export function createTilpasningExtras(ctx: OrgContext) {
     year: number,
     sep: InvoiceYearSeparator,
     desiredDigits: number,
+    prefix = '',
   ): void {
     const allowed = fmt === 'year_sequence' ? YEAR_DIGIT_OPTIONS : SEQUENTIAL_DIGIT_OPTIONS;
     orgSeriesDigitsSelect.replaceChildren();
@@ -54,12 +65,15 @@ export function createTilpasningExtras(ctx: OrgContext) {
       const opt = document.createElement('option');
       opt.value = String(count);
       if (fmt === 'sequential' && count === 1) {
-        opt.textContent = t(
-          'Ingen nullutfylling (1, 2, 3 …)',
-          'No zero-padding (1, 2, 3 …)',
-        );
+        opt.textContent =
+          prefix !== ''
+            ? t(
+                `Ingen nullutfylling (${prefix}1, ${prefix}2, ${prefix}3 …)`,
+                `No zero-padding (${prefix}1, ${prefix}2, ${prefix}3 …)`,
+              )
+            : t('Ingen nullutfylling (1, 2, 3 …)', 'No zero-padding (1, 2, 3 …)');
       } else {
-        const example = formatInvoicePreview(fmt, 1, year, { digits: count, separator: sep });
+        const example = formatInvoicePreview(fmt, 1, year, { digits: count, separator: sep, prefix });
         opt.textContent = t(`${count} sifre (${example})`, `${count} digits (${example})`);
       }
       orgSeriesDigitsSelect.append(opt);
@@ -72,16 +86,16 @@ export function createTilpasningExtras(ctx: OrgContext) {
     orgSeriesDigitsSelect.value = String(valid);
   }
 
-  function syncOrgSeparatorLabels(year: number, digits: number): void {
+  function syncOrgSeparatorLabels(year: number, digits: number, prefix = ''): void {
     const hyphenOpt =
       orgSeriesSeparatorSelect.querySelector<HTMLOptionElement>('option[value="-"]');
     const noneOpt = orgSeriesSeparatorSelect.querySelector<HTMLOptionElement>('option[value=""]');
     if (hyphenOpt !== null) {
-      const ex = formatInvoicePreview('year_sequence', 1, year, { digits, separator: '-' });
+      const ex = formatInvoicePreview('year_sequence', 1, year, { digits, separator: '-', prefix });
       hyphenOpt.textContent = t(`Bindestrek (${ex})`, `Hyphen (${ex})`);
     }
     if (noneOpt !== null) {
-      const ex = formatInvoicePreview('year_sequence', 1, year, { digits, separator: '' });
+      const ex = formatInvoicePreview('year_sequence', 1, year, { digits, separator: '', prefix });
       noneOpt.textContent = t(`Ingen skilletegn (${ex})`, `No separator (${ex})`);
     }
   }
@@ -95,29 +109,55 @@ export function createTilpasningExtras(ctx: OrgContext) {
     const fmt = selectedOrgSeriesFormat();
     const year = ctx.state.orgCurrentSeries.current_year;
     const bounds = modeBounds(ctx.state.orgCurrentSeries, fmt);
+    const serverPrefix = normalizeDocumentPrefix(ctx.state.orgCurrentSeries.prefix);
+    const canChangePrefix = ctx.state.orgCurrentSeries.can_change_prefix !== false;
 
     if (syncControlsFromServer) {
+      orgSeriesPrefixInput.value = serverPrefix;
       orgSeriesSeparatorSelect.value = ctx.state.orgCurrentSeries.year_separator === '' ? '' : '-';
-      populateOrgSeriesDigitsOptions(fmt, year, selectedOrgSeriesSeparator(), bounds.digits);
+      populateOrgSeriesDigitsOptions(
+        fmt,
+        year,
+        selectedOrgSeriesSeparator(),
+        bounds.digits,
+        serverPrefix,
+      );
       orgSeriesNextInput.value = String(bounds.nextNumber);
     } else {
       const currentDigits = Number(orgSeriesDigitsSelect.value) || bounds.digits;
-      populateOrgSeriesDigitsOptions(fmt, year, selectedOrgSeriesSeparator(), currentDigits);
+      const livePrefix = canChangePrefix
+        ? normalizeDocumentPrefix(orgSeriesPrefixInput.value)
+        : serverPrefix;
+      populateOrgSeriesDigitsOptions(
+        fmt,
+        year,
+        selectedOrgSeriesSeparator(),
+        currentDigits,
+        livePrefix,
+      );
     }
 
+    const activePrefix = canChangePrefix
+      ? normalizeDocumentPrefix(orgSeriesPrefixInput.value)
+      : serverPrefix;
     const activeDigits = Number(orgSeriesDigitsSelect.value) || bounds.digits;
     const activeSep = selectedOrgSeriesSeparator();
-    syncOrgSeparatorLabels(year, fmt === 'year_sequence' ? activeDigits : ctx.state.orgCurrentSeries.year_digits);
+    syncOrgSeparatorLabels(
+      year,
+      fmt === 'year_sequence' ? activeDigits : ctx.state.orgCurrentSeries.year_digits,
+      activePrefix,
+    );
 
     orgSeriesExampleYear.textContent = formatInvoicePreview('year_sequence', 1, year, {
       digits: fmt === 'year_sequence' ? activeDigits : ctx.state.orgCurrentSeries.year_digits,
       separator: fmt === 'year_sequence' ? activeSep : ctx.state.orgCurrentSeries.year_separator,
+      prefix: activePrefix,
     });
     const seqPreviewDigits =
       fmt === 'sequential' ? activeDigits : ctx.state.orgCurrentSeries.sequential_digits;
     orgSeriesExampleSeq.textContent =
-      seqPreviewDigits > 1
-        ? `${formatInvoicePreview('sequential', 1, year, { digits: seqPreviewDigits })}, ${formatInvoicePreview('sequential', 2, year, { digits: seqPreviewDigits })} …`
+      seqPreviewDigits > 1 || activePrefix !== ''
+        ? `${formatInvoicePreview('sequential', 1, year, { digits: seqPreviewDigits, prefix: activePrefix })}, ${formatInvoicePreview('sequential', 2, year, { digits: seqPreviewDigits, prefix: activePrefix })} …`
         : '1, 2, 3 …';
 
     show(orgSeriesSeparatorField, fmt === 'year_sequence');
@@ -126,6 +166,16 @@ export function createTilpasningExtras(ctx: OrgContext) {
         ? t(`Neste løpenummer i ${year}`, `Next sequence number in ${year}`)
         : t('Neste fakturanummer', 'Next invoice number');
     orgSeriesNextInput.min = String(bounds.minimumNextNumber);
+    orgSeriesPrefixInput.disabled = !writable || !canChangePrefix;
+    orgSeriesPrefixHint.textContent = canChangePrefix
+      ? t(
+          '1–8 bokstaver eller tall, valgfritt bindestrek til slutt (f.eks. INV- eller FAK-). Kan ikke endres etter første utstedte faktura.',
+          '1–8 letters or digits, optional trailing hyphen (e.g. INV- or FAK-). Locked once the first invoice is issued.',
+        )
+      : t(
+          'Prefikset er låst fordi det allerede er utstedt minst ett dokument (bokføringsforskriften § 5-1-3).',
+          'Prefix is locked because at least one document has already been issued (Bookkeeping Regulation § 5-1-3).',
+        );
     orgSeriesNextInput.disabled = !writable;
     orgSeriesFmtYear.disabled = !writable;
     orgSeriesFmtSeq.disabled = !writable;
@@ -133,7 +183,7 @@ export function createTilpasningExtras(ctx: OrgContext) {
     orgSeriesSeparatorSelect.disabled = !writable;
     show(orgSeriesActions, writable);
 
-    const formatOpts = { digits: activeDigits, separator: activeSep };
+    const formatOpts = { digits: activeDigits, separator: activeSep, prefix: activePrefix };
     const parsed = Number(orgSeriesNextInput.value.trim());
     const previewSeq =
       Number.isInteger(parsed) && parsed >= bounds.minimumNextNumber ? parsed : bounds.nextNumber;
@@ -141,20 +191,26 @@ export function createTilpasningExtras(ctx: OrgContext) {
     orgSeriesPreviewNumber.textContent = formattedNext;
     const unchanged =
       fmt === ctx.state.orgCurrentSeries.number_format &&
+      activePrefix === serverPrefix &&
       previewSeq === ctx.state.orgCurrentSeries.next_number &&
       activeDigits === ctx.state.orgCurrentSeries.sequence_digits &&
       (fmt === 'sequential' || activeSep === ctx.state.orgCurrentSeries.year_separator);
     const primaryAccount =
-      ctx.state.selskap?.bank_accounts.find((konto) => konto.is_primary) ?? ctx.state.selskap?.bank_accounts[0];
-    const isUnikKid = normalizeKidFormat(primaryAccount?.ocr_kid_format) === 'unik';
-    orgSeriesPreviewKid.textContent = isUnikKid
-      ? t(
-          `${ctx.state.orgCurrentSeries.next_payment_reference} (eksempel, unik per faktura)`,
-          `${ctx.state.orgCurrentSeries.next_payment_reference} (sample, unique per invoice)`,
-        )
-      : unchanged
-        ? ctx.state.orgCurrentSeries.next_payment_reference
-        : t('Beregnes ved lagring', 'Calculated on save');
+      ctx.state.selskap?.bank_accounts.find((konto) => konto.is_primary) ??
+      ctx.state.selskap?.bank_accounts[0];
+    const kidFormat = normalizeKidFormat(primaryAccount?.ocr_kid_format);
+    const liveKid = unchanged
+      ? ctx.state.orgCurrentSeries.next_payment_reference
+      : buildKidPreview(formattedNext, {
+          format: kidFormat,
+          length: primaryAccount?.ocr_kid_length ?? null,
+          modulus: primaryAccount?.ocr_kid_modulus ?? 'mod10',
+          prefix: activePrefix,
+        });
+    orgSeriesPreviewKid.textContent =
+      kidFormat === 'unik'
+        ? t(`${liveKid} (eksempel, unik per faktura)`, `${liveKid} (sample, unique per invoice)`)
+        : liveKid;
     show(orgSeriesPreview, true);
     ctx.actions.paintTilpasningSummarySeries(ctx.state.orgCurrentSeries);
 
@@ -231,6 +287,10 @@ export function createTilpasningExtras(ctx: OrgContext) {
       clearStatus(orgSeriesStatus);
       renderOrgSeriesPreviewAndBounds(false);
     });
+    orgSeriesPrefixInput.addEventListener('input', () => {
+      clearStatus(orgSeriesStatus);
+      renderOrgSeriesPreviewAndBounds(false);
+    });
     orgSeriesNextInput.addEventListener('input', () => {
       renderOrgSeriesPreviewAndBounds(false);
     });
@@ -243,12 +303,27 @@ export function createTilpasningExtras(ctx: OrgContext) {
       const bounds = modeBounds(ctx.state.orgCurrentSeries, fmt);
       const activeDigits = Number(orgSeriesDigitsSelect.value) || bounds.digits;
       const activeSep = selectedOrgSeriesSeparator();
+      const canChangePrefix = ctx.state.orgCurrentSeries.can_change_prefix !== false;
+      let validatedPrefix: string | undefined = undefined;
+      if (canChangePrefix) {
+        const checkedPrefix = validateSeriesPrefix(orgSeriesPrefixInput.value);
+        if (!checkedPrefix.ok) {
+          setStatus(orgSeriesStatus, checkedPrefix.message);
+          orgSeriesPrefixInput.focus();
+          return;
+        }
+        validatedPrefix = checkedPrefix.value;
+      }
       const checked = validateSeriesInput(
         orgSeriesNextInput.value,
         bounds.minimumNextNumber,
         fmt,
         ctx.state.orgCurrentSeries.current_year,
-        { digits: activeDigits, separator: activeSep },
+        {
+          digits: activeDigits,
+          separator: activeSep,
+          prefix: validatedPrefix ?? normalizeDocumentPrefix(ctx.state.orgCurrentSeries.prefix),
+        },
       );
       if (!checked.ok) {
         setStatus(orgSeriesStatus, checked.message);
@@ -266,11 +341,13 @@ export function createTilpasningExtras(ctx: OrgContext) {
               next_number: checked.value,
               sequence_digits: activeDigits,
               year_separator: activeSep,
+              ...(validatedPrefix !== undefined ? { prefix: validatedPrefix } : {}),
             }
           : {
               number_format: fmt,
               next_number: checked.value,
               sequence_digits: activeDigits,
+              ...(validatedPrefix !== undefined ? { prefix: validatedPrefix } : {}),
             };
       const companyId = ctx.state.selskap.id;
       void updateInvoiceNumberSeries(companyId, payload)

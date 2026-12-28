@@ -57,7 +57,7 @@ export interface User {
 
 export interface Session {
   user: User;
-  memberships: { organization_id: number; organization_name: string; role: string }[];
+  memberships: { organization_id: number; role: string }[];
   features?: Record<string, boolean>;
 }
 
@@ -65,6 +65,7 @@ export interface LoginTotpChallenge {
   totp_required: true;
   challenge_token: string;
   expires_at: string;
+  method?: 'totp' | 'email';
 }
 
 export interface Company {
@@ -476,7 +477,10 @@ export interface IssuedAgentKey {
 export const api = {
   // Auth
   me: () => request<Session>('/api/v1/auth/me'),
-  providers: () => request<{ providers: AuthProviderInfo[] }>('/api/v1/auth/providers'),
+  providers: () =>
+    request<{ providers: AuthProviderInfo[]; password_min_length?: number }>(
+      '/api/v1/auth/providers',
+    ),
   login: (email: string, password: string) =>
     json<Session | LoginTotpChallenge>('/api/v1/auth/login', 'POST', { email, password }),
   loginTotp: (challenge_token: string, code: string) =>
@@ -628,6 +632,7 @@ export const api = {
   downloadMySummaryCsv: (companyId: number, fra: string, til: string) =>
     requestBlob(
       `/api/v1/companies/${companyId}/timelister/meg/oppsummering.csv?fra=${encodeURIComponent(fra)}&til=${encodeURIComponent(til)}`,
+      { expectedContentType: 'text/csv' },
     ),
 
   // Employee KI (isolated, shared company quota)

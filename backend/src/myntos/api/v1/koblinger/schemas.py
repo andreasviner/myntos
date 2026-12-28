@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from myntos.api.v1.oppgjor import BookedOppgjorResponse, OppgjorVoucherLineResponse
 from myntos.core.error_messages_en import localize_list, localize_text
+from myntos.domain.koblinger._sync_result import SyncResult
 from myntos.domain.koblinger.adapters import (
     BaseConnectorAdapter,
     ConnectionTestResult,
@@ -19,7 +20,6 @@ from myntos.domain.koblinger.booking import CanonicalBookingPreview, ResolvedSal
 from myntos.domain.koblinger.canonical import AuthMode, ConnectorCategory, EventKind
 from myntos.domain.koblinger.models import CommerceConnection, CommerceEvent
 from myntos.domain.koblinger.service import BulkBookOutcome
-from myntos.domain.koblinger.sync import SyncResult
 
 
 class CatalogFieldOptionResponse(BaseModel):
@@ -173,6 +173,9 @@ class SyncConnectionResponse(BaseModel):
     duplicate_count: int
     auto_booked_count: int
     needs_review_count: int
+    statement_ids: list[int] = Field(default_factory=list)
+    skipped_unbooked_count: int = 0
+    warnings: list[str] = Field(default_factory=list)
 
 
 class CommerceEventSummaryResponse(BaseModel):
@@ -412,6 +415,9 @@ def sync_response(
         duplicate_count=result.duplicate_count,
         auto_booked_count=result.auto_booked_count,
         needs_review_count=result.needs_review_count,
+        statement_ids=list(result.statement_ids),
+        skipped_unbooked_count=result.skipped_unbooked_count,
+        warnings=localize_list(list(result.warnings)),
     )
 
 

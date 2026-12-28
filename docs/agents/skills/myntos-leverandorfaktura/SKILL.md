@@ -1,6 +1,6 @@
 ---
 name: myntos-leverandorfaktura
-description: Register unpaid supplier invoices (leverandørfaktura) and supplier credit notes (leverandørkreditnota) in NOK or foreign currencies (EUR, USD, GBP, SEK, DKK, etc.) with Norges Bank FX lookup and realized FX gain/loss (8060/8160), run year-end unrealized FX revaluation (valutavurdering, regnskapsloven § 5-9) across open 1500/2400 balances, manage supplier prepayments (1480/1570), attach bilag files, track open and overdue payables, record full or partial payments, and reverse invoices or prepayments. Use when the person wants to book an unpaid bill from a Norwegian or foreign supplier, check an FX rate, record an advance payment, settle a foreign bill in NOK, run year-end FX revaluation, check what the company owes or what is overdue, or reverse a supplier bill or prepayment.
+description: Register unpaid supplier invoices (leverandørfaktura) and supplier credit notes (leverandørkreditnota) in NOK or foreign currencies (EUR, USD, GBP, SEK, DKK, etc.) with Norges Bank FX lookup and realized FX gain/loss (8060/8160), offset open supplier credit notes against unpaid supplier invoices on 2400 (avregning) and reverse offsets, run year-end unrealized FX revaluation (valutavurdering, regnskapsloven § 5-9) across open 1500/2400 balances, manage supplier prepayments (1480/1570), attach bilag files, track open and overdue payables, record full or partial payments, and reverse invoices or prepayments. Use when the person wants to book an unpaid bill or credit note from a Norwegian or foreign supplier, offset a supplier credit note against an unpaid bill, check an FX rate, record an advance payment, settle a foreign bill in NOK, run year-end FX revaluation, check what the company owes or what is overdue, or reverse a supplier bill, offset, or prepayment.
 ---
 
 # Leverandørfaktura: supplier invoices, foreign currency, and accounts payable
@@ -50,6 +50,7 @@ All paths are on `https://api.myntos.no`.
 - «hvilke regninger skylder vi / hva forfaller snart?»
 - «hva har forfalt til betaling?»
 - «registrer en kreditnota fra leverandøren»
+- «avregn leverandørkreditnota 4202 mot leverandørfaktura 4201» / «reverser avregningen på leverandørkreditnotaen»
 - «vi betalte faktura 4201 fra Leverandør AS i dag»
 - «vi betalte EUR-fakturaen i dag, banken trakk 11 840 kr»
 - «kjør årsavslutning / valutavurdering per 31.12 for åpne valutafakturaer»
@@ -162,7 +163,8 @@ All paths are on `https://api.myntos.no`.
      on the approval via `myntos-godkjenning`).
 5. Attach the supplier's PDF or receipt image right after posting:
    `POST /api/v1/companies/{company_id}/leverandorfakturaer/{supplier_invoice_id}/dokument`
-   as `multipart/form-data` (`file`, optional `filename`). Needs `write`.
+   as `multipart/form-data` (`file`, optional `filename`). Needs `post`; may
+   answer 202 `approval_pending`.
 
 ### Record a payment (full or partial, NOK or foreign currency)
 
@@ -241,11 +243,51 @@ All paths are on `https://api.myntos.no`.
      (which also supports `?mode=nytt_aar` or `?mode=rett`).
    - Needs `post`; may answer 202 `approval_pending`.
 
+### Offset a supplier credit note against a supplier invoice (avregning på 2400)
+
+When an open supplier credit note and an unpaid supplier invoice belong to the
+**same supplier and same currency**, offset them directly on account `2400`
+without touching `1920` bank so both open items settle cleanly (and any
+carrying-rate NOK difference between two foreign-currency bills posts VAT-free
+to `8060`/`8160`).
+
+1. Inspect existing offset applications and remaining balance (`KEY_READ`, works
+   for either a credit note id or a supplier invoice id):
+   `GET /api/v1/companies/{company_id}/leverandorfakturaer/{credit_note_id}/avregninger`
+   Returns `applied_amount`, `remaining_amount`, `payment_state`, and `items`
+   (both active and reversed offset applications, with `id`, `voucher_no`,
+   `reversed_by_voucher_no`, `applied_amount`, and `applied_date`).
+2. Show the person the supplier credit note, target unpaid supplier invoice,
+   offset amount (omit `applied_amount` to offset
+   `min(credit_note_remaining, invoice_outstanding)`), and `applied_date`
+   (defaults to today in Norway). Wait for a yes. **This is final.**
+3. Post the zero-cash, VAT-free offset voucher in journal `KJOP` (`Dr 2400` on
+   the invoice / `Cr 2400` on the credit note):
+   `POST /api/v1/companies/{company_id}/leverandorfakturaer/{credit_note_id}/avregn`
+   ```json
+   {
+     "supplier_invoice_id": 42,
+     "applied_amount": "500.00",
+     "applied_date": "2026-11-25"
+   }
+   ```
+   Needs `post`; may answer 202 `approval_pending`. Updates derived
+   `paid_amount`, `outstanding`, and `payment_state` on both documents.
+4. Reverse a mistaken offset application (posts a mirrored reversal in `KJOP`
+   on the original offset date and reopens both the credit note and the
+   supplier invoice automatically):
+   `POST /api/v1/companies/{company_id}/leverandorfakturaer/avregninger/{application_id}/reversering`
+   with `{"reason": "Avregnet mot feil faktura"}` (`reason`: 5–4000 characters).
+   Needs `post`; may answer 202 `approval_pending`.
+
 ### Reverse an unpaid supplier invoice
 
-1. Confirm the supplier invoice has no standing payments. If it has payments,
-   reverse each payment voucher first through `…/cashflow/{voucher_id}/reversal`
-   (or reverse prepayment applications via the prepayment route below).
+1. Confirm the supplier invoice (or credit note) has no standing payments or
+   offset applications. If it has payments, reverse each payment voucher first
+   through `…/cashflow/{voucher_id}/reversal` (or reverse prepayment
+   applications / credit-note offsets via their reversal routes first;
+   otherwise reversing a document with standing offsets refuses with 409
+   `credit_note_has_offset_applications`).
 2. Show the person which supplier invoice and voucher will be reversed and wait
    for a yes.
 3. `POST /api/v1/companies/{company_id}/leverandorfakturaer/{supplier_invoice_id}/reversering`
@@ -310,6 +352,12 @@ All paths are on `https://api.myntos.no`.
 | 422 `invalid_supplier_prepayment` | Invalid account code (must be `1480` or `1570`), non-bank payment account, or short reversal reason | Fix the field named in `detail` |
 | 409 `prepayment_has_applications` | Tried to reverse a prepayment that still has active applications | Reverse every non-reversed application first via `…/avregninger/{application_id}/reverser` |
 | 409 `prepayment_already_reversed` / `prepayment_application_already_reversed` | Already reversed | Nothing more to do |
+| 404 `supplier_credit_note_application_not_found` | Offset application id does not belong to this company | List `GET …/leverandorfakturaer/{credit_note_id}/avregninger` and use an `id` from this company |
+| 422 `invalid_credit_note_offset` | Source is not a credit note, target is not a regular invoice, currencies differ, non-positive amount, or reversal reason shorter than 5 chars | Fix the documents, currency, amount, or reason named in `detail` |
+| 422 `credit_note_offset_supplier_mismatch` | Credit note and supplier invoice belong to different suppliers | Offset only against an open invoice from the exact same `party_id` |
+| 422 `credit_note_offset_exceeds_remaining` | Requested `applied_amount` exceeds the credit note's remaining unapplied balance | Reduce `applied_amount` (or omit it to apply the maximum eligible amount) |
+| 409 `credit_note_offset_already_reversed` | That offset application has already been reversed | Nothing more to do |
+| 409 `credit_note_has_offset_applications` | Tried to reverse a supplier credit note or invoice that still has active offset applications | Reverse each active offset first via `POST …/leverandorfakturaer/avregninger/{application_id}/reversering` |
 | 404 `party_not_found` | `party_id` does not belong to this company | List `…/parties` and pick a valid supplier |
 | 422 `not_a_supplier` | The chosen party is a `kunde`, not a `leverandor` | Pick or create a party with `party_type: "leverandor"` |
 | 422 `invalid_supplier_invoice` | Missing lines, `due_date < invoice_date`, both `nok_paid_amount` and `payment_exchange_rate` sent together, sales category on a purchase bill, or zero FX differences to post in `valutavurdering` | Fix the field named in `detail` |

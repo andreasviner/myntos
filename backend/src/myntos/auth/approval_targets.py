@@ -41,8 +41,10 @@ from myntos.auth._approval_targets_extra import (
     describe_body_targets,
     describe_invoice_extra_attachment,
     describe_non_numeric_param,
+    describe_payslip_line,
     describe_reminder_with_invoice,
     describe_skattemelding_attachment,
+    describe_skattemelding_validation_job,
     gone_label_for,
     own_absence,
     own_shift,
@@ -78,6 +80,7 @@ from myntos.domain.ledger.kontoplan import get_account
 from myntos.domain.ledger.models import Company, Journal, PartyType, Transaction
 from myntos.domain.ledger.parties import get_party
 from myntos.domain.ledger.service import get_voucher
+from myntos.domain.leverandor import credit_note_offset as leverandor_credit_note_offset
 from myntos.domain.leverandor import prepayments as leverandor_prepayments
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.lonn import nav_refund as nav_refund_service
@@ -389,6 +392,17 @@ async def _supplier_prepayment(db: AsyncSession, company: Company, path: str, pk
 
 
 async def _prepayment_application(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    if "/leverandorfakturaer/avregninger/" in path:
+        cn_app = await leverandor_credit_note_offset.get_application_row(
+            db, company=company, application_id=pk
+        )
+        currency = "kr" if cn_app.credit_note.currency == "NOK" else cn_app.credit_note.currency
+        return (
+            f"Kreditnotaavregning {_dato(cn_app.applied_date)} av kreditnota nr. "
+            f"{cn_app.credit_note.invoice_number} mot faktura nr. "
+            f"{cn_app.supplier_invoice.invoice_number} "
+            f"({_kroner(cn_app.applied_amount)} {currency})"
+        )
     app = await leverandor_prepayments.get_application_row(db, company=company, application_id=pk)
     return (
         f"Forskuddsavregning {_dato(app.applied_date)} mot faktura nr. "
@@ -713,6 +727,7 @@ _DESCRIBE: dict[str, Describe] = {
     "quote_id": _quote,
     "recurring_id": _recurring_invoice,
     "supplier_invoice_id": _supplier_invoice,
+    "credit_note_id": _supplier_invoice,
     "prepayment_id": _supplier_prepayment,
     "application_id": _prepayment_application,
     "filing_id": _filing,
@@ -785,6 +800,7 @@ _GONE: dict[str, str] = {
     "quote_id": "Tilbudet",
     "recurring_id": "Den faste fakturaen",
     "supplier_invoice_id": "Leverandørfakturaen",
+    "credit_note_id": "Leverandørkreditnotaen",
     "prepayment_id": "Forskuddsbetalingen",
     "application_id": "Forskuddsavregningen",
     "filing_id": "Meldingen",
@@ -888,6 +904,16 @@ async def describe(
     for name, raw in path_parameters(app, method, path).items():
         if name == "company_id":
             continue
+        if name == "job_id" and "/skattemelding/" in path:
+            if can_read_books and raw.strip():
+                lines.append(await describe_skattemelding_validation_job(db, company, raw.strip()))
+            continue
+        if name == "transaction_id" and "/betalinger/bankkobling/" in path:
+            if can_read_books:
+                non_numeric = describe_non_numeric_param(name, raw, path)
+                if non_numeric is not None:
+                    lines.append(non_numeric)
+            continue
         cleaned = raw.strip().removeprefix("+")
         if not (cleaned.isascii() and cleaned.isdigit()):
             if can_read_books:
@@ -926,7 +952,7 @@ async def describe(
             gone = gone_label_for(name, path, fallbacks, _NAMED)
             lines.append(f"{gone} finnes ikke i regnskapet")
 
-    if can_read_books and body:
+    if can_read_books:
         lines.extend(
             await describe_body_targets(
                 db,
@@ -935,6 +961,13 @@ async def describe(
                 body,
                 describe_sales_document=_document,
                 describe_quote=_quote,
+                describe_reminder_with_invoice=describe_reminder_with_invoice,
+                describe_payslip_line=describe_payslip_line,
+                describe_bank_line=_bank_line,
+                describe_timesheet_period=EXTRA_DESCRIBE["period_id"],
+                describe_voucher=_voucher,
+                describe_incoming_mail=_incoming_mail,
+                missing_error_cls=TargetRecordMissingError,
                 is_handled_error=is_handled_error,
             )
         )

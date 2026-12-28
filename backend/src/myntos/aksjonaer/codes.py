@@ -15,6 +15,8 @@ import re
 from myntos.aksjonaer.errors import InvalidAksjonaerDataError
 from myntos.domain.ledger.errors import InvalidOrgnrError
 from myntos.domain.ledger.orgnr import validate_orgnr
+from myntos.domain.lonn.errors import InvalidPayrollDataError
+from myntos.domain.lonn.pii import validate_fnr
 
 # Skatteetaten's KodelisteAksjeklasse (01..13).
 SHARE_CLASS_CODES: dict[str, str] = {
@@ -221,8 +223,6 @@ _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 _ISIN_RE = re.compile(r"^[A-Z0-9]{1,35}$")
 _NO_ISIN_RE = re.compile(r"^NO[0-9]{10}$")
 _TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")
-_FNR_W1 = (3, 7, 6, 1, 8, 9, 4, 5, 2)
-_FNR_W2 = (5, 4, 3, 2, 7, 6, 5, 4, 3, 2)
 
 
 def normalize_share_class_code(raw: str | None) -> str:
@@ -308,19 +308,10 @@ def validate_national_id(raw: str) -> str:
     D-numre (day +40), and Skatteetaten Tenor synthetic numbers (month +80),
     all of which satisfy the standard Norwegian mod-11 weights.
     """
-    digits = raw.replace(" ", "").replace("-", "")
-    if len(digits) != 11 or not digits.isascii() or not digits.isdigit():
-        raise InvalidAksjonaerDataError("fødselsnummer eller D-nummer må være 11 siffer")
-    nums = [int(ch) for ch in digits]
-    r1 = sum(a * b for a, b in zip(nums[:9], _FNR_W1, strict=True)) % 11
-    k1 = 0 if r1 == 0 else 11 - r1
-    if k1 == 10 or k1 != nums[9]:
-        raise InvalidAksjonaerDataError("fødselsnummeret har feil kontrollsiffer")
-    r2 = sum(a * b for a, b in zip(nums[:10], _FNR_W2, strict=True)) % 11
-    k2 = 0 if r2 == 0 else 11 - r2
-    if k2 == 10 or k2 != nums[10]:
-        raise InvalidAksjonaerDataError("fødselsnummeret har feil kontrollsiffer")
-    return digits
+    try:
+        return validate_fnr(raw)
+    except InvalidPayrollDataError as err:
+        raise InvalidAksjonaerDataError(str(err)) from err
 
 
 def mask_national_id(national_id: str | None) -> str | None:

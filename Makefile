@@ -22,13 +22,13 @@ ansatt:
 
 test:
 	cd backend && uv run pytest
-	cd frontend && pnpm test
+	cd frontend && pnpm test && pnpm test:workers
 	cd timelister && pnpm test
 	cd ansatt && pnpm test
 
 lint:
 	cd backend && uv run ruff check . && uv run ruff format --check . && uv run mypy src tests
-	cd frontend && pnpm check && pnpm build && pnpm check:seo && pnpm check:i18n --strict
+	cd frontend && pnpm check && pnpm check:workers && pnpm build && pnpm check:seo && pnpm check:i18n --strict
 	cd timelister && pnpm check && pnpm build && pnpm check:i18n
 	cd ansatt && pnpm check && pnpm build && pnpm check:i18n
 

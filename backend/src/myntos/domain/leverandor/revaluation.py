@@ -162,16 +162,6 @@ class _OpenFxPosition:
     carrying_nok: Decimal
 
 
-@dataclass(frozen=True)
-class FxRevaluationResidual:
-    """An unreversed FX revaluation adjustment remaining on 1500/2400 for a settled item."""
-
-    account_number: str
-    party_id: int | None
-    document_number: str
-    residual_nok: Decimal
-
-
 _REVAL_DOC_RE = re.compile(r"^Valutavurdering (.+) \([A-Z]{3} ")
 
 
@@ -530,39 +520,6 @@ async def _open_supplier_fx_positions(
             )
         )
     return positions
-
-
-async def unreversed_revaluation_residuals(
-    db: AsyncSession, *, company: Company, as_of_date: date
-) -> tuple[FxRevaluationResidual, ...]:
-    """Return unreversed FX revaluation residuals on 1500/2400 for already-settled items."""
-    open_customer = {
-        (p.party_id, p.document_number)
-        for p in await _open_customer_fx_positions(db, company=company, as_of_date=as_of_date)
-    }
-    open_supplier = {
-        (p.party_id, p.document_number)
-        for p in await _open_supplier_fx_positions(db, company=company, as_of_date=as_of_date)
-    }
-    residuals: list[FxRevaluationResidual] = []
-    for account_no, open_keys in (
-        (RECEIVABLES_ACCOUNT, open_customer),
-        (PAYABLES_ACCOUNT, open_supplier),
-    ):
-        adjustments = await _prior_revaluation_adjustments(
-            db, company=company, account_number=account_no, as_of_date=as_of_date
-        )
-        for (party_id, doc_no), net_dr_minus_cr in sorted(
-            adjustments.items(), key=lambda item: (item[0][0] or 0, item[0][1])
-        ):
-            if (party_id, doc_no) in open_keys:
-                continue
-            signed = net_dr_minus_cr if account_no == RECEIVABLES_ACCOUNT else -net_dr_minus_cr
-            if signed != ZERO:
-                residuals.append(
-                    FxRevaluationResidual(account_no, party_id, doc_no, quantize_money(signed))
-                )
-    return tuple(residuals)
 
 
 async def _reval_vouchers_standing(

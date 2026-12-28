@@ -27,13 +27,24 @@ from myntos.integrations import ademico, peppol_smp
 logger = logging.getLogger(__name__)
 
 
+def effective_recipient_email(template: RecurringInvoice) -> str | None:
+    """Resolve the recipient email for a recurring template, falling back to ``party.email``."""
+    direct = (template.recipient_email or "").strip()
+    if direct:
+        return direct
+    party = template.__dict__.get("party")
+    party_email = (getattr(party, "email", None) or "").strip() if party is not None else ""
+    return party_email or None
+
+
 def _validate_planned_email_addresses(company: Company, template: RecurringInvoice) -> None:
     """Validate recipient, BCC, and reply-to addresses before consuming an invoice number."""
-    if not template.recipient_email:
+    recipient = effective_recipient_email(template)
+    if not recipient:
         return
     check_deliverability = get_settings().environment == "production"
     try:
-        clean_to = doc_mail._validate_email_address(template.recipient_email)
+        clean_to = doc_mail._validate_email_address(recipient)
     except Exception as err:
         raise InvalidRecurringInvoiceError(str(err)) from err
     if check_deliverability:
@@ -114,7 +125,8 @@ async def plan_delivery_channels(
                 ) from error
             buyer_can_receive_ehf = False
 
-    eea_mail_ready = doc_mail.is_eea_doc_mail_configured() and bool(template.recipient_email)
+    recipient_email = effective_recipient_email(template)
+    eea_mail_ready = doc_mail.is_eea_doc_mail_configured() and bool(recipient_email)
 
     if channel == RecurringDeliveryChannel.EHF.value:
         if not peppol_configured:
@@ -136,7 +148,7 @@ async def plan_delivery_channels(
         return True, False, peppol_setup_required
 
     if channel == RecurringDeliveryChannel.EPOST.value:
-        if not template.recipient_email:
+        if not recipient_email:
             raise InvalidRecurringInvoiceError("mottakerens e-postadresse mangler på malen")
         if not doc_mail.is_eea_doc_mail_configured():
             logger.warning(
@@ -159,7 +171,7 @@ async def plan_delivery_channels(
             )
         if not buyer_orgnr or not buyer_can_receive_ehf:
             raise InvalidRecurringInvoiceError("kunden kan ikke motta EHF over Peppol")
-        if not template.recipient_email:
+        if not recipient_email:
             raise InvalidRecurringInvoiceError("mottakerens e-postadresse mangler på malen")
         if not doc_mail.is_eea_doc_mail_configured():
             logger.warning(
@@ -188,7 +200,7 @@ async def plan_delivery_channels(
         raise InvalidRecurringInvoiceError(
             "selskapet må aktivere e-faktura (EHF) før automatisk utsending"
         )
-    if not template.recipient_email:
+    if not recipient_email:
         raise InvalidRecurringInvoiceError(
             "kunden kan ikke motta EHF og malen mangler e-postadresse for automatisk utsending"
         )

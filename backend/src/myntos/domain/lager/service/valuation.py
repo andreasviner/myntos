@@ -126,25 +126,6 @@ def _compute_valuation_entries(
     )
 
 
-def compute_stock_valuation(
-    movements: Sequence[tuple[Decimal, Decimal]],
-    *,
-    method: str,
-    fallback_unit_cost: Decimal = ZERO,
-) -> ValuationResult:
-    """Compute exact Decimal stock qty, unit cost, and NOK value from ordered movements.
-
-    ``movements`` must be ordered chronologically as ``(quantity_delta, unit_cost)``
-    pairs. Supports Norwegian regnskapsloven § 5-5 methods ``vektet_snitt`` and
-    ``fifo``.
-    """
-    return _compute_valuation_entries(
-        [(delta, cost, False) for delta, cost in movements],
-        method=method,
-        fallback_unit_cost=fallback_unit_cost,
-    )
-
-
 def valuation_from_movements(
     movs: Sequence[StockMovement],
     *,

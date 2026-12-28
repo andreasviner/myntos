@@ -128,7 +128,7 @@ def _rate_str(value: Decimal | None) -> str | None:
 
 def _csv_cell(value: Any) -> str:
     text = "" if value is None else str(value)
-    stripped = text.lstrip(" \t\r\n")
+    stripped = text.lstrip()
     if (text and text[0] in ("=", "+", "-", "@", "\t", "\r")) or (
         stripped and stripped[0] in ("=", "+", "-", "@")
     ):

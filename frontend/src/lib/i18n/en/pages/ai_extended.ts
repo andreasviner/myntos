@@ -6,44 +6,6 @@
 
 import type { PatternRule, TranslationBundle } from '../../types';
 
-const NB_MONTHS: Record<string, string> = {
-  'jan.': 'Jan',
-  'feb.': 'Feb',
-  'mar.': 'Mar',
-  'apr.': 'Apr',
-  mai: 'May',
-  'jun.': 'Jun',
-  'jul.': 'Jul',
-  'aug.': 'Aug',
-  'sep.': 'Sep',
-  'okt.': 'Oct',
-  'nov.': 'Nov',
-  'des.': 'Dec',
-  januar: 'January',
-  februar: 'February',
-  mars: 'March',
-  april: 'April',
-  juni: 'June',
-  juli: 'July',
-  august: 'August',
-  september: 'September',
-  oktober: 'October',
-  november: 'November',
-  desember: 'December',
-};
-
-const NB_REPORT_KIND: Record<string, string> = {
-  'Dyp KI-analyse': 'Deep AI analysis',
-  'KI-revisor': 'AI auditor',
-};
-
-const NB_LEVEL_LABEL: Record<string, string> = {
-  Lite: 'Lite',
-  Medium: 'Medium',
-  Smart: 'Smart',
-  Ultra: 'Ultra',
-};
-
 const NB_CHECKLIST_STATUS: Record<string, string> = {
   Åpen: 'Open',
   'Godkjent og signert': 'Approved & signed',
@@ -56,20 +18,6 @@ const NB_CHECKLIST_KIND: Record<string, string> = {
   Sjekkliste: 'Checklist',
   Avviksbehandling: 'Non-conformity handling',
 };
-
-function translateNbDatePhrase(raw: string): string {
-  const m = /^(\d{1,2})\.\s+([a-zæøå]+\.?)$/i.exec(raw.trim());
-  if (m !== null) {
-    const mon = NB_MONTHS[m[2]!.toLowerCase()] ?? m[2]!;
-    return `${m[1]} ${mon}`;
-  }
-  const ym = /^([a-zæøå]+)\s+(\d{4})$/i.exec(raw.trim());
-  if (ym !== null) {
-    const mon = NB_MONTHS[ym[1]!.toLowerCase()] ?? ym[1]!;
-    return `${mon} ${ym[2]}`;
-  }
-  return raw;
-}
 
 const PATTERNS: readonly PatternRule[] = [
   // --- Shared across specialist pages ---
@@ -98,25 +46,7 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'The invoice series cannot move backwards. Minimum allowed number is $1.',
   },
 
-  // --- /analyse/ dynamic period, comparison, progress & auditor strings ---
-  {
-    pattern:
-      /^Fra (.+?) til (.+?)\. Regnskapet i Myntos dekker ikke hele samme periode året før, så tallene sammenlignes ikke\.$/,
-    replace:
-      'From $1 to $2. The books in Myntos do not cover the entire same period last year, so figures are not compared.',
-  },
-  {
-    pattern: /^Fra (.+?) til (.+?), sammenlignet med (.+?) til (.+?)\.$/,
-    replace: 'From $1 to $2, compared with $3 to $4.',
-  },
-  {
-    pattern: /^Fra (.+?) til (.+?)\.$/,
-    replace: 'From $1 to $2.',
-  },
-  {
-    pattern: /^Fra (.+?) til (.+?)$/,
-    replace: 'From $1 to $2',
-  },
+  // --- Periods and signed checklists ---
   {
     pattern: /^(\d{2}\.\d{2}\.\d{4}|\d{1,2}\.?\s+[A-Za-zæøåÆØÅ]{3,9}\.?\s+\d{4}) til (\d{2}\.\d{2}\.\d{4}|\d{1,2}\.?\s+[A-Za-zæøåÆØÅ]{3,9}\.?\s+\d{4})$/,
     replace: '$1 to $2',
@@ -130,127 +60,6 @@ const PATTERNS: readonly PatternRule[] = [
       /^Status: (.+?) \| OK: (\d+), Avvik: (\d+), Venter: (\d+)(?: \| Signert av (.+))?$/,
     replace: (_m, st, ok, dev, wait, signer) =>
       `Status: ${NB_CHECKLIST_STATUS[st] ?? st} | OK: ${ok}, Deviations: ${dev}, Pending: ${wait}${signer ? ` | Signed by ${signer}` : ''}`,
-  },
-  {
-    pattern:
-      /^KI leser bilagene for å fordele dem etter hva de gjelder\. Siden oppdaterer seg selv\.$/,
-    replace:
-      'AI is reading your vouchers to group them by purpose. The page updates automatically.',
-  },
-  {
-    pattern: /^KI ble slått av underveis, så (.+?) ble stoppet\.$/,
-    replace: 'AI was turned off mid-run, so $1 was stopped.',
-  },
-  {
-    pattern: /^(.+?) kunne ikke fullføres\. Prøv igjen om litt\.$/,
-    replace: '$1 could not be completed. Please try again shortly.',
-  },
-  {
-    pattern:
-      /^Regnskapet i Myntos begynner i (.+?), så månedene før står tomme\. Det siste bilaget er datert (.+?), så månedene etter står tomme til noe er ført\.$/,
-    replace: (_m, startMonth, lastDate) =>
-      `The books in Myntos begin in ${translateNbDatePhrase(startMonth)}, so earlier months are empty. The latest voucher is dated ${lastDate}, so later months stay empty until something is posted.`,
-  },
-  {
-    pattern: /^Regnskapet i Myntos begynner i (.+?), så månedene før står tomme\.$/,
-    replace: (_m, startMonth) =>
-      `The books in Myntos begin in ${translateNbDatePhrase(startMonth)}, so earlier months are empty.`,
-  },
-  {
-    pattern:
-      /^Det siste bilaget er datert (.+?), så månedene etter står tomme til noe er ført\.$/,
-    replace:
-      'The latest voucher is dated $1, so later months stay empty until something is posted.',
-  },
-  {
-    pattern: /^Regnskapet har ingen bilag fra disse datoene\. Det siste bilaget er datert (.+?)\.$/,
-    replace: 'The accounts have no vouchers from these dates. The latest voucher is dated $1.',
-  },
-  {
-    pattern:
-      /^KI leser bilagene for å fordele dem etter hva de gjelder \((.+?) av (.+?)\)\. Siden oppdaterer seg selv\.$/,
-    replace:
-      'AI is reading your vouchers to group them by purpose ($1 of $2). The page updates automatically.',
-  },
-  {
-    pattern: /^(Dyp KI-analyse|KI-revisor): Leser bilagene \((.+?) av (.+?)\)$/,
-    replace: (_m, kind, done, total) =>
-      `${NB_REPORT_KIND[kind] ?? kind}: Reading vouchers (${done} of ${total})`,
-  },
-  {
-    pattern: /^(Dyp KI-analyse|KI-revisor): (.+)$/,
-    replace: (_m, kind, step) => {
-      const enKind = NB_REPORT_KIND[kind] ?? kind;
-      const enStep =
-        step === 'Venter på tur'
-          ? 'Queued'
-          : step === 'Leser bilagene'
-            ? 'Reading vouchers'
-            : step;
-      return `${enKind}: ${enStep}`;
-    },
-  },
-  {
-    pattern: /^(Dyp KI-analyse|KI-revisor) · Laget (.+?) med (.+?) · (.+?) til (.+?)$/,
-    replace: (_m, kind, datePart, level, fromDate, toDate) =>
-      `${NB_REPORT_KIND[kind] ?? kind} · Created ${translateNbDatePhrase(datePart)} with ${NB_LEVEL_LABEL[level] ?? level} · ${fromDate} to ${toDate}`,
-  },
-  {
-    pattern: /^Laget (.+?) med (.+)$/,
-    replace: (_m, datePart, level) =>
-      `Created ${translateNbDatePhrase(datePart)} with ${NB_LEVEL_LABEL[level] ?? level}`,
-  },
-  {
-    pattern: /^Laget før (.+?) nye bilag(\.?)$/,
-    replace: 'Created before $1 new vouchers$2',
-  },
-  {
-    pattern: /^Viktig \((\d+)\)$/,
-    replace: 'Important ($1)',
-  },
-  {
-    pattern: /^Se på \((\d+)\)$/,
-    replace: 'Review ($1)',
-  },
-  {
-    pattern: /^Trolig i orden \((\d+)\)$/,
-    replace: 'Likely fine ($1)',
-  },
-  {
-    pattern: /^Avvist \((\d+)\)$/,
-    replace: 'Dismissed ($1)',
-  },
-  {
-    pattern: /^Merknad: (.+)$/,
-    replace: 'Note: $1',
-  },
-  {
-    pattern: /^([+−-]\d[\d\s\u00a0]*?)\s*%\s+fra samme tid i fjor$/,
-    replace: '$1% vs same time last year',
-  },
-  {
-    pattern: /^([+−-]\d[\d\s\u00a0]*?)\s*%\s+fra samme tid året før$/,
-    replace: '$1% vs same time the prior year',
-  },
-  {
-    pattern: /^([+−-]\d[\d\s\u00a0]*?)\s*%\s+fra (\d{4})$/,
-    replace: '$1% vs $2',
-  },
-  {
-    pattern: /^([+−-](?:NOK\s+)?\d[\d\s\u00a0,.]*?)(?:\s*kr)?\s+fra samme tid i fjor$/,
-    replace: (_m, amt) => `${amt.includes('NOK') ? amt : `NOK ${amt}`} vs same time last year`,
-  },
-  {
-    pattern: /^([+−-](?:NOK\s+)?\d[\d\s\u00a0,.]*?)(?:\s*kr)?\s+fra samme tid året før$/,
-    replace: (_m, amt) => `${amt.includes('NOK') ? amt : `NOK ${amt}`} vs same time the prior year`,
-  },
-  {
-    pattern: /^([+−-](?:NOK\s+)?\d[\d\s\u00a0,.]*?)(?:\s*kr)?\s+fra (\d{4})$/,
-    replace: (_m, amt, yr) => `${amt.includes('NOK') ? amt : `NOK ${amt}`} vs ${yr}`,
-  },
-  {
-    pattern: /^Omtrent som i (\d{4})$/,
-    replace: 'About the same as in $1',
   },
 
   // --- /ki/ chat dynamic labels & action cards ---
@@ -365,17 +174,6 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Varemottak registrert på IO-(\S+) \((\d+) lagerbevegelser\)\.$/,
     replace: 'Goods receipt recorded for PO-$1 ($2 stock movements).',
-  },
-  {
-    pattern:
-      /^Bokført verdi: (.+?) \| Talt verdi: (.+?) \| Avvik: (.+?)\. Bokført i regnskapet som bilag (.+?) #(.+?)\.$/,
-    replace:
-      'Book value: $1 | Counted value: $2 | Variance: $3. Posted to the ledger as voucher $4 #$5.',
-  },
-  {
-    pattern:
-      /^Bokført verdi: (.+?) \| Talt verdi: (.+?) \| Avvik: (.+?)\. Ingen regnskapsføring opprettet\.$/,
-    replace: 'Book value: $1 | Counted value: $2 | Variance: $3. No accounting entry created.',
   },
 
   // --- /avtaler/ dynamic contract alerts, KPI rent adjustment & checklist status ---
@@ -590,20 +388,6 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^Rad (\d+): (.+)$/,
     replace: 'Row $1: $2',
   },
-  // --- /lager/ stocktake result summary ---
-  {
-    pattern:
-      /^Bokført verdi: (.+?) \| Talt verdi: (.+?) \| Avvik: (.+?)\.(?: (Bokført i regnskapet som bilag (\S+) #(\S+)\.|Ingen regnskapsføring opprettet\.))?$/,
-    replace: (_m, book: string, counted: string, variance: string, note?: string, jid?: string, vno?: string) => {
-      const enNote =
-        note === 'Ingen regnskapsføring opprettet.'
-          ? ' No accounting entry created.'
-          : jid !== undefined
-            ? ` Posted to the ledger as voucher ${jid} #${vno ?? ''}.`
-            : '';
-      return `Book value: ${book} | Counted value: ${counted} | Variance: ${variance}.${enNote}`;
-    },
-  },
 ];
 
 const EXACT: Record<string, string> = {
@@ -612,102 +396,80 @@ const EXACT: Record<string, string> = {
   Post: 'Line item',
   'Mva.': 'VAT',
 
-  // --- /analyse/ ---
-  'Henter analysen …': 'Loading analysis …',
-  'I år': 'This year',
-  'Siste 12 måneder': 'Last 12 months',
+  // --- /analyse/ (the scripts carry their own English) ---
+  'Analyse | Myntos': 'Analysis | Myntos',
+  'Spør KI om grafer og tall, kjør dyp analyse og KI-revisor, og følg nøkkeltallene i Myntos.':
+    'Ask AI for charts and figures, run deep analysis and AI auditor, and track key figures in Myntos.',
+  'Spør regnskapet i Myntos om inntekter, kostnader, leverandører og prosjekter, og se bilagene bak svaret.':
+    'Ask your accounts in Myntos about revenue, expenses, suppliers and projects, and see the vouchers behind the answer.',
+  'Lag grafer og spør KI om regnskapet': 'Create charts and ask AI about your books',
+  'Be om en graf over lønn, kostnader, leverandører eller utvikling over tid, og fortsett samtalen videre.':
+    'Ask for a chart of payroll, expenses, suppliers or trends over time, and continue the conversation.',
+  'Spør om en graf eller regnskapet, f.eks. «Vis meg en graf over lønn i år»':
+    'Ask for a chart or about your books, e.g. "Show me a graph of payroll this year"',
+  'Ny samtale': 'New chat',
+  'Spør regnskapet om noe': 'Ask your accounts something',
+  'Spør om tall, eller skriv «Lag en faktura til …»': 'Ask about figures, or write "Make an invoice to …"',
+  'Dyp analyse og KI-revisor': 'Deep analysis and AI auditor',
+  'Grundige gjennomganger av en valgt periode eller hele regnskapet.':
+    'Thorough reviews of a chosen period or your entire accounting history.',
+  Nøkkeltall: 'Key figures',
+  'Standardgrafer og hovedtall direkte fra bokførte bilag.':
+    'Standard charts and headline figures directly from posted vouchers.',
+  'All tid': 'All time',
+  Fordeling: 'Breakdown',
+  'Fordeling for kostnader eller inntekter': 'Breakdown for expenses or revenue',
+  'Endre temaene': 'Change the topics',
+  'Hittil i år': 'Year to date',
   'I fjor': 'Last year',
-  'Eldre år': 'Earlier years',
-  'Sammenlign med året før': 'Compare with the previous year',
-  'Slik bruker Myntos KI': 'How Myntos uses AI',
-  'Tallene er fra regnskapet, ikke fra banken, så de kan avvike fra «Inn i år» på':
-    'These figures come from the accounting ledger, not your bank account, so they may differ from "In this year" on the',
-  oversikten: 'overview',
+  'Siste 12 måneder': 'Last 12 months',
+  'Egne datoer': 'Own dates',
+  'Hele år': 'Whole years',
+  'Finn leverandør, kunde, prosjekt, konto eller et ord':
+    'Find a supplier, customer, project, account or word',
   'Ingen bilag i perioden': 'No vouchers in this period',
-  'Gå dypere': 'Go deeper',
-  'Bruk KI til å se nærmere på tallene eller gå gjennom bilagene i valgt periode.':
-    'Use AI to look closer at the numbers or review the vouchers in the selected period.',
-  'KI er slått av for dette selskapet.': 'AI is turned off for this company.',
-  'Slå på KI': 'Turn on AI',
-  'Ser etter mønstre, faste kostnader, endringer og hva det kan være verdt å følge opp.':
-    'Looks for patterns, recurring expenses, changes, and items worth following up.',
-  'Går gjennom bilag og tall for manglende dokumentasjon, mulige dobbeltføringer, mva-feil og andre funn å se på.':
-    'Reviews vouchers and figures for missing documentation, possible duplicate entries, VAT errors, and other findings to inspect.',
-  'Gjenbruker det som allerede er lest. Samme uendrede periode og nivå koster ingenting på nytt.':
-    'Reuses what has already been read. Running the same unchanged period and level again costs nothing extra.',
-  'Dette er en KI-gjennomgang av regnskapet, ikke revisjon etter revisorloven. Den kan ta feil, og den endrer ingenting i regnskapet.':
-    'This is an AI review of your books, not a statutory audit under the Norwegian Auditors Act. It can make mistakes, and it never changes anything in your accounts.',
-  'Du kan lukke siden. Analysen blir liggende her.':
-    'You can close this page. The analysis will stay here.',
-  'Tidligere analyser': 'Previous analyses',
-  'Ingen inntekter eller kostnader er ført ennå.': 'No revenue or expenses have been posted yet.',
-  'Når det er ført bilag, ser du her hva selskapet tjener og bruker, måned for måned. Det første bilaget fører du under':
-    'Once vouchers have been posted, you will see what the company earns and spends here, month by month. You can post your first voucher under',
+  'Hva gikk pengene til?': 'Where did the money go?',
+  'Kostnader eller inntekter': 'Expenses or revenue',
+  'Fordelt på': 'Split by',
+  'Linjene bak tallene': 'The lines behind the figures',
+  Hva: 'What',
+  'Slik er tallene regnet': 'How the figures are worked out',
+  'Ingen inntekter eller kostnader er ført ennå': 'No revenue or expenses have been posted yet',
+  'Når det første bilaget er ført, kan du spørre KI om grafer og tall, kjøre dyp analyse og følge nøkkeltallene her.':
+    'Once the first voucher is posted, you can ask AI for charts and figures, run deep analysis and follow your key figures here.',
+  'Når det første bilaget er ført, kan du spørre om det her: hva dere tjener, hva pengene går til, og hvem dere kjøper fra.':
+    'Once the first voucher is posted, you can ask about it here: what you earn, where the money goes, and who you buy from.',
+  'Før det første bilaget': 'Post the first voucher',
+  'Verdt en titt': 'Worth a look',
+  'Ting i perioden som et menneske bør avgjøre. Ingenting endres før du sier det.':
+    'Things in the period that a person should decide. Nothing changes until you say so.',
+  'La KI se nærmere på det': 'Let AI take a closer look',
+  'Bare de som kan føre bilag, kan starte en ny gjennomgang.':
+    'Only people who can post vouchers can start a new review.',
+  'Ser etter mønstre, faste kostnader og endringer i perioden, og sier hva som kan være verdt å følge opp.':
+    'Looks for patterns, recurring expenses and changes in the period, and says what may be worth following up.',
+  'Går gjennom regnskapet område for område, og viser hva som er kontrollert, hva dere bør se på, og hva den ikke kunne kontrollere.':
+    'Goes through the accounts area by area, and shows what was checked, what you should look at, and what it could not check.',
+  // The disclaimer under it uses the Norwegian name, so both are shown.
+  'KI-revisor': 'AI auditor (KI-revisor)',
+  'Den endrer ingenting i regnskapet.': 'It changes nothing in your accounts.',
+  'Start dyp analyse': 'Start deep analysis',
+  'Start KI-revisor': 'Start AI auditor',
+  'Du kan lukke siden. Rapporten blir liggende her.':
+    'You can close the page. The report will be waiting here.',
+  'Det som er lest før, brukes om igjen.': 'What has been read before is used again.',
+  'Slik bruker Myntos KI': 'How Myntos uses AI',
+  'Ferdige rapporter': 'Finished reports',
   'Lagrede KI-analyser': 'Saved AI analyses',
-  'Sletter alle lagrede bilagsoppsummeringer, merker, dype analyser, KI-revisor-rapporter, avviste funn og kjøringer for selskapet. Pågående analyser stoppes først. Regnskapet og bilagene røres ikke.':
-    'Deletes all saved voucher summaries, tags, deep analyses, AI auditor reports, dismissed findings, and runs for this company. Any running analyses are stopped first. Your accounts and vouchers are not affected.',
-  'Slett KI-analysene': 'Delete AI analyses',
-  'Er du sikker på at du vil slette alle lagrede KI-analyser for dette selskapet? Dette kan ikke angres, men selve regnskapet endres ikke.':
-    'Are you sure you want to delete all saved AI analyses for this company? This cannot be undone, but your actual accounts will not be changed.',
-  // Dynamic /analyse/ strings
-  'Alle lagrede KI-analyser er slettet. Regnskapet er uendret. Så lenge KI er på, leses bilagene på nytt neste gang du åpner Analyse.':
-    'All saved AI analyses have been deleted. Your accounts are unchanged. While AI is turned on, vouchers will be read again the next time you open Analysis.',
-  'Alle lagrede KI-analyser er slettet. Regnskapet er uendret.':
-    'All saved AI analyses have been deleted. Your accounts are unchanged.',
-  'Det var ingen lagrede KI-analyser å slette.': 'There were no saved AI analyses to delete.',
-  'Vi fikk ikke slettet KI-analysene.': 'We could not delete the AI analyses.',
-  'Du har ikke tilgang til å lese regnskapet.': 'You do not have access to view the accounts.',
-  'Forslag å se nærmere på': 'Suggestions to look into',
-  'Henter rapport …': 'Loading report …',
-  'Ingen funn å følge opp i denne perioden.': 'No findings to follow up in this period.',
-  'Bilag:': 'Vouchers:',
-  'Med KI på fordeler Myntos kostnadene etter hva de gjelder, ikke bare etter konto.':
-    'With AI enabled, Myntos groups expenses by what they are for, not just by account.',
-  'Vi fikk ikke avvist funnet. Prøv igjen.': 'We could not dismiss the finding. Please try again.',
-  'Vi fikk ikke angret avvisningen.': 'We could not undo the dismissal.',
-  'Vi fikk ikke startet KI-revisor. Prøv igjen.': 'We could not start AI auditor. Please try again.',
-  'Vi fikk ikke startet analysen. Prøv igjen.': 'We could not start the analysis. Please try again.',
-  'Vi fikk ikke hentet analysen.': 'We could not load the analysis.',
-  'Vi fikk ikke hentet rapporten.': 'We could not load the report.',
-  'Vi fikk ikke avbrutt gjennomgangen.': 'We could not cancel the review.',
-  'Vi fikk ikke avbrutt analysen.': 'We could not cancel the analysis.',
-  'Se KI-planene': 'View AI plans',
-  'Du kan lukke siden. Gjennomgangen blir liggende her.':
-    'You can close this page. The review will stay here.',
-  'Gjennomgangen ble avbrutt.': 'The review was cancelled.',
-  'Analysen ble avbrutt.': 'The analysis was cancelled.',
-  'KI ble slått av underveis, så gjennomgangen ble stoppet.':
-    'AI was turned off mid-run, so the review was stopped.',
-  'KI ble slått av underveis, så analysen ble stoppet.':
-    'AI was turned off mid-run, so the analysis was stopped.',
-  'Løynd svarte ikke akkurat nå. Prøv igjen om litt.':
-    'Løynd did not respond right now. Please try again shortly.',
-  'Gjennomgangen kunne ikke fullføres. Prøv igjen om litt.':
-    'The review could not be completed. Please try again shortly.',
-  'Analysen kunne ikke fullføres. Prøv igjen om litt.':
-    'The analysis could not be completed. Please try again shortly.',
-  'KI-observasjon': 'AI observation',
-  'Forslag:': 'Suggestion:',
-  'Dette er riktig': 'This is correct',
-  'Valgfri merknad (for eksempel: kvittering i perm)':
-    'Optional note (for example: receipt filed in binder)',
-  'Valgfri merknad': 'Optional note',
-  Angre: 'Undo',
-  'Lag ny': 'Run new',
-  'Venter på tur': 'Queued',
-  'Leser bilagene': 'Reading vouchers',
-  'Fordelt etter hva bilagene gjelder, lest av KI.':
-    'Grouped by what the vouchers are for, as read by AI.',
-  'KI leser bilagene for å fordele dem etter hva de gjelder. Siden oppdaterer seg selv.':
-    'AI is reading your vouchers to group them by purpose. The page updates automatically.',
-  'Laget før 1 nytt bilag': 'Created before 1 new voucher',
-  'Laget før 1 nytt bilag.': 'Created before 1 new voucher.',
-  'Omtrent som samme tid i fjor': 'About the same as this time last year',
-  'Omtrent som samme tid året før': 'About the same as the same time the prior year',
+  'Du kan slette alt KI har lagret om selskapet: det som er lest på dokumentene, merker, rapporter og det dere har markert som riktig. Regnskapet og bilagene røres ikke.':
+    'You can delete everything AI has saved about the company: what was read on the documents, tags, reports, and what you have marked as correct. The accounts and the vouchers are not touched.',
+  'Slett KI-analysene': 'Delete the AI analyses',
+  'Sikker? Det kan ikke angres, men regnskapet er uendret.':
+    'Are you sure? It cannot be undone, but the accounts stay as they are.',
+  'Ja, slett alt': 'Yes, delete everything',
 
   // --- /ki/ ---
   'KI-chat': 'AI chat',
-  'Åpner KI-chat …': 'Opening AI chat …',
   'Tidligere samtaler': 'Previous conversations',
   '+ Ny samtale': '+ New conversation',
   'Ingen lagrede samtaler ennå.': 'No saved conversations yet.',
@@ -746,18 +508,15 @@ const EXACT: Record<string, string> = {
     'Create or select a company before using AI chat.',
   'Svarer …': 'Replying …',
   'Slett samtale': 'Delete conversation',
-  'Leser regnskapet …': 'Reading the accounts …',
   'Forslag – krever bekreftelse': 'Proposal – requires confirmation',
   Fakturautkast: 'Invoice draft',
   Tilbudsutkast: 'Quote draft',
   'Kontantstrøm-bilag': 'Cash flow voucher',
   'Reversering av bilag': 'Voucher reversal',
   'Bekreft og opprett utkast': 'Confirm and create draft',
-  'Bekreft og bokfør': 'Confirm and post',
   'Bekreft og reverser': 'Confirm and reverse',
   'Godkjenn og utfør': 'Approve and execute',
   'Godkjent og utført': 'Approved and executed',
-  'Reverserer …': 'Reversing …',
   'Utfører …': 'Executing …',
   'Åpne fakturautkast': 'Open invoice draft',
   'Åpne tilbudsutkast': 'Open quote draft',
@@ -792,7 +551,6 @@ const EXACT: Record<string, string> = {
   '+ Ny mulighet': '+ New opportunity',
   'Ny salgsmulighet': 'New sales opportunity',
   'F.eks. Årsavtale rådgivning': 'E.g. Annual advisory contract',
-  'Kunde eller leverandør': 'Customer or supplier',
   Kontaktperson: 'Contact person',
   Kontaktet: 'Contacted',
   'Tilbud sendt': 'Quote sent',
@@ -805,7 +563,6 @@ const EXACT: Record<string, string> = {
   'Knytt til tilbud (valgfritt)': 'Link to quote (optional)',
   'Kort bakgrunn eller neste steg': 'Brief background or next step',
   'Lagre salgsmulighet': 'Save opportunity',
-  Kontaktpersoner: 'Contacts',
   'Filtrer kontakter på part': 'Filter contacts by party',
   'Søk på navn, e-post eller telefon …': 'Search by name, email, or phone …',
   'Søk i kontaktpersoner': 'Search contacts',
@@ -913,9 +670,12 @@ const EXACT: Record<string, string> = {
   'Bekreft varemottak': 'Confirm goods receipt',
   Forventet: 'Expected',
   'Ingen innkjøpsordrer opprettet ennå.': 'No purchase orders created yet.',
-  'Varetelling og bokføring (1460 / 4300)': 'Stocktake & ledger posting (1460 / 4300)',
-  'Registrer fysisk talt beholdning mot bokført lager. Avvik lagres som varetellingsbevegelser og kan bokføres direkte som balansert bilag mellom 1460 Varelager og 4300 Varekostnad i journalen LAGER.':
-    'Record physically counted stock against book inventory. Variances are saved as stocktake movements and can be posted directly as a balanced journal entry between 1460 Inventory and 4300 Cost of goods sold in the LAGER journal.',
+  'Tell varene og skriv inn antallet. Myntos lagrer hele tellelisten, også når alt stemmer, og kan bokføre endringen mellom 1460 Varelager og 4300 Innkjøp av varer.':
+    'Count the items and enter the quantities. Myntos keeps the whole count list, also when everything matches, and can post the change between 1460 Inventory and 4300 Purchases of goods.',
+  'Konto 1460 stemmer ikke med lageret': 'Account 1460 does not match the stock',
+  'Lagre tellingen uten å bokføre': 'Save the count without posting',
+  'Juster konto 1460 til lagerverdien': 'Adjust account 1460 to the stock value',
+  'Tidligere tellinger': 'Earlier counts',
   Telledato: 'Count date',
   'Varetelling 31.12': 'Stocktake 31 Dec',
   'Fyll inn fra lagerbeholdning': 'Pre-fill from current stock',
@@ -932,7 +692,6 @@ const EXACT: Record<string, string> = {
   'Velg leverandør …': 'Select supplier …',
   'Valgfritt produkt …': 'Optional product …',
   Varebeskrivelse: 'Item description',
-  'Talt antall': 'Counted qty',
   'Tomt på lager': 'Out of stock',
   'På lager': 'In stock',
   'Delvis mottatt': 'Partially received',
@@ -947,14 +706,11 @@ const EXACT: Record<string, string> = {
   Justering: 'Adjustment',
   Varetelling: 'Stocktake',
   Overføring: 'Transfer',
-  'Ingen regnskapsføring opprettet.': 'No accounting entry created.',
   'Lagerinnstillinger er lagret.': 'Inventory settings saved.',
   'Lagerbevegelse er registrert.': 'Stock movement recorded.',
   'Overføring mellom lagersteder er registrert.': 'Transfer between warehouses recorded.',
-  'Varetellingen er fullført.': 'Stocktake completed.',
   'Opprett minst ett lagersted før du laster ned plukkliste.':
     'Create at least one warehouse before downloading a pick list.',
-  'Kunne ikke fullføre varetelling.': 'Could not complete stocktake.',
   'Kunne ikke hente lagerdata.': 'Could not load inventory data.',
   'Kunne ikke kansellere.': 'Could not cancel.',
   'Kunne ikke lagre innstillinger.': 'Could not save settings.',
@@ -990,7 +746,6 @@ const EXACT: Record<string, string> = {
   'Fornyes automatisk dersom avtalen ikke sies opp før fristen':
     'Automatically renews unless terminated before the notice deadline',
   'Lagre avtale': 'Save contract',
-  Avtale: 'Contract',
   'Årlig verdi': 'Annual value',
   'Ingen avtaler registrert ennå.': 'No contracts registered yet.',
   Utleieregister: 'Lease register',
@@ -1040,10 +795,8 @@ const EXACT: Record<string, string> = {
   'Ingen kontrollskjemaer opprettet ennå.': 'No checklists created yet.',
   // Dynamic /avtaler/ strings
   Husleie: 'Property lease',
-  Forsikring: 'Insurance',
   'Lisens / IT': 'Licence / IT',
   'Finans / lån': 'Finance / loan',
-  Annet: 'Other',
   'Utløper snart': 'Expiring soon',
   Oppsagt: 'Terminated',
   Utløpt: 'Expired',
@@ -1429,7 +1182,6 @@ const EXACT: Record<string, string> = {
   'Status for selvstendig årsoppgjør': 'Standalone year-end status',
   'Bruk Myntos gratis som rent årsoppgjørsprogram: importer SAF-T fra ditt nåværende system, avslutt året og lever skattemelding, årsregnskap og RF-1086.':
     'Use Myntos for free as a standalone year-end tool: import SAF-T from your current system, close the year, and file your tax return, annual accounts, and RF-1086.',
-  'Oppdater status': 'Refresh status',
   'Importer produkter fra CSV': 'Import products from CSV',
   'Støtter UTF-8 og Windows-1252 med semikolon eller komma (varenr, navn, enhet, pris, kostpris, mva, salgskonto).':
     'Supports UTF-8 and Windows-1252 with semicolon or comma delimiters (sku, name, unit, price, cost price, VAT, revenue account).',
@@ -1447,13 +1199,11 @@ const EXACT: Record<string, string> = {
   'Fortsett nummerserien fra ditt gamle program uten hull (bokføringsforskriften § 5-1-3). Serien kan bare flyttes fremover. Du finner den samme innstillingen under':
     'Continue the invoice number sequence from your previous program without gaps (Bookkeeping Regulations § 5-1-3). The sequence can only move forward. You can also find the same setting under',
   'Faktura → Innstillinger': 'Invoices → Settings',
-  Nummerformat: 'Number format',
   'Årstall og løpenummer (f.eks. 2026-0001)': 'Year and sequence number (e.g. 2026-0001)',
   'Fortløpende nummer (f.eks. 1051)': 'Continuous sequence (e.g. 1051)',
   'Fakturanummeret er for høyt.': 'The invoice number is too high.',
   'Fortsett nummerserien fra ditt gamle program uten hull (bokføringsforskriften § 5-1-3). Serien kan bare flyttes fremover.':
     'Continue the invoice number sequence from your previous program without gaps (Bookkeeping Regulations § 5-1-3). The sequence can only move forward.',
-  'Neste fakturanummer': 'Next invoice number',
   'F.eks. 1051': 'E.g. 1051',
   'Oppdater startnummer': 'Update starting number',
   'Importer og match bilagsvedlegg (ZIP)': 'Import & match voucher attachments (ZIP)',

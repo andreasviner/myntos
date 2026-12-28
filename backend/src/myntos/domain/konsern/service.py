@@ -272,7 +272,7 @@ async def list_groups(
         # sibling companies its person keeps in the same corporate group.
         member_ids = {cid for cid in member_ids if cid == pinned_company_id}
     # Only expose names/orgnrs of open member companies the caller actually has access to.
-    names_by_id: dict[int, tuple[str, str]] = {}
+    names_by_id: dict[int, tuple[str, str | None]] = {}
     if member_ids:
         rows = (
             await db.execute(
@@ -287,7 +287,10 @@ async def list_groups(
         ).all()
         for cid, cname, corgnr, role in rows:
             if has_permission(role, Permission.LEDGER_READ):
-                names_by_id[int(cid)] = (str(cname), str(corgnr))
+                names_by_id[int(cid)] = (
+                    str(cname),
+                    str(corgnr) if corgnr is not None else None,
+                )
 
     views: list[GroupView] = []
     for g in groups:
@@ -297,9 +300,9 @@ async def list_groups(
                 group_id=g.id,
                 member_company_id=m.member_company_id,
                 member_company_name=names_by_id.get(
-                    m.member_company_id, ("Uautorisert selskap", "")
+                    m.member_company_id, ("Uautorisert selskap", None)
                 )[0],
-                member_orgnr=names_by_id.get(m.member_company_id, ("", ""))[1],
+                member_orgnr=names_by_id.get(m.member_company_id, ("", None))[1],
                 ownership_percent=m.ownership_percent,
                 role=m.role,
             )

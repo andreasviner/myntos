@@ -17,7 +17,7 @@ bokkeeping law is a hard constraint, not a feature area.
 | [docs/agents/README.md](docs/agents/README.md) | **Writing or changing a skill or a help article**, which every route and every page change needs. The two halves of what agents read, the areas and their order, the exact shape of each file |
 | [docs/landbruk.md](docs/landbruk.md) | Anything with `segment="landbruk"`, `company.landbruk` or a farm account or category, and any other industry add-on. Myntos is for everyone: an industry gets an add-on, never a different product. The farm VAT rates, why a settlement from Tine is a sale, and the farm's list of what is built and what the law still requires |
 | [docs/anlegg.md](docs/anlegg.md) | Anything about driftsmidler, the anleggsregister, saldoavskrivning or the `AVSKR` journal. The rates are a year's, the saldo is derived and never stored, and the books follow the tax figures |
-| `myntos-ki` (private sibling repo, if present) | Anything about built-in KI chat/skills/actions, `/analyse/`, «Dyp KI-analyse», «KI-revisor», `ki_mail`, `ki_questions`, document/invoice AI extraction, Løynd/Vertex/Mollie, `/drift/` operator stats, or the `myntos.plugins` hook implementation (`myntos-ki/docs/analyse.md`, `myntos-ki/docs/ki-testing.md`). Core hooks live in `backend/src/myntos/ext.py` |
+| `myntos-ki` (private sibling repo, if present) | Anything about built-in KI chat/skills/actions, `/analyse/`, «Dyp analyse», «KI-revisor», `ki_mail`, `ki_questions`, document/invoice AI extraction, Løynd/Vertex/Mollie, `/drift/` operator stats, or the `myntos.plugins` hook implementation (`myntos-ki/docs/analyse.md`, `myntos-ki/docs/ki-testing.md`). Core hooks live in `backend/src/myntos/ext.py` |
 | [docs/gdpr.md](docs/gdpr.md) | Account deletion, deleting a company, the session list, or any column that points at `app_user`. What is the person's to erase and what is the books' to keep, why a deleted bookkeeper leaves a tombstone with their name, and why a deleted company's books stay locked for five years before the purge |
 | [docs/data-sharing.md](docs/data-sharing.md) | `Company.data_sharing`, the «Del data for å forbedre Myntos» choice, `/datadeling/`, and **anything that collects data from companies to improve Myntos**. Nothing by default; what a level covers may only narrow without asking again; the top level is the bilag as they are, in red |
 | [docs/feedback.md](docs/feedback.md) | The feedback box (`/tilbakemelding/`, `/api/v1/tilbakemeldinger`) and anything that might log, store or mail who sent it. Anonymous by construction: four things keep it so, and the access log is one of them |
@@ -181,6 +181,18 @@ bokkeeping law is a hard constraint, not a feature area.
     prompt (`SuggestionOption` with `action`, `type_code`, `tax_code`,
     `account_number`, `collapse_composite`, `navigate_href`, or invoice
     `clarifications`) so the user can pick the lawful option in one click.
+
+13. **Integrations are capabilities, not names.** Code outside a provider's own
+    adapter never tests for, imports, or lists one provider. It asks the
+    registry (`list_adapters()`), the category (`ConnectorCategory.BANK`), a
+    flag on the manifest, or one shared function for the question at hand
+    («which bank data does this account have?»). Names, setup links, and lists
+    shown to users come from the registry or are worded generally. The test is
+    that the next bank or shop takes one adapter and one registration line, and
+    then works everywhere the existing ones do. When a feature seems to need
+    `if provider == "x"`, the adapter interface is missing a capability: add it
+    there. A name belongs in the provider's own adapter, its tests, its help
+    article, and search synonyms.
 
 ## Checks before you call something done
 

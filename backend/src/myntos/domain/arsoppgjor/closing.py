@@ -61,18 +61,17 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from myntos.core.clock import utc_now
 from myntos.domain.arsoppgjor import accounts as _acc
 from myntos.domain.arsoppgjor import opening
+from myntos.domain.arsoppgjor._reopening import list_years as _list_years_impl
+from myntos.domain.arsoppgjor._reopening import reopen_year as reopen_year
+from myntos.domain.arsoppgjor._years import require_financial_year as _financial_year
 from myntos.domain.arsoppgjor.errors import (
-    FinancialYearNotFoundError,
-    ReopeningReasonRequiredError,
     YearNotClosableError,
-    YearNotReopenableError,
 )
 from myntos.domain.arsoppgjor.findings import Finding, blocking, feil, merknad
 from myntos.domain.arsoppgjor.models import FinancialYearEvent, YearAction
@@ -210,17 +209,6 @@ async def _net_by_account(
         number: Decimal(str(debit)) - Decimal(str(credit))
         for number, debit, credit in await db.execute(query)
     }
-
-
-async def _financial_year(db: AsyncSession, company: Company, year: int) -> FinancialYear:
-    found = await db.scalar(
-        select(FinancialYear).where(
-            FinancialYear.company_id == company.id, FinancialYear.year == year
-        )
-    )
-    if found is None:
-        raise FinancialYearNotFoundError(f"selskapet har ikke noe regnskapsår {year} i Myntos")
-    return found
 
 
 async def _unsettled_terms(db: AsyncSession, company: Company, year: int) -> list[str]:
@@ -823,7 +811,10 @@ async def close_year(
     recognize_deferred_tax_asset: bool = False,
     created_by_user_id: int | None = None,
 ) -> tuple[ClosingPlan, list[Transaction]]:
-    """Post the live-recomputed plan under a FinancialYear lock, lock the year, and open next."""
+    """Post the live-recomputed plan under a company lock, lock the year, and open next."""
+    # Serialize close/reopen across years for this company so concurrent close or
+    # reopen operations on adjacent years cannot race with prior/later year checks.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     await db.execute(
         select(FinancialYear.id)
         .where(FinancialYear.company_id == company.id, FinancialYear.year == year)
@@ -894,129 +885,8 @@ async def close_year(
     return plan, posted
 
 
-# --- Reopening -----------------------------------------------------------------------
-
-
-async def reopen_year(
-    db: AsyncSession,
-    *,
-    company: Company,
-    year: int,
-    reason: str,
-    confirmed: bool,
-    created_by_user_id: int | None = None,
-) -> list[Transaction]:
-    """Unlock a closed year by reversing its closing, and say who and why."""
-    financial_year = await _financial_year(db, company, year)
-    if financial_year.closed_at is None:
-        raise YearNotReopenableError(f"regnskapsåret {year} er ikke avsluttet")
-    later_closed = await db.scalar(
-        select(func.min(FinancialYear.year)).where(
-            FinancialYear.company_id == company.id,
-            FinancialYear.year > year,
-            FinancialYear.closed_at.is_not(None),
-        )
-    )
-    if later_closed is not None:
-        raise YearNotReopenableError(
-            f"regnskapsåret {int(later_closed)} er avsluttet og bygger på {year}. "
-            f"Gjenåpne {int(later_closed)} først"
-        )
-    cleaned = reason.strip()
-    if len(cleaned) < 10 or not confirmed:
-        raise ReopeningReasonRequiredError(
-            "gjenåpning av et avsluttet år krever en begrunnelse og en bekreftelse på at "
-            "årsregnskapet ikke er fastsatt. Er det fastsatt, rettes feilen i inneværende år"
-        )
-
-    reversal = aliased(Transaction, name="closing_reversal")
-    standing = list(
-        await db.scalars(
-            select(Transaction.id)
-            .join(Journal, Journal.id == Transaction.journal_id)
-            .where(
-                Journal.company_id == company.id,
-                Journal.journal_id == CLOSING_JOURNAL_ID,
-                Transaction.financial_year == year,
-                Transaction.posted_at.is_not(None),
-                Transaction.reverses_transaction_pk.is_(None),
-                ~select(reversal.id)
-                .where(reversal.reverses_transaction_pk == Transaction.id)
-                .exists(),
-            )
-            .order_by(
-                # The disposition first, then the tax: undone in the opposite
-                # order of the doing, so the voucher numbers read as a story.
-                case((Transaction.voucher_type == DISPOSITION_VOUCHER_TYPE, 0), else_=1),
-                Transaction.id.desc(),
-            )
-        )
-    )
-    originals = [
-        await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
-        for voucher_pk in standing
-    ]
-    for original in originals:
-        await period_locks.require_period_open(db, company=company, on=original.gl_posting_date)
-
-    financial_year.closed_at = None
-    await db.flush()
-
-    reversals: list[Transaction] = []
-    for original in originals:
-        undone = posting.build_reversal(
-            original,
-            transaction_id=await ledger_service._next_voucher_number(db, original.journal_id, year),
-            gl_posting_date=original.gl_posting_date,
-            period=original.period,
-            financial_year=year,
-            description=f"Gjenåpning {year}: reversering av {original.transaction_id}",
-        )
-        undone.reverses_transaction_pk = original.id
-        undone.created_by_user_id = created_by_user_id
-        posting.post(undone)
-        db.add(undone)
-        await db.flush()
-        reversals.append(undone)
-
-    db.add(
-        FinancialYearEvent(
-            company_id=company.id,
-            financial_year=year,
-            action=YearAction.GJENAPNET.value,
-            user_id=created_by_user_id,
-            reason=cleaned[:1000],
-        )
-    )
-    await db.flush()
-    return reversals
-
-
-# --- The years ------------------------------------------------------------------------
+# --- Reopening & years (implemented in _reopening.py) --------------------------------
 
 
 async def list_years(db: AsyncSession, *, company: Company) -> list[YearStatus]:
-    years = list(
-        await db.scalars(
-            select(FinancialYear)
-            .where(FinancialYear.company_id == company.id)
-            .order_by(FinancialYear.year)
-        )
-    )
-    events = list(
-        await db.scalars(
-            select(FinancialYearEvent)
-            .where(FinancialYearEvent.company_id == company.id)
-            .order_by(FinancialYearEvent.id)
-        )
-    )
-    return [
-        YearStatus(
-            year=fy.year,
-            start_date=fy.start_date,
-            end_date=fy.end_date,
-            closed_at=fy.closed_at,
-            events=[e for e in events if e.financial_year == fy.year],
-        )
-        for fy in years
-    ]
+    return await _list_years_impl(db, company=company)  # type: ignore[return-value]

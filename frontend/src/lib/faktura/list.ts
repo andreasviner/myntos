@@ -347,6 +347,7 @@ export function render(ctx: FakturaContext, allDocs: Faktura[]): void {
     actions.className = 'row-actions';
     const shortcuts = listRowShortcuts(item, {
       mayWrite: ctx.state.mayWrite,
+      mayWriteBooks: ctx.state.mayWriteBooks,
       canSendEhf: sendable(item, ctx.state.peppol),
     });
     for (const shortcut of shortcuts) {

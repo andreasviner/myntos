@@ -1,0 +1,817 @@
+/* --------------------------------------------------------------------------
+   Mynt i arbeid på analysesiden (lib/analyse_mynt_art.ts): forstørrelsesglasset
+   til Dyp analyse og regnskapsboken til KI-revisor.
+
+   Tegningen står i hvilestillingen sin. Hvor langt hver del må flytte seg til de
+   andre stillingene, kommer som egenskaper på selve tegningen, så her står bare
+   når det skjer. Hver runde starter og slutter i hvilestillingen.
+
+   `data-mynt` på elementet rundt velger mellom «rolig» (standard) og «arbeider».
+   ----------------------------------------------------------------------- */
+
+/* Utenfor skjermen tegnes han ikke, og da står også bevegelsen stille. Størrelsen
+   er gitt her, så siden ikke hopper når han kommer til syne. */
+.analyse-mynt {
+  width: 100%;
+  aspect-ratio: 208 / 172;
+  content-visibility: auto;
+}
+
+.analyse-mynt .mynt-blikk,
+.analyse-mynt .bok-linje {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.analyse-mynt .bok-linje {
+  transform-origin: left;
+}
+
+.analyse-mynt .bok-kropp {
+  transform-box: fill-box;
+  transform-origin: bottom;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Alt i en tegning går i samme takt, og hver del har sin egen bevegelse. */
+  .analyse-mynt :is([class^='lupe-'], [class^='bok-'], .mynt-blikk) {
+    animation: var(--runde) cubic-bezier(0.45, 0, 0.3, 1) infinite;
+  }
+
+  /* Når arbeidet er ferdig, tones han inn i hvilestillingen i stedet for å hoppe dit. */
+  [data-mynt='rolig'] .analyse-mynt {
+    animation: mynt-til-ro 600ms ease-out;
+  }
+
+  /* --- Forstørrelsesglasset ------------------------------------------------ */
+  .mynt-lupe {
+    --runde: 17s;
+  }
+
+  .mynt-lupe .lupe-flytt {
+    animation-name: lupe-flytt-rolig;
+  }
+
+  .mynt-lupe .lupe-bilde {
+    animation-name: lupe-bilde-rolig;
+  }
+
+  .mynt-lupe .lupe-skaft {
+    animation-name: lupe-skaft-rolig;
+  }
+
+  .mynt-lupe .lupe-arm {
+    animation-name: lupe-arm-rolig;
+  }
+
+  .mynt-lupe .lupe-kropp {
+    animation-name: lupe-kropp-rolig;
+  }
+
+  .mynt-lupe .mynt-blikk {
+    animation-name: lupe-blikk-rolig, mynt-blunk;
+    animation-duration: var(--runde), 5.7s;
+  }
+
+  [data-mynt='arbeider'] .mynt-lupe {
+    --runde: 16s;
+  }
+
+  [data-mynt='arbeider'] .lupe-flytt {
+    animation-name: lupe-flytt;
+  }
+
+  [data-mynt='arbeider'] .lupe-bilde {
+    animation-name: lupe-bilde;
+  }
+
+  [data-mynt='arbeider'] .lupe-skaft {
+    animation-name: lupe-skaft;
+  }
+
+  [data-mynt='arbeider'] .lupe-arm {
+    animation-name: lupe-arm;
+  }
+
+  [data-mynt='arbeider'] .lupe-kropp {
+    animation-name: lupe-kropp;
+  }
+
+  [data-mynt='arbeider'] .mynt-lupe .mynt-blikk {
+    animation-name: lupe-blikk, mynt-blunk;
+  }
+
+  [data-mynt='arbeider'] .lupe-sett-1 {
+    animation-name: lupe-sett-1;
+  }
+
+  [data-mynt='arbeider'] .lupe-sett-2 {
+    animation-name: lupe-sett-2;
+  }
+
+  [data-mynt='arbeider'] .lupe-sett-3 {
+    animation-name: lupe-sett-3;
+  }
+
+  [data-mynt='arbeider'] .lupe-sett-4 {
+    animation-name: lupe-sett-4;
+  }
+
+  /* --- Regnskapsboken ------------------------------------------------------ */
+  .mynt-bok {
+    --runde: 19s;
+  }
+
+  .mynt-bok .mynt-blikk {
+    animation-name: bok-blikk-rolig, mynt-blunk;
+    animation-duration: var(--runde), 6.3s;
+  }
+
+  .mynt-bok .bok-underarm {
+    animation-name: bok-underarm-rolig;
+  }
+
+  [data-mynt='arbeider'] .mynt-bok {
+    --runde: 17s;
+  }
+
+  [data-mynt='arbeider'] .mynt-bok .mynt-blikk {
+    animation-name: bok-blikk, mynt-blunk;
+  }
+
+  [data-mynt='arbeider'] .bok-kropp {
+    animation-name: bok-kropp;
+  }
+
+  [data-mynt='arbeider'] .bok-overarm {
+    animation-name: bok-overarm;
+  }
+
+  [data-mynt='arbeider'] .bok-underarm {
+    animation-name: bok-underarm;
+  }
+
+  [data-mynt='arbeider'] .bok-linje {
+    animation-name: bok-linje;
+  }
+
+  [data-mynt='arbeider'] .bok-hake-2 {
+    animation-name: bok-hake-2;
+  }
+
+  [data-mynt='arbeider'] .bok-hake-4 {
+    animation-name: bok-hake-4;
+  }
+
+  [data-mynt='arbeider'] .bok-blad-opp {
+    animation-name: bok-blad-opp;
+  }
+
+  [data-mynt='arbeider'] .bok-blad-ned {
+    animation-name: bok-blad-ned;
+  }
+}
+
+@keyframes mynt-til-ro {
+  from {
+    opacity: 0.15;
+  }
+}
+
+@keyframes mynt-blunk {
+  0%,
+  93%,
+  96.4%,
+  100% {
+    scale: 1;
+  }
+  94.6% {
+    scale: 1 0.08;
+  }
+}
+
+/* --- Rolig: en tur bort til neste søyle og tilbake ------------------------- */
+@keyframes lupe-flytt-rolig {
+  0%,
+  42%,
+  74%,
+  100% {
+    translate: 0;
+  }
+  50%,
+  65% {
+    translate: var(--xn) var(--yn);
+  }
+}
+
+/* Bildet under glasset går motsatt vei, like mye fortere som det er forstørret. */
+@keyframes lupe-bilde-rolig {
+  0%,
+  42%,
+  74%,
+  100% {
+    translate: 0;
+  }
+  50%,
+  65% {
+    translate: calc(var(--xn) * var(--zoom)) calc(var(--yn) * var(--zoom));
+  }
+}
+
+@keyframes lupe-skaft-rolig {
+  0%,
+  42%,
+  74%,
+  100% {
+    rotate: 0deg;
+  }
+  50%,
+  65% {
+    rotate: var(--hn);
+  }
+}
+
+@keyframes lupe-arm-rolig {
+  0%,
+  42%,
+  74%,
+  100% {
+    rotate: 0deg;
+  }
+  50%,
+  65% {
+    rotate: var(--kn);
+  }
+}
+
+@keyframes lupe-kropp-rolig {
+  0%,
+  42%,
+  74%,
+  100% {
+    rotate: 0deg;
+  }
+  50%,
+  65% {
+    rotate: var(--ln);
+  }
+}
+
+@keyframes lupe-blikk-rolig {
+  0%,
+  41%,
+  74%,
+  100% {
+    translate: 0;
+  }
+  46%,
+  65% {
+    translate: var(--en) var(--fn);
+  }
+}
+
+/* --- Arbeider: bortover året, og tilbake til januar ------------------------
+     0    tredje kvartal, der han også hviler
+    12    fjerde kvartal
+    38    tilbake til det første, og fargen går av
+    64    andre kvartal
+    86    tredje kvartal igjen
+   Glasset siger litt videre mens han ser, så det aldri står helt stille.
+   ----------------------------------------------------------------------- */
+@keyframes lupe-flytt {
+  0%,
+  100% {
+    translate: 0;
+    animation-timing-function: linear;
+  }
+  12% {
+    translate: 4px 0;
+  }
+  22% {
+    translate: calc(var(--xc) - 3px) var(--yc);
+    animation-timing-function: linear;
+  }
+  38% {
+    translate: calc(var(--xc) + 3px) var(--yc);
+  }
+  54% {
+    translate: calc(var(--xa) - 3px) var(--ya);
+    animation-timing-function: linear;
+  }
+  64% {
+    translate: calc(var(--xa) + 3px) var(--ya);
+  }
+  73% {
+    translate: calc(var(--xm) - 3px) var(--ym);
+    animation-timing-function: linear;
+  }
+  86% {
+    translate: calc(var(--xm) + 3px) var(--ym);
+  }
+  95% {
+    translate: -2px 0;
+    animation-timing-function: linear;
+  }
+}
+
+@keyframes lupe-bilde {
+  0%,
+  100% {
+    translate: 0;
+    animation-timing-function: linear;
+  }
+  12% {
+    translate: calc(4px * var(--zoom)) 0;
+  }
+  22% {
+    translate: calc((var(--xc) - 3px) * var(--zoom)) calc(var(--yc) * var(--zoom));
+    animation-timing-function: linear;
+  }
+  38% {
+    translate: calc((var(--xc) + 3px) * var(--zoom)) calc(var(--yc) * var(--zoom));
+  }
+  54% {
+    translate: calc((var(--xa) - 3px) * var(--zoom)) calc(var(--ya) * var(--zoom));
+    animation-timing-function: linear;
+  }
+  64% {
+    translate: calc((var(--xa) + 3px) * var(--zoom)) calc(var(--ya) * var(--zoom));
+  }
+  73% {
+    translate: calc((var(--xm) - 3px) * var(--zoom)) calc(var(--ym) * var(--zoom));
+    animation-timing-function: linear;
+  }
+  86% {
+    translate: calc((var(--xm) + 3px) * var(--zoom)) calc(var(--ym) * var(--zoom));
+  }
+  95% {
+    translate: calc(-2px * var(--zoom)) 0;
+    animation-timing-function: linear;
+  }
+}
+
+@keyframes lupe-skaft {
+  0%,
+  12%,
+  95%,
+  100% {
+    rotate: 0deg;
+  }
+  22%,
+  38% {
+    rotate: var(--hc);
+  }
+  54%,
+  64% {
+    rotate: var(--ha);
+  }
+  73%,
+  86% {
+    rotate: var(--hm);
+  }
+}
+
+@keyframes lupe-arm {
+  0%,
+  12%,
+  95%,
+  100% {
+    rotate: 0deg;
+  }
+  22%,
+  38% {
+    rotate: var(--kc);
+  }
+  54%,
+  64% {
+    rotate: var(--ka);
+  }
+  73%,
+  86% {
+    rotate: var(--km);
+  }
+}
+
+@keyframes lupe-kropp {
+  0%,
+  12%,
+  95%,
+  100% {
+    rotate: 0deg;
+  }
+  22%,
+  38% {
+    rotate: var(--lc);
+  }
+  54%,
+  64% {
+    rotate: var(--la);
+  }
+  73%,
+  86% {
+    rotate: var(--lm);
+  }
+}
+
+/* Blikket går litt foran glasset. */
+@keyframes lupe-blikk {
+  0%,
+  10%,
+  91%,
+  100% {
+    translate: 0;
+  }
+  17%,
+  36% {
+    translate: var(--ec) var(--fc);
+  }
+  47%,
+  62% {
+    translate: var(--ea) var(--fa);
+  }
+  68%,
+  84% {
+    translate: var(--em) var(--fm);
+  }
+}
+
+@keyframes lupe-sett-1 {
+  0%,
+  39%,
+  62%,
+  100% {
+    opacity: 1;
+  }
+  48%,
+  55% {
+    opacity: 0;
+  }
+}
+
+@keyframes lupe-sett-2 {
+  0%,
+  39%,
+  82%,
+  100% {
+    opacity: 1;
+  }
+  48%,
+  75% {
+    opacity: 0;
+  }
+}
+
+@keyframes lupe-sett-3 {
+  0%,
+  39%,
+  100% {
+    opacity: 1;
+  }
+  48%,
+  93% {
+    opacity: 0;
+  }
+}
+
+@keyframes lupe-sett-4 {
+  0%,
+  23%,
+  48%,
+  100% {
+    opacity: 0;
+  }
+  31%,
+  39% {
+    opacity: 1;
+  }
+}
+
+/* --- Rolig: øynene leser linjen en gang til, og blyanten følger med -------- */
+@keyframes bok-blikk-rolig {
+  0%,
+  34%,
+  60%,
+  100% {
+    translate: 0;
+  }
+  39%,
+  42% {
+    translate: -4.4px 0;
+  }
+}
+
+@keyframes bok-underarm-rolig {
+  0%,
+  60%,
+  68%,
+  100% {
+    rotate: 0deg;
+  }
+  64% {
+    rotate: 5deg;
+  }
+}
+
+/* --- Arbeider: linje for linje, og så neste side ---------------------------
+     0    tredje linje er lest
+     6    fjerde linje, som får et lite blyantmerke
+    26    han tar tak i siden og blar
+    44    første linje på neste side
+    62    andre linje, som også får et
+    80    tredje linje, der han også hviler
+   ----------------------------------------------------------------------- */
+@keyframes bok-linje {
+  0%,
+  3%,
+  100% {
+    translate: 0;
+    scale: 1;
+    opacity: 0.55;
+  }
+  5% {
+    translate: 0;
+    scale: 1;
+    opacity: 0;
+    animation-timing-function: step-end;
+  }
+  7% {
+    translate: 0 var(--linje);
+    scale: 0 1;
+    opacity: 0.55;
+    animation-timing-function: linear;
+  }
+  19%,
+  22% {
+    translate: 0 var(--linje);
+    scale: 1;
+    opacity: 0.55;
+  }
+  24% {
+    translate: 0 var(--linje);
+    scale: 1;
+    opacity: 0;
+    animation-timing-function: step-end;
+  }
+  45% {
+    translate: 0 calc(var(--linje) * -2);
+    scale: 0 1;
+    opacity: 0.55;
+    animation-timing-function: linear;
+  }
+  57%,
+  60% {
+    translate: 0 calc(var(--linje) * -2);
+    scale: 1;
+    opacity: 0.55;
+  }
+  62% {
+    translate: 0 calc(var(--linje) * -2);
+    scale: 1;
+    opacity: 0;
+    animation-timing-function: step-end;
+  }
+  64% {
+    translate: 0 calc(var(--linje) * -1);
+    scale: 0 1;
+    opacity: 0.55;
+    animation-timing-function: linear;
+  }
+  76%,
+  79% {
+    translate: 0 calc(var(--linje) * -1);
+    scale: 1;
+    opacity: 0.55;
+  }
+  81% {
+    translate: 0 calc(var(--linje) * -1);
+    scale: 1;
+    opacity: 0;
+    animation-timing-function: step-end;
+  }
+  83% {
+    translate: 0;
+    scale: 0 1;
+    opacity: 0.55;
+    animation-timing-function: linear;
+  }
+  95% {
+    translate: 0;
+    scale: 1;
+    opacity: 0.55;
+  }
+}
+
+@keyframes bok-blikk {
+  0%,
+  3%,
+  95%,
+  100% {
+    translate: 0;
+  }
+  7% {
+    translate: -4.4px 0.4px;
+    animation-timing-function: linear;
+  }
+  19%,
+  25% {
+    translate: 0 0.4px;
+  }
+  /* Med siden over, og opp til den første linjen. */
+  34% {
+    translate: -2px -1.4px;
+  }
+  40%,
+  45% {
+    translate: -4.4px -0.8px;
+    animation-timing-function: linear;
+  }
+  57%,
+  60% {
+    translate: 0 -0.8px;
+  }
+  64% {
+    translate: -4.4px -0.4px;
+    animation-timing-function: linear;
+  }
+  76%,
+  79% {
+    translate: 0 -0.4px;
+  }
+  83% {
+    translate: -4.4px 0;
+    animation-timing-function: linear;
+  }
+}
+
+/* Hodet følger så vidt med fra den ene enden av linjen til den andre. */
+@keyframes bok-kropp {
+  0%,
+  4%,
+  95%,
+  100% {
+    rotate: 0deg;
+  }
+  8%,
+  38%,
+  46%,
+  65%,
+  84% {
+    rotate: -2deg;
+  }
+  19%,
+  28%,
+  57%,
+  60%,
+  76%,
+  79% {
+    rotate: 0deg;
+  }
+}
+
+@keyframes bok-overarm {
+  0%,
+  4%,
+  84%,
+  100% {
+    rotate: 0deg;
+  }
+  8%,
+  22% {
+    rotate: var(--ul4);
+  }
+  26%,
+  28% {
+    rotate: var(--ug);
+  }
+  34% {
+    rotate: var(--uo);
+  }
+  43%,
+  60% {
+    rotate: var(--ul1);
+  }
+  65%,
+  79% {
+    rotate: var(--ul2);
+  }
+}
+
+@keyframes bok-underarm {
+  0%,
+  4%,
+  84%,
+  100% {
+    rotate: 0deg;
+  }
+  8%,
+  19.4%,
+  22% {
+    rotate: var(--vl4);
+  }
+  20.6% {
+    rotate: calc(var(--vl4) + 5deg);
+  }
+  26%,
+  28% {
+    rotate: var(--vg);
+  }
+  34% {
+    rotate: var(--vo);
+  }
+  43%,
+  60% {
+    rotate: var(--vl1);
+  }
+  65%,
+  76.4%,
+  79% {
+    rotate: var(--vl2);
+  }
+  77.6% {
+    rotate: calc(var(--vl2) + 5deg);
+  }
+}
+
+/* Merkene på den gamle siden blir med bladet. Den nye er blank under. */
+@keyframes bok-hake-2 {
+  0%,
+  78.5%,
+  100% {
+    opacity: 1;
+  }
+  28%,
+  77.6% {
+    opacity: 0;
+  }
+  27.9% {
+    opacity: 1;
+  }
+}
+
+@keyframes bok-hake-4 {
+  0%,
+  20.6%,
+  28%,
+  100% {
+    opacity: 0;
+  }
+  21.5%,
+  27.9% {
+    opacity: 1;
+  }
+}
+
+/* Bladet løfter seg i ytterkanten, går over ryggen og legger seg på den andre siden. */
+@keyframes bok-blad-opp {
+  0%,
+  27.8% {
+    opacity: 0;
+    transform: skewY(0deg) scaleX(1);
+  }
+  27.9% {
+    opacity: 1;
+    transform: skewY(0deg) scaleX(1);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.6);
+  }
+  32% {
+    opacity: 1;
+    transform: skewY(-38deg) scaleX(0.42);
+    animation-timing-function: linear;
+  }
+  34% {
+    opacity: 1;
+    transform: skewY(-84deg) scaleX(0.03);
+  }
+  34.1%,
+  100% {
+    opacity: 0;
+    transform: skewY(-84deg) scaleX(0.03);
+  }
+}
+
+@keyframes bok-blad-ned {
+  0%,
+  33.9% {
+    opacity: 0;
+    transform: skewY(84deg) scaleX(0.03);
+  }
+  34% {
+    opacity: 1;
+    transform: skewY(84deg) scaleX(0.03);
+    animation-timing-function: linear;
+  }
+  36% {
+    opacity: 1;
+    transform: skewY(38deg) scaleX(0.42);
+    animation-timing-function: cubic-bezier(0.2, 0.5, 0.4, 1);
+  }
+  41% {
+    opacity: 1;
+    transform: skewY(0deg) scaleX(1);
+  }
+  41.1%,
+  100% {
+    opacity: 0;
+    transform: skewY(0deg) scaleX(1);
+  }
+}

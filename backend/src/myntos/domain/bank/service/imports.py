@@ -531,7 +531,7 @@ async def preview_statement_csv(
         elif not skip_existing_matches and known_rows < len(planned):
             warnings.append(
                 f"Kontoen har allerede {existing_in_period} bevegelser fra tidligere import "
-                f"eller PSD2 i perioden "
+                "eller en tilkoblet bank i perioden "
                 f"{parsed.from_date:%d.%m.%Y}\u2013{parsed.to_date:%d.%m.%Y}. "
                 "Kontroller at du ikke importerer duplikater."
             )

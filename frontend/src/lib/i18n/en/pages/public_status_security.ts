@@ -55,7 +55,6 @@ const EXACT: Record<string, string> = {
   'Bekreftes direkte mot tjenesten (kun ja/nei-flagg, aldri nøkler eller kundedata).':
     'Verified live against the service (boolean flags only, never keys or customer data).',
   'Kryptert overføring (TLS 1.3 + PQC)': 'Encrypted transport (TLS 1.3 + PQC)',
-  Aktiv: 'Active',
   'Bilag og vedlegg (AES-256-GCM)': 'Receipts & attachments (AES-256-GCM)',
   'Sjekker …': 'Checking …',
   'SAF-T og importfiler (AES-256-GCM)': 'SAF-T & import files (AES-256-GCM)',

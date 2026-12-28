@@ -1335,10 +1335,7 @@ def test_build_warnings_localizes_every_branch_in_english_and_norwegian() -> Non
         assert not looks_like_untranslated_norwegian(warning), (
             f"English liquidity warning still looks Norwegian: {warning!r}"
         )
-    assert any(
-        "No real-time NOK balance from bank connection (PSD2) is available yet." in w
-        for w in en_all
-    )
+    assert any("No NOK balance from a connected bank is available yet." in w for w in en_all)
     assert any(
         "Current bank balance is already negative (-NOK 2,500.00)" in w
         and "-NOK 12,500.50 (25 Apr 2026)" in w

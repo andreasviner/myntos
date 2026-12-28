@@ -8,8 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-_ZERO = Decimal("0.00")
-
+from myntos.domain.skatt_ekstra.toll import ReversalBlock, VatBasisSource
 
 # --- Shared response shapes -----------------------------------------------------
 
@@ -37,9 +36,65 @@ class CustomsDeclarationResponse(BaseModel):
     customs_value_nok: Decimal
     mva_code: str
     vat_amount_nok: Decimal
-    freight_duty_nok: Decimal
-    status: str
-    transaction_pk: int | None
+    freight_duty_nok: Decimal = Field(
+        description=(
+            "Duty, other import charges and freight together: what booking can post as a cost."
+        )
+    )
+    import_charges_nok: Decimal | None = Field(
+        description=(
+            "The share of freight_duty_nok that is duty and other charges due at import "
+            "(rubrikk 47). Part of the VAT basis. null: one mixed amount, share not known."
+        )
+    )
+    freight_nok: Decimal | None = Field(
+        description="The rest of freight_duty_nok: freight, never part of the VAT basis."
+    )
+    vat_basis_nok: Decimal | None = Field(
+        description=(
+            "What import VAT is calculated from (mval. § 4-11). null while the duty share is "
+            "unknown; vat_amount_nok is then VAT on customs_value_nok alone, and booking "
+            "answers 409."
+        )
+    )
+    vat_basis_source: VatBasisSource = Field(
+        description=(
+            "beregnet: customs_value_nok + import_charges_nok. oppgitt: a complete basis from the "
+            "file or the person. uavklart: unknown until import_charges_nok is set. uten_avgifter: "
+            "booked earlier from the value alone, although there was a duty or freight amount."
+        )
+    )
+    status: str = Field(
+        description=(
+            "registrert: not booked. bokfort: its voucher is posted. reversert: the voucher was "
+            "reversed, and the declaration can be corrected and booked again."
+        )
+    )
+    transaction_pk: int | None = Field(
+        description=(
+            "The voucher that booked it. While status is reversert: the voucher that was reversed."
+        )
+    )
+    payable_without_supplier_nok: Decimal | None = Field(
+        description=(
+            "Set only for certain: duty and freight this voucher left on account 2400 without a "
+            "supplier, so the supplier ledger and 2400 disagree. Put right with POST …/reverser "
+            "and a new booking. null: not so, or a later payment on 2400 without a supplier may "
+            "have settled it."
+        )
+    )
+    vat_return_filed: bool = Field(
+        description=(
+            "The VAT return (MVA-melding) for the period of declaration_date is filed. A new one "
+            "must be sent if reversing and booking again changes the VAT basis or the code."
+        )
+    )
+    reversal_blocked_by: ReversalBlock | None = Field(
+        description=(
+            "Why a booked voucher cannot be reversed now. aar_avsluttet: its financial year is "
+            "closed. periode_laast: its month is locked, and can be unlocked first."
+        )
+    )
     created_at: datetime
 
 
@@ -48,14 +103,87 @@ class CreateCustomsDeclarationRequest(BaseModel):
     declaration_date: date
     supplier_name: str = Field(min_length=1, max_length=255)
     currency: str = Field(default="NOK", min_length=3, max_length=3)
-    customs_value_nok: Decimal = Field(gt=0)
+    customs_value_nok: Decimal = Field(
+        gt=0,
+        description=(
+            "Statistical value from rubrikk 46. Freight and insurance to Norway are normally "
+            "already in it."
+        ),
+    )
     mva_code: str = Field(min_length=2, max_length=8)
-    freight_duty_nok: Decimal = Field(default=_ZERO, ge=0)
+    import_charges_nok: Decimal | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Duty and every other charge in rubrikk 47 (excise, research levy). Added to the VAT "
+            "basis."
+        ),
+    )
+    freight_nok: Decimal | None = Field(
+        default=None,
+        ge=0,
+        description="Freight to book as a cost. Never added to the VAT basis.",
+    )
+    vat_basis_nok: Decimal | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Complete VAT basis, only for the exceptions in mval. § 4-11 (art and antiques, dental "
+            "products, return after repair, damaged goods). Nothing is added to it."
+        ),
+    )
+    freight_duty_nok: Decimal | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Duty and freight as one amount. Prefer import_charges_nok and freight_nok: above zero "
+            "and without either of them, the declaration must be split before it can be booked."
+        ),
+    )
+
+
+class CustomsVatBasisRequest(BaseModel):
+    import_charges_nok: Decimal | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Duty and other import charges. Of a mixed freight_duty_nok, the rest becomes freight."
+        ),
+    )
+    vat_basis_nok: Decimal | None = Field(
+        default=None,
+        ge=0,
+        description="Complete VAT basis to use instead of customs_value_nok + import_charges_nok.",
+    )
+    mva_code: str | None = Field(default=None, min_length=2, max_length=8)
 
 
 class BookCustomsDeclarationRequest(BaseModel):
     cost_account_number: str = Field(default="4000", min_length=1, max_length=32)
-    contra_account_number: str = Field(default="2400", min_length=1, max_length=32)
+    supplier_party_id: int | None = Field(
+        default=None,
+        description=(
+            "The supplier who is owed duty and freight, normally the forwarder or Tolletaten. The "
+            "amount goes on account 2400 with this supplier. Ask the person who it is. Left out, "
+            "it stands on 2990 until somebody knows."
+        ),
+    )
+    contra_account_number: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=32,
+        description=(
+            "Only for another account than 2400 and 2990, such as the bank account when it is "
+            "already paid. 2400 needs supplier_party_id."
+        ),
+    )
+    book_freight_duty: bool = Field(
+        default=True,
+        description=(
+            "false when duty and freight are already booked from the forwarder's or Tolletaten's "
+            "own invoice, so they are not posted as a cost twice. Duty stays in the VAT basis."
+        ),
+    )
 
 
 class BookCustomsDeclarationResponse(BaseModel):
@@ -63,6 +191,20 @@ class BookCustomsDeclarationResponse(BaseModel):
     declaration: CustomsDeclarationResponse
     voucher_id: int
     voucher_no: str
+
+
+class ReverseCustomsDeclarationRequest(BaseModel):
+    explanation: str = Field(
+        max_length=4000,
+        description="Why the voucher is reversed, at least 10 characters. Kept with the reversal.",
+    )
+
+
+class ReverseCustomsDeclarationResponse(BaseModel):
+    company_id: int
+    declaration: CustomsDeclarationResponse
+    reversal_voucher_id: int
+    reversal_voucher_no: str
 
 
 class CustomsImportRowResponse(BaseModel):
@@ -74,6 +216,9 @@ class CustomsImportRowResponse(BaseModel):
     mva_code: str | None = None
     customs_value_nok: Decimal | None = None
     vat_amount_nok: Decimal | None = None
+    freight_duty_nok: Decimal | None = None
+    import_charges_nok: Decimal | None = None
+    vat_basis_nok: Decimal | None = None
 
 
 class CustomsImportResponse(BaseModel):
@@ -367,7 +512,7 @@ class FishingSettlementRequest(BaseModel):
     vat_code: str = Field(default="32", max_length=8)
     income_account_number: str = Field(default="3000", max_length=32)
     bank_account_number: str = Field(default="1920", max_length=32)
-    deductions: list[FishingDeductionRequest] = Field(default_factory=list)
+    deductions: list[FishingDeductionRequest] = Field(default_factory=list, max_length=200)
     party_id: int | None = None
     catch_kg: Decimal | None = Field(default=None, gt=0)
     species_label: str | None = Field(default=None, max_length=120)

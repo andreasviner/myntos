@@ -41,6 +41,8 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
+from myntos.api.v1._findings import FindingResponse as FindingResponse
+from myntos.api.v1._findings import localize_findings as _findings
 from myntos.domain.arsoppgjor import buskap, skattekort, uttak
 from myntos.domain.arsoppgjor import takseringsregler as regler
 from myntos.domain.arsoppgjor.errors import InvalidCountError, InvalidUttakError
@@ -50,21 +52,6 @@ from myntos.domain.identity.access import Permission, require_permission
 router = APIRouter(tags=["landbruk"])
 
 Year = Annotated[int, Query(ge=2000, le=2100, description="The financial year («regnskapsår»).")]
-
-
-class FindingResponse(BaseModel):
-    severity: str
-    code: str
-    message: str
-
-
-def _findings(findings: list[Finding]) -> list[FindingResponse]:
-    from myntos.core.error_messages_en import localize_text
-
-    return [
-        FindingResponse(severity=f.severity.value, code=f.code, message=localize_text(f.message))
-        for f in findings
-    ]
 
 
 def _refused(detail: str, code: str, findings: list[Finding]) -> JSONResponse:

@@ -80,6 +80,7 @@ async def record_movement(
     """Record an immutable stock movement row."""
     if movement_kind not in VALID_MOVEMENT_KINDS:
         raise InvalidLagerDataError(f"ukjent bevegelsestype {movement_kind!r}")
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     warehouse = await _get_warehouse(db, company=company, warehouse_id=warehouse_id)
     product = await _get_product(db, company=company, product_id=product_id)
 
@@ -147,6 +148,9 @@ async def transfer_stock(
     """Transfer stock atomically between two warehouses of ``company``."""
     if from_warehouse_id == to_warehouse_id:
         raise InvalidLagerDataError("fra-lager og til-lager kan ikke være det samme lagerstedet")
+    # Lock company before reading source stock balance to prevent concurrent
+    # transfers from overdrawing the source warehouse or colliding with stocktakes.
+    await db.execute(select(Company.id).where(Company.id == company.id).with_for_update())
     src = await _get_warehouse(db, company=company, warehouse_id=from_warehouse_id)
     dst = await _get_warehouse(db, company=company, warehouse_id=to_warehouse_id)
     product = await _get_product(db, company=company, product_id=product_id)
